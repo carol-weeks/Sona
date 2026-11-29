@@ -9,6 +9,18 @@ Sona is built on NixOS. Sona is not an official NixOS project; questions
 about Sona go to the Sona people, not to NixOS.
 
 
+Download
+--------
+
+Website: https://sona-linux.sourceforge.io
+Download the ISO: https://sourceforge.net/projects/sona-linux/files
+Contact: chasecichorz@gmail.com
+
+Write the ISO to a USB stick of 8 GB or more (balenaEtcher works well on
+Windows, Mac and Linux), start the computer from it, and Sona talks
+straight away. See "Installing Sona" below.
+
+
 What you get
 ------------
 
