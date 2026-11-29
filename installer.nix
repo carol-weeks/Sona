@@ -14,7 +14,7 @@ let
   # versions Sona's own flake.lock picks for NixOS, Linda and Home Manager.
   sonaLock = builtins.fromJSON (builtins.readFile ./flake.lock);
   github = { type = "github"; owner = "chasecichorz"; repo = "sona-nix"; };
-  sonaNode = sonaLock.nodes.root // {
+  sonaNode = nested.root // {
     original = github;
     # Built from a commit: lock to it (on GitHub once it's pushed; until
     # then the copy on the ISO is used). Built from files not committed
@@ -24,10 +24,15 @@ let
       else { type = "path"; path = sonaSelf.outPath; })
       // { inherit (sonaSelf) narHash; lastModified = sonaSelf.lastModified or 0; };
   };
+  # Sona's own lock, one level down: a "follows" in it names a path from
+  # its root, which is now the "sona" node.
+  nested = lib.mapAttrs (name: node: node // lib.optionalAttrs (node ? inputs) {
+    inputs = lib.mapAttrs (n: v: if builtins.isList v then [ "sona" ] ++ v else v) node.inputs;
+  }) sonaLock.nodes;
   installLock = {
     inherit (sonaLock) version;
     root = "root";
-    nodes = sonaLock.nodes // {
+    nodes = nested // {
       root = { inputs = { sona = "sona"; }; };
       sona = sonaNode;
     };
