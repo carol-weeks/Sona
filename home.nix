@@ -64,9 +64,15 @@ in
 
     # ===== Your MATE settings from Arch =====
 
-    # Control+Alt+T opens a terminal.
+    # Control+Alt+T opens a terminal. Control+Alt+N starts Linda, as it
+    # starts NVDA on Windows: if Linda was closed it comes back, and if it
+    # is running it restarts.
     "org/mate/marco/global-keybindings" = {
       run-command-terminal = "<Primary><Alt>t";
+      run-command-1 = "<Primary><Alt>n";
+    };
+    "org/mate/marco/keybinding-commands" = {
+      command-1 = "linda";
     };
     # Control+Alt+E opens email, Control+Alt+W the web browser and
     # Control+Shift+Alt+H your home folder.
