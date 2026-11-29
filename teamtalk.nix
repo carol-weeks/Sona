@@ -26,7 +26,9 @@
   libGL, libdrm, libglvnd, wayland, mesa,
   libxml2, openssl, alsa-lib, libpulseaudio, speechd, ffmpeg,
   systemdLibs, util-linux,
-  xorg,
+  libx11, libxcb, libxrender, libxext, libsm, libice, libxau, libxdmcp,
+  libxscrnsaver, libxrandr, libxcb-util,
+  libxcb-wm, libxcb-image, libxcb-keysyms, libxcb-render-util, libxcb-cursor,
 }:
 
 let
@@ -73,10 +75,10 @@ stdenv.mkDerivation {
     libGL libdrm libglvnd wayland mesa
     libxml2 openssl alsa-lib libpulseaudio speechd ffmpeg
     systemdLibs util-linux
-  ] ++ (with xorg; [
-    libX11 libxcb libXrender libXext libSM libICE libXau libXdmcp libXScrnSaver libXrandr
-    xcbutil xcbutilwm xcbutilimage xcbutilkeysyms xcbutilrenderutil xcbutilcursor
-  ]);
+    libx11 libxcb libxrender libxext libsm libice libxau libxdmcp
+    libxscrnsaver libxrandr libxcb-util
+    libxcb-wm libxcb-image libxcb-keysyms libxcb-render-util libxcb-cursor
+  ];
 
   # Some Qt plugins TeamTalk never uses (for phones, kiosks and video) want
   # libraries NixOS names differently. They are left as they are.
