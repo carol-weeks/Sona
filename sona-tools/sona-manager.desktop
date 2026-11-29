@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Sona Manager
+Comment=Find, install, try and remove programs, update Sona, and undo changes
+Exec=sona gui
+Icon=system-software-install
+Terminal=false
+Categories=Settings;System;PackageManager;

@@ -1,0 +1,13 @@
+[Unit]
+Description=Listen to virtual audio cable %i
+After=virtual-cable@%i.service
+BindsTo=virtual-cable@%i.service
+PartOf=pipewire.service
+
+[Service]
+ExecStart=/usr/bin/virtual-cables listen %i
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=pipewire.service

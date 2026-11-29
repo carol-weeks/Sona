@@ -1,0 +1,115 @@
+# flake.nix: Sona, an accessible desktop built on NixOS.
+#
+# Sona is MATE with the Linda screen reader talking from the start, Sona
+# Manager to look after the computer without the command line, and the
+# programs blind people use every day.
+#
+# Every Sona computer gets Sona from here (github:chasecichorz/sona-nix),
+# so when Sona changes, "Update everything" in Sona Manager brings the
+# changes to every computer. This flake also says which versions of NixOS,
+# Linda and Home Manager Sona uses (flake.lock), so every computer gets the
+# combination that was tested.
+#
+# Build the live ISO with:
+#     nix build .#sona-iso
+
+{
+  description = "Sona: an accessible desktop built on NixOS, with the Linda screen reader";
+
+  inputs = {
+    # NixOS 26.11. Updates stay inside 26.11: bug and security fixes only.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+
+    # Linda, the screen reader, from its author's GitHub.
+    linda.url = "github:Mudb0y/linda";
+
+    # Home Manager looks after the settings in each person's home folder.
+    home-manager.url = "github:nix-community/home-manager";
+    home-manager.inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { self, nixpkgs, linda, home-manager, ... }:
+    let
+      lib = nixpkgs.lib;
+
+      # Every input's source (and their inputs' sources). The live ISO
+      # carries them so installing needs no download, and installed
+      # computers keep them so cleaning up never deletes what a rebuild
+      # needs.
+      sources = input: [ input.outPath ]
+        ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
+      sonaSources = lib.unique ([ self.outPath ]
+        ++ lib.concatMap sources [ nixpkgs linda home-manager ]);
+
+      readJSON = dir: name: default:
+        if builtins.pathExists (dir + "/${name}")
+        then builtins.fromJSON (builtins.readFile (dir + "/${name}"))
+        else default;
+
+      # One Sona computer.
+      #   name:        its name after "#" in /etc/nixos#name
+      #   dir:         its /etc/nixos folder (./. in its flake.nix), where
+      #                Sona Manager keeps its sona-*.json files
+      #   users:       the people who get Sona's desktop settings (people
+      #                added in Sona Manager's Accounts tab get them too)
+      #   modules:     its own files, such as configuration.nix
+      #   homeModules: extra home settings for someone: { name = [ ./x.nix ]; }
+      sonaSystem = { name ? "sona", dir, users ? [ ], modules ? [ ], homeModules ? { } }:
+        let
+          added = lib.attrNames (lib.filterAttrs (n: p: p.new or false)
+            (readJSON dir "sona-users.json" { }));
+        in
+        lib.nixosSystem {
+          system = "x86_64-linux";
+          specialArgs = { inherit linda; };
+          modules = [
+            ./sona.nix
+            (import ./sona-extra.nix { inherit dir; })
+            {
+              # Where Sona Manager rebuilds this computer from, and what it
+              # changed.
+              sona.flake = "/etc/nixos#${name}";
+              sona.apps = readJSON dir "sona-apps.json" [ ];
+              sona.services = readJSON dir "sona-services.json" { };
+              system.extraDependencies = sonaSources;
+            }
+            home-manager.nixosModules.home-manager
+            {
+              home-manager.useGlobalPkgs = true;
+              home-manager.useUserPackages = true;
+              home-manager.users = lib.genAttrs (lib.unique (users ++ added)) (user: {
+                imports = [ ./home.nix ./sona-home.nix ] ++ (homeModules.${user} or [ ]);
+              });
+            }
+          ] ++ modules;
+        };
+    in
+    {
+      lib = { inherit sonaSystem; };
+
+      # The live ISO (iso.nix), with the installer (installer.nix).
+      nixosConfigurations.sona-iso = lib.nixosSystem {
+        system = "x86_64-linux";
+        specialArgs = {
+          inherit linda;
+          sonaInputs = sonaSources;
+          sonaSelf = self;
+        };
+        modules = [
+          ./iso.nix
+          ./installer.nix
+          home-manager.nixosModules.home-manager
+          {
+            home-manager.useGlobalPkgs = true;
+            home-manager.useUserPackages = true;
+            # The live user gets Sona's desktop settings too.
+            home-manager.users.nixos = {
+              imports = [ ./home.nix ./sona-home.nix ];
+            };
+          }
+        ];
+      };
+      packages.x86_64-linux.sona-iso =
+        self.nixosConfigurations.sona-iso.config.system.build.isoImage;
+    };
+}

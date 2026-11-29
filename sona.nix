@@ -1,0 +1,284 @@
+# sona.nix: Sona, the part every Sona computer shares.
+#
+# This is the accessible desktop itself: MATE, Linda as the only screen
+# reader, sound, and the programs. Chase's own computers use it through
+# configuration.nix, and the Sona live ISO uses it through iso.nix.
+#
+# Things that only fit Chase (his account and password-free sudo) are in
+# configuration.nix, not here.
+
+{ config, lib, pkgs, linda, ... }:
+
+let
+  # Which services are on (Sona Manager's Services list, sona-tools.nix).
+  on = config.sona.services;
+
+  # The packages NixOS doesn't have, built from the recipe files next to
+  # this one. Wine Access is built against the same Wine you run, below.
+  wine = pkgs.wineWow64Packages.unstable;
+  wine-access = pkgs.callPackage ./wine-access.nix { inherit wine; };
+  virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
+  teamtalk = pkgs.callPackage ./teamtalk.nix { };
+in
+{
+  # Sona Manager (sona-tools.nix).
+  imports = [ ./sona-tools.nix ];
+
+  # ===== Network, time and language =====
+
+  # NetworkManager: the panel icon and nmcli.
+  networking.networkmanager.enable = true;
+
+  # These four are defaults: the installer replaces them with your choices.
+  time.timeZone = lib.mkDefault "America/Chicago";
+  i18n.defaultLocale = lib.mkDefault "en_US.UTF-8";
+  console.keyMap = lib.mkDefault "us";
+
+  # ===== Desktop: MATE =====
+
+  # The X11 graphics system. MATE runs on X11, which Linda reads best.
+  services.xserver.enable = true;
+  # The MATE desktop.
+  services.xserver.desktopManager.mate.enable = true;
+  # LightDM is the login screen. Each computer turns on auto-login for its
+  # own user, so you go straight to the desktop.
+  services.xserver.displayManager.lightdm.enable = true;
+  # US keyboard layout in the desktop.
+  services.xserver.xkb.layout = lib.mkDefault "us";
+
+  # ===== Screen reader and speech =====
+
+  # The accessibility bus, which lets screen readers read programs. Linda's
+  # instructions say it must be on.
+  services.gnome.at-spi2-core.enable = true;
+
+  # Start Linda every time you log in. This makes a MATE startup entry for it.
+  environment.etc."xdg/autostart/linda.desktop".text = ''
+    [Desktop Entry]
+    Type=Application
+    Name=Linda
+    Comment=Start the Linda screen reader at login
+    Exec=linda
+    X-MATE-Autostart-Phase=Applications
+    NoDisplay=true
+  '';
+
+  # Linda is the only screen reader. Orca was removed on 2026-11-29.
+
+  # speech-dispatcher, the speech service other programs (like TeamTalk's
+  # spoken announcements) talk through, with eSpeak NG as its voice. Linda
+  # has openevv built in and doesn't need this.
+  services.speechd.enable = true;
+  # Its voice is eSpeak NG. Only eSpeak NG is loaded, so speech-dispatcher
+  # can never fall back to the Pico voice, which is hard to understand.
+  services.speechd.config =
+    builtins.readFile "${config.services.speechd.package}/etc/speech-dispatcher/speechd.conf"
+    + ''
+      AddModule "espeak-ng" "sd_espeak-ng" "espeak-ng.conf"
+      DefaultModule espeak-ng
+      DefaultLanguage "en"
+      DefaultRate 50
+    '';
+  services.speechd.modules.espeak-ng =
+    builtins.readFile "${config.services.speechd.package}/etc/speech-dispatcher/modules/espeak-ng.conf";
+
+  # BRLTTY, for braille displays.
+  services.brltty.enable = on.braille;
+
+  # ===== Sound =====
+
+  # PipeWire, the sound system. Virtual Cables runs on it.
+  services.pipewire = {
+    enable = true;
+    alsa.enable = true;
+    # 32-bit sound, for Wine.
+    alsa.support32Bit = true;
+    # Lets PulseAudio programs (TeamTalk, pactl, pavucontrol) use PipeWire.
+    pulse.enable = true;
+  };
+  # Lets PipeWire run at high priority, so sound doesn't crackle.
+  security.rtkit.enable = true;
+
+  # ===== Graphics =====
+
+  # Graphics support, plus 32-bit graphics for Wine.
+  hardware.graphics.enable = true;
+  hardware.graphics.enable32Bit = true;
+
+  # ===== Everyday services =====
+
+  # Bluetooth, with the Blueman panel icon.
+  hardware.bluetooth.enable = on.bluetooth;
+  services.blueman.enable = on.bluetooth;
+
+  # Printing, and finding printers on the network by themselves (most new
+  # printers work without a driver this way).
+  services.printing.enable = on.printing;
+  services.avahi = lib.mkIf on.printing {
+    enable = true;
+    nssmdns4 = true;
+    openFirewall = true;
+  };
+
+  # Scanners, including network scanners that need no driver.
+  hardware.sane = lib.mkIf on.scanning {
+    enable = true;
+    extraBackends = [ pkgs.sane-airscan ];
+  };
+  users.users.${config.services.displayManager.autoLogin.user}.extraGroups =
+    lib.mkIf on.scanning [ "scanner" "lp" ];
+
+  # Evolution, for email, contacts and calendar. Turning it on this way
+  # also starts the background services it needs.
+  programs.evolution.enable = true;
+
+  # Fingerprint readers: once you set up your finger (Sona Manager, Set Up
+  # Fingerprint, or "sona fingerprint"), it works instead of typing your
+  # password for sudo and password windows. Harmless without a reader.
+  services.fprintd.enable = on.fingerprint;
+
+  # Compressed swap in memory.
+  zramSwap.enable = true;
+
+  # Lets programs downloaded from the internet, which expect a normal Linux
+  # system, run on NixOS anyway.
+  programs.nix-ld.enable = true;
+
+  # ===== Wine and Wine Access =====
+
+  # Linda's Wine Access add-on looks for the helper in
+  # /run/current-system/sw/libexec. NixOS doesn't put libexec folders there
+  # unless asked, so this asks.
+  environment.pathsToLink = [ "/libexec" ];
+
+  # ===== Virtual Cables =====
+
+  # The background services that keep each virtual cable running
+  # (virtual-cable@, virtual-cable-listen@ and virtual-cable-feed@).
+  systemd.packages = [ virtual-cables ];
+
+  # ===== Programs =====
+
+  # Allow programs that are free to use but not open source, like TeamTalk,
+  # Brave, VMware, Steam and Claude Code.
+  nixpkgs.config.allowUnfree = true;
+
+  environment.systemPackages = [
+    # Linda, from its own flake.
+    linda.packages.x86_64-linux.default
+    # Wine, winetricks and Wine Access.
+    wine
+    pkgs.winetricks
+    wine-access
+    # Virtual Cables.
+    virtual-cables
+    # TeamTalk 5, from BearWare's official Linux download (teamtalk.nix).
+    teamtalk
+  ] ++ (with pkgs; [
+    # Web browser.
+    brave
+    # Thunderbird, a second email program (Evolution is the other one).
+    thunderbird
+    # Spotify.
+    spotify
+    # Terminal tools.
+    git
+    vim
+    nano
+    wget
+    curl
+    rsync
+    screen
+    socat
+    w3m
+    _7zz
+    unzip
+    unrar
+    cabextract
+    yt-dlp
+    sox
+    magic-wormhole
+    translate-shell
+    xdotool
+    python3
+    # Sound and media.
+    vlc
+    pavucontrol
+    # The on-screen keyboard.
+    onboard
+    # The GitHub command line and Claude Code.
+    gh
+    claude-code
+    # Headset settings (battery, sidetone).
+    headsetcontrol
+    # Game tools.
+    mangohud
+    umu-launcher
+  ]);
+
+  # The Sona README, at /etc/sona/README.txt.
+  environment.etc."sona/README.txt".source = ./README.txt;
+
+  # Turns on flakes, the way this setup is organized.
+  nix.settings.experimental-features = [ "nix-command" "flakes" ];
+
+  # ===== More programs and services =====
+
+  # VMware Workstation, with its networking and USB pass-through services.
+  virtualisation.vmware.host.enable = on.vmware;
+
+  # A fix for a bug in NixOS 26.11 (found 2026-11-28 while testing this
+  # setup). NixOS 26.11 expects every kernel driver to come with a small
+  # signature file, but its VMware drivers (vmmon and vmnet) are built
+  # without one, so the whole system fails to build. These lines take
+  # NixOS's normal set of kernel drivers and add the missing signatures to
+  # the VMware ones with kmodigest, the tool NixOS uses for its own drivers.
+  # Once NixOS fixes the bug, this block can be deleted.
+  boot.kernelPackages = pkgs.linuxPackages.extend (final: prev: {
+    vmware = prev.vmware.overrideAttrs (old: {
+      nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.kmodigest ];
+      # postFixup runs last, after the drivers are trimmed, so the
+      # signatures stay valid.
+      postFixup = (old.postFixup or "") + ''
+        for module in $out/lib/modules/*/misc/*.ko; do
+          kmodigest "$module"
+        done
+      '';
+    });
+  });
+
+  # Steam, with the extra parts games need.
+  programs.steam.enable = true;
+  # GameMode, which speeds the computer up while a game runs.
+  programs.gamemode.enable = true;
+
+  # SSH, so you can log in to this computer from another one.
+  services.openssh.enable = on.ssh;
+
+  # Lets headsetcontrol talk to your headset without root.
+  services.udev.packages = [ pkgs.headsetcontrol ];
+
+  # Syncthing, which keeps folders in sync with your other devices. It runs
+  # as the person who logs in automatically, with its settings in
+  # ~/.local/state/syncthing. Open it from the menu (Syncthing Web UI).
+  services.syncthing = let user = config.services.displayManager.autoLogin.user; in {
+    enable = on.syncthing;
+    inherit user;
+    # Lets other devices on your network find and sync with this one.
+    openDefaultPorts = true;
+    dataDir = "/home/${user}";
+    configDir = "/home/${user}/.local/state/syncthing";
+  };
+
+  # ===== Keeping NixOS tidy =====
+
+  # Stores identical files only once, which saves disk space.
+  nix.settings.auto-optimise-store = true;
+  # Once a week, delete system versions older than 30 days. The boot menu
+  # still keeps the newest 10.
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 30d";
+  };
+}

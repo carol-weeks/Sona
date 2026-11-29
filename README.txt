@@ -1,0 +1,315 @@
+Sona
+====
+
+Sona is a Linux system made by and for blind people. It talks from the
+moment you log in, so you never need sighted help to use it, install it, or
+fix it.
+
+Sona is built on NixOS. Sona is not an official NixOS project; questions
+about Sona go to the Sona people, not to NixOS.
+
+
+What you get
+------------
+
+- The MATE desktop, with the Windows XP look and sounds.
+- Linda, the screen reader. Linda is NVDA made to run on Linux, with the
+  openevv voice. It starts by itself when you log in. Linda is the only
+  screen reader on Sona.
+- Linda Remote, already set up for Sona support (see below).
+- Braille display support (BRLTTY).
+- Programs: Brave (web browser), Evolution (email,
+  contacts and calendar), Thunderbird (email), Spotify, TeamTalk 5,
+  VLC, Wine with Wine Access (so Windows programs talk with Linda), Steam,
+  VMware Workstation, Virtual Cables, Syncthing, the Onboard on-screen
+  keyboard, and many command line tools (git, yt-dlp, sox, wormhole and
+  more).
+- Automatic login, so Linda can start talking straight away.
+- A welcome window the first time you log in.
+- The boot menu beeps when it appears, so you know the computer is about
+  to start (on computers with a PC speaker or a sound chip that passes the
+  beep on).
+
+
+Linda keys
+----------
+
+Linda uses the laptop keyboard layout. The Linda key is Caps Lock or
+Insert. Most NVDA commands work the same, for example:
+
+- Linda+N: the Linda menu, with all settings.
+- Linda+Q: quit Linda.
+- Control: stop speaking.
+- Linda+1: input help. While it is on, pressing a key tells you what it
+  does instead of doing it. Press Linda+1 again to turn it off.
+
+
+Getting help with Linda Remote
+------------------------------
+
+Sona can let a helper connect to your computer and control it with you,
+the same as NVDA Remote. It only happens when you ask:
+
+1. Open Sona Manager and press Control+H (or the "Get help from someone"
+   button). Linda restarts and connects to the server 95alive.net with the
+   key sona-support.
+2. Your helper connects with the same server and key.
+3. When you're done, choose Stop Getting Help in Sona Manager's Actions
+   menu. After that, nobody can connect until you ask for help again.
+
+In a terminal: sona gethelp, and sona stophelp.
+
+
+Installing Sona
+---------------
+
+1. Start the computer from the Sona USB stick. Sona boots straight to the
+   desktop and Linda starts talking. The installer opens by itself. It is
+   also in the menu: System Tools, Install Sona.
+2. Choose your location, keyboard and user name.
+3. Desktop: there are two choices.
+   - Sona: the full talking desktop. This is the default.
+   - No desktop, talking console: a text console only, read aloud by
+     Speakup with the eSpeak NG voice. For servers and people who like the
+     command line.
+4. Partitions: "Erase disk" removes everything on the chosen disk and
+   installs Sona there. The pictures of the disk on this page (Current and
+   After) have no labels; tab past them to reach the buttons.
+5. Install, then restart and take out the USB stick.
+
+The installer finds your hardware by itself: disks, Wi-Fi, sound and so
+on. NVIDIA graphics cards need one more setting after installing (see
+Changing your system).
+
+
+Sona Manager: adding programs, updating, undoing
+------------------------------------------------
+
+Sona Manager does the everyday upkeep for you. Open it from the menu:
+System, Administration, Sona Manager. The tabs are in a list down the
+left side. Control+Page Down goes to the next tab, Control+Page Up to the
+one before, and Alt with a letter goes straight to one (F1 lists them).
+Tab moves around inside the tab you are on; in a list, the arrow keys
+move and Tab leaves the list. The Tabs menu (F10, then Right arrow)
+hides the tabs you don't use.
+
+- Find New Software (Alt+N): type what you want (for example: email,
+  or audio editor) and press Enter. In the results, Enter installs the
+  selected program, and T tries it once without installing it.
+- Popular Software (Alt+P): programs most people want, like Discord,
+  Zoom, Signal, Chrome, LibreOffice, Audacity, OBS and Steam. Show picks
+  a kind: chat and calls, web browsers, music and video, games and so
+  on. Enter installs the selected one, or uninstalls it if you
+  installed it. T tries it without installing.
+- Installed Programs (Alt+I): every program on the computer. Delete
+  uninstalls one you added; the ones that are part of Sona stay.
+- Startup Programs (Alt+O): the programs that start when you log in.
+  Enter or Space switches one on or off; Add a program adds one.
+- Recommended Services (Alt+M): see Services below.
+- All Services (Alt+V): every service NixOS has, see below.
+- Accounts (Alt+U): the people who can log in. Add a person, change a
+  password, make someone an administrator or not, choose who logs in
+  automatically, or remove a person you added (their files stay).
+- Sound (Alt+S): speakers, headphones and microphones. Enter uses the
+  selected one, Plus and Minus change its volume, M mutes it, and T
+  tests it (a microphone test records four seconds and plays it back).
+- Speech (Alt+E): Linda's voice, speed, pitch, volume and punctuation,
+  and Speech Dispatcher's speed, pitch, volume and voice.
+- Network (Alt+W): Wi-Fi networks in range; Enter connects. Saved
+  networks: Delete forgets one. Also turns Wi-Fi on or off.
+- Printers and Scanners (Alt+C): add a printer (most printers on your
+  network or plugged in work without a driver), print a test page,
+  choose the default, and scan a page into your Documents folder.
+- System (Alt+Y): computer name, time zone, language and keyboard
+  layout. Enter changes the selected one.
+  Below them is a summary of the computer's hardware, like the summary
+  in Windows' System Information: model, processor, memory, graphics,
+  screen, sound, network, drives, battery, camera, fingerprint reader
+  and USB devices. Copy the summary puts it on the clipboard, to paste
+  into a message to someone helping you.
+- Disk Space (Alt+D): what is using the drive, and buttons to clean
+  up old system versions, empty the trash and clear the cache.
+- Health Check (Alt+K): checks the internet, sound, Linda, disk space,
+  background services, battery, clock and updates, and says what to do
+  about anything wrong. Copy the report gives it to you to paste into a
+  message to someone helping you. On the live USB, Test This Computer in
+  the menu opens it, to try a computer before installing.
+- Settings (Alt+G, advanced): every setting NixOS has with a simple
+  value (on or off, a number, words, or a choice from a list): about
+  10,000 of them. Search, then press Enter on one: the window says what
+  it is now and what it does. Save changes it, and Put back Sona's
+  default undoes your change. If a change breaks something, Undo last
+  change puts the system back.
+- Recent Changes (Alt+R): the changes made with Sona Manager, newest
+  first. Enter on one goes back to how things were before it.
+- Update and Help (Alt+T): check for updates, update everything, undo
+  the last change, get help, and set up your fingerprint.
+- Log (Alt+L): everything Sona Manager has said.
+- F1: keyboard help. F10: the menus.
+
+Installing, updating and undoing ask for your password and can take a
+few minutes. A message tells you when they are done.
+
+When you log in, Sona checks for updates once a day. If there are any, a
+window asks whether to update now. Choose Update now, or Not now to be
+asked again tomorrow. To check yourself: Check for Updates in Sona
+Manager's Actions menu, or sona check in a terminal.
+
+The same things work in a terminal:
+
+    sona find audio editor
+    sona add audacity
+    sona remove audacity
+    sona list
+    sona try audacity
+    sona check
+    sona update
+    sona undo
+
+The programs you add are kept in /etc/nixos/sona-apps.json.
+
+
+Services
+--------
+
+Sona Manager's Recommended Services tab switches things on and off. Select one and
+press Enter or Space; it asks before changing anything.
+
+- SSH: log in to this computer from another one. On.
+- Syncthing: keep folders in sync with your other devices. On.
+- Bluetooth, Printing, Fingerprint reader, Braille displays: On.
+- VMware: the background services VMware Workstation needs. On.
+- Flatpak: many more programs from Flathub. When it is on, Find programs
+  also searches Flathub, and Flathub programs install for your account
+  without a password. Off.
+- Tailscale: reach your computers from anywhere. After switching it on,
+  run sudo tailscale up once and open the link it gives to sign in. Off.
+- Docker: containers. Off.
+- File sharing: the Shared folder in your home folder can be read by
+  Windows and Mac computers on your network, without a password. Off.
+- Automatic updates: update every night at 3:30 by itself. Off.
+
+In a terminal: sona service lists them, and sona service ssh off (or on)
+switches one. Your changes are kept in /etc/nixos/sona-services.json.
+
+All Services (advanced): this tab lists every service and switch NixOS
+has, about 1500 of them. Type words in its Find box (for example: media
+server) and press Enter, then Tab to the list, and press Enter or Space
+on one to switch it on or off. Most are for servers, so only switch on
+what you know you need. Some need more settings than a switch; if one
+won't switch on, nothing is changed and the Log tab says why. Services
+that are part of Sona itself can't be switched off here.
+
+In a terminal: sona service --all media lists the matching ones, and
+sona service services.jellyfin on switches one on. These are kept in
+/etc/nixos/sona-extra-services.json.
+
+The Accounts, System and Settings tabs keep their changes in
+/etc/nixos/sona-users.json and /etc/nixos/sona-settings.json. They win
+over Sona's own settings, so nothing else has to be edited.
+
+
+Backups and saving your setup
+-----------------------------
+
+Sona Manager's Backup menu:
+
+- Back Up My Files: copies Desktop, Documents, Downloads, Music,
+  Pictures and Videos to a folder you choose, for example a USB drive.
+  Doing it again only copies what changed.
+- Restore My Files: copies them back. Files you changed since the backup
+  are kept.
+- Save My Setup: saves the programs you added, your services, your Linda
+  settings and your Flathub programs.
+- Restore My Setup: on a new Sona computer, puts all of that back.
+
+In a terminal: sona backup DIR, sona restore-files DIR, sona save-setup
+DIR, sona restore-setup DIR.
+
+
+Fingerprint reader
+------------------
+
+If your computer has a fingerprint reader, you can use your finger
+instead of typing your password for sudo and password windows. To set it
+up: Sona Manager, Actions menu, Set Up Fingerprint. A terminal opens and
+tells you when to put your finger on the reader and lift it, about ten
+times. In a terminal: sona fingerprint (and sona fingerprint test, sona
+fingerprint remove).
+
+When sudo asks for your finger and you would rather type your password,
+press Control+C once and it asks for the password instead.
+
+
+How Sona is put together
+------------------------
+
+Everything about a Sona computer is written in files in /etc/nixos:
+
+- configuration.nix: your own settings, written by the installer: your
+  user name, language, time zone and disks. This is the file you change.
+- hardware-configuration.nix: your computer's hardware, found by the
+  installer. You normally leave it alone.
+- sona-apps.json: the programs you added with Sona Manager.
+- sona: the Sona desktop itself (sona.nix and the files next to it).
+- flake.nix and flake.lock: which versions of NixOS, Linda and Home
+  Manager this computer uses.
+
+Every change you make creates a new version of the system. The old
+versions stay in the boot menu, so if a change breaks something, restart
+and pick the previous version.
+
+
+Changing your system
+--------------------
+
+1. Edit /etc/nixos/configuration.nix (for example: sudo nano
+   /etc/nixos/configuration.nix).
+2. Apply it:
+
+       sudo nixos-rebuild switch --flake /etc/nixos#sona
+
+To add a program, find its name at search.nixos.org (Packages), and add it
+to the "packages" list of your user in configuration.nix, for example:
+
+    packages = with pkgs; [ audacity ];
+
+For an NVIDIA graphics card, add these lines to configuration.nix:
+
+    services.xserver.videoDrivers = [ "nvidia" ];
+    hardware.nvidia.open = true;
+
+
+Trying a program without installing it
+--------------------------------------
+
+You can run any program for a test without installing it:
+
+    nix shell nixpkgs#audacity -c audacity
+
+When you close it, it is not installed. If you like it, add it to
+configuration.nix as above.
+
+
+Updating
+--------
+
+To get the newest fixes for NixOS, Linda and your programs:
+
+    cd /etc/nixos
+    sudo nix flake update
+    sudo nixos-rebuild switch --flake /etc/nixos#sona
+
+If something is wrong after an update, restart and pick the previous
+version in the boot menu.
+
+
+Good to know
+------------
+
+- sudo asks for your password.
+- SSH is on, so you can log in to your computer from another computer on
+  your network with your user name and password.
+- Syncthing runs for your user. Open it from the menu (Syncthing Web UI).
+- Old system versions are cleaned up once a week: versions older than 30
+  days are deleted, and the boot menu keeps the newest 10.

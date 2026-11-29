@@ -1,0 +1,1092 @@
+#!/usr/bin/python3
+"""Virtual Cables: manage PipeWire virtual audio cables (like VB-Audio Cable).
+
+Each cable is a pair of devices joined by pw-loopback:
+  "<name> Input"  - an output device apps play into
+  "<name> Output" - a microphone device apps record from
+"Listen" plays a cable through your default output so you can hear it.
+
+Cables live in ~/.config/virtual-cables/cables.json and run as systemd user
+services (virtual-cable@<id> and virtual-cable-listen@<id>), so they start
+with PipeWire at login without restarting audio.
+
+Usage:
+  virtual-cables              open the window
+  virtual-cables run <id>     (used by systemd) run a cable
+  virtual-cables listen <id>  (used by systemd) run a cable's listen link
+  virtual-cables feed <cable>-<feed>  (used by systemd) feed a device into a cable
+"""
+
+__version__ = "1.1"
+
+import json
+import os
+import subprocess
+import sys
+
+CONFIG_DIR = os.path.expanduser("~/.config/virtual-cables")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "cables.json")
+
+
+# ---------- storage ----------
+
+def load_cables():
+    try:
+        with open(CONFIG_FILE) as f:
+            data = json.load(f)
+        return data.get("cables", [])
+    except (OSError, ValueError):
+        return []
+
+
+def save_cables(cables):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    tmp = CONFIG_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"cables": cables}, f, indent=2)
+    os.replace(tmp, CONFIG_FILE)
+
+
+def find_cable(cables, cid):
+    for c in cables:
+        if c["id"] == cid:
+            return c
+    return None
+
+
+def spa_str(s):
+    return json.dumps(s)  # SPA JSON accepts JSON-quoted strings
+
+
+# ---------- runners (called by systemd) ----------
+
+def run_cable(cid):
+    c = find_cable(load_cables(), cid)
+    if not c:
+        sys.exit(f"no cable with id {cid}")
+    base, name = c["node"], c["name"]
+    cap = (f"node.name={base}_input node.description={spa_str(name + ' Input')} "
+           f"media.class=Audio/Sink audio.position=[FL,FR] priority.session=100")
+    play = (f"node.name={base}_output node.description={spa_str(name + ' Output')} "
+            f"media.class=Audio/Source audio.position=[FL,FR] priority.session=100")
+    os.execvp("pw-loopback", ["pw-loopback", "-n", base,
+                              "--capture-props", cap, "--playback-props", play])
+
+
+def run_listen(cid):
+    c = find_cable(load_cables(), cid)
+    if not c:
+        sys.exit(f"no cable with id {cid}")
+    base, name = c["node"], c["name"]
+    cap = (f"node.name={base}_listen_in node.description={spa_str('Listen to ' + name)} "
+           f"stream.capture.sink=true target.object={base}_input node.passive=true "
+           f"audio.position=[FL,FR]")
+    play = (f"node.name={base}_listen_out node.description={spa_str('Listen to ' + name)} "
+            f"audio.position=[FL,FR]")
+    os.execvp("pw-loopback", ["pw-loopback", "-n", base + "_listen",
+                              "--capture-props", cap, "--playback-props", play])
+
+
+def find_feed(c, fid):
+    for f in c.get("feeds", []):
+        if f["id"] == fid:
+            return f
+    return None
+
+
+def run_feed(inst):
+    """Feed an input device (or everything playing on an output) into a cable."""
+    cid, _, fid = inst.partition("-")
+    c = find_cable(load_cables(), cid)
+    f = find_feed(c, fid) if c else None
+    if not f:
+        sys.exit(f"no feed {inst}")
+    base = c["node"]
+    tag = f"vcfeed_{cid}_{fid}"
+    desc = spa_str(f"{f['desc']} into {c['name']}")
+    if f.get("monitor"):
+        # capture what an output device is playing
+        target = f["source"][:-len(".monitor")] if f["source"].endswith(".monitor") else f["source"]
+        cap = (f"node.name={tag}_in node.description={desc} stream.capture.sink=true "
+               f"target.object={target} node.dont-fallback=true audio.position=[FL,FR]")
+    else:
+        cap = (f"node.name={tag}_in node.description={desc} "
+               f"target.object={f['source']} node.dont-fallback=true audio.position=[FL,FR]")
+    # never fall back to the default output: a mic must not leak into the headset
+    play = (f"node.name={tag}_out node.description={desc} target.object={base}_input "
+            f"node.dont-fallback=true audio.position=[FL,FR]")
+    os.execvp("pw-loopback", ["pw-loopback", "-n", tag,
+                              "--capture-props", cap, "--playback-props", play])
+
+
+# ---------- systemd helpers ----------
+
+def feed_unit(cid, fid):
+    return f"virtual-cable-feed@{cid}-{fid}.service"
+
+def sysd(*args):
+    return subprocess.run(["systemctl", "--user", *args],
+                          capture_output=True, text=True)
+
+
+def unit(cid, listen=False):
+    return f"virtual-cable-listen@{cid}.service" if listen else f"virtual-cable@{cid}.service"
+
+
+def is_active(u):
+    return sysd("is-active", "--quiet", u).returncode == 0
+
+
+def turn_on(u):
+    r = sysd("enable", "--now", u)
+    return r.returncode == 0, r.stderr.strip()
+
+
+def turn_off(u):
+    r = sysd("disable", "--now", u)
+    return r.returncode == 0, r.stderr.strip()
+
+
+def restart(u):
+    r = sysd("restart", u)
+    return r.returncode == 0, r.stderr.strip()
+
+
+# ---------- window ----------
+
+HELP_TEXT = """Virtual Cables keyboard help
+
+Like Barnard, the window has views. Tab moves to the next one.
+  Cable list: one line per cable, with its state.
+  Apps: every program playing or recording sound right now.
+  Messages: a read-only history of what happened.
+
+In the Apps list:
+  Each line says the program, whether it is playing or recording,
+  and which device it uses. The list updates by itself.
+  Enter or M: choose where the program's sound goes.
+    A playing program can go to a cable's Input (to capture its sound)
+    or back to your headset or speakers.
+    A recording program can take a cable's Output as its microphone
+    (to feed it sound), or go back to your real microphone.
+  PipeWire remembers the choice, so the program uses the same device
+  the next time it starts.
+
+In the Devices list:
+  Every microphone and input device, plus "Everything playing on"
+  each output device. Each line says which cables it feeds.
+  Enter or M: a menu of cables. Check a cable to feed this device
+  into it, uncheck it to stop. A device can feed several cables,
+  and several devices can feed one cable (they are mixed).
+  Feeds come back after you log in again. If a cable is turned off,
+  its feeds stop and start again when it is turned back on.
+  Careful: feeding your microphone into a cable that is listening
+  means you hear yourself.
+
+Volume:
+  Every line in the Apps and Devices lists ends with its volume.
+  Left and Right arrows (or minus and plus) on a line: volume down
+  or up by 5 percent. The line reads its new volume.
+  Tab from the Apps list or the Devices list lands on a Volume
+  slider for the selected line. Arrows move it 5 percent,
+  Page Up and Page Down move it 10, Home is silent, End is 100.
+  For "Everything playing on" a device, the volume is how loud it
+  goes into the cable. It does not change what you hear.
+  M on a line in Apps or Devices still opens its menu.
+  Control+M mutes or unmutes the selected line.
+
+In the cable list:
+  Up and Down arrows, Home, End: move between cables.
+  Enter: turn the cable on or off.
+  L: turn listening on or off (hear the cable on your default output).
+  F2: rename the cable.
+  Insert or Control+N: add a cable.
+  Delete: delete the cable.
+  Shift+F10 or the Menu key: actions for this cable.
+
+Anywhere:
+  F10: open the Actions menu. Escape closes it and returns you to the list.
+  F1: this help. Escape closes it.
+  Control+P: open PulseAudio Volume Control (pavucontrol).
+  Control+R or Alt+R: refresh everything (cables, apps, devices).
+    There is also a "Refresh devices and apps" button after the
+    Devices list. The lists update by themselves every 2 seconds,
+    so a new mic, headset or line in shows up on its own too.
+  Control+Q: quit.
+
+Using a cable: in an app, play into "<name> Input".
+In the app that should hear it, choose "<name> Output" as the microphone.
+"""
+
+
+VOL_DOWN_KEYS = ("Left", "KP_Left", "minus", "KP_Subtract")
+VOL_UP_KEYS = ("Right", "KP_Right", "plus", "equal", "KP_Add")
+
+
+def vol_of(obj):
+    """Average volume percent over all channels, or None."""
+    vals = []
+    for ch in (obj.get("volume") or {}).values():
+        try:
+            vals.append(int(str(ch.get("value_percent", "")).rstrip("%")))
+        except (ValueError, AttributeError):
+            pass
+    return round(sum(vals) / len(vals)) if vals else None
+
+
+def vol_text(t):
+    if t.get("vol") is None:
+        return "no volume"
+    return f"volume {t['vol']} percent" + (", muted" if t.get("mute") else "")
+
+
+def run_gui():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib
+
+    # pick up unit files a package just installed
+    sysd("daemon-reload")
+
+    class CableWindow(Gtk.Window):
+        def __init__(self):
+            super().__init__(title="Virtual Cables")
+            self.set_default_size(520, 380)
+            self.rows = {}  # cable id -> (row, label)
+
+            accel = Gtk.AccelGroup()
+            self.add_accel_group(accel)
+
+            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.add(vbox)
+
+            # Menu bar: F10 opens it, like Barnard's F10 actions menu.
+            menubar = Gtk.MenuBar()
+            vbox.pack_start(menubar, False, False, 0)
+            self.actions = [
+                ("_Add Cable", self.add_cable, "Insert", None),
+                ("Turn _On or Off", self.toggle_cable, "Return", None),
+                ("_Listen On or Off", self.toggle_listen, "l", None),
+                ("Re_name", self.rename_cable, "F2", None),
+                ("_Delete", self.delete_cable, "Delete", None),
+                (None, None, None, None),
+                ("_Move Selected App", self.move_app_menu, "m", None),
+                ("_Feed Selected Device", self.device_menu, "m", None),
+                (None, None, None, None),
+                ("Open _Sound Settings", self.open_pavucontrol, "<Control>p", accel),
+                ("_Refresh Everything", self.refresh_all, "<Control>r", accel),
+                (None, None, None, None),
+                ("_Quit", self.destroy, "<Control>q", accel),
+            ]
+            menubar.append(self.make_menu("_Actions", self.actions))
+            menubar.append(self.make_menu("_Help", [
+                ("_Keyboard Help", self.show_help, "F1", accel),
+            ]))
+
+            # View 1: cable list.
+            self.listbox = Gtk.ListBox()
+            self.listbox.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            self.listbox.connect("key-press-event", self.on_list_key)
+            self.listbox.connect("button-press-event", self.on_list_button)
+            self.listbox.connect("popup-menu", lambda w: self.popup_row_menu(None) or True)
+            self.listbox.get_accessible().set_name("Cables")
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.add(self.listbox)
+            vbox.pack_start(scroll, True, True, 0)
+
+            # View 2: running apps (playback and recording streams).
+            self.app_rows = {}  # (kind, index) -> (row, label)
+            self.apps = Gtk.ListBox()
+            self.apps.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            self.apps.connect("key-press-event", self.on_apps_key)
+            self.apps.connect("popup-menu", lambda w: self.move_app_menu() or True)
+            self.apps.get_accessible().set_name("Apps")
+            self.apps.set_placeholder(Gtk.Label(label="No programs are playing or recording."))
+            ascroll = Gtk.ScrolledWindow()
+            ascroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            ascroll.add(self.apps)
+            vbox.pack_start(ascroll, True, True, 0)
+            self.app_vol, avbox = self.make_slider("app")
+            vbox.pack_start(avbox, False, False, 0)
+            self.apps.connect("row-selected", lambda lb, r: self.sync_slider("app", force=True))
+
+            # View 3: input devices that can feed cables.
+            self.dev_rows = {}  # source node name -> (row, label)
+            self.devlist = Gtk.ListBox()
+            self.devlist.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            self.devlist.connect("key-press-event", self.on_dev_key)
+            self.devlist.connect("popup-menu", lambda w: self.device_menu() or True)
+            self.devlist.get_accessible().set_name("Devices")
+            dscroll = Gtk.ScrolledWindow()
+            dscroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            dscroll.add(self.devlist)
+            vbox.pack_start(dscroll, True, True, 0)
+            self.dev_vol, dvbox = self.make_slider("dev")
+            vbox.pack_start(dvbox, False, False, 0)
+            self.devlist.connect("row-selected", lambda lb, r: self.sync_slider("dev", force=True))
+
+            # Refresh button: rescan cables, apps and devices (new mic,
+            # headset, line in). The lists also update by themselves.
+            self.refresh_button = Gtk.Button.new_with_mnemonic("_Refresh devices and apps")
+            self.refresh_button.connect("clicked", lambda w: self.refresh_all())
+            bbox = Gtk.Box()
+            bbox.pack_start(self.refresh_button, False, False, 0)
+            vbox.pack_start(bbox, False, False, 0)
+
+            # View 4: message history (read-only, cursor can review it).
+            self.messages = Gtk.TextView()
+            self.messages.set_editable(False)
+            self.messages.set_cursor_visible(True)
+            self.messages.set_wrap_mode(Gtk.WrapMode.WORD)
+            self.messages.get_accessible().set_name("Messages")
+            mscroll = Gtk.ScrolledWindow()
+            mscroll.set_min_content_height(90)
+            mscroll.add(self.messages)
+            vbox.pack_start(mscroll, False, True, 0)
+
+            # Tab order: cables, apps, app volume, devices, device volume,
+            # refresh, messages.
+            vbox.set_focus_chain([scroll, ascroll, avbox, dscroll, dvbox, bbox, mscroll])
+            self.connect("key-press-event", self.on_window_key)
+            self.connect("destroy", Gtk.main_quit)
+
+            self.refresh()
+            self.poll_apps()
+            GLib.timeout_add_seconds(2, self.poll_apps)
+            self.say("Press F1 for keyboard help, F10 for the Actions menu.")
+
+        # ---------- building ----------
+        def make_menu(self, title, items):
+            top = Gtk.MenuItem.new_with_mnemonic(title)
+            menu = Gtk.Menu()
+            for label, cb, key, accel in items:
+                if label is None:
+                    menu.append(Gtk.SeparatorMenuItem())
+                    continue
+                mi = Gtk.MenuItem.new_with_mnemonic(label)
+                mi.connect("activate", lambda w, f=cb: GLib.idle_add(self.run_action, f))
+                if key:
+                    k, mods = Gtk.accelerator_parse(key)
+                    if accel is not None:
+                        mi.add_accelerator("activate", accel, k, mods, Gtk.AccelFlags.VISIBLE)
+                    else:
+                        # list-only keys: show the hint without a global binding
+                        mi.get_child().set_accel(k, mods)
+                menu.append(mi)
+            top.set_submenu(menu)
+            return top
+
+        def run_action(self, f):
+            f()
+            return False
+
+        def row_text(self, c):
+            on = "on" if is_active(unit(c["id"])) else "off"
+            listen = "listening" if is_active(unit(c["id"], True)) else "not listening"
+            return f"{c['name']}, {on}, {listen}"
+
+        def set_row(self, row, label, text):
+            label.set_text(text)
+            row.get_accessible().set_name(text)
+
+        def refresh(self, focus_id=None, focus_index=None):
+            """Rebuild rows, keeping the selected cable (like Barnard's
+            RebuildPreservingSelection) and only moving focus when asked."""
+            had_focus = self.listbox.has_focus() or any(
+                r.has_focus() for r, _ in self.rows.values())
+            if focus_id is None:
+                focus_id = self.selected_id()
+            for child in self.listbox.get_children():
+                self.listbox.remove(child)
+            self.rows = {}
+            cables = load_cables()
+            for c in cables:
+                row = Gtk.ListBoxRow()
+                row.cable_id = c["id"]
+                lab = Gtk.Label(xalign=0)
+                lab.set_margin_top(3)
+                lab.set_margin_bottom(3)
+                lab.set_margin_start(6)
+                row.add(lab)
+                self.set_row(row, lab, self.row_text(c))
+                self.listbox.add(row)
+                self.rows[c["id"]] = (row, lab)
+            self.listbox.show_all()
+            if not cables:
+                self.say("No cables. Press Insert to add one.")
+                return
+            target = None
+            if focus_id in self.rows:
+                target = self.rows[focus_id][0]
+            elif focus_index is not None:
+                target = self.listbox.get_row_at_index(min(focus_index, len(cables) - 1))
+            if target is None:
+                target = self.listbox.get_row_at_index(0)
+            self.listbox.select_row(target)
+            if had_focus or not self.messages.has_focus():
+                target.grab_focus()
+
+        def update_row(self, cid):
+            """Update one row's text in place. The focused row's name changes,
+            so the screen reader reads its new state without a focus jump."""
+            c = find_cable(load_cables(), cid)
+            if c and cid in self.rows:
+                row, lab = self.rows[cid]
+                self.set_row(row, lab, self.row_text(c))
+
+        def say(self, text):
+            buf = self.messages.get_buffer()
+            end = buf.get_end_iter()
+            if buf.get_char_count():
+                buf.insert(end, "\n")
+            buf.insert(buf.get_end_iter(), text)
+            buf.place_cursor(buf.get_end_iter())
+            self.messages.scroll_to_mark(buf.get_insert(), 0, False, 0, 0)
+
+        def error(self, text):
+            self.say("Error: " + text)
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.ERROR,
+                                  buttons=Gtk.ButtonsType.CLOSE, text=text)
+            d.run()
+            d.destroy()
+
+        def selected_id(self):
+            row = self.listbox.get_selected_row()
+            return getattr(row, "cable_id", None) if row else None
+
+        def need_selection(self):
+            cid = self.selected_id()
+            if not cid:
+                self.say("No cable selected.")
+            return cid
+
+        def ask_name(self, title, current=""):
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button("_OK", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            area = d.get_content_area()
+            area.set_spacing(6)
+            area.set_border_width(12)
+            lab = Gtk.Label(label="Cable _name:", use_underline=True, xalign=0)
+            entry = Gtk.Entry(text=current, activates_default=True)
+            lab.set_mnemonic_widget(entry)
+            area.add(lab)
+            area.add(entry)
+            d.show_all()
+            entry.grab_focus()
+            resp = d.run()
+            name = entry.get_text().strip()
+            d.destroy()
+            return name if resp == Gtk.ResponseType.OK and name else None
+
+        # ---------- actions ----------
+        def add_cable(self):
+            cables = load_cables()
+            n = 1
+            ids = {c["id"] for c in cables}
+            while f"cable{n}" in ids:
+                n += 1
+            default = "Virtual Cable" if n == 1 else f"Virtual Cable {n}"
+            name = self.ask_name("Add Cable", default)
+            if not name:
+                self.say("Add canceled.")
+                return
+            cid = f"cable{n}"
+            node = "virtual_cable" if n == 1 else f"virtual_cable_{n}"
+            cables.append({"id": cid, "name": name, "node": node})
+            save_cables(cables)
+            ok, err = turn_on(unit(cid))
+            if not ok:
+                self.error(f"Could not start {name}: {err}")
+            self.say(f"Added {name}. Play into {name} Input, record from {name} Output.")
+            self.refresh(focus_id=cid)
+
+        def toggle_cable(self):
+            cid = self.need_selection()
+            if not cid:
+                return
+            c = find_cable(load_cables(), cid)
+            if is_active(unit(cid)):
+                turn_off(unit(cid, True))
+                for f in c.get("feeds", []):
+                    turn_off(feed_unit(cid, f["id"]))
+                ok, err = turn_off(unit(cid))
+                msg = f"{c['name']} off."
+            else:
+                ok, err = turn_on(unit(cid))
+                for f in c.get("feeds", []):
+                    turn_on(feed_unit(cid, f["id"]))
+                msg = f"{c['name']} on."
+            if not ok:
+                self.error(err or "systemctl failed")
+            self.say(msg)
+            self.update_row(cid)
+
+        def toggle_listen(self):
+            cid = self.need_selection()
+            if not cid:
+                return
+            c = find_cable(load_cables(), cid)
+            if is_active(unit(cid, True)):
+                ok, err = turn_off(unit(cid, True))
+                msg = f"Stopped listening to {c['name']}."
+            else:
+                if not is_active(unit(cid)):
+                    turn_on(unit(cid))
+                ok, err = turn_on(unit(cid, True))
+                msg = f"Listening to {c['name']}."
+            if not ok:
+                self.error(err or "systemctl failed")
+            self.say(msg)
+            self.update_row(cid)
+
+        def rename_cable(self):
+            cid = self.need_selection()
+            if not cid:
+                return
+            cables = load_cables()
+            c = find_cable(cables, cid)
+            old = c["name"]
+            name = self.ask_name("Rename Cable", old)
+            if not name or name == old:
+                self.say("Rename canceled.")
+                return
+            c["name"] = name
+            save_cables(cables)
+            for listen in (False, True):
+                if is_active(unit(cid, listen)):
+                    restart(unit(cid, listen))
+            self.say(f"Renamed {old} to {name}. Apps using it may need to pick it again.")
+            self.update_row(cid)
+
+        def delete_cable(self):
+            cid = self.need_selection()
+            if not cid:
+                return
+            cables = load_cables()
+            c = find_cable(cables, cid)
+            index = [x["id"] for x in cables].index(cid)
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.YES_NO,
+                                  text=f"Delete {c['name']}?")
+            d.set_default_response(Gtk.ResponseType.NO)
+            resp = d.run()
+            d.destroy()
+            if resp != Gtk.ResponseType.YES:
+                self.say("Delete canceled.")
+                return
+            turn_off(unit(cid, True))
+            for f in c.get("feeds", []):
+                turn_off(feed_unit(cid, f["id"]))
+            turn_off(unit(cid))
+            save_cables([x for x in cables if x["id"] != cid])
+            self.say(f"Deleted {c['name']}.")
+            self.refresh(focus_id="", focus_index=index)
+
+        def open_pavucontrol(self):
+            try:
+                subprocess.Popen(["pavucontrol"], start_new_session=True)
+                self.say("Opened sound settings.")
+            except OSError as e:
+                self.error(f"Could not open pavucontrol: {e}")
+
+        def show_help(self):
+            d = Gtk.Dialog(title="Keyboard Help", transient_for=self, modal=True)
+            d.add_button("_Close", Gtk.ResponseType.CLOSE)
+            d.set_default_size(480, 420)
+            tv = Gtk.TextView()
+            tv.set_editable(False)
+            tv.set_cursor_visible(True)
+            tv.set_wrap_mode(Gtk.WrapMode.WORD)
+            tv.get_buffer().set_text(HELP_TEXT)
+            tv.get_buffer().place_cursor(tv.get_buffer().get_start_iter())
+            tv.get_accessible().set_name("Keyboard help")
+            sc = Gtk.ScrolledWindow()
+            sc.add(tv)
+            d.get_content_area().pack_start(sc, True, True, 0)
+            d.show_all()
+            tv.grab_focus()
+            d.run()
+            d.destroy()
+
+        def popup_row_menu(self, event):
+            if not self.selected_id():
+                return
+            menu = Gtk.Menu()
+            for label, cb, key, accel in self.actions[:5]:
+                mi = Gtk.MenuItem.new_with_mnemonic(label)
+                mi.connect("activate", lambda w, f=cb: GLib.idle_add(self.run_action, f))
+                menu.append(mi)
+            menu.attach_to_widget(self.listbox, None)
+            menu.show_all()
+            row = self.listbox.get_selected_row()
+            if event is not None:
+                menu.popup_at_pointer(event)
+            else:
+                menu.popup_at_widget(row, Gdk.Gravity.SOUTH_WEST,
+                                     Gdk.Gravity.NORTH_WEST, None)
+            menu.select_first(False)
+
+        # ---------- apps ----------
+        def pactl_json(self, what):
+            r = subprocess.run(["pactl", "-f", "json", "list", what],
+                               capture_output=True, text=True)
+            try:
+                return json.loads(r.stdout) if r.returncode == 0 else []
+            except ValueError:
+                return []
+
+        def devices(self, kind):
+            """Destinations: sinks for playing apps, real sources for recording."""
+            if kind == "play":
+                items = self.pactl_json("sinks")
+            else:
+                items = [s for s in self.pactl_json("sources")
+                         if s.get("monitor_source") in (None, "", "n/a")
+                         and not s["name"].endswith(".monitor")]
+            out = [{"index": d["index"], "name": d["name"],
+                    "desc": d.get("description") or d["name"]} for d in items]
+            # cables first, then hardware
+            out.sort(key=lambda d: (not d["name"].startswith("virtual_cable"), d["desc"]))
+            return out
+
+        def streams(self):
+            res = []
+            for kind, what, dev_key in (("play", "sink-inputs", "sink"),
+                                        ("rec", "source-outputs", "source")):
+                for s in self.pactl_json(what):
+                    p = s.get("properties", {})
+                    node = p.get("node.name", "") or ""
+                    if node.startswith(("virtual_cable", "vcfeed_")):
+                        continue  # our own cable links and feeds
+                    if p.get("media.name") == "Peak detect":
+                        continue  # pavucontrol level meters
+                    app = (p.get("application.name") or node
+                           or p.get("application.process.binary") or "Unknown program")
+                    media = p.get("media.name") or ""
+                    if media and media.lower() not in (
+                            "playback", "playback stream", "capture stream",
+                            "record stream", app.lower()):
+                        app = f"{app} ({media})"
+                    res.append({"key": (kind, s["index"]), "kind": kind,
+                                "index": s["index"], "app": app,
+                                "device": s.get(dev_key),
+                                "vol": vol_of(s), "mute": bool(s.get("mute")),
+                                "vcmd": "sink-input" if kind == "play" else "source-output",
+                                "vid": str(s["index"]), "label": app})
+            return res
+
+        def app_text(self, st, names):
+            dev = names.get((st["kind"], st["device"]), "unknown device")
+            if st["kind"] == "play":
+                return f"{st['app']}, playing to {dev}, {vol_text(st)}"
+            return f"{st['app']}, recording from {dev}, {vol_text(st)}"
+
+        def poll_apps(self):
+            streams = self.streams()
+            names = {}
+            # sink and source index numbers can overlap, so key by kind
+            for kind, what in (("play", "sinks"), ("rec", "sources")):
+                for d in self.pactl_json(what):
+                    names[(kind, d["index"])] = d.get("description") or d["name"]
+            self.stream_info = {st["key"]: st for st in streams}
+            focused = [k for k, (r, _) in self.app_rows.items() if r.has_focus()]
+            sel = self.apps.get_selected_row()
+            sel_key = getattr(sel, "stream_key", None) if sel else None
+            old_order = list(self.app_rows.keys())
+
+            # remove gone rows
+            for key in old_order:
+                if key not in self.stream_info:
+                    row, _ = self.app_rows.pop(key)
+                    self.apps.remove(row)
+            # add new rows / update text in place
+            for st in streams:
+                text = self.app_text(st, names)
+                if st["key"] in self.app_rows:
+                    row, lab = self.app_rows[st["key"]]
+                    if lab.get_text() != text:
+                        self.set_row(row, lab, text)
+                else:
+                    row = Gtk.ListBoxRow()
+                    row.stream_key = st["key"]
+                    lab = Gtk.Label(xalign=0)
+                    lab.set_margin_top(3)
+                    lab.set_margin_bottom(3)
+                    lab.set_margin_start(6)
+                    row.add(lab)
+                    self.set_row(row, lab, text)
+                    self.apps.add(row)
+                    row.show_all()
+                    self.app_rows[st["key"]] = (row, lab)
+
+            # keep a sensible selection/focus if the focused app went away
+            if sel_key not in self.app_rows:
+                first = self.apps.get_row_at_index(0)
+                if first:
+                    self.apps.select_row(first)
+                    if focused:
+                        first.grab_focus()
+            self.sync_slider("app")
+            self.poll_devices()
+            return True  # keep polling
+
+        def refresh_all(self):
+            self.refresh()
+            self.poll_apps()
+            n_dev = len(self.dev_rows)
+            n_app = len(self.app_rows)
+            self.say(f"Refreshed: {len(self.rows)} cables, {n_app} apps, {n_dev} devices.")
+
+        # ---------- devices (feeds) ----------
+        def input_devices(self):
+            out = []
+            for s in self.pactl_json("sources"):
+                name = s["name"]
+                if name.startswith("virtual_cable"):
+                    continue  # the cables themselves
+                desc = s.get("description") or name
+                monitor = name.endswith(".monitor")
+                if monitor:
+                    label = "Everything playing on " + (
+                        desc[len("Monitor of "):] if desc.startswith("Monitor of ") else desc)
+                else:
+                    label = desc
+                out.append({"source": name, "desc": label, "monitor": monitor,
+                            "vol": vol_of(s), "mute": bool(s.get("mute")),
+                            "vcmd": "source", "vid": name, "label": label})
+            out.sort(key=lambda d: (d["monitor"], d["desc"]))
+            return out
+
+        def feeds_for(self, source, cables=None):
+            cables = cables if cables is not None else load_cables()
+            return [c for c in cables
+                    if any(f["source"] == source for f in c.get("feeds", []))]
+
+        def dev_text(self, d, cables):
+            fed = [c["name"] for c in self.feeds_for(d["source"], cables)]
+            if fed:
+                return f"{d['desc']}, feeds " + " and ".join(fed) + f", {vol_text(d)}"
+            return f"{d['desc']}, not connected, {vol_text(d)}"
+
+        def poll_devices(self):
+            devs = self.input_devices()
+            cables = load_cables()
+            self.dev_info = {d["source"]: d for d in devs}
+            had_focus = any(r.has_focus() for r, _ in self.dev_rows.values())
+            sel = self.devlist.get_selected_row()
+            sel_key = getattr(sel, "source", None) if sel else None
+            for key in list(self.dev_rows):
+                if key not in self.dev_info:
+                    row, _ = self.dev_rows.pop(key)
+                    self.devlist.remove(row)
+            for d in devs:
+                text = self.dev_text(d, cables)
+                if d["source"] in self.dev_rows:
+                    row, lab = self.dev_rows[d["source"]]
+                    if lab.get_text() != text:
+                        self.set_row(row, lab, text)
+                else:
+                    row = Gtk.ListBoxRow()
+                    row.source = d["source"]
+                    lab = Gtk.Label(xalign=0)
+                    lab.set_margin_top(3)
+                    lab.set_margin_bottom(3)
+                    lab.set_margin_start(6)
+                    row.add(lab)
+                    self.set_row(row, lab, text)
+                    self.devlist.add(row)
+                    row.show_all()
+                    self.dev_rows[d["source"]] = (row, lab)
+            if sel_key not in self.dev_rows:
+                first = self.devlist.get_row_at_index(0)
+                if first:
+                    self.devlist.select_row(first)
+                    if had_focus:
+                        first.grab_focus()
+            self.sync_slider("dev")
+
+        def device_menu(self):
+            row = self.devlist.get_selected_row()
+            src = getattr(row, "source", None) if row else None
+            d = getattr(self, "dev_info", {}).get(src)
+            if not d:
+                self.say("No device selected. Tab to the Devices list first.")
+                return
+            cables = load_cables()
+            if not cables:
+                self.say("There are no cables. Add one first.")
+                return
+            fed = {c["id"] for c in self.feeds_for(src, cables)}
+            menu = Gtk.Menu()
+            for c in cables:
+                mi = Gtk.CheckMenuItem(label=f"Feed into {c['name']}")
+                mi.set_active(c["id"] in fed)
+                mi.connect("activate", lambda w, cid=c["id"]: GLib.idle_add(
+                    self.run_action, lambda: self.toggle_feed(d, cid)))
+                menu.append(mi)
+            menu.attach_to_widget(self.devlist, None)
+            menu.show_all()
+            menu.popup_at_widget(row, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+            menu.select_first(False)
+
+        def toggle_feed(self, d, cid):
+            cables = load_cables()
+            c = find_cable(cables, cid)
+            if not c:
+                return
+            feeds = c.setdefault("feeds", [])
+            existing = [f for f in feeds if f["source"] == d["source"]]
+            if existing:
+                for f in existing:
+                    turn_off(feed_unit(cid, f["id"]))
+                c["feeds"] = [f for f in feeds if f["source"] != d["source"]]
+                save_cables(cables)
+                self.say(f"{d['desc']} no longer feeds {c['name']}.")
+            else:
+                n = 1
+                ids = {f["id"] for f in feeds}
+                while f"f{n}" in ids:
+                    n += 1
+                fid = f"f{n}"
+                feeds.append({"id": fid, "source": d["source"],
+                              "desc": d["desc"], "monitor": d["monitor"]})
+                save_cables(cables)
+                if not is_active(unit(cid)):
+                    turn_on(unit(cid))
+                    self.update_row(cid)
+                ok, err = turn_on(feed_unit(cid, fid))
+                if not ok:
+                    self.error(f"Could not connect {d['desc']}: {err}")
+                    return
+                warn = ""
+                if not d["monitor"] and is_active(unit(cid, True)):
+                    warn = " Listening is on, so you will hear it."
+                self.say(f"{d['desc']} now feeds {c['name']}.{warn}")
+            self.poll_devices()
+
+        def on_dev_key(self, widget, event):
+            which = "dev"
+            key = Gdk.keyval_name(event.keyval)
+            if (event.state & Gdk.ModifierType.CONTROL_MASK) and key in ("m", "M"):
+                self.toggle_mute(which)
+                return True
+            if event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
+                return False
+            if key in VOL_DOWN_KEYS or key in VOL_UP_KEYS:
+                self.nudge(which, -5 if key in VOL_DOWN_KEYS else 5)
+                return True
+            if key in ("Return", "KP_Enter", "space", "m", "M"):
+                self.device_menu()
+                return True
+            return False
+
+        def move_app_menu(self):
+            row = self.apps.get_selected_row()
+            key = getattr(row, "stream_key", None) if row else None
+            st = getattr(self, "stream_info", {}).get(key)
+            if not st:
+                self.say("No program selected. Tab to the Apps list first.")
+                return
+            menu = Gtk.Menu()
+            for d in self.devices(st["kind"]):
+                label = d["desc"] + (", current" if d["index"] == st["device"] else "")
+                mi = Gtk.MenuItem(label=label)
+                mi.connect("activate", lambda w, dd=d: GLib.idle_add(
+                    self.run_action, lambda: self.move_app(st, dd)))
+                menu.append(mi)
+            menu.attach_to_widget(self.apps, None)
+            menu.show_all()
+            menu.popup_at_widget(row, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+            menu.select_first(False)
+
+        def move_app(self, st, dev):
+            cmd = "move-sink-input" if st["kind"] == "play" else "move-source-output"
+            r = subprocess.run(["pactl", cmd, str(st["index"]), dev["name"]],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                self.error(f"Could not move {st['app']}: {r.stderr.strip()}")
+                return
+            verb = "now plays to" if st["kind"] == "play" else "now records from"
+            self.say(f"{st['app']} {verb} {dev['desc']}.")
+            # PipeWire takes a moment to report the new device
+            GLib.timeout_add(800, lambda: self.poll_apps() and False)
+
+        def on_apps_key(self, widget, event):
+            which = "app"
+            key = Gdk.keyval_name(event.keyval)
+            if (event.state & Gdk.ModifierType.CONTROL_MASK) and key in ("m", "M"):
+                self.toggle_mute(which)
+                return True
+            if event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
+                return False
+            if key in VOL_DOWN_KEYS or key in VOL_UP_KEYS:
+                self.nudge(which, -5 if key in VOL_DOWN_KEYS else 5)
+                return True
+            if key in ("Return", "KP_Enter", "space", "m", "M"):
+                self.move_app_menu()
+                return True
+            return False
+
+        # ---------- volume ----------
+        def make_slider(self, which):
+            adj = Gtk.Adjustment(value=0, lower=0, upper=100,
+                                 step_increment=5, page_increment=10)
+            sc = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adj)
+            sc.set_digits(0)
+            sc.set_draw_value(True)
+            sc.set_value_pos(Gtk.PositionType.RIGHT)
+            sc.set_hexpand(True)
+            lab = Gtk.Label(label="Volume:", xalign=0)
+            lab.set_margin_start(6)
+            box = Gtk.Box(spacing=6)
+            box.pack_start(lab, False, False, 0)
+            box.pack_start(sc, True, True, 0)
+            sc.handler = sc.connect("value-changed", lambda w: self.slider_moved(which))
+            sc.caption = lab
+            sc.get_accessible().set_name("Volume")
+            sc.set_sensitive(False)
+            return sc, box
+
+        def vol_target(self, which):
+            """The stream or device the slider controls: the selected line."""
+            if which == "app":
+                row = self.apps.get_selected_row()
+                key = getattr(row, "stream_key", None) if row else None
+                return getattr(self, "stream_info", {}).get(key)
+            row = self.devlist.get_selected_row()
+            key = getattr(row, "source", None) if row else None
+            return getattr(self, "dev_info", {}).get(key)
+
+        def sync_slider(self, which, force=False):
+            sc = self.app_vol if which == "app" else self.dev_vol
+            if sc.has_focus() and not force:
+                return  # don't fight the user while they move it
+            t = self.vol_target(which)
+            if not t or t.get("vol") is None:
+                sc.set_sensitive(False)
+                sc.caption.set_text("Volume:")
+                sc.get_accessible().set_name("Volume, nothing selected")
+                return
+            name = f"Volume of {t['label']}" + (", muted" if t["mute"] else "")
+            sc.caption.set_text(name + ":")
+            sc.get_accessible().set_name(name)
+            sc.handler_block(sc.handler)
+            sc.set_value(min(100, t["vol"]))
+            sc.handler_unblock(sc.handler)
+            sc.set_sensitive(True)
+
+        def slider_moved(self, which):
+            sc = self.app_vol if which == "app" else self.dev_vol
+            t = self.vol_target(which)
+            if not t:
+                return
+            pct = int(round(sc.get_value()))
+            if pct == t.get("vol"):
+                return
+            r = subprocess.run(["pactl", f"set-{t['vcmd']}-volume", t["vid"], f"{pct}%"],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                self.say(f"Could not set the volume of {t['label']}: {r.stderr.strip()}")
+                return
+            t["vol"] = pct
+            self.update_vol_row(which, t)
+
+        def update_vol_row(self, which, t):
+            if which == "app":
+                names = {}
+                for kind, what in (("play", "sinks"), ("rec", "sources")):
+                    for d in self.pactl_json(what):
+                        names[(kind, d["index"])] = d.get("description") or d["name"]
+                if t["key"] in self.app_rows:
+                    row, lab = self.app_rows[t["key"]]
+                    self.set_row(row, lab, self.app_text(t, names))
+            elif t["source"] in self.dev_rows:
+                row, lab = self.dev_rows[t["source"]]
+                self.set_row(row, lab, self.dev_text(t, load_cables()))
+
+        def nudge(self, which, delta):
+            t = self.vol_target(which)
+            if not t or t.get("vol") is None:
+                return
+            sc = self.app_vol if which == "app" else self.dev_vol
+            self.sync_slider(which, force=True)
+            sc.set_value(max(0, min(100, t["vol"] + delta)))  # runs slider_moved
+
+        def toggle_mute(self, which):
+            t = self.vol_target(which)
+            if not t:
+                return
+            r = subprocess.run(["pactl", f"set-{t['vcmd']}-mute", t["vid"], "toggle"],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                self.say(f"Could not mute {t['label']}: {r.stderr.strip()}")
+                return
+            t["mute"] = not t["mute"]
+            self.update_vol_row(which, t)
+            self.sync_slider(which, force=True)
+            self.say(f"{t['label']} {'muted' if t['mute'] else 'unmuted'}.")
+
+        # ---------- keys ----------
+        def on_window_key(self, widget, event):
+            ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
+            key = Gdk.keyval_name(event.keyval)
+            if ctrl and key in ("n", "N"):
+                self.add_cable()
+                return True
+            if key == "Escape" and self.messages.has_focus():
+                row = self.listbox.get_selected_row()
+                if row:
+                    row.grab_focus()
+                return True
+            return False
+
+        def on_list_key(self, widget, event):
+            if event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
+                return False
+            key = Gdk.keyval_name(event.keyval)
+            if key in ("Return", "KP_Enter", "space"):
+                self.toggle_cable()
+            elif key in ("l", "L"):
+                self.toggle_listen()
+            elif key == "F2":
+                self.rename_cable()
+            elif key in ("Delete", "KP_Delete"):
+                self.delete_cable()
+            elif key in ("Insert", "KP_Insert"):
+                self.add_cable()
+            else:
+                return False
+            return True
+
+        def on_list_button(self, widget, event):
+            if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+                row = self.listbox.get_row_at_y(int(event.y))
+                if row:
+                    self.listbox.select_row(row)
+                    row.grab_focus()
+                    self.popup_row_menu(event)
+                return True
+            return False
+
+    win = CableWindow()
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "run":
+        run_cable(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "listen":
+        run_listen(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "feed":
+        run_feed(sys.argv[2])
+    elif len(sys.argv) == 1:
+        run_gui()
+    else:
+        print(__doc__)
+        sys.exit(2)

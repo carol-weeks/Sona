@@ -1,0 +1,292 @@
+# sona-tools.nix: Sona Manager, the programs it adds, and the services it
+# switches on and off.
+#
+# Sona Manager (the "sona" command, and the window in the Administration
+# menu) keeps its lists in /etc/nixos:
+#   sona-apps.json      programs people added (a plain list of names)
+#   sona-services.json  services people switched on or off
+# flake.nix reads both into sona.apps and sona.services below.
+
+{ config, options, lib, pkgs, ... }:
+
+let
+  python = pkgs.python3.withPackages (ps: [ ps.pygobject3 ]);
+
+  sona-manager = pkgs.stdenv.mkDerivation {
+    pname = "sona-manager";
+    version = "2026.11.29";
+    src = ./sona-tools;
+    nativeBuildInputs = [ pkgs.gobject-introspection pkgs.wrapGAppsHook3 ];
+    buildInputs = [ pkgs.gtk3 python ];
+    dontBuild = true;
+    installPhase = ''
+      install -Dm755 sona $out/bin/sona
+      install -Dm644 popular.json $out/share/sona/popular.json
+      install -Dm644 sona-manager.desktop $out/share/applications/sona-manager.desktop
+      install -Dm644 sona-update-check.desktop $out/etc/xdg/autostart/sona-update-check.desktop
+      install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
+    '';
+    postFixup = ''
+      sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/.sona-wrapped
+    '';
+    meta.mainProgram = "sona";
+  };
+
+  # The services in Sona Manager's Services list, and whether each one is on
+  # when nobody has changed it.
+  serviceDefaults = {
+    ssh = true;          # log in from another computer
+    syncthing = true;    # keep folders in sync with other devices
+    bluetooth = true;
+    printing = true;
+    scanning = true;     # scanners
+    fingerprint = true;  # fingerprint reader instead of typing the password
+    braille = true;      # braille displays (BRLTTY)
+    vmware = true;       # VMware Workstation's background services
+    flatpak = false;     # more programs from Flathub
+    tailscale = false;   # reach your computers from anywhere
+    docker = false;      # containers
+    filesharing = false; # share a folder with Windows and Mac computers
+    autoupdate = false;  # update every night by itself
+  };
+  on = config.sona.services;
+
+  # Every services.NAME and programs.NAME that NixOS can switch on, whether
+  # it is on, and what it is, for Sona Manager's All Services list.
+  everything = top: lib.concatMap (name:
+    let
+      o = options.${top}.${name};
+      isSwitch = builtins.tryEval (lib.isAttrs o && o ? enable
+        && lib.isOption o.enable && (o.enable.visible or true) != false);
+      isOn = builtins.tryEval (config.${top}.${name}.enable == true);
+      about = builtins.tryEval (let d = o.enable.description or ""; in
+        if builtins.isString d then d else d.text or "");
+    in lib.optional (isSwitch.success && isSwitch.value) {
+      name = "${top}.${name}";
+      on = isOn.success && isOn.value;
+      description = if about.success then about.value else "";
+    }) (builtins.attrNames options.${top});
+
+  # Every program on the system (Sona's, the ones added with Sona Manager,
+  # and the ones in home.nix), for the Installed Programs tab.
+  added = map (name: lib.attrByPath (lib.splitString "." name) null pkgs) config.sona.apps;
+  homePackages = lib.optionals (config ? home-manager)
+    (lib.concatMap (u: u.home.packages or [ ]) (lib.attrValues config.home-manager.users));
+  describe = from: p:
+    let
+      r = builtins.tryEval {
+        name = p.pname or (lib.getName p);
+        version = p.version or "";
+        description = p.meta.description or "";
+        added = builtins.elem p added;
+        inherit from;
+      };
+    in lib.optional r.success r.value;
+  # Every setting with a simple value (on or off, a number, words, or a
+  # choice), for the Settings tab. Their values are looked up when one is
+  # opened, because working some of them out here can fail.
+  kindOf = t:
+    if t.name == "nullOr" then
+      (let k = kindOf t.nestedTypes.elemType; in if k == null then null else "null-" + k)
+    else if t.name == "bool" then "bool"
+    else if t.name == "enum" then "enum"
+    else if t.name == "float" then "float"
+    else if builtins.elem t.name [ "str" "nonEmptyStr" "singleLineStr" "path" ]
+      || lib.hasPrefix "strMatching" t.name then "text"
+    else if builtins.elem t.name [ "int" "port" ] || lib.hasPrefix "unsignedInt" t.name
+      || lib.hasPrefix "signedInt" t.name || lib.hasPrefix "positiveInt" t.name
+      || lib.hasPrefix "intBetween" t.name then "int"
+    else null;
+  choicesOf = t:
+    if t.name == "nullOr" then choicesOf t.nestedTypes.elemType
+    else if t.name == "enum" then
+      map toString (lib.filter (v: builtins.isString v || builtins.isInt v)
+        (t.functor.payload.values or [ ]))
+    else [ ];
+  settingsList = lib.concatMap (o:
+    let
+      r = builtins.tryEval (
+        let k = kindOf o.type; in
+        if (o.visible or true) != true || (o.internal or false) || (o.readOnly or false)
+          || k == null then null
+        else {
+          name = lib.showOption o.loc;
+          inherit (o) loc;
+          kind = k;
+          choices = choicesOf o.type;
+          description = let d = o.description or ""; in
+            if builtins.isString d then d else d.text or "";
+        });
+    in lib.optional (r.success && r.value != null) r.value)
+    (lib.collect lib.isOption options);
+
+  # The people who can log in, for the Accounts tab.
+  people = lib.mapAttrsToList (name: u: {
+    inherit name;
+    description = u.description;
+    admin = builtins.elem "wheel" u.extraGroups;
+  }) (lib.filterAttrs (n: u: u.isNormalUser) config.users.users);
+
+  # The System tab's settings, with their values now.
+  systemSettings = {
+    "networking.hostName" = config.networking.hostName;
+    "time.timeZone" = config.time.timeZone;
+    "i18n.defaultLocale" = config.i18n.defaultLocale;
+    "services.xserver.xkb.layout" = config.services.xserver.xkb.layout;
+    "services.displayManager.autoLogin.enable" = config.services.displayManager.autoLogin.enable;
+    "services.displayManager.autoLogin.user" = config.services.displayManager.autoLogin.user;
+  };
+
+  # Which programs in the Popular Software list are on this computer.
+  popular = builtins.fromJSON (builtins.readFile ./sona-tools/popular.json);
+  popularState = builtins.listToAttrs (lib.concatMap (entry:
+    let
+      attr = builtins.elemAt entry 1;
+      p = lib.attrByPath (lib.splitString "." attr) null pkgs;
+      r = builtins.tryEval (p != null && builtins.elem p
+        (config.environment.systemPackages ++ homePackages));
+    in lib.optional (!lib.hasPrefix "service:" attr)
+      (lib.nameValuePair attr (r.success && r.value))) popular);
+
+  installed = lib.concatMap (describe "system") config.environment.systemPackages
+    ++ lib.concatMap (describe "home") homePackages;
+  user = config.services.displayManager.autoLogin.user;
+in
+{
+  options.sona = {
+    flake = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = ''
+        Where this computer's setup is, for example "/etc/nixos#sona".
+        Sona Manager rebuilds the system from here. Empty on the live ISO.
+      '';
+    };
+    apps = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Programs added with Sona Manager (from sona-apps.json).";
+    };
+    services = lib.mapAttrs (name: default: lib.mkOption {
+      type = lib.types.bool;
+      inherit default;
+      description = "Whether the ${name} service is on (Sona Manager's Services list).";
+    }) serviceDefaults;
+  };
+
+  config = lib.mkMerge [
+    {
+      # pciutils and usbutils name the hardware in the System tab's summary;
+      # pactl and paplay (from pulseaudio, which works with PipeWire) run
+      # the Sound tab.
+      environment.systemPackages = [ sona-manager pkgs.pciutils pkgs.usbutils
+        pkgs.pulseaudio ]
+        ++ map (name: lib.attrByPath (lib.splitString "." name)
+          (throw "Sona Manager: there is no program called ${name}") pkgs) config.sona.apps;
+
+      # After login: the welcome window (once) and the update check (once a
+      # day, asking in a window if there are updates).
+      environment.etc."xdg/autostart/sona-update-check.desktop".source =
+        "${sona-manager}/etc/xdg/autostart/sona-update-check.desktop";
+      environment.etc."xdg/autostart/sona-welcome.desktop".source =
+        "${sona-manager}/etc/xdg/autostart/sona-welcome.desktop";
+
+      environment.etc."sona/flake" = lib.mkIf (config.sona.flake != "") {
+        text = config.sona.flake;
+      };
+      # Which services are on, for Sona Manager's Services list.
+      environment.etc."sona/services.json".text = builtins.toJSON config.sona.services;
+      environment.etc."sona/all-services.json".text =
+        builtins.toJSON (everything "services" ++ everything "programs");
+      environment.etc."sona/installed.json".text = builtins.toJSON installed;
+      environment.etc."sona/popular.json".text = builtins.toJSON popularState;
+      environment.etc."sona/settings.json".text = builtins.toJSON settingsList;
+      environment.etc."sona/people.json".text = builtins.toJSON people;
+      environment.etc."sona/system.json".text = builtins.toJSON systemSettings;
+      # Fingerprint readers that work, for the System tab's summary.
+      environment.etc."sona/fingerprint-readers.hwdb".source =
+        "${pkgs.libfprint}/lib/udev/hwdb.d/60-autosuspend-libfprint-2.hwdb";
+      # Keyboard layouts, for the System tab.
+      environment.etc."sona/keyboards.lst".source =
+        "${pkgs.xkeyboard_config}/share/xkeyboard-config-2/rules/base.lst";
+
+      # The boot menu beeps when it appears, so you know the computer is
+      # about to start. (Needs a PC speaker or a sound chip that passes the
+      # beep on; many computers have one.)
+      boot.loader.systemd-boot.extraInstallCommands = ''
+        echo "beep yes" >> ${config.boot.loader.efi.efiSysMountPoint}/loader/loader.conf
+      '';
+    }
+
+    # More programs from Flathub. Sona Manager searches it too when this is
+    # on, and installs Flathub programs for your account only.
+    (lib.mkIf on.flatpak {
+      services.flatpak.enable = true;
+      xdg.portal.enable = true;
+      xdg.portal.extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
+    })
+
+    # Tailscale: reach your computers from anywhere. After switching it on,
+    # run "sudo tailscale up" once and open the link it gives to sign in.
+    (lib.mkIf on.tailscale {
+      services.tailscale.enable = true;
+    })
+
+    # Docker, for containers. The person who logs in automatically may use
+    # it without sudo.
+    (lib.mkIf on.docker {
+      virtualisation.docker.enable = true;
+      users.users.${user}.extraGroups = [ "docker" ];
+    })
+
+    # File sharing: the folder Shared in your home folder (really
+    # /srv/shared) can be read by every computer on your network, Windows
+    # and Mac too, without a password.
+    (lib.mkIf on.filesharing {
+      services.samba = {
+        enable = true;
+        openFirewall = true;
+        settings = {
+          global = {
+            "map to guest" = "Bad User";
+            "guest account" = "nobody";
+          };
+          Shared = {
+            path = "/srv/shared";
+            "read only" = "yes";
+            "guest ok" = "yes";
+            browseable = "yes";
+          };
+        };
+      };
+      # Lets Windows find this computer by itself.
+      services.samba-wsdd = {
+        enable = true;
+        openFirewall = true;
+      };
+      systemd.tmpfiles.rules = [
+        "d /srv/shared 0755 ${user} users -"
+        "L+ /home/${user}/Shared - - - - /srv/shared"
+      ];
+    })
+
+    # Update every night at 3:30 by itself ("sona update"). If the computer
+    # is off then, it updates the next time it is on.
+    (lib.mkIf (on.autoupdate && config.sona.flake != "") {
+      systemd.services.sona-auto-update = {
+        description = "Update Sona";
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
+        serviceConfig.Type = "oneshot";
+        script = "${sona-manager}/bin/sona update";
+      };
+      systemd.timers.sona-auto-update = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "03:30";
+          Persistent = true;
+        };
+      };
+    })
+  ];
+}

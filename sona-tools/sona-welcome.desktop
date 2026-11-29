@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to Sona
+Comment=A short welcome the first time you log in
+Exec=sona welcome
+NoDisplay=true
+X-MATE-Autostart-Phase=Applications
