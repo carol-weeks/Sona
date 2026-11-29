@@ -16,13 +16,15 @@ let
   github = { type = "github"; owner = "chasecichorz"; repo = "sona-nix"; };
   sonaNode = nested.root // {
     original = github;
-    # Built from a commit: lock to it (on GitHub once it's pushed; until
-    # then the copy on the ISO is used). Built from files not committed
-    # yet (testing): lock to that copy.
-    locked = (if sonaSelf ? rev
-      then github // { inherit (sonaSelf) rev; }
-      else { type = "path"; path = sonaSelf.outPath; })
-      // { inherit (sonaSelf) narHash; lastModified = sonaSelf.lastModified or 0; };
+    # Locked to the copy of Sona on this ISO, which the new computer keeps
+    # (sona-nix's flake.nix keeps its sources), so installing and rebuilding
+    # work without the internet. The first update gets Sona from GitHub.
+    locked = {
+      type = "path";
+      path = sonaSelf.outPath;
+      inherit (sonaSelf) narHash;
+      lastModified = sonaSelf.lastModified or 0;
+    };
   };
   # Sona's own lock, one level down: a "follows" in it names a path from
   # its root, which is now the "sona" node.
