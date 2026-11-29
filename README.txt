@@ -244,16 +244,24 @@ press Control+C once and it asks for the password instead.
 How Sona is put together
 ------------------------
 
-Everything about a Sona computer is written in files in /etc/nixos:
+Sona itself (the desktop, Sona Manager, Linda and the programs) comes
+from github.com/chasecichorz/sona-nix. That is how updates bring new Sona
+features as well as fixes: every Sona computer gets the new Sona the next
+time it updates.
+
+Your computer's own part is in /etc/nixos:
 
 - configuration.nix: your own settings, written by the installer: your
   user name, language, time zone and disks. This is the file you change.
 - hardware-configuration.nix: your computer's hardware, found by the
   installer. You normally leave it alone.
-- sona-apps.json: the programs you added with Sona Manager.
-- sona: the Sona desktop itself (sona.nix and the files next to it).
-- flake.nix and flake.lock: which versions of NixOS, Linda and Home
-  Manager this computer uses.
+- flake.nix: says this computer is a Sona computer, and gets Sona from
+  GitHub.
+- flake.lock: which version of Sona this computer has. Updating changes
+  it; Sona's own flake.lock then picks the versions of NixOS, Linda and
+  Home Manager that go with it.
+- sona-apps.json, sona-services.json, sona-settings.json and the other
+  sona-*.json files: what you changed with Sona Manager.
 
 Every change you make creates a new version of the system. The old
 versions stay in the boot menu, so if a change breaks something, restart
@@ -294,11 +302,11 @@ configuration.nix as above.
 Updating
 --------
 
-To get the newest fixes for NixOS, Linda and your programs:
+Update everything in Sona Manager gets the newest Sona: new Sona Manager
+features, and the newest fixes for NixOS, Linda and your programs. In a
+terminal, the same thing is:
 
-    cd /etc/nixos
-    sudo nix flake update
-    sudo nixos-rebuild switch --flake /etc/nixos#sona
+    sona update
 
 If something is wrong after an update, restart and pick the previous
 version in the boot menu.
