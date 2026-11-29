@@ -60,6 +60,27 @@ the same as NVDA Remote. It only happens when you ask:
 In a terminal: sona gethelp, and sona stophelp.
 
 
+Getting help from a sighted helper
+----------------------------------
+
+For Aira, Be My Eyes or a sighted friend, who use TeamViewer rather than
+NVDA Remote. TeamViewer's own window doesn't work with screen readers, so
+Sona Manager does it for you:
+
+1. In Sona Manager, choose Get Help from a Sighted Helper (in the Actions
+   menu, or the button in the Update and Help tab). The first time, it
+   installs TeamViewer, which takes a few minutes.
+2. A window shows the TeamViewer ID and a new password, spelled out.
+   Copy the ID and password puts them on the clipboard, to paste in a
+   message.
+3. Your helper connects with them.
+4. When you're done, choose Stop sighted help. That ends the connection
+   and changes the password to one nobody knows, so nobody can connect
+   again until you start it.
+
+In a terminal: sona sighted-help, and sona sighted-help stop.
+
+
 Installing Sona
 ---------------
 

@@ -15,6 +15,8 @@ Terminal:
                          advanced: every service NixOS has (or the ones
                          matching WORDS); switch one with its full name,
                          for example sona service services.jellyfin on
+    sona sighted-help    let a sighted helper in with TeamViewer (sighted-help stop
+                         ends it)
     sona gethelp         let a helper connect with Linda Remote (stophelp ends it)
     sona backup DIR      back up your files (restore-files DIR copies them back)
     sona save-setup DIR  save your programs, services and Linda settings
@@ -1813,6 +1815,59 @@ def do_revert(change_id, log):
     raise RuntimeError("Going back didn't work, so nothing was changed. The log says why.")
 
 
+# ---------- Sighted help with TeamViewer ----------
+
+TEAMVIEWER_CONF = "/var/lib/teamviewer/global.conf"
+
+
+def teamviewer_id(wait=90):
+    """The computer's TeamViewer ID, once TeamViewer has one (root)."""
+    import re
+    import time
+    for _ in range(wait):
+        m = re.search(r"ClientID = (\d+)", read(TEAMVIEWER_CONF))
+        if m and m.group(1) != "0":
+            return m.group(1)
+        time.sleep(1)
+    return None
+
+
+def spaced(number):
+    """359945433 -> 359 945 433, easier to read out."""
+    return " ".join(number[i:i + 3] for i in range(0, len(number), 3))
+
+
+def sighted_help_start(log):
+    """Let a sighted helper (Aira, Be My Eyes, a friend) in with
+    TeamViewer: installs it the first time, then sets a new password (root)."""
+    import secrets
+    need_flake()
+    if not dict((n, on) for n, on, _, _ in all_services()).get("services.teamviewer"):
+        log("Installing TeamViewer. The first time this takes a few minutes.")
+        do_extra("services.teamviewer", True, log)
+    subprocess.run(["teamviewer", "license", "accept"], capture_output=True)
+    subprocess.run(["systemctl", "start", "teamviewerd"], capture_output=True)
+    password = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(8))
+    r = subprocess.run(["teamviewer", "passwd", password], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("Couldn't set TeamViewer's password: " + (r.stderr or r.stdout).strip())
+    log("Waiting for TeamViewer to go online.")
+    tv_id = teamviewer_id()
+    if not tv_id:
+        raise RuntimeError("TeamViewer didn't get an ID. Is the internet connected?")
+    print(f"TeamViewer ID: {tv_id}")
+    print(f"TeamViewer password: {password}")
+    return f"Sighted help is ready. ID {spaced(tv_id)}, password {password}."
+
+
+def sighted_help_stop(log):
+    """Nobody can connect any more: a password nobody knows, and stopped (root)."""
+    import secrets
+    subprocess.run(["teamviewer", "passwd", secrets.token_urlsafe(24)], capture_output=True)
+    subprocess.run(["systemctl", "stop", "teamviewerd"], capture_output=True)
+    return "Sighted help is off. Nobody can connect with TeamViewer now."
+
+
 # ---------- Flatpak (Flathub programs, for your account only) ----------
 
 def flatpak_on():
@@ -2375,6 +2430,14 @@ def cli(argv):
                 result_out(do_extra(args[0], args[1] == "on", log))
             else:
                 result_out(do_service(args[0], args[1] == "on", log))
+        elif cmd in ("sighted-help", "sightedhelp"):
+            code = as_root(argv)
+            if code is not None:
+                return code
+            if args and args[0] in ("stop", "off"):
+                print(sighted_help_stop(log))
+            else:
+                result_out(sighted_help_start(log))
         elif cmd in ("gethelp", "get-help"):
             print(get_help(True, log))
         elif cmd in ("stophelp", "stop-help"):
@@ -2592,6 +2655,10 @@ Control+Z: undo the last change.
 Control+H: get help from someone. Linda connects to Linda Remote so a
 helper can control your computer with you. Stop Getting Help (Actions
 menu) ends it.
+Get Help from a Sighted Helper (Actions menu, and the Update and Help
+tab): for Aira, Be My Eyes or a sighted friend. Sona starts TeamViewer
+for you, with a new password each time, and shows the ID and password in
+a window Linda reads. Stop Sighted Help ends it.
 The Backup menu backs up your files, and saves or restores your setup:
 your programs, services and Linda settings.
 Control+Q: quit.
@@ -2673,6 +2740,8 @@ def run_gui(update=False, tab=None):
                 (None, None, None, None),
                 ("Get _Help from Someone", lambda: self.get_help(True), "<Control>h", accel),
                 ("_Stop Getting Help", lambda: self.get_help(False), None, None),
+                ("Get Help from a _Sighted Helper (TeamViewer)...", self.sighted_help, None, None),
+                ("Stop Sighted _Help", self.sighted_help_stop, None, None),
                 (None, None, None, None),
                 ("_Quit", self.destroy, "<Control>q", accel),
             ]))
@@ -2849,6 +2918,9 @@ def run_gui(update=False, tab=None):
                               ("Und_o last change", self.undo),
                               ("Get help from _someone", lambda: self.get_help(True)),
                               ("_Done getting help", lambda: self.get_help(False)),
+                              ("Get help from a sighted helper (TeamViewer)",
+                               self.sighted_help),
+                              ("Done with sighted help", self.sighted_help_stop),
                               ("Set up _fingerprint", self.setup_fingerprint)):
                 b = Gtk.Button.new_with_label(nm(label))
                 b.connect("clicked", lambda w, f=cb: f())
@@ -3084,6 +3156,8 @@ def run_gui(update=False, tab=None):
                                         "Changed", "Added", "Made", "Password",
                                         "Nothing to", "You can't", "Went back",
                                         "Cleaned", "Removing", "Found", "Couldn't",
+                                        "Installing TeamViewer", "Waiting for",
+                                        "Sighted help",
                                         "There is no", "error:")) or " is already " in line:
                         log(line)
                 code = p.wait()
@@ -4608,6 +4682,85 @@ def run_gui(update=False, tab=None):
         def after_revert(self, result, error):
             self.refresh_changes()
             self.after_setting(result, error)
+
+        # ----- sighted help (TeamViewer) -----
+        def sighted_help(self):
+            if not self.need_installed():
+                return
+            got = {}
+            start = self.as_root(["sighted-help"], keep_all=True)
+
+            def fn(log):
+                for line in start(log):
+                    if line.startswith("TeamViewer ID: "):
+                        got["id"] = line.split(": ", 1)[1]
+                    elif line.startswith("TeamViewer password: "):
+                        got["password"] = line.split(": ", 1)[1]
+                # TeamViewer's own window has to run in your session for the
+                # helper to see the screen. Linda can't read it; it isn't needed.
+                if subprocess.run(["pgrep", "-x", "-u", str(os.getuid()), "TeamViewer"],
+                                  capture_output=True).returncode != 0:
+                    subprocess.Popen(["teamviewer"], stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                return "ready"
+
+            def done(result, error):
+                if error or "id" not in got:
+                    self.tell(result if error else "TeamViewer didn't start.", True)
+                    return
+                self.show_sighted_help(got["id"], got["password"])
+            self.work("Getting TeamViewer ready. You may be asked for your password.",
+                      fn, done)
+
+        def show_sighted_help(self, tv_id, password):
+            text = (f"Tell your helper:\n\nTeamViewer ID: {spaced(tv_id)}\n"
+                    f"Password: {password}\n\n"
+                    f"Spelled out, the ID is {', '.join(tv_id)}, and the password is "
+                    f"{', '.join(password)}.\n\n"
+                    "When they are done, choose Stop sighted help, so nobody can "
+                    "connect again with this password.")
+            d = Gtk.Dialog(title="Sighted help with TeamViewer", transient_for=self,
+                           modal=True)
+            d.set_default_size(480, 320)
+            d.add_button("_Copy the ID and password", 1)
+            d.add_button("_Stop sighted help", 2)
+            d.add_button("_Keep it on and close", Gtk.ResponseType.CLOSE)
+            tv = Gtk.TextView()
+            tv.set_editable(False)
+            tv.set_wrap_mode(Gtk.WrapMode.WORD)
+            tv.get_buffer().set_text(text)
+            tv.get_accessible().set_name("Sighted help")
+            sc = Gtk.ScrolledWindow()
+            sc.add(tv)
+            d.get_content_area().pack_start(sc, True, True, 0)
+            d.show_all()
+            tv.grab_focus()
+            self.say(f"Sighted help: TeamViewer ID {spaced(tv_id)}, password {password}.")
+            while True:
+                answer = d.run()
+                if answer == 1:
+                    Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(
+                        f"TeamViewer ID: {spaced(tv_id)}  Password: {password}", -1)
+                    self.say("The ID and password are copied.")
+                    continue
+                d.destroy()
+                if answer == 2:
+                    self.sighted_help_stop(ask=False)
+                return
+
+        def sighted_help_stop(self, ask=True):
+            if not self.need_installed():
+                return
+            if ask and not self.ask("Stop sighted help? Your helper is disconnected, "
+                                    "and nobody can connect again until you start it."):
+                return
+            stop = self.as_root(["sighted-help", "stop"])
+
+            def fn(log):
+                result = stop(log)
+                subprocess.run(["pkill", "-x", "-u", str(os.getuid()), "TeamViewer"])
+                return result
+            self.work("Stopping sighted help.", fn, lambda r, e: self.tell(r, e))
 
         # ----- keys in the lists -----
         def plain(self, event):
