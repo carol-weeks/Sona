@@ -2157,7 +2157,8 @@ def check_updates():
             old = json.load(f)["nodes"]
         with open(os.path.join(tmp, "flake.lock")) as f:
             new = json.load(f)["nodes"]
-    names = {"nixpkgs": "NixOS and programs", "nixpkgs_2": "NixOS and programs",
+    names = {"sona": "Sona (new Sona Manager features and fixes)",
+             "nixpkgs": "NixOS and programs", "nixpkgs_2": "NixOS and programs",
              "linda": "Linda", "openevv": "Linda's openevv voice",
              "home-manager": "desktop settings (Home Manager)"}
     changed = []
