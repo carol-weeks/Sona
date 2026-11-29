@@ -1,6 +1,6 @@
 # flake.nix: the front page of this Sona computer's setup.
 #
-# Sona itself comes from github:chasecichorz/sona-nix, so "Update
+# Sona itself comes from github:chasecichorz/Sona, so "Update
 # everything" in Sona Manager brings new Sona features, as well as NixOS
 # and Linda updates. This computer's own parts are here in /etc/nixos:
 #   configuration.nix and hardware-configuration.nix, which the installer
@@ -14,7 +14,7 @@
 {
   description = "A Sona computer";
 
-  inputs.sona.url = "github:chasecichorz/sona-nix";
+  inputs.sona.url = "github:chasecichorz/Sona";
 
   outputs = { sona, ... }: {
     nixosConfigurations.sona = sona.lib.sonaSystem {

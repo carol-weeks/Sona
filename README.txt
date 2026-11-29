@@ -245,7 +245,7 @@ How Sona is put together
 ------------------------
 
 Sona itself (the desktop, Sona Manager, Linda and the programs) comes
-from github.com/chasecichorz/sona-nix. That is how updates bring new Sona
+from github.com/chasecichorz/Sona. That is how updates bring new Sona
 features as well as fixes: every Sona computer gets the new Sona the next
 time it updates.
 

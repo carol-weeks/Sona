@@ -3,7 +3,7 @@
 # The installer (Calamares) gets "Sona" as the first desktop choice. When
 # Sona is chosen, it puts a small flake.nix (installer/flake.nix) and its
 # flake.lock in the new computer's /etc/nixos and installs from them. That
-# flake gets Sona from github:chasecichorz/sona-nix, locked to the exact
+# flake gets Sona from github:chasecichorz/Sona, locked to the exact
 # Sona this ISO was built from, so installing needs no download, and
 # "Update everything" later brings new Sona versions.
 
@@ -13,11 +13,11 @@ let
   # The new computer's flake.lock: Sona, as this ISO has it, and the
   # versions Sona's own flake.lock picks for NixOS, Linda and Home Manager.
   sonaLock = builtins.fromJSON (builtins.readFile ./flake.lock);
-  github = { type = "github"; owner = "chasecichorz"; repo = "sona-nix"; };
+  github = { type = "github"; owner = "chasecichorz"; repo = "Sona"; };
   sonaNode = nested.root // {
     original = github;
     # Locked to the copy of Sona on this ISO, which the new computer keeps
-    # (sona-nix's flake.nix keeps its sources), so installing and rebuilding
+    # (Sona's flake.nix keeps its sources), so installing and rebuilding
     # work without the internet. The first update gets Sona from GitHub.
     locked = {
       type = "path";

@@ -4,7 +4,7 @@
 # Manager to look after the computer without the command line, and the
 # programs blind people use every day.
 #
-# Every Sona computer gets Sona from here (github:chasecichorz/sona-nix),
+# Every Sona computer gets Sona from here (github:chasecichorz/Sona),
 # so when Sona changes, "Update everything" in Sona Manager brings the
 # changes to every computer. This flake also says which versions of NixOS,
 # Linda and Home Manager Sona uses (flake.lock), so every computer gets the

@@ -38,7 +38,7 @@ s = open(py).read()
 cfgsona = '''
 cfgsona = """\\
   # ===== Sona =====
-  # Sona itself comes from github:chasecichorz/sona-nix (see flake.nix), so
+  # Sona itself comes from github:chasecichorz/Sona (see flake.nix), so
   # Update everything in Sona Manager brings new Sona features too.
 
 """
