@@ -2,65 +2,105 @@
 #
 # NixOS has no TeamTalk package, so this takes BearWare's official Linux
 # download (the Ubuntu 26 build) and makes it run on NixOS.
+#
+# Why TeamTalk brings its own Qt: with NixOS's Qt 6.12.0, TeamTalk crashes
+# when the screen reader reads some of its windows (a text field at startup,
+# the Alt menu). The crash is in Qt 6.12.0's accessibility code. So TeamTalk
+# gets Ubuntu's own Qt 6.11.2 libraries, the Qt it was made for, and only
+# TeamTalk uses them. The rest of the system keeps NixOS's Qt.
+#
+# The Ubuntu files come from snapshot.ubuntu.com, which keeps every file
+# forever, so these links keep working after Ubuntu moves on to a newer Qt.
 
 {
   lib,
   stdenv,
   fetchurl,
-  autoPatchelfHook,   # points the program at NixOS's copies of the libraries it needs
-  qt6,                # the Qt window toolkit TeamTalk is made with
-  libX11,
-  libXScrnSaver,      # gives libXss, which TeamTalk uses to notice when you are away
-  openssl,
-  alsa-lib,
-  libpulseaudio,
-  writeShellScript,
+  autoPatchelfHook,   # points the programs at NixOS's copies of the libraries they need
+  dpkg,               # unpacks Ubuntu's .deb files
+  makeWrapper,
+  # What TeamTalk and Ubuntu's Qt need from NixOS:
+  glib, icu, pcre2, double-conversion, zstd, libb2, md4c, brotli,
+  freetype, fontconfig, harfbuzz, graphite2, libpng, libjpeg, zlib,
+  libxkbcommon, dbus, at-spi2-core, liburing, libproxy,
+  libGL, libdrm, libglvnd, wayland, mesa,
+  libxml2, openssl, alsa-lib, libpulseaudio, speechd, ffmpeg,
+  systemdLibs, util-linux,
+  xorg,
 }:
 
 let
   version = "5.23";
+  qtVersion = "6.11.2";
+
+  # Ubuntu's Qt 6.11.2, one .deb per part. The hash is each file's
+  # fingerprint, so Nix notices if a download is ever different.
+  snapshot = "https://snapshot.ubuntu.com/ubuntu/20261129T000000Z/pool/universe/q";
+  ubuntuQt = map (d: fetchurl { url = "${snapshot}/${d.dir}/${d.file}"; inherit (d) hash; }) [
+    { dir = "qt6-base"; file = "libqt6core6t64_6.11.2+dfsg-8_amd64.deb"; hash = "sha256-PxCwmcYVH9+aZdlKITZk5pPB02Ixcw8pD95ah0Ffydw="; }
+    { dir = "qt6-base"; file = "libqt6dbus6_6.11.2+dfsg-8_amd64.deb"; hash = "sha256-NHRWdSJqJwOKoLWc6XG7cb42BqCsf5bs++FghZAdhMo="; }
+    { dir = "qt6-base"; file = "libqt6gui6_6.11.2+dfsg-8_amd64.deb"; hash = "sha256-n6vQK5lrVE9XqFqcqycX8+qMSWWtFqBPJgVwCSfc/gk="; }
+    { dir = "qt6-base"; file = "libqt6network6_6.11.2+dfsg-8_amd64.deb"; hash = "sha256-HlSRRp3J4LV76TL/9EL5nFPTcfolpU66eQDxRquy5gw="; }
+    { dir = "qt6-base"; file = "libqt6opengl6_6.11.2+dfsg-8_amd64.deb"; hash = "sha256-Bls3NpSo+AEl8d/h79vNub/K9DS1t4a+Ha1GveeJ5kQ="; }
+    { dir = "qt6-base"; file = "libqt6widgets6_6.11.2+dfsg-8_amd64.deb"; hash = "sha256-EkTODg7QVo4OHwBu8nVmfNysxXiW0MZO0AsFpHxLbO4="; }
+    { dir = "qt6-base"; file = "libqt6xml6_6.11.2+dfsg-8_amd64.deb"; hash = "sha256-MGJr2Gpqi1bBucD98gY2WjXokjQ6Bbv3L4ffeIunHpw="; }
+    { dir = "qt6-base"; file = "qt6-qpa-plugins_6.11.2+dfsg-8_amd64.deb"; hash = "sha256-ZS25PG2viAbuPYqVIsIlEny4uMPtIpHM3WAz0LoJNoE="; }
+    { dir = "qt6-multimedia"; file = "libqt6multimedia6_6.11.2-3_amd64.deb"; hash = "sha256-GB6NFrSNi9bTXiFbDtMk0duragv+feVouIcpXB9V/9k="; }
+    { dir = "qt6-multimedia"; file = "libqt6multimediawidgets6_6.11.2-3_amd64.deb"; hash = "sha256-xWIlIjVk0hD1l6JzzuJZ6mmEoqsQkj4PyhzV1KEWKVg="; }
+    { dir = "qt6-svg"; file = "libqt6svg6_6.11.2-2_amd64.deb"; hash = "sha256-CeeKSJ/TCrVG+5FJhrK1lUopNGQlBCC2cH8DHs3r4Kk="; }
+    { dir = "qt6-speech"; file = "libqt6texttospeech6_6.11.2-2_amd64.deb"; hash = "sha256-VtQgFMeHeKZNRRV4HRbqZDC5VBN4iAehzt5/qTMcefE="; }
+    # TeamTalk's own spoken announcements, through speech-dispatcher.
+    { dir = "qt6-speech"; file = "qt6-speech-speechd-plugin_6.11.2-2_amd64.deb"; hash = "sha256-iBLCbE6Z+AfjDIEtkOylQxD7rZtO9/0sHGgR9ZwqPrw="; }
+  ];
 in
 stdenv.mkDerivation {
   pname = "teamtalk";
   inherit version;
 
-  # The official download from bearware.dk. The hash is the download's
-  # fingerprint; when you update the version, set it to "" and rebuild, and
-  # Nix prints the new one.
+  # The official download from bearware.dk. When you update the version, set
+  # the hash to "" and rebuild, and Nix prints the new one.
   src = fetchurl {
     url = "https://bearware.dk/teamtalk/v${version}/teamtalk-v${version}-ubuntu26-x86_64.tgz";
     hash = "sha256-wqzjrNVsOcTjJ1J+6xdWFlfvdWxGe1gQQBdb8c3YEcM=";
   };
 
-  # wrapQtAppsHook makes a starter that tells Qt where its parts are,
-  # including the Qt accessibility support your screen reader needs.
-  nativeBuildInputs = [ autoPatchelfHook qt6.wrapQtAppsHook ];
+  nativeBuildInputs = [ autoPatchelfHook dpkg makeWrapper ];
   buildInputs = [
-    qt6.qtbase
-    qt6.qtmultimedia
-    qt6.qtspeech        # TeamTalk's text-to-speech announcements
-    libX11
-    libXScrnSaver
-    openssl
-    alsa-lib
-    libpulseaudio
-    stdenv.cc.cc.lib    # libstdc++
-  ];
+    stdenv.cc.cc.lib
+    glib icu pcre2 double-conversion zstd libb2 md4c brotli
+    freetype fontconfig harfbuzz graphite2 libpng libjpeg zlib
+    libxkbcommon dbus at-spi2-core liburing libproxy
+    libGL libdrm libglvnd wayland mesa
+    libxml2 openssl alsa-lib libpulseaudio speechd ffmpeg
+    systemdLibs util-linux
+  ] ++ (with xorg; [
+    libX11 libxcb libXrender libXext libSM libICE libXau libXdmcp libXScrnSaver libXrandr
+    xcbutil xcbutilwm xcbutilimage xcbutilkeysyms xcbutilrenderutil xcbutilcursor
+  ]);
 
+  # Some Qt plugins TeamTalk never uses (for phones, kiosks and video) want
+  # libraries NixOS names differently. They are left as they are.
+  autoPatchelfIgnoreMissingDeps = true;
   dontBuild = true;
-
-  # TeamTalk is built for Ubuntu's Qt 6.10. With NixOS's Qt 6.12 it crashes at
-  # startup when Qt loads the GTK theme plugin (also the portal one). Qt's own
-  # plain theme works, and the screen reader support does not depend on it.
-  qtWrapperArgs = [ "--set QT_QPA_PLATFORMTHEME generic" ];
+  dontStrip = true;
 
   installPhase = ''
+    runHook preInstall
+
+    # Ubuntu's Qt, unpacked into a folder of its own.
+    mkdir -p ubuntu
+    for deb in ${lib.concatStringsSep " " ubuntuQt}; do
+      dpkg-deb -x "$deb" ubuntu
+    done
+    mkdir -p $out/lib/qt6
+    cp -a ubuntu/usr/lib/x86_64-linux-gnu/libQt6*.so* $out/lib/
+    cp -a ubuntu/usr/lib/x86_64-linux-gnu/qt6/plugins $out/lib/qt6/plugins
+
     # Everything from the download's client folder: the program, its sound
     # files, help, translations and default settings.
-    mkdir -p $out/share/teamtalk5 $out/lib $out/libexec
+    mkdir -p $out/share/teamtalk5 $out/libexec
     cp -r client/help client/languages client/sounds client/README \
-          client/TeamTalk5.ini.default $out/share/teamtalk5/
-    cp client/TeamTalk5.ini $out/share/teamtalk5/
+          client/TeamTalk5.ini.default client/TeamTalk5.ini $out/share/teamtalk5/
     install -Dm755 client/teamtalk5 $out/libexec/teamtalk5
     install -Dm755 client/libTeamTalk5.so $out/lib/libTeamTalk5.so
     install -Dm644 License.txt $out/share/licenses/teamtalk/LICENSE
@@ -70,26 +110,23 @@ stdenv.mkDerivation {
     for d in languages sounds help TeamTalk5.ini.default; do
       ln -s $out/share/teamtalk5/$d $out/libexec/$d
     done
+
+    runHook postInstall
   '';
 
-  # TeamTalk looks for its sounds and settings next to itself. Like the Arch
-  # package, the starter copies them into ~/.tt5 the first time and runs
-  # TeamTalk from there, so your settings stay in ~/.tt5. Your existing ~/.tt5
-  # from Arch keeps working.
+  # The starter. Qt is told to load only Ubuntu's Qt plugins, never NixOS's
+  # Qt 6.12 ones. Like the Arch package, it copies the sounds and settings
+  # into ~/.tt5 the first time and runs TeamTalk from there, so your
+  # settings stay in ~/.tt5.
   postFixup = ''
-    mkdir -p $out/bin
-    cat > $out/bin/teamtalk5 <<EOF
-    #!${stdenv.shell}
-    if [ ! -d "\$HOME/.tt5" ]; then
-      mkdir -p "\$HOME/.tt5"
-      cp -r $out/share/teamtalk5/. "\$HOME/.tt5/"
-      chmod -R u+w "\$HOME/.tt5"
-    fi
-    cd "\$HOME/.tt5"
-    exec $out/libexec/teamtalk5 "\$@"
-    EOF
-    chmod 755 $out/bin/teamtalk5
-    # The short names the Arch package has.
+    makeWrapper $out/libexec/teamtalk5 $out/bin/teamtalk5 \
+      --set QT_PLUGIN_PATH $out/lib/qt6/plugins \
+      --set QT_QPA_PLATFORM_PLUGIN_PATH $out/lib/qt6/plugins/platforms \
+      --set QT_QPA_PLATFORMTHEME generic \
+      --unset QML2_IMPORT_PATH \
+      --unset NIXPKGS_QT6_QML_IMPORT_PATH \
+      --run 'if [ ! -d "$HOME/.tt5" ]; then mkdir -p "$HOME/.tt5"; cp -r '"$out"'/share/teamtalk5/. "$HOME/.tt5/"; chmod -R u+w "$HOME/.tt5"; fi; cd "$HOME/.tt5"'
+    # The short name the Arch package has.
     ln -s teamtalk5 $out/bin/tt5
 
     # A menu entry, so TeamTalk shows up in the desktop's menu.
@@ -105,7 +142,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "TeamTalk 5 voice conferencing client";
+    description = "TeamTalk 5 voice conferencing client, with Ubuntu's Qt ${qtVersion}";
     homepage = "https://bearware.dk";
     license = lib.licenses.unfree;
     platforms = [ "x86_64-linux" ];
