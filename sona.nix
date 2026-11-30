@@ -20,6 +20,7 @@ let
   virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
   teamtalk = pkgs.callPackage ./teamtalk.nix { };
   rsgames = pkgs.callPackage ./rsgames.nix { };
+  sona-dictate = pkgs.callPackage ./dictate.nix { };
 in
 {
   # Sona Manager (sona-tools.nix).
@@ -188,6 +189,8 @@ in
     # files).
     pkgs.libimobiledevice
     pkgs.ifuse
+    # Dictation: Control+Alt+V, talk, Control+Alt+V again (dictate.nix).
+    sona-dictate
   ] ++ (with pkgs; [
     # Web browser.
     brave

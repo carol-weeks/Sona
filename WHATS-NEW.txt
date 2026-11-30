@@ -7,6 +7,19 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+November 30, 2026
+-----------------
+
+- Dictation: press Control+Alt+V, talk, and press Control+Alt+V again.
+  What you said is typed into the window you are in, and put on the
+  clipboard too. A sound plays when it starts listening, when it stops,
+  and when the text is typed. It runs on your computer (Whisper), so
+  nothing you say is sent anywhere. The first time, it downloads its
+  speech model (about 190 MB).
+
+- RS Games now speaks its menus.
+
+
 November 29, 2026
 -----------------
 

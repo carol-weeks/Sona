@@ -89,9 +89,13 @@ in
     "org/mate/marco/global-keybindings" = {
       run-command-terminal = "<Primary><Alt>t";
       run-command-1 = "<Primary><Alt>n";
+      # Control+Alt+V: dictation. Press it, talk, and press it again; what
+      # you said is typed into the window you are in.
+      run-command-2 = "<Primary><Alt>v";
     };
     "org/mate/marco/keybinding-commands" = {
       command-1 = "linda";
+      command-2 = "sona-dictate";
     };
     # Control+Alt+E opens email, Control+Alt+W the web browser and
     # Control+Shift+Alt+H your home folder.
