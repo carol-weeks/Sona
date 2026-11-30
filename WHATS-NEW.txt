@@ -7,6 +7,16 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 1, 2026
+----------------
+
+- A spoken tour of Sona: a few short windows about Linda's keys, the
+  desktop, Sona Manager, dictation, updates and help, and what to do if the
+  desktop doesn't start. Next and Back move through it, Escape ends it. It
+  starts by itself the first time someone logs in, and Sona Manager's Help
+  menu has Take the Sona tour.
+
+
 November 30, 2026
 -----------------
 

@@ -2579,38 +2579,100 @@ def restore_user(source, log):
 WELCOMED = os.path.expanduser("~/.local/state/sona/welcomed")
 
 
+TOUR = [
+    ("Welcome to Sona",
+     "This short tour shows the keys you need most. Each part is a window "
+     "like this one: Next goes on, Back goes back, and Close or Escape ends "
+     "the tour. You can take it again any time from Sona Manager's Help menu."),
+    ("Linda, your screen reader",
+     "Linda is NVDA for Linux, so most NVDA keys work. The Linda key is Caps "
+     "Lock or Insert. Control stops speech. Linda+N opens the Linda menu, for "
+     "voices and settings. If Linda ever stops talking, press Control+Alt+N "
+     "to start her again."),
+    ("The desktop",
+     "Alt+F1 opens the menu with all your programs. Alt+Tab switches between "
+     "open windows. Control+Alt+D shows the desktop, where the Sona README "
+     "and What's new in Sona are. Control+Alt+T opens a terminal."),
+    ("Sona Manager",
+     "Sona Manager is the control panel: System, Administration, Sona "
+     "Manager. Its categories are in a list on the left: software, sound, "
+     "Wi-Fi, Bluetooth, power, printers, accounts and more. Control+Page Down "
+     "goes to the next category. To install programs, find them in Find New "
+     "Software or Popular Software, press Space to pick each one, then "
+     "Control+Enter installs them, after asking."),
+    ("Dictation",
+     "To type with your voice, press Control+Alt+V, talk, then press "
+     "Control+Alt+V again. What you said is typed where you are. It works on "
+     "this computer only; nothing you say is sent anywhere."),
+    ("Updates and help",
+     "Update everything, in Sona Manager's Update and Help category, brings "
+     "new versions of Sona, Linda and your programs, and Undo goes back if an "
+     "update causes trouble. What's new in Sona, on your desktop, lists every "
+     "change. For help, Get Help lets a friend connect with Linda Remote, and "
+     "Get Help from a Sighted Helper sets up TeamViewer for someone like Aira."),
+    ("If the desktop doesn't start",
+     "Press Control+Alt+F2 for a text console, where the Fenrir screen reader "
+     "talks. Log in there, and type sona help to see what Sona can do. "
+     "Control+Alt+F1 goes back to the desktop."),
+    ("That's the tour",
+     "You're ready. The Sona README on your desktop explains everything in "
+     "more detail. Enjoy Sona!"),
+]
+
+
+def tour():
+    """The spoken tour: one window per topic, with Back, Next and Close.
+    Each is a new window, so the screen reader reads it as it opens."""
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    me = os.path.realpath(sys.argv[0])
+    i = 0
+    while 0 <= i < len(TOUR):
+        title, text = TOUR[i]
+        d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO,
+                              buttons=Gtk.ButtonsType.NONE, text=title)
+        d.set_title(f"Sona tour, {i + 1} of {len(TOUR)}")
+        d.format_secondary_text(text)
+        if i > 0:
+            d.add_button("_Back", 1)
+        last = i == len(TOUR) - 1
+        if last:
+            d.add_button("Read the _README", 3)
+            d.add_button("Open Sona _Manager", 4)
+            d.add_button("_Close", Gtk.ResponseType.CLOSE)
+        else:
+            d.add_button("_Close tour", Gtk.ResponseType.CLOSE)
+            d.add_button("_Next", 2)
+        d.set_default_response(Gtk.ResponseType.CLOSE if last else 2)
+        d.set_keep_above(True)
+        answer = d.run()
+        d.destroy()
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        if answer == 1:
+            i -= 1
+        elif answer == 2:
+            i += 1
+        else:
+            if answer == 3 and os.path.exists(README):
+                subprocess.Popen([shutil.which("pluma") or "xdg-open", README],
+                                 start_new_session=True)
+            elif answer == 4:
+                subprocess.Popen([me, "gui"], start_new_session=True)
+            break
+    return 0
+
+
 def welcome():
+    """At first login: the tour, once."""
     import time
     if os.path.exists(WELCOMED):
         return 0
     time.sleep(15)  # let Linda start talking first
-    import gi
-    gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk
-    d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.NONE,
-                          text="Welcome to Sona.")
-    d.set_title("Welcome to Sona")
-    d.format_secondary_text(
-        "Linda is your screen reader. The Linda key is Caps Lock or Insert. "
-        "Linda+N opens the Linda menu, and Control stops speech. "
-        "Sona Manager, in System, Administration, finds and installs programs, "
-        "updates Sona, switches services on and off, makes backups, and has a "
-        "Get Help button that lets a helper connect to your computer with Linda "
-        "Remote. The README on your desktop explains everything.")
-    d.add_button("Read the _README", 1)
-    d.add_button("Open Sona _Manager", 2)
-    d.add_button("_Close", Gtk.ResponseType.CLOSE)
-    d.set_keep_above(True)
-    answer = d.run()
-    d.destroy()
     os.makedirs(os.path.dirname(WELCOMED), exist_ok=True)
     open(WELCOMED, "w").close()
-    me = os.path.realpath(sys.argv[0])
-    if answer == 1 and os.path.exists(README):
-        subprocess.Popen([shutil.which("pluma") or "xdg-open", README], start_new_session=True)
-    elif answer == 2:
-        subprocess.Popen([me, "gui"], start_new_session=True)
-    return 0
+    return tour()
 
 
 # ---------- update check ----------
@@ -2786,6 +2848,8 @@ def cli(argv):
         return run_gui(update="--update" in argv, tab=tab)
     if argv[0] == "notify":
         return notify_at_login()
+    if argv[0] == "tour":
+        return tour()
     if argv[0] == "welcome":
         return welcome()
     cmd, args = argv[0], argv[1:]
@@ -3189,6 +3253,9 @@ def run_gui(update=False, tab=None):
             menubar.append(self.make_menu("_Help", [
                 ("_Keyboard Help", self.show_help, "F1", accel),
                 ("Read the Sona _README", self.open_readme, None, None),
+                ("Take the Sona _tour", lambda *a: subprocess.Popen(
+                    [os.path.realpath(sys.argv[0]), "tour"], start_new_session=True),
+                 None, None),
             ]))
 
             # The window is a row of tabs, so Tab only moves around the page
