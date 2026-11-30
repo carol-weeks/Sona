@@ -163,5 +163,104 @@ def sona_hardware(sysfs="/sys"):
     return "".join(out)
 
 
+# Broadcom Wi-Fi cards that only work with Broadcom's own "wl" driver
+# (broadcom-sta), found in many Macs from about 2010 to 2017.
+BROADCOM_WL = {0x4311, 0x4312, 0x4313, 0x4315, 0x4328, 0x4329, 0x432A, 0x432B,
+               0x432C, 0x432D, 0x4353, 0x4357, 0x4358, 0x4359, 0x4360, 0x4365,
+               0x43A0, 0x43B1, 0x4727}
+BROADCOM = "0x14e4"
+
+
+def module_loaded(name, sysfs="/sys"):
+    return os.path.isdir(os.path.join(sysfs, "module", name))
+
+
+def network_cards(sysfs="/sys"):
+    """Every network card: (vendor, device id, PCI address)."""
+    found = []
+    base = os.path.join(sysfs, "bus/pci/devices")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return found
+    for name in names:
+        d = os.path.join(base, name)
+        if read(os.path.join(d, "class")).startswith("0x02"):
+            found.append((read(os.path.join(d, "vendor")),
+                          int(read(os.path.join(d, "device")) or "0", 16), name))
+    return found
+
+
+def failed_firmware():
+    """Firmware files the kernel asked for and couldn't find, this boot."""
+    try:
+        out = subprocess.run(["journalctl", "-k", "-b", "--no-pager", "-q"],
+                             capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    import re
+    names = re.findall(r"Direct firmware load for (\S+) failed", out)
+    names += re.findall(r"firmware: failed to load (\S+)", out)
+    return sorted(set(names))
+
+
+def findings(sysfs="/sys", have_command=None):
+    """What Sona Manager's Hardware category reports: a list of dicts with
+    id, title (what's wrong, in plain words), fix (what the fix does), and
+    config (what goes into /etc/nixos/sona-hardware.json)."""
+    import shutil
+    have_command = have_command or (lambda c: shutil.which(c) is not None)
+    vm = virtual_machine()
+    out = []
+    cards = graphics(sysfs)
+    nvidia = [c for c in cards if c[0] == NVIDIA]
+    builtin = [c for c in cards if c[0] in (INTEL, AMD)]
+    if nvidia and not vm and not module_loaded("nvidia", sysfs):
+        card = nvidia[0]
+        driver = nvidia_driver(card[1])
+        if driver:
+            package, open_modules = driver
+            config = {"package": package, "open": open_modules}
+            fix = "Set up NVIDIA's driver"
+            if is_laptop(sysfs) and builtin:
+                kind = "intel" if builtin[0][0] == INTEL else "amd"
+                config["prime"] = {"nvidia": bus_id(card[2]), kind: bus_id(builtin[0][2])}
+                fix += ", with PRIME offload for this laptop's two graphics chips"
+            out.append({"id": "nvidia", "title": "NVIDIA graphics found, but NVIDIA's "
+                        "driver isn't set up, so the card is barely used.",
+                        "fix": fix + ".", "config": {"nvidia": config}})
+    wl = [c for c in network_cards(sysfs) if c[0] == BROADCOM and c[1] in BROADCOM_WL]
+    if wl and not module_loaded("wl", sysfs):
+        out.append({"id": "broadcom-wl", "title": "Broadcom Wi-Fi found that needs "
+                    "Broadcom's own driver, so Wi-Fi may not work.",
+                    "fix": "Set up Broadcom's wl driver. It is old and has known "
+                    "security holes (someone nearby could attack the computer over "
+                    "Wi-Fi), but it's the only driver for this card. A USB Wi-Fi "
+                    "adapter is the safer choice.",
+                    "config": {"broadcom-wl": True}})
+    if vm == "vmware" and not have_command("vmtoolsd"):
+        out.append({"id": "vmware-guest", "title": "This is a VMware virtual machine "
+                    "without VMware's guest tools.", "fix": "Add the guest tools: shared "
+                    "clipboard, screen resizing and clean shutdown.",
+                    "config": {"vmware-guest": True}})
+    if vm in ("qemu", "kvm") and not have_command("qemu-ga"):
+        out.append({"id": "qemu-guest", "title": "This is a QEMU/KVM virtual machine "
+                    "without its guest agent.", "fix": "Add the guest agent, and shared "
+                    "clipboard and screen resizing.", "config": {"qemu-guest": True}})
+    missing = failed_firmware()
+    if missing:
+        shown = ", ".join(missing[:4]) + (" and more" if len(missing) > 4 else "")
+        out.append({"id": "all-firmware", "title": f"Some hardware asked for firmware "
+                    f"this computer doesn't have: {shown}.", "fix": "Add all available "
+                    "firmware, including firmware that isn't open source.",
+                    "config": {"all-firmware": True}})
+    return out
+
+
 if __name__ == "__main__":
-    print(sona_hardware() or "(nothing to add for this computer)")
+    import json
+    import sys
+    if sys.argv[1:] == ["--findings"]:
+        print(json.dumps(findings()))
+    else:
+        print(sona_hardware() or "(nothing to add for this computer)")

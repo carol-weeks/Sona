@@ -459,6 +459,72 @@ def battery_lines():
     return lines
 
 
+# ---------- hardware ----------
+
+HARDWARE_FILE = "/etc/nixos/sona-hardware.json"
+
+
+def hardware_module():
+    """The installer's hardware detection (installer/sona-hardware.py)."""
+    import importlib.util
+    here = os.path.dirname(os.path.realpath(__file__))
+    for path in (os.path.join(here, "..", "share", "sona", "sona_hardware.py"),
+                 os.path.join(here, "..", "installer", "sona-hardware.py")):
+        if os.path.exists(path):
+            spec = importlib.util.spec_from_file_location("sona_hardware", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise RuntimeError("Sona's hardware check is missing.")
+
+
+def hardware_findings():
+    return hardware_module().findings()
+
+
+def hardware_overview():
+    """Plain lines naming the main hardware and the driver each one uses."""
+    kinds = {"VGA compatible controller": "Graphics", "3D controller": "Graphics",
+             "Display controller": "Graphics", "Network controller": "Wi-Fi",
+             "Ethernet controller": "Wired network", "Audio device": "Sound",
+             "Multimedia audio controller": "Sound"}
+    out = subprocess.run(["lspci", "-vmm", "-k"], capture_output=True, text=True).stdout
+    rows = []
+    for block in out.split("\n\n"):
+        info = {}
+        for line in block.splitlines():
+            if ":\t" in line:
+                k, v = line.split(":\t", 1)
+                info[k] = v
+        kind = kinds.get(info.get("Class", ""))
+        if not kind:
+            continue
+        what = f"{info.get('Vendor', '')} {info.get('Device', '')}".strip()
+        driver = info.get("Driver")
+        rows.append(f"{kind}: {what}, " + (f"working (driver {driver})" if driver
+                                            else "NO DRIVER, not working"))
+    order = ["Graphics", "Wi-Fi", "Wired network", "Sound"]
+    return sorted(rows, key=lambda r: order.index(r.split(":")[0]))
+
+
+def do_hardware_fix(fix_id, log):
+    need_flake()
+    found = next((f for f in hardware_findings() if f["id"] == fix_id), None)
+    if not found:
+        return "Nothing to fix: that problem isn't there any more."
+    old = load_json(HARDWARE_FILE, {})
+    new = dict(old, **found["config"])
+    had_file = os.path.exists(HARDWARE_FILE)
+    save_json(HARDWARE_FILE, new)
+    if rebuild(log):
+        return f"Fixed. {found['fix']} Restart the computer to finish."
+    if had_file:
+        save_json(HARDWARE_FILE, old)
+    else:
+        os.remove(HARDWARE_FILE)
+    raise RuntimeError("That didn't work, so nothing was changed. The log says why.")
+
+
 # ---------- Bluetooth ----------
 
 BT_KINDS = {
@@ -2552,6 +2618,19 @@ def cli(argv):
         elif cmd == "list":
             apps = load_apps() + [name for name, _ in flatpak_installed()]
             print("\n".join(apps) if apps else "No programs added with Sona Manager yet.")
+        elif cmd == "hardware":
+            if args[:1] == ["fix"] and len(args) == 2:
+                code = as_root(argv)
+                if code is not None:
+                    return code
+                result_out(do_hardware_fix(args[1], log))
+            else:
+                print("\n".join(hardware_overview()))
+                found = hardware_findings()
+                for f in found:
+                    print(f"Problem ({f['id']}): {f['title']} Fix: {f['fix']}")
+                if not found:
+                    print("No hardware problems found.")
         elif cmd in ("service", "services"):
             states = service_states()
             if args and args[0] == "--all":
@@ -3066,6 +3145,7 @@ def run_gui(update=False, tab=None):
             self.build_network()
             self.build_power()
             self.build_bluetooth()
+            self.build_hardware()
             self.build_printers()
             self.build_startup()
             self.build_disk()
@@ -3315,7 +3395,7 @@ def run_gui(update=False, tab=None):
                     if line:
                         last = line
                     # Only the plain-English lines; the build itself is noisy.
-                    if line.startswith(("Building", "Downloading", "Going back",
+                    if line.startswith(("Building", "Downloading", "Going back", "Fixed",
                                         "Installed", "Removed", "Done", "Error",
                                         "Turned", "Your programs", "That didn't",
                                         "Changed", "Added", "Made", "Password",
@@ -4644,6 +4724,52 @@ def run_gui(update=False, tab=None):
                 Gio.Settings.sync()
                 self.say("Changed.")
                 self.refresh_power_opts()
+
+        # ----- Hardware category -----
+
+        def build_hardware(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Problems Sona found with this computer's hardware, and "
+                      "the main hardware with whether it works. Enter on a problem "
+                      "explains the fix and asks before fixing it. Fixes can be undone "
+                      "in Update and Help.")
+            self.hw_problems = self.make_list("Problems found", None, "Checking...")
+            page.pack_start(self.titled("Problems found", self.hw_problems), True, True, 0)
+            self.hw_list = self.make_list("This computer's hardware", None, "Checking...")
+            page.pack_start(self.titled("This computer's hardware", self.hw_list),
+                            True, True, 0)
+            self.keyed(self.hw_problems, {"Return": self.hw_fix, "KP_Enter": self.hw_fix})
+            btns = self.buttons(page, [("Check again", self.refresh_hardware)])
+            page.on_show = self.refresh_hardware
+            self.add_tab(page, "Hardware", [self.hw_problems, self.hw_list] + btns,
+                         "hardware")
+
+        def refresh_hardware(self):
+            def read():
+                return hardware_findings(), hardware_overview()
+
+            def done(result, error):
+                if error:
+                    self.say("Couldn't check the hardware: " + str(result))
+                    return
+                found, overview = result
+                self.hw_found = {f["id"]: f for f in found}
+                self.fill(self.hw_problems, [(f["id"], f"{f['title']} Fix: {f['fix']}")
+                                             for f in found]
+                          or [("", "No problems found.")])
+                self.fill(self.hw_list, [(str(i), r) for i, r in enumerate(overview)])
+            self.background(read, done)
+
+        def hw_fix(self):
+            fid = self.selected(self.hw_problems)
+            f = getattr(self, "hw_found", {}).get(fid)
+            if not f or not self.need_installed():
+                return
+            if self.ask(f"{f['title']}\n\n{f['fix']}\n\nFix it now? It takes a few "
+                        "minutes, and you can undo it in Update and Help."):
+                self.work("Fixing. This can take a few minutes. You may be asked for "
+                          "your password.", self.as_root(["hardware", "fix", fid]),
+                          lambda r, e: (self.tell(r, e), self.refresh_hardware()))
 
         # ----- Bluetooth category -----
 

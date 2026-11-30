@@ -6,11 +6,14 @@
 #                             tabs: { "name": { "loc": [ ... ], "value": ... } }
 #   sona-users.json           people added in the Accounts tab, and who is
 #                             an administrator
+#   sona-hardware.json        fixes from the Hardware category, like
+#                             { "nvidia": { "package": "stable", "open": true,
+#                               "prime": { "nvidia": "PCI:1:0:0", "intel": ... } } }
 #
 # flake.nix uses it like this:
 #   (import ./sona-extra.nix { dir = ./.; })
 
-{ dir }: { lib, ... }:
+{ dir }: { lib, config, ... }:
 let
   read = name: default:
     if builtins.pathExists (dir + "/${name}")
@@ -19,6 +22,8 @@ let
   services = read "sona-extra-services.json" [ ];
   settings = read "sona-settings.json" { };
   people = read "sona-users.json" { };
+  hardware = read "sona-hardware.json" { };
+  kernel = config.boot.kernelPackages;
 in
 {
   config = lib.mkMerge (
@@ -35,5 +40,42 @@ in
         { extraGroups = lib.optional (p.admin or false) "wheel"; }
       ]) people;
     }]
+    # Hardware fixes (the Hardware category, installer/sona-hardware.py).
+    ++ lib.optional (hardware ? nvidia) (let n = hardware.nvidia; in {
+      services.xserver.videoDrivers = [ "nvidia" ];
+      hardware.nvidia = {
+        modesetting.enable = true;
+        open = n.open;
+        nvidiaSettings = true;
+        package = kernel.nvidiaPackages.${n.package};
+        prime = lib.mkIf (n ? prime) ({
+          offload.enable = true;
+          offload.enableOffloadCmd = true;
+          nvidiaBusId = n.prime.nvidia;
+        } // lib.optionalAttrs (n.prime ? intel) { intelBusId = n.prime.intel; }
+          // lib.optionalAttrs (n.prime ? amd) { amdgpuBusId = n.prime.amd; });
+        powerManagement = lib.mkIf ((n ? prime) && n.open) {
+          enable = true;
+          finegrained = true;
+        };
+      };
+    })
+    ++ lib.optional (hardware.broadcom-wl or false) {
+      boot.kernelModules = [ "wl" ];
+      boot.extraModulePackages = [ kernel.broadcom_sta ];
+      boot.blacklistedKernelModules = [ "b43" "bcma" "ssb" "brcmsmac" "brcmfmac" ];
+      # NixOS marks it insecure; the Hardware category says so before this.
+      nixpkgs.config.permittedInsecurePackages = [ kernel.broadcom_sta.name ];
+    }
+    ++ lib.optional (hardware.vmware-guest or false) {
+      virtualisation.vmware.guest.enable = true;
+    }
+    ++ lib.optional (hardware.qemu-guest or false) {
+      services.qemuGuest.enable = true;
+      services.spice-vdagentd.enable = true;
+    }
+    ++ lib.optional (hardware.all-firmware or false) {
+      hardware.enableAllFirmware = true;
+    }
   );
 }

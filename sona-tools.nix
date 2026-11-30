@@ -22,6 +22,8 @@ let
     installPhase = ''
       install -Dm755 sona $out/bin/sona
       install -Dm644 popular.json $out/share/sona/popular.json
+      # The installer's hardware detection, for the Hardware category.
+      install -Dm644 ${./installer/sona-hardware.py} $out/share/sona/sona_hardware.py
       install -Dm644 sona-manager.desktop $out/share/applications/sona-manager.desktop
       # Menu entries that open Sona Manager straight on one tab, in the
       # MATE menu's usual places (System, Preferences and Administration).
@@ -46,6 +48,7 @@ let
       tab accounts "Accounts" "Add and change the people who use this computer" system-users "Settings;System;"
       tab recommended "Services" "Switch services such as Bluetooth, SSH and printing on and off" preferences-system "Settings;System;"
       tab bluetooth "Bluetooth" "Pair and connect headphones, speakers, keyboards and other devices" bluetooth "Settings;HardwareSettings;"
+      tab hardware "Hardware" "Find and fix hardware problems, like graphics or Wi-Fi drivers" computer "Settings;HardwareSettings;"
       tab power "Power" "Power mode, battery, brightness, and what the lid and power button do" battery "Settings;HardwareSettings;"
       tab system "System Information" "This computer's hardware and the Sona version" computer "Settings;System;"
       tab disk "Disk Space" "See what is using space, and free some" drive-harddisk "Settings;System;"

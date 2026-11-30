@@ -13,6 +13,15 @@ November 30, 2026
 - Sona Manager's tabs are now called categories (the Tabs menu is now
   Categories).
 
+- A new Hardware category in Sona Manager (also in the menu): it lists the
+  main hardware (graphics, Wi-Fi, wired network, sound) and whether each
+  one has a working driver, and finds problems Sona can fix: NVIDIA
+  graphics without NVIDIA's driver (with PRIME on laptops), Broadcom Wi-Fi
+  that needs Broadcom's driver (common in older Macs), missing firmware,
+  and missing guest tools in VMware or QEMU virtual machines. Enter on a
+  problem explains the fix and asks first; fixes can be undone in Update
+  and Help.
+
 - A new Bluetooth category in Sona Manager (also in the menu): search for
   nearby devices, pair and connect with Enter, disconnect, forget with
   Delete, let other devices find this computer, and turn Bluetooth on and
