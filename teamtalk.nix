@@ -19,6 +19,7 @@
   autoPatchelfHook,   # points the programs at NixOS's copies of the libraries they need
   dpkg,               # unpacks Ubuntu's .deb files
   makeWrapper,
+  coreutils,          # mkdir and cp for the starter, so it works even with no PATH
   # What TeamTalk and Ubuntu's Qt need from NixOS:
   glib, icu, pcre2, double-conversion, zstd, libb2, md4c, brotli,
   freetype, fontconfig, harfbuzz, graphite2, libpng, libjpeg, zlib,
@@ -127,18 +128,23 @@ stdenv.mkDerivation {
       --set QT_QPA_PLATFORMTHEME generic \
       --unset QML2_IMPORT_PATH \
       --unset NIXPKGS_QT6_QML_IMPORT_PATH \
-      --run 'if [ ! -d "$HOME/.tt5" ]; then mkdir -p "$HOME/.tt5"; cp -r '"$out"'/share/teamtalk5/. "$HOME/.tt5/"; chmod -R u+w "$HOME/.tt5"; fi; cd "$HOME/.tt5"'
+      --run 'if [ ! -d "$HOME/.tt5" ]; then ${coreutils}/bin/mkdir -p "$HOME/.tt5"; ${coreutils}/bin/cp -r '"$out"'/share/teamtalk5/. "$HOME/.tt5/"; ${coreutils}/bin/chmod -R u+w "$HOME/.tt5"; fi; cd "$HOME/.tt5"'
     # The short name the Arch package has.
     ln -s teamtalk5 $out/bin/tt5
 
-    # A menu entry, so TeamTalk shows up in the desktop's menu.
+    # A menu entry, so TeamTalk shows up in the desktop's menu. It starts
+    # teamtalk5 by name, so it always runs the TeamTalk that is installed now,
+    # even if the menu remembered an older copy.
     mkdir -p $out/share/applications
     cat > $out/share/applications/teamtalk.desktop <<EOF
     [Desktop Entry]
     Type=Application
     Name=TeamTalk 5
     Comment=Voice and text chat
-    Exec=$out/bin/teamtalk5
+    Exec=teamtalk5
+    TryExec=teamtalk5
+    Terminal=false
+    StartupNotify=true
     Categories=Network;Chat;
     EOF
   '';
