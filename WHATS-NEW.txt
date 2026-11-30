@@ -17,7 +17,7 @@ November 30, 2026
   nothing you say is sent anywhere. The first time, it downloads its
   speech model (about 190 MB).
 
-- RS Games now speaks its menus.
+- RS Games now speaks its menus and plays its music and sounds.
 
 
 November 29, 2026

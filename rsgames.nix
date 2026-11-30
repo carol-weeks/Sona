@@ -14,11 +14,19 @@
 #     which the download doesn't include (on other Linux systems it comes
 #     from python3-speechd). Without it RS Games is silent, so its menus
 #     never speak. NixOS's copy of the module is added next to its own.
+#   - Its sound_lib hands file names to the BASS sound library as wide
+#     (Windows-style) text, which BASS on Linux reads as just "/", so every
+#     sound and the music loaded as nothing. sound_lib is sealed inside the
+#     program, so the fix goes in front of BASS instead: a small stand-in
+#     libbass.so (rsgames/bass-filenames.c) passes every call to the real
+#     BASS, turning file names into normal text on the way.
+#   - Voice chat uses the TeamSpeak engine inside it, which reaches the
+#     microphone through PipeWire's PulseAudio service.
 # Its settings and logs go in ~/.ZGP.
 
 {
   lib,
-  stdenvNoCC,
+  stdenv,
   fetchurl,
   writeShellScript,
   symlinkJoin,
@@ -40,7 +48,7 @@ let
     paths = map lib.getLib [ wayland libglvnd libdrm libxcb alsa-lib ];
   };
 in
-stdenvNoCC.mkDerivation {
+stdenv.mkDerivation {
   pname = "rsgames";
   inherit version;
 
@@ -52,8 +60,17 @@ stdenvNoCC.mkDerivation {
   };
 
   # The program finds its parts through the folder it is in, so it is
-  # copied as it is: no changes to the program itself.
-  dontBuild = true;
+  # copied as it is. The only thing built is the BASS stand-in.
+  buildPhase = ''
+    runHook preBuild
+    bass=_internal/sound_lib/lib/x64
+    mv $bass/libbass.so $bass/libbass-real.so
+    $NM -D --defined-only $bass/libbass-real.so | awk '$2 == "T" { print $3 }' > bass-functions
+    sh ${./rsgames/make-passthrough.sh} bass-functions > bass-passthrough.c
+    $CC -shared -fPIC -O2 -o $bass/libbass.so ${./rsgames/bass-filenames.c} bass-passthrough.c -ldl
+    rm bass-functions bass-functions.bass bass-passthrough.c
+    runHook postBuild
+  '';
   dontPatchELF = true;
   dontStrip = true;
 
@@ -71,7 +88,7 @@ stdenvNoCC.mkDerivation {
 
     mkdir -p $out/bin
     cat > $out/bin/rsgames <<EOF
-    #!${stdenvNoCC.shell}
+    #!${stdenv.shell}
     # Started through nix-ld, with the libraries it needs added to the ones
     # nix-ld already gives every downloaded program.
     export NIX_LD_LIBRARY_PATH="${libs}/lib:\''${NIX_LD_LIBRARY_PATH:-/run/current-system/sw/share/nix-ld/lib}"
