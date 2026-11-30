@@ -115,6 +115,29 @@ in
     };
   };
 
+  # ===== The menu =====
+
+  # Sona Manager's tabs have their own menu entries (sona-tools.nix). These
+  # MATE entries do the same jobs, so they are hidden from the menu to
+  # avoid two of each. They still work if started another way (the volume
+  # icon on the panel still opens MATE's sound settings).
+  xdg.dataFile = lib.genAttrs
+    (map (id: "applications/${id}.desktop") [
+      "mate-volume-control"       # Sound: Sona's Sound tab
+      "system-config-printer"     # Print Settings: Printers and Scanners
+      "cups"                      # Manage Printing (a web page): the same
+      "mate-session-properties"   # Startup Applications: Startup Programs
+      "mate-system-info"          # System Information: Sona's System tab
+    ])
+    (path: {
+      text = ''
+        [Desktop Entry]
+        Type=Application
+        Name=Hidden
+        NoDisplay=true
+      '';
+    });
+
   # ===== The sound pack, log in and log out sounds, USB sounds =====
 
   # A new account starts with the Oxygen sound pack. Once a pack is picked,

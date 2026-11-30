@@ -23,6 +23,33 @@ let
       install -Dm755 sona $out/bin/sona
       install -Dm644 popular.json $out/share/sona/popular.json
       install -Dm644 sona-manager.desktop $out/share/applications/sona-manager.desktop
+      # Menu entries that open Sona Manager straight on one tab, in the
+      # MATE menu's usual places (System, Preferences and Administration).
+      # home.nix hides MATE's own entries that these replace.
+      tab() {
+        cat > $out/share/applications/sona-$1.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=$2
+      Comment=$3
+      Exec=sona gui --tab $1
+      Icon=$4
+      Terminal=false
+      Categories=$5
+      EOF
+      }
+      tab sound "Sound" "Speakers, headphones, microphones and volume" audio-volume-high "Settings;HardwareSettings;"
+      tab printers "Printers and Scanners" "Add and set up printers and scanners" printer "Settings;HardwareSettings;"
+      tab network "Network and Wi-Fi" "Wi-Fi, wired networks and the internet connection" network-wireless "Settings;X-MATE-NetworkSettings;"
+      tab speech "Speech" "Linda's voice, speed and other speech settings" preferences-desktop-accessibility "Settings;X-MATE-PersonalSettings;"
+      tab startup "Startup Programs" "Programs that start when you log in" system-run "Settings;X-MATE-PersonalSettings;"
+      tab accounts "Accounts" "Add and change the people who use this computer" system-users "Settings;System;"
+      tab recommended "Services" "Switch services such as Bluetooth, SSH and printing on and off" preferences-system "Settings;System;"
+      tab system "System Information" "This computer's hardware and the Sona version" computer "Settings;System;"
+      tab disk "Disk Space" "See what is using space, and free some" drive-harddisk "Settings;System;"
+      tab health "Health Check" "Check the internet, sound, Linda and disk space" utilities-system-monitor "Settings;System;"
+      tab update "Update and Help" "Update everything, undo an update, and get help" system-software-update "Settings;System;"
+      tab installed "Installed Programs" "Programs you have added, and removing them" system-software-install "Settings;System;"
       install -Dm644 sona-update-check.desktop $out/etc/xdg/autostart/sona-update-check.desktop
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';

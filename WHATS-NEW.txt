@@ -10,6 +10,14 @@ says.
 November 30, 2026
 -----------------
 
+- Sona Manager's tabs have their own entries in the menu, under System,
+  Preferences and Administration: Sound, Printers and Scanners, Network
+  and Wi-Fi, Speech, Startup Programs, Accounts, Services, System
+  Information, Disk Space, Health Check, Update and Help, and Installed
+  Programs. Each opens Sona Manager on that tab. MATE's own Sound, Print
+  Settings, Startup Applications and System Information entries are hidden
+  from the menu, so there aren't two of each.
+
 - Dictation: press Control+Alt+V, talk, and press Control+Alt+V again.
   What you said is typed into the window you are in, and put on the
   clipboard too. A sound plays when it starts listening, when it stops,
