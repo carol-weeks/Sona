@@ -1,0 +1,41 @@
+What's new in Sona
+==================
+
+Each time Sona Manager's "Update everything" brings something new, it is
+added here, newest first. Nothing below changes a choice you already made.
+If you don't want something, it can be turned off or changed as each entry
+says.
+
+
+November 29, 2026
+-----------------
+
+- RS Games, the accessible online games, is installed. Find it in the menu
+  under Games, or type rsgames in a terminal.
+
+- Sound packs. Choose Oxygen, Windows XP, Ocean, Yaru or freedesktop in
+  System, Preferences, Sound, under Sound Theme. New accounts start with
+  Oxygen. The log in, log out and USB plug-in sounds follow the pack you
+  pick, and your pick stays when Sona updates. To add your own pack, put a
+  sound theme folder in ~/.local/share/sounds.
+
+- A sound now plays when you plug a USB device in or pull it out, from
+  your sound pack. To turn all desktop sounds off, switch off event sounds
+  in System, Preferences, Sound.
+
+- Fixed: the shutdown sound didn't play when you logged out, restarted or
+  shut down. It now plays before the sound system stops.
+
+- Fixed: TeamTalk crashed when Linda read some of its windows, such as the
+  Alt menu.
+
+- Fixed: "Update everything" could say "The update didn't work" even when
+  the update had worked, because one background service didn't start. It
+  now says the update is done and names the service.
+
+- Control+Alt+N starts Linda again if it has stopped, or restarts it, as
+  it does NVDA on Windows.
+
+- The Sona installer now sets up NVIDIA graphics by itself, with PRIME on
+  laptops that also have built-in graphics, and the guest tools for VMware
+  and QEMU virtual machines.

@@ -6,6 +6,9 @@
 {
   # The Sona README on the desktop.
   home.file."Desktop/Sona README.txt".source = ./README.txt;
+  # What's new in Sona, newest first. Each update that brings something new
+  # adds to WHATS-NEW.txt, so this file on the desktop grows with it.
+  home.file."Desktop/What's new in Sona.txt".source = ./WHATS-NEW.txt;
 
   # Linda's starting settings: the openevv voice, and Linda Remote set up
   # for support: server 95alive.net, key sona-support, as the one being
