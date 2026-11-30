@@ -10,6 +10,14 @@ says.
 November 30, 2026
 -----------------
 
+- Fenrir, a screen reader for the text consoles. If the desktop ever
+  doesn't start, or you switch to a text console with Control+Alt+F2 to F6,
+  Fenrir talks. It stays quiet on the desktop and leaves the keyboard to
+  Linda. To switch it off, use Services in Sona Manager.
+
+- Barnard, a terminal client for Mumble voice chat. Type barnard in a
+  terminal, for example: barnard -server example.com:64738 -username Name
+
 - Sona Manager's tabs have their own entries in the menu, under System,
   Preferences and Administration: Sound, Printers and Scanners, Network
   and Wi-Fi, Speech, Startup Programs, Accounts, Services, System

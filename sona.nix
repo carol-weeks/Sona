@@ -20,6 +20,8 @@ let
   virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
   teamtalk = pkgs.callPackage ./teamtalk.nix { };
   rsgames = pkgs.callPackage ./rsgames.nix { };
+  barnard = pkgs.callPackage ./barnard.nix { };
+  fenrir = pkgs.callPackage ./fenrir.nix { };
   sona-dictate = pkgs.callPackage ./dictate.nix { };
 in
 {
@@ -89,6 +91,40 @@ in
     '';
   services.speechd.modules.espeak-ng =
     builtins.readFile "${config.services.speechd.package}/etc/speech-dispatcher/modules/espeak-ng.conf";
+
+  # ===== Fenrir, the screen reader for the text consoles =====
+
+  # Linda reads the desktop. Fenrir reads the text consoles (Control+Alt+F1
+  # to F6), so there is still speech if the desktop doesn't start. It lets go
+  # of the keyboard by itself whenever the desktop is on the screen, so it
+  # never gets in Linda's way. Sona Manager's Services list can switch it off.
+  systemd.services.fenrir = lib.mkIf on.fenrir {
+    description = "Fenrir, the console screen reader";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "systemd-udev-settle.service" "systemd-vconsole-setup.service" "sound.target" ];
+    # Fenrir runs as root, and so does the speech-dispatcher it starts for
+    # its voice. Root has no sound server of its own, so both use the first
+    # user's (uid 1000, the account the installer makes), which is running
+    # because Sona logs in by itself.
+    environment.PULSE_SERVER = "unix:/run/user/1000/pulse/native";
+    path = [ pkgs.speechd ];
+    serviceConfig = {
+      ExecStart = "${fenrir}/bin/fenrir -f";
+      Restart = "on-failure";
+      RestartSec = 3;
+      StateDirectory = "fenrir";   # /var/lib/fenrir, its clipboard
+    };
+  };
+  # Fenrir's settings, keyboard layouts and punctuation, copied the first time
+  # so they can be changed afterwards.
+  system.activationScripts.fenrirSettings = lib.mkIf on.fenrir ''
+    if [ ! -e /etc/fenrirscreenreader ]; then
+      cp -r ${fenrir}/etc/fenrirscreenreader /etc/fenrirscreenreader
+      chmod -R u+w /etc/fenrirscreenreader
+    fi
+  '';
+  # Fenrir sends keys back through uinput.
+  hardware.uinput.enable = lib.mkIf on.fenrir true;
 
   # BRLTTY, for braille displays.
   services.brltty.enable = on.braille;
@@ -191,6 +227,11 @@ in
     pkgs.ifuse
     # Dictation: Control+Alt+V, talk, Control+Alt+V again (dictate.nix).
     sona-dictate
+    # Barnard, a terminal client for Mumble voice chat (barnard.nix).
+    barnard
+    # Fenrir, the console screen reader (fenrir.nix); it runs as a service
+    # set up further up.
+    fenrir
   ] ++ (with pkgs; [
     # Web browser.
     brave
