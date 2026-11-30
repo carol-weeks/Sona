@@ -10,6 +10,13 @@ says.
 November 29, 2026
 -----------------
 
+- iPhone and iPad: plug the phone in with a USB cable, tap Trust on the
+  phone, and turn on Personal Hotspot to get internet through it. The
+  phone shows up as a wired connection. ifuse can open the phone's files.
+
+- Fixed: on the Sona live USB, Wi-Fi found no networks. (Installed systems
+  were not affected.)
+
 - RS Games, the accessible online games, is installed. Find it in the menu
   under Games, or type rsgames in a terminal.
 

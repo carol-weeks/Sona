@@ -30,6 +30,12 @@ in
   # NetworkManager: the panel icon and nmcli.
   networking.networkmanager.enable = true;
 
+  # iPhone and iPad: internet through the phone's Personal Hotspot over a
+  # USB cable, and access to the phone's files. usbmuxd pairs with the
+  # phone (the phone asks "Trust this computer?"); after that the phone
+  # shows up in NetworkManager as a wired connection.
+  services.usbmuxd.enable = true;
+
   # These four are defaults: the installer replaces them with your choices.
   time.timeZone = lib.mkDefault "America/Chicago";
   i18n.defaultLocale = lib.mkDefault "en_US.UTF-8";
@@ -178,6 +184,10 @@ in
     # RS Games, accessible online games, from its official Linux build
     # (rsgames.nix).
     rsgames
+    # iPhone and iPad tools: idevicepair (pairing) and ifuse (the phone's
+    # files).
+    pkgs.libimobiledevice
+    pkgs.ifuse
   ] ++ (with pkgs; [
     # Web browser.
     brave
