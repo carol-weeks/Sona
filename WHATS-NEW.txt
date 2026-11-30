@@ -10,6 +10,10 @@ says.
 December 1, 2026
 ----------------
 
+- The weekly cleanup now keeps the current system version and the two
+  before it (for Undo and the boot menu), and deletes older ones, instead
+  of keeping everything from the last 30 days.
+
 - Sona now checks for updates every day for as long as you're logged in,
   not just when you log in, so computers that are never restarted still
   hear about updates.
