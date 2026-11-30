@@ -10,6 +10,9 @@ says.
 December 1, 2026
 ----------------
 
+- The installer has one page fewer: it no longer asks which desktop to
+  install. It always installs Sona (the console-only choice is gone).
+
 - A new Sign-in and Security category in Sona Manager (also in the menu):
   it shows your fingerprint reader and IR camera if the computer has them,
   sets up your fingerprint (moved here from Update and Help), sets up face

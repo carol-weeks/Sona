@@ -105,15 +105,11 @@ Installing Sona
    desktop and Linda starts talking. The installer opens by itself. It is
    also in the menu: System Tools, Install Sona.
 2. Choose your location, keyboard and user name.
-3. Desktop: there are two choices.
-   - Sona: the full talking desktop. This is the default.
-   - No desktop, talking console: a text console only, read aloud by
-     Speakup with the eSpeak NG voice. For servers and people who like the
-     command line.
-4. Partitions: "Erase disk" removes everything on the chosen disk and
-   installs Sona there. The pictures of the disk on this page (Current and
+3. Partitions: "Erase disk" removes everything on the chosen disk and
+   installs Sona there. Check that it's the right disk: everything on it
+   is gone afterwards. The pictures of the disk on this page (Current and
    After) have no labels; tab past them to reach the buttons.
-5. Install, then restart and take out the USB stick.
+4. Install, then restart and take out the USB stick.
 
 The installer finds your hardware by itself: disks, Wi-Fi, sound,
 graphics and so on.
