@@ -31,11 +31,11 @@ November 30, 2026
 - Barnard, a terminal client for Mumble voice chat. Type barnard in a
   terminal, for example: barnard -server example.com:64738 -username Name
 
-- Sona Manager's tabs have their own entries in the menu, under System,
+- Sona Manager's categories have their own entries in the menu, under System,
   Preferences and Administration: Sound, Printers and Scanners, Network
   and Wi-Fi, Speech, Startup Programs, Accounts, Services, System
   Information, Disk Space, Health Check, Update and Help, and Installed
-  Programs. Each opens Sona Manager on that tab. MATE's own Sound, Print
+  Programs. Each opens Sona Manager on that category. MATE's own Sound, Print
   Settings, Startup Applications and System Information entries are hidden
   from the menu, so there aren't two of each.
 

@@ -392,7 +392,7 @@ def do_extra(name, value, log):
                        "files. The log says why.")
 
 
-# ---------- settings, the System tab, and accounts ----------
+# ---------- settings, the System category, and accounts ----------
 
 SETTINGS_LIST = "/etc/sona/settings.json"
 SETTINGS_FILE = "/etc/nixos/sona-settings.json"
@@ -715,7 +715,7 @@ def keyboards():
     return out or [("us", "English (US)")]
 
 
-# ---------- the hardware summary (System tab) ----------
+# ---------- the hardware summary (System category) ----------
 
 CHASSIS = {3: "desktop", 4: "desktop", 6: "desktop", 7: "tower", 8: "portable",
            9: "laptop", 10: "laptop", 13: "all-in-one", 14: "laptop", 30: "tablet",
@@ -1529,7 +1529,7 @@ def health_check():
                 "Open a web browser; the sign-in page should appear.")
         else:
             bad("The internet doesn't work.",
-                "Check the Network tab: connect to Wi-Fi or plug in a cable.")
+                "Check the Network category: connect to Wi-Fi or plug in a cable.")
 
     devices = sound_devices()
     outs = [d for d in devices if d[0] == "output"]
@@ -1538,10 +1538,10 @@ def health_check():
         bad("No speakers or headphones were found.", "Check the sound is plugged in, "
             "then restart the computer.")
     elif default and default[4]:
-        bad(f"The sound is muted on {default[2]}.", "In the Sound tab, press M on it.")
+        bad(f"The sound is muted on {default[2]}.", "In the Sound category, press M on it.")
     elif default and default[3] < 15:
         warn(f"The volume is very low on {default[2]}: {default[3]}%.",
-             "In the Sound tab, press Plus a few times.")
+             "In the Sound category, press Plus a few times.")
     else:
         ok(f"Sound is on: {default[2] if default else outs[0][2]}"
            f"{f', volume {default[3]}%' if default else ''}.")
@@ -1561,10 +1561,10 @@ def health_check():
         u = shutil.disk_usage("/")
         if u.free < 3 * 1024 ** 3 or u.free / u.total < 0.05:
             bad(f"The drive is almost full: {size_text(u.free)} free.",
-                "Use the Disk Space tab to clean up.")
+                "Use the Disk Space category to clean up.")
         elif u.free / u.total < 0.12:
             warn(f"The drive is getting full: {size_text(u.free)} free.",
-                 "The Disk Space tab can clean up old system versions.")
+                 "The Disk Space category can clean up old system versions.")
         else:
             ok(f"Plenty of space: {size_text(u.free)} free.")
     except OSError:
@@ -1616,7 +1616,7 @@ def health_check():
             days = int((time.time() - last) / 86400)
             if days > 45:
                 warn(f"Sona hasn't been updated for {days} days.",
-                     "Use Update everything in the Update and Help tab.")
+                     "Use Update everything in the Update and Help category.")
             else:
                 ok(f"Sona is up to date enough (updated {days} days ago).")
     return out
@@ -1748,7 +1748,7 @@ def set_speechd(values):
     base = read(SPEECHD_USER) or read(SPEECHD_SYSTEM)
     lines = [ln for ln in base.splitlines()
              if not (ln.split(None, 1)[:1] and ln.split(None, 1)[0] in values)]
-    lines.append("# Set by Sona Manager's Speech tab")
+    lines.append("# Set by Sona Manager's Speech category")
     for k, v in values.items():
         lines.append(f'{k} "{v}"' if k == "DefaultVoiceType" else f"{k} {v}")
     with open(SPEECHD_USER, "w") as f:
@@ -2573,10 +2573,10 @@ def cli(argv):
 
 HELP = """Sona Manager keyboard help
 
-The tabs are in a list down the left side of the window. Control+Page
-Down goes to the next tab and Control+Page Up to the one before; on the
-list of tabs, the arrow keys move too. Alt and a letter goes straight to
-a tab:
+The categories are in a list down the left side of the window.
+Control+Page Down goes to the next category and Control+Page Up to the
+one before; on the list of categories, the arrow keys move too. Alt and a
+letter goes straight to a category:
 Alt+N Find New Software
 Alt+P Popular Software
 Alt+I Installed Programs
@@ -2595,11 +2595,12 @@ Alt+G Settings
 Alt+R Recent Changes
 Alt+T Update and Help
 Alt+L Log
-Tab moves around inside the tab you are on. In a list, the arrow keys
-move and Tab leaves the list. Control+F goes to the search box of the tab
+Tab moves around inside the category you are on. In a list, the arrow keys
+move and Tab leaves the list. Control+F goes to the search box of the category
 you are on.
 
-The Tabs menu (F10, then the Right arrow key) hides tabs you don't use,
+The Categories menu (F10, then the Right arrow key) hides categories you
+don't use,
 and shows them again.
 
 Find New Software: type in the search box and press Enter. In the
@@ -2679,7 +2680,7 @@ Control+H: get help from someone. Linda connects to Linda Remote so a
 helper can control your computer with you. Stop Getting Help (Actions
 menu) ends it.
 Get Help from a Sighted Helper (Actions menu, and the Update and Help
-tab): for Aira, Be My Eyes or a sighted friend. Sona starts TeamViewer
+category): for Aira, Be My Eyes or a sighted friend. Sona starts TeamViewer
 for you, with a new password each time, and shows the ID and password in
 a window Linda reads. Stop Sighted Help ends it.
 The Backup menu backs up your files, and saves or restores your setup:
@@ -2787,7 +2788,7 @@ def run_gui(update=False, tab=None):
             self.tabs.set_tab_pos(Gtk.PositionType.LEFT)
             vbox.pack_start(self.tabs, True, True, 0)
 
-            # Find New Software tab: search box and results.
+            # Find New Software category: search box and results.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.find = self.search_box(page, "_Search for:", "Search for new software",
                                         lambda w: self.do_search())
@@ -2796,7 +2797,7 @@ def run_gui(update=False, tab=None):
             page.pack_start(self.titled("Search results", self.results), True, True, 0)
             # Programs are picked first (Space or Enter) and installed together
             # with this button, after a question, so nothing is installed by a
-            # stray Enter. The picks are shared with the Popular Software tab.
+            # stray Enter. The picks are shared with the Popular Software category.
             self.picked = {}
             self.pick_buttons = []
             find_install = self.pick_button(page)
@@ -2804,7 +2805,7 @@ def run_gui(update=False, tab=None):
                          "find")
             page.search_widget = self.find
 
-            # Popular Software tab: a hand-picked list.
+            # Popular Software category: a hand-picked list.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             note = Gtk.Label(xalign=0, label=(
                 "Programs most people want. Space or Enter picks the selected one "
@@ -2833,7 +2834,7 @@ def run_gui(update=False, tab=None):
             self.add_tab(page, "_Popular Software", [self.pop_category, self.popular,
                                                      pop_install], "popular")
 
-            # Installed Programs tab: everything on the computer.
+            # Installed Programs category: everything on the computer.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             note = Gtk.Label(xalign=0, label=(
                 "Every program on this computer. Delete uninstalls one you added; "
@@ -2856,25 +2857,25 @@ def run_gui(update=False, tab=None):
                          [self.inst_find, self.inst_mine_only, self.mine], "installed")
             page.search_widget = self.inst_find
 
-            # Recommended Services tab.
+            # Recommended Services category.
             self.services = self.make_list("Recommended services", self.on_services_key,
                                            "No services found.")
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             hint = Gtk.Label(xalign=0, label="The services most people want. Enter or "
                              "Space switches the selected one on or off. Every other "
-                             "service is in the All Services tab.")
+                             "service is in the All Services category.")
             hint.set_line_wrap(True)
             page.pack_start(hint, False, False, 4)
             page.pack_start(self.titled("Recommended services", self.services), True, True, 0)
             self.add_tab(page, "Reco_mmended Services", [self.services], "recommended")
 
-            # All Services tab (advanced).
+            # All Services category (advanced).
             page = self.build_all_services()
             self.add_tab(page, "All Ser_vices",
                          [self.all_find, self.all_only_on, self.all_list], "all")
             page.search_widget = self.all_find
 
-            # Accounts tab: the people who use the computer.
+            # Accounts category: the people who use the computer.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.people = self.make_list("People", None, "Nobody found.")
             page.pack_start(self.titled("People who can log in", self.people), True, True, 0)
@@ -2892,7 +2893,7 @@ def run_gui(update=False, tab=None):
             page.pack_start(pbox, False, False, 0)
             self.add_tab(page, "Acco_unts", stops, "accounts")
 
-            # System tab: computer name, time zone, language, keyboard.
+            # System category: computer name, time zone, language, keyboard.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             hint = Gtk.Label(xalign=0, label="Enter changes the selected setting.")
             page.pack_start(hint, False, False, 4)
@@ -2910,7 +2911,7 @@ def run_gui(update=False, tab=None):
             page.pack_start(copy, False, False, 0)
             self.add_tab(page, "S_ystem", [self.system, self.summary, copy], "system")
 
-            # Settings tab: every setting NixOS has.
+            # Settings category: every setting NixOS has.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             note = Gtk.Label(xalign=0, label=(
                 "Every setting NixOS has with a simple value: on or off, a number, "
@@ -2944,7 +2945,7 @@ def run_gui(update=False, tab=None):
             self.build_health()
             self.build_changes()
 
-            # Update and Help tab: the buttons.
+            # Update and Help category: the buttons.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             buttons = []
             for label, cb in (("_Check for updates", self.check),
@@ -2962,7 +2963,7 @@ def run_gui(update=False, tab=None):
                 buttons.append(b)
             self.add_tab(page, "Upda_te and Help", buttons, "update")
 
-            # Log tab: everything Sona Manager has said.
+            # Log category: everything Sona Manager has said.
             self.messages = Gtk.TextView()
             self.messages.set_editable(False)
             self.messages.set_cursor_visible(True)
@@ -2994,7 +2995,7 @@ def run_gui(update=False, tab=None):
                 self.say("This is the live system: you can find and try programs. "
                          "Install Sona to add programs and update.")
             self.say("Type in the search box and press Enter. Control+Page Down "
-                     "changes tabs. F1 for keyboard help, F10 for the menus.")
+                     "changes category. F1 for keyboard help, F10 for the menus.")
             self.find.grab_focus()
             if update:
                 GLib.idle_add(lambda: self.start_update() and False)
@@ -3717,7 +3718,7 @@ def run_gui(update=False, tab=None):
                 self.work(f"Removing {name}. You may be asked for your password.",
                           self.as_root(["user-remove", name]), self.after_people)
 
-        # ----- the System tab and the Settings tab -----
+        # ----- the System category and the Settings category -----
         def refresh_system(self):
             state = load_json(SYSTEM_STATE, {})
             changed = changed_settings()
@@ -4178,11 +4179,11 @@ def run_gui(update=False, tab=None):
             for mi in items:
                 menu.append(mi)
             menu.append(Gtk.SeparatorMenuItem())
-            show_all = Gtk.MenuItem(label="Show all tabs")
+            show_all = Gtk.MenuItem(label="Show all categories")
             show_all.connect("activate", lambda w: [m.set_active(True)
                                                     for m in self.tab_items.values()])
             menu.append(show_all)
-            top = Gtk.MenuItem(label="Tabs")
+            top = Gtk.MenuItem(label="Categories")
             top.set_submenu(menu)
             self.menubar.insert(top, 2)
             self.hidden_at_start = hidden
@@ -4196,7 +4197,7 @@ def run_gui(update=False, tab=None):
             page = self.page_of[tab_id]
             visible = [t for t, p in self.page_of.items() if p.get_visible() and t != tab_id]
             if not show and not visible:
-                self.say("At least one tab has to stay.")
+                self.say("At least one category has to stay.")
                 self.tab_items[tab_id].set_active(True)
                 return
             page.set_visible(show)
@@ -4208,7 +4209,7 @@ def run_gui(update=False, tab=None):
             prefs["hidden_tabs"] = sorted(hidden)
             os.makedirs(os.path.dirname(self.PREFS), exist_ok=True)
             save_json(self.PREFS, prefs)
-            self.say(f"The {page.tab_title} tab is {'shown' if show else 'hidden'}.")
+            self.say(f"The {page.tab_title} category is {'shown' if show else 'hidden'}.")
 
         def on_switch_page(self, notebook, page, num):
             show = getattr(page, "on_show", None)
@@ -4300,7 +4301,7 @@ def run_gui(update=False, tab=None):
             d.destroy()
             return got
 
-        # ----- Sound tab -----
+        # ----- Sound category -----
         def build_sound(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.note(page, "Enter uses the selected one. Plus and Minus change its "
@@ -4378,7 +4379,7 @@ def run_gui(update=False, tab=None):
                 self.background(lambda: mic_test(name), lambda r, e: self.say(
                     "That was the microphone test."))
 
-        # ----- Speech tab -----
+        # ----- Speech category -----
         def build_speech(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.note(page, "Enter changes the selected one. Changing Linda's voice "
@@ -4449,7 +4450,7 @@ def run_gui(update=False, tab=None):
                 self.refresh_speech()
                 speechd_say("This is how Speech Dispatcher sounds now.")
 
-        # ----- Network tab -----
+        # ----- Network category -----
         def build_network(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.net_status = self.make_list("Status", None, "Looking.")
@@ -4529,7 +4530,7 @@ def run_gui(update=False, tab=None):
             self.work("Changing Wi-Fi.", lambda log: wifi_switch(not on),
                       lambda r, e: (self.refresh_network(False), self.tell(r, e)))
 
-        # ----- Printers and Scanners tab -----
+        # ----- Printers and Scanners category -----
         def build_printers(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.printer_note = self.note(page, "")
@@ -4636,7 +4637,7 @@ def run_gui(update=False, tab=None):
             self.work("Scanning. Leave the paper in until it's done.",
                       lambda log: scan_page(dev), lambda r, e: self.tell(r, e))
 
-        # ----- Startup Programs tab -----
+        # ----- Startup Programs category -----
         def build_startup(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.note(page, "Programs that start when you log in. Enter or Space "
@@ -4702,7 +4703,7 @@ def run_gui(update=False, tab=None):
                 startup_remove(f)
                 self.refresh_startup()
 
-        # ----- Disk Space tab -----
+        # ----- Disk Space category -----
         def build_disk(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.disk = self.make_list("Disk space", None, "Looking.")
@@ -4740,7 +4741,7 @@ def run_gui(update=False, tab=None):
                 self.work("Cleaning up.", lambda log: fn(),
                           lambda r, e: (self.refresh_disk(), self.tell(r, e)))
 
-        # ----- Health Check tab -----
+        # ----- Health Check category -----
         def build_health(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.health_note = self.note(page, "Checks the internet, sound, Linda, "
@@ -4782,7 +4783,7 @@ def run_gui(update=False, tab=None):
             self.tell("The report is copied, with the hardware summary. You can paste it "
                       "into an email or a message to someone helping you.")
 
-        # ----- Recent Changes tab -----
+        # ----- Recent Changes category -----
         def build_changes(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.note(page, "Changes made with Sona Manager, newest first. Enter on one "

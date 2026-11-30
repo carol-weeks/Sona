@@ -85,7 +85,7 @@ NVDA Remote. TeamViewer's own window doesn't work with screen readers, so
 Sona Manager does it for you:
 
 1. In Sona Manager, choose Get Help from a Sighted Helper (in the Actions
-   menu, or the button in the Update and Help tab). The first time, it
+   menu, or the button in the Update and Help category). The first time, it
    installs TeamViewer, which takes a few minutes.
 2. A window shows the TeamViewer ID and a new password, spelled out.
    Copy the ID and password puts them on the clipboard, to paste in a
@@ -134,12 +134,12 @@ Sona Manager: adding programs, updating, undoing
 ------------------------------------------------
 
 Sona Manager does the everyday upkeep for you. Open it from the menu:
-System, Administration, Sona Manager. The tabs are in a list down the
-left side. Control+Page Down goes to the next tab, Control+Page Up to the
+System, Administration, Sona Manager. The categories are in a list down
+the left side. Control+Page Down goes to the next category, Control+Page Up to the
 one before, and Alt with a letter goes straight to one (F1 lists them).
-Tab moves around inside the tab you are on; in a list, the arrow keys
-move and Tab leaves the list. The Tabs menu (F10, then Right arrow)
-hides the tabs you don't use.
+Tab moves around inside the category you are on; in a list, the arrow keys
+move and Tab leaves the list. The Categories menu (F10, then Right
+arrow) hides the categories you don't use.
 
 - Find New Software (Alt+N): type what you want (for example: email,
   or audio editor) and press Enter. In the results, Space or Enter picks
@@ -151,7 +151,7 @@ hides the tabs you don't use.
   Zoom, Signal, Chrome, LibreOffice, Audacity, OBS and Steam. Show picks
   a kind: chat and calls, web browsers, music and video, games and so
   on. Space or Enter picks one to install, the same as in Find New
-  Software (your picks are shared between the two tabs). Delete
+  Software (your picks are shared between the two categories). Delete
   uninstalls one you installed, after asking. T tries it without
   installing.
 - Installed Programs (Alt+I): every program on the computer. Delete
@@ -225,7 +225,7 @@ The programs you add are kept in /etc/nixos/sona-apps.json.
 Services
 --------
 
-Sona Manager's Recommended Services tab switches things on and off. Select one and
+Sona Manager's Recommended Services category switches things on and off. Select one and
 press Enter or Space; it asks before changing anything.
 
 - SSH: log in to this computer from another one. On.
@@ -245,19 +245,19 @@ press Enter or Space; it asks before changing anything.
 In a terminal: sona service lists them, and sona service ssh off (or on)
 switches one. Your changes are kept in /etc/nixos/sona-services.json.
 
-All Services (advanced): this tab lists every service and switch NixOS
+All Services (advanced): this category lists every service and switch NixOS
 has, about 1500 of them. Type words in its Find box (for example: media
 server) and press Enter, then Tab to the list, and press Enter or Space
 on one to switch it on or off. Most are for servers, so only switch on
 what you know you need. Some need more settings than a switch; if one
-won't switch on, nothing is changed and the Log tab says why. Services
+won't switch on, nothing is changed and the Log category says why. Services
 that are part of Sona itself can't be switched off here.
 
 In a terminal: sona service --all media lists the matching ones, and
 sona service services.jellyfin on switches one on. These are kept in
 /etc/nixos/sona-extra-services.json.
 
-The Accounts, System and Settings tabs keep their changes in
+The Accounts, System and Settings categories keep their changes in
 /etc/nixos/sona-users.json and /etc/nixos/sona-settings.json. They win
 over Sona's own settings, so nothing else has to be edited.
 
