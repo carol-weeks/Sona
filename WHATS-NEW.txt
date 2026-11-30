@@ -10,6 +10,10 @@ says.
 November 30, 2026
 -----------------
 
+- RHVoice is installed, with its 8 English voices (Alan, BDL, CLB, Dasha,
+  Evgeniy, KSP, Lyubov and SLT), as another voice for programs that speak
+  through Speech Dispatcher. OpenEVV stays the default voice.
+
 - Cloud storage: a new Cloud Storage category in Sona Manager (also in
   the menu). Add a Google Drive, OneDrive, Dropbox, Box or pCloud account
   (your web browser opens to sign in), or a Nextcloud, WebDAV or SFTP

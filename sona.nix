@@ -24,6 +24,20 @@ let
   fenrir = pkgs.callPackage ./fenrir.nix { };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
+  # RHVoice with English only: its 8 English voices (Alan, BDL, CLB, Dasha,
+  # Evgeniy, KSP, Lyubov, SLT) instead of every language, which is about
+  # 1 GB. To add a language later, keep its folder here too.
+  rhvoice-english = pkgs.rhvoice.overrideAttrs (old: {
+    postInstall = (old.postInstall or "") + ''
+      cd $out/share/RHVoice
+      for d in languages/*; do
+        [ "$(basename "$d")" = English ] || rm -rf "$d"
+      done
+      for v in voices/*; do
+        grep -q -i -E '^[[:space:]]*language[[:space:]]*=[[:space:]]*English' "$v/voice.info" || rm -rf "$v"
+      done
+    '';
+  });
   sona-dictate = pkgs.callPackage ./dictate.nix { };
   # Runs a Windows program with Wine when it's opened in the file manager.
   # Wine's own entry misses the type file managers give .exe files
@@ -98,13 +112,15 @@ in
   # Fenrir on the text consoles, RS Games, TeamTalk's announcements, spd-say.
   # Linda has OpenEVV built in and doesn't need this.
   services.speechd.enable = true;
-  # Its voice is OpenEVV (Eloquence), the same voice as Linda, with eSpeak
-  # NG as the second choice. Only these two are loaded, so speech-dispatcher
-  # can never fall back to the Pico voice, which is hard to understand.
+  # Its voice is OpenEVV (Eloquence), the same voice as Linda. RHVoice (8
+  # English voices) and eSpeak NG are there too, for programs that let you
+  # pick a voice. Only these three are loaded, so speech-dispatcher can never
+  # fall back to the Pico voice, which is hard to understand.
   services.speechd.config =
     builtins.readFile "${config.services.speechd.package}/etc/speech-dispatcher/speechd.conf"
     + ''
       AddModule "openevv" "${openevv-speechd}/libexec/speech-dispatcher-modules/sd_openevv" "openevv.conf"
+      AddModule "rhvoice" "${rhvoice-english}/libexec/speech-dispatcher-modules/sd_rhvoice" "rhvoice.conf"
       AddModule "espeak-ng" "sd_espeak-ng" "espeak-ng.conf"
       DefaultModule openevv
       DefaultLanguage "en"
@@ -112,6 +128,7 @@ in
     '';
   services.speechd.modules.openevv =
     builtins.readFile "${openevv-speechd}/etc/speech-dispatcher/modules/openevv.conf";
+  services.speechd.modules.rhvoice = "";
   services.speechd.modules.espeak-ng =
     builtins.readFile "${config.services.speechd.package}/etc/speech-dispatcher/modules/espeak-ng.conf";
 
