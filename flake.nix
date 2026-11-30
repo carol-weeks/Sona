@@ -109,7 +109,33 @@
           }
         ];
       };
-      packages.x86_64-linux.sona-iso =
-        self.nixosConfigurations.sona-iso.config.system.build.isoImage;
+      # The live ISO, and Sona's own programs (the ones NixOS doesn't have),
+      # so GitHub can build them for the Sona download server and keep their
+      # versions up to date (.github/workflows).
+      packages.x86_64-linux =
+        let
+          # The package set of an ordinary installed Sona computer (not the
+          # ISO's, which changes the installer), so what GitHub builds is
+          # exactly what Sona computers ask the download server for.
+          pkgs = (sonaSystem {
+            dir = ./.;
+            modules = [{
+              fileSystems."/".device = "/dev/disk/by-label/root";
+              boot.loader.grub.enable = false;
+            }];
+          }).pkgs;
+          wine = pkgs.wineWow64Packages.unstable;
+        in
+        {
+          sona-iso = self.nixosConfigurations.sona-iso.config.system.build.isoImage;
+          teamtalk = pkgs.callPackage ./teamtalk.nix { };
+          rsgames = pkgs.callPackage ./rsgames.nix { };
+          barnard = pkgs.callPackage ./barnard.nix { };
+          fenrir = pkgs.callPackage ./fenrir.nix { };
+          sona-dictate = pkgs.callPackage ./dictate.nix { };
+          virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
+          wine-access = pkgs.callPackage ./wine-access.nix { inherit wine; };
+          xp-theme = pkgs.callPackage ./xp-theme.nix { };
+        };
     };
 }

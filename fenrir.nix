@@ -25,7 +25,7 @@
 
 buildGoModule (finalAttrs: {
   pname = "fenrir";
-  version = "0-unstable-2026-11-08";
+  version = "2026.10.31-unstable-2026-11-08";
 
   src = fetchgit {
     url = "https://git.stormux.org/storm/fenrir.git";

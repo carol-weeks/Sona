@@ -23,7 +23,7 @@
 
 buildGoModule {
   pname = "barnard";
-  version = "0-unstable-2026-11-11";
+  version = "2026.09.29-unstable-2026-11-11";
 
   src = fetchgit {
     url = "https://git.stormux.org/storm/barnard.git";
