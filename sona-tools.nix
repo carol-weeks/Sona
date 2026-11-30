@@ -19,6 +19,11 @@ let
     nativeBuildInputs = [ pkgs.gobject-introspection pkgs.wrapGAppsHook3 ];
     buildInputs = [ pkgs.gtk3 python ];
     dontBuild = true;
+    # MATE's keyboard, mouse and touchpad settings, for the Keyboard and
+    # Mouse category (they are only in mate-settings-daemon's own folder).
+    preFixup = ''
+      gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : "${pkgs.mate.mate-settings-daemon}/share/gsettings-schemas/${pkgs.mate.mate-settings-daemon.name}")
+    '';
     installPhase = ''
       install -Dm755 sona $out/bin/sona
       install -Dm644 popular.json $out/share/sona/popular.json
@@ -49,6 +54,9 @@ let
       tab recommended "Services" "Switch services such as Bluetooth, SSH and printing on and off" preferences-system "Settings;System;"
       tab bluetooth "Bluetooth" "Pair and connect headphones, speakers, keyboards and other devices" bluetooth "Settings;HardwareSettings;"
       tab hardware "Hardware" "Find and fix hardware problems, like graphics or Wi-Fi drivers" computer "Settings;HardwareSettings;"
+      tab keyboard "Keyboard and Mouse" "Key repeat, mouse speed, and touchpad settings like tap to click" input-keyboard "Settings;HardwareSettings;"
+      tab display "Display" "Screen resolution and the main screen" video-display "Settings;HardwareSettings;"
+      tab defaults "Default Programs" "Which program opens web links, email, music, videos, pictures and documents" preferences-desktop "Settings;X-MATE-PersonalSettings;"
       tab power "Power" "Power mode, battery, brightness, and what the lid and power button do" battery "Settings;HardwareSettings;"
       tab system "System Information" "This computer's hardware and the Sona version" computer "Settings;System;"
       tab disk "Disk Space" "See what is using space, and free some" drive-harddisk "Settings;System;"

@@ -493,6 +493,68 @@ def profile_add(ref, log):
     return f"Installed {ref} for your account. Programs with a window are in the menu."
 
 
+# ---------- keyboard, mouse and touchpad; display; default programs ----------
+
+# (schema, key, what it is, kind, choices). kind: "bool", or "choice" with
+# (value, label) pairs.
+INPUT_SETTINGS = [
+    ("keyboard", "repeat", "Keys repeat when held down", "bool", None),
+    ("keyboard", "delay", "Wait before keys repeat", "choice",
+     [(200, "very short, 0.2 seconds"), (300, "short, 0.3 seconds"),
+      (500, "medium, half a second"), (700, "long, 0.7 seconds"),
+      (1000, "very long, 1 second")]),
+    ("keyboard", "rate", "Repeat speed", "choice",
+     [(10, "slow, 10 a second"), (20, "medium, 20 a second"),
+      (30, "fast, 30 a second"), (50, "very fast, 50 a second")]),
+    ("mouse", "motion-acceleration", "Mouse speed", "choice",
+     [(-1.0, "normal"), (1.0, "slow"), (3.0, "medium"), (6.0, "fast"),
+      (10.0, "very fast")]),
+    ("mouse", "double-click", "Double-click speed", "choice",
+     [(250, "fast"), (400, "medium"), (600, "slow"), (900, "very slow")]),
+    ("mouse", "left-handed", "Left-handed mouse", "bool", None),
+    ("touchpad", "touchpad-enabled", "Touchpad", "bool", None),
+    ("touchpad", "tap-to-click", "Tap the touchpad to click", "bool", None),
+    ("touchpad", "natural-scroll", "Natural scrolling (content follows your fingers)",
+     "bool", None),
+    ("touchpad", "horizontal-two-finger-scrolling",
+     "Scroll sideways with two fingers", "bool", None),
+    ("touchpad", "disable-while-typing", "Ignore the touchpad while typing", "bool", None),
+]
+
+# (what, the file types it opens; the first one decides which programs are offered)
+DEFAULT_KINDS = [
+    ("Web browser", ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"]),
+    ("Email", ["x-scheme-handler/mailto"]),
+    ("Music", ["audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav", "audio/mp4"]),
+    ("Videos", ["video/mp4", "video/x-matroska", "video/webm", "video/x-msvideo"]),
+    ("Pictures", ["image/jpeg", "image/png", "image/gif", "image/webp"]),
+    ("Text files", ["text/plain"]),
+    ("PDF documents", ["application/pdf"]),
+    ("Files and folders", ["inode/directory"]),
+]
+
+
+def screens():
+    """(name, primary, current mode, [modes]) for each connected screen."""
+    out = subprocess.run(["xrandr"], capture_output=True, text=True).stdout
+    found, cur = [], None
+    for line in out.splitlines():
+        m = re.match(r"^(\S+) connected( primary)?", line)
+        if m:
+            cur = [m.group(1), bool(m.group(2)), None, []]
+            found.append(cur)
+            continue
+        if line.startswith(" ") and cur is not None:
+            m = re.match(r"^\s+(\d+x\d+)\s+(.*)$", line)
+            if m:
+                cur[3].append(m.group(1))
+                if "*" in m.group(2):
+                    cur[2] = m.group(1)
+        elif not line.startswith(" "):
+            cur = None
+    return [tuple(s) for s in found]
+
+
 # ---------- hardware ----------
 
 HARDWARE_FILE = "/etc/nixos/sona-hardware.json"
@@ -3205,6 +3267,9 @@ def run_gui(update=False, tab=None):
             self.build_bluetooth()
             self.build_hardware()
             self.build_advanced()
+            self.build_keyboard()
+            self.build_display()
+            self.build_defaults()
             self.build_printers()
             self.build_startup()
             self.build_disk()
@@ -4406,7 +4471,7 @@ def run_gui(update=False, tab=None):
         # ----- tabs: showing, hiding, going to one -----
         TAB_ORDER = ["find", "popular", "installed", "startup", "recommended", "all",
                      "accounts", "sound", "speech", "network", "bluetooth", "power",
-                     "printers", "hardware", "system", "disk", "health", "settings",
+                     "keyboard", "display", "defaults", "printers", "hardware", "system", "disk", "health", "settings",
                      "changes", "update", "advanced", "log"]
         # Hidden until someone shows them in the Categories menu.
         HIDDEN_AT_FIRST = {"advanced"}
@@ -4888,6 +4953,191 @@ def run_gui(update=False, tab=None):
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.say(f"Starting {os.path.basename(path)}. From now on it also runs "
                          "when you open it in the file manager.")
+
+        # ----- Keyboard and Mouse category -----
+
+        def build_keyboard(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Enter switches the selected setting on or off, or lets "
+                      "you choose a new value. Changes work straight away. The keyboard "
+                      "layout is in System.")
+            self.input_list = self.make_list("Keyboard, mouse and touchpad", None, "")
+            page.pack_start(self.titled("Keyboard, mouse and touchpad", self.input_list),
+                            True, True, 0)
+            self.keyed(self.input_list, {"Return": self.input_change,
+                                         "KP_Enter": self.input_change})
+            page.on_show = self.refresh_keyboard
+            self.add_tab(page, "Keyboard and Mouse", [self.input_list], "keyboard")
+
+        def input_settings(self, schema):
+            try:
+                return Gio.Settings.new(f"org.mate.peripherals-{schema}")
+            except Exception:  # noqa: BLE001
+                return None
+
+        def refresh_keyboard(self):
+            keep = self.selected(self.input_list)
+            rows = []
+            for schema, key, what, kind, choices in INPUT_SETTINGS:
+                st = self.input_settings(schema)
+                if not st:
+                    continue
+                value = st.get_value(key).unpack()
+                if kind == "bool":
+                    shown = "on" if value else "off"
+                else:
+                    shown = next((l for v, l in choices if v == value), str(value))
+                rows.append((f"{schema}/{key}", f"{what}: {shown}"))
+            if not rows:
+                rows = [("", "These settings aren't available.")]
+            self.fill(self.input_list, rows)
+            if keep:
+                self.reselect(self.input_list, keep)
+
+        def input_change(self):
+            sel = self.selected(self.input_list)
+            if not sel:
+                return
+            schema, key = sel.split("/", 1)
+            _, _, what, kind, choices = next(x for x in INPUT_SETTINGS
+                                             if x[0] == schema and x[1] == key)
+            st = self.input_settings(schema)
+            if kind == "bool":
+                new = not st.get_boolean(key)
+                st.set_boolean(key, new)
+                self.say(f"{what}: {'on' if new else 'off'}.")
+            else:
+                got = self.choose_from(what, [str(v) for v, _ in choices],
+                                       {str(v): l for v, l in choices})
+                if got is None:
+                    return
+                old = st.get_value(key)
+                value = float(got) if old.get_type_string() == "d" else int(float(got))
+                st.set_value(key, GLib.Variant(old.get_type_string(), value))
+                self.say(f"{what}: {dict((str(v), l) for v, l in choices)[got]}.")
+            Gio.Settings.sync()
+            self.refresh_keyboard()
+
+        # ----- Display category -----
+
+        def build_display(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Enter on a screen chooses its resolution. A new resolution "
+                      "goes back by itself after 15 seconds unless you choose Keep, in "
+                      "case the screen goes blank. M makes the selected screen the main "
+                      "one.")
+            self.screen_list = self.make_list("Screens", None, "No screens found.")
+            page.pack_start(self.titled("Screens", self.screen_list), True, True, 0)
+            self.keyed(self.screen_list, {"Return": self.display_resolution,
+                                          "KP_Enter": self.display_resolution,
+                                          "m": self.display_main})
+            page.on_show = self.refresh_display
+            self.add_tab(page, "Display", [self.screen_list], "display")
+
+        def refresh_display(self):
+            def done(found, error):
+                if error:
+                    self.say("Couldn't read the screens: " + str(found))
+                    return
+                self.screen_info = {s[0]: s for s in found}
+                keep = self.selected(self.screen_list)
+                self.fill(self.screen_list, [
+                    (name, f"{name}{', main screen' if primary else ''}, "
+                           f"{mode or 'off'}" + (f", {len(modes)} resolution"
+                                            f"{'' if len(modes) == 1 else 's'}" if modes else ""))
+                    for name, primary, mode, modes in found])
+                if keep:
+                    self.reselect(self.screen_list, keep)
+            self.background(screens, done)
+
+        def display_main(self):
+            name = self.selected(self.screen_list)
+            if name:
+                subprocess.run(["xrandr", "--output", name, "--primary"])
+                self.say(f"{name} is the main screen.")
+                self.refresh_display()
+
+        def display_resolution(self):
+            name = self.selected(self.screen_list)
+            info = getattr(self, "screen_info", {}).get(name)
+            if not info or not info[3]:
+                return
+            old = info[2]
+            got = self.choose_from(f"Resolution for {name}", info[3],
+                                   {m: m.replace("x", " by ") + (", now" if m == old else "")
+                                    for m in info[3]})
+            if not got or got == old:
+                return
+            subprocess.run(["xrandr", "--output", name, "--mode", got])
+            if self.ask_timed(f"The resolution is now {got.replace('x', ' by ')}. Keep it? "
+                              "It goes back in 15 seconds.", 15):
+                self.say("Kept.")
+            else:
+                if old:
+                    subprocess.run(["xrandr", "--output", name, "--mode", old])
+                self.say("Went back to the resolution before.")
+            self.refresh_display()
+
+        def ask_timed(self, text, seconds):
+            """Yes or No, but No by itself after some seconds."""
+            q = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.NONE, text=text)
+            q.add_button("_Keep", Gtk.ResponseType.YES)
+            q.add_button("_Go back", Gtk.ResponseType.NO)
+            timer = GLib.timeout_add_seconds(
+                seconds, lambda: q.response(Gtk.ResponseType.NO) or False)
+            answer = q.run()
+            if answer != Gtk.ResponseType.NO:
+                GLib.source_remove(timer)
+            q.destroy()
+            return answer == Gtk.ResponseType.YES
+
+        # ----- Default Programs category -----
+
+        def build_defaults(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Which program opens each kind of thing. Enter chooses a "
+                      "different one from the programs that can.")
+            self.default_list = self.make_list("Default programs", None, "")
+            page.pack_start(self.titled("Default programs", self.default_list), True, True, 0)
+            self.keyed(self.default_list, {"Return": self.default_change,
+                                           "KP_Enter": self.default_change})
+            page.on_show = self.refresh_defaults
+            self.add_tab(page, "Default Programs", [self.default_list], "defaults")
+
+        def refresh_defaults(self):
+            keep = self.selected(self.default_list)
+            rows = []
+            for what, types in DEFAULT_KINDS:
+                app = Gio.AppInfo.get_default_for_type(types[0], False)
+                rows.append((what, f"{what}: {app.get_display_name() if app else 'none set'}"))
+            self.fill(self.default_list, rows)
+            if keep:
+                self.reselect(self.default_list, keep)
+
+        def default_change(self):
+            what = self.selected(self.default_list)
+            if not what:
+                return
+            types = dict(DEFAULT_KINDS)[what]
+            apps = {a.get_id(): a for a in Gio.AppInfo.get_all_for_type(types[0])
+                    if a.get_id()}
+            if not apps:
+                self.say("No installed program can open those.")
+                return
+            got = self.choose_from(what, sorted(apps, key=lambda i: apps[i].get_display_name()
+                                                .lower()),
+                                   {i: a.get_display_name() for i, a in apps.items()})
+            if not got:
+                return
+            for t in types:
+                try:
+                    apps[got].set_as_default_for_type(t)
+                except Exception:  # noqa: BLE001
+                    pass
+            self.say(f"{what}: {apps[got].get_display_name()}.")
+            self.refresh_defaults()
 
         # ----- Hardware category -----
 

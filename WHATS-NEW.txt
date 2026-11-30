@@ -24,6 +24,14 @@ November 30, 2026
 - Sona Manager's tabs are now called categories (the Tabs menu is now
   Categories).
 
+- Three more categories in Sona Manager (also in the menu):
+  Keyboard and Mouse (key repeat, mouse speed, double-click speed,
+  left-handed mouse, and touchpad: on or off, tap to click, natural
+  scrolling, two-finger sideways scrolling, ignore while typing); Display
+  (resolution, which goes back by itself after 15 seconds unless you choose
+  Keep, and the main screen); and Default Programs (which program opens
+  web links, email, music, videos, pictures, text files, PDFs and folders).
+
 - A new Hardware category in Sona Manager (also in the menu): it lists the
   main hardware (graphics, Wi-Fi, wired network, sound) and whether each
   one has a working driver, and finds problems Sona can fix: NVIDIA
