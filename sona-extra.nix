@@ -74,6 +74,17 @@ in
       services.qemuGuest.enable = true;
       services.spice-vdagentd.enable = true;
     }
+    # Face recognition (Howdy) with an IR camera, from Sign-in and Security.
+    ++ lib.optional (hardware ? face) {
+      services.howdy = {
+        enable = true;
+        settings.video.device_path = hardware.face.device;
+      };
+      services.linux-enable-ir-emitter = {
+        enable = true;
+        device = hardware.face.video;
+      };
+    }
     ++ lib.optional (hardware.all-firmware or false) {
       hardware.enableAllFirmware = true;
     }

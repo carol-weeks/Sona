@@ -33,6 +33,7 @@ to edit Nix files by hand.
 import json
 import re
 import os
+import pwd
 import shutil
 import socket
 import subprocess
@@ -735,6 +736,90 @@ def do_hardware_fix(fix_id, log):
     else:
         os.remove(HARDWARE_FILE)
     raise RuntimeError("That didn't work, so nothing was changed. The log says why.")
+
+
+# ---------- sign-in and security: face recognition, password ----------
+
+def ir_camera():
+    """(name, /dev/v4l/by-path/... path, videoN) of an infrared camera, the
+    kind face recognition needs, or None."""
+    base = "/sys/class/video4linux"
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return None
+    for video in names:
+        name = read(os.path.join(base, video, "name"))
+        if not re.search(r"\bIR\b|infrared|Integrated I\b", name, re.I):
+            continue
+        if read(os.path.join(base, video, "index")) not in ("", "0"):
+            continue
+        # Camera names are cut short by Linux ("Integrated Camera: Integrated I").
+        nice = name.split(":")[0].strip() + ", infrared" if ":" in name else name
+        for d in ("/dev/v4l/by-path", "/dev/v4l/by-id"):
+            try:
+                for link in sorted(os.listdir(d)):
+                    if os.path.realpath(os.path.join(d, link)) == f"/dev/{video}":
+                        return nice, os.path.join(d, link), video
+            except OSError:
+                pass
+        return nice, f"/dev/{video}", video
+    return None
+
+
+def face_state():
+    return load_json(HARDWARE_FILE, {}).get("face")
+
+
+def do_face(on, log):
+    """Switch face recognition (Howdy) on or off, and rebuild."""
+    need_flake()
+    old = load_json(HARDWARE_FILE, {})
+    new = dict(old)
+    if on:
+        cam = ir_camera()
+        if not cam:
+            raise RuntimeError("This computer has no IR camera, which face recognition "
+                               "needs.")
+        new["face"] = {"device": cam[1], "video": cam[2]}
+    else:
+        new.pop("face", None)
+    had_file = os.path.exists(HARDWARE_FILE)
+    save_json(HARDWARE_FILE, new)
+    if rebuild(log):
+        return ("Face recognition is on. Now add your face." if on
+                else "Face recognition is off.")
+    if had_file:
+        save_json(HARDWARE_FILE, old)
+    else:
+        os.remove(HARDWARE_FILE)
+    raise RuntimeError("That didn't work, so nothing was changed. The log says why.")
+
+
+def face_add(user, log):
+    """Teach face recognition someone's face (runs as root)."""
+    log("Look at the camera, about an arm's length away, until this finishes.")
+    r = subprocess.run(["howdy", "-U", user, "add"], input="Sona\n",
+                       capture_output=True, text=True, timeout=120)
+    text = (r.stdout + r.stderr).strip()
+    if r.returncode != 0 or "rror" in text:
+        reason = next((l for l in text.splitlines() if "rror" in l or "dark" in l.lower()),
+                      text.splitlines()[-1] if text else "it didn't work")
+        raise RuntimeError("Couldn't add your face: " + reason + ". If every picture "
+                           "was too dark, the camera's IR light isn't on yet; a "
+                           "sighted helper can switch it on with: sudo "
+                           "linux-enable-ir-emitter configure")
+    return "Your face is added. Next time you're asked for your password, look at the "\
+           "camera; typing the password still works too."
+
+
+def set_password(user, password):
+    """Change someone's password (runs as root)."""
+    r = subprocess.run(["chpasswd"], input=f"{user}:{password}\n", capture_output=True,
+                       text=True)
+    if r.returncode != 0:
+        raise RuntimeError("Couldn't change the password: " + r.stderr.strip())
+    return "The password is changed."
 
 
 # ---------- Bluetooth ----------
@@ -2972,6 +3057,20 @@ def cli(argv):
                     print(f"Problem ({f['id']}): {f['title']} Fix: {f['fix']}")
                 if not found:
                     print("No hardware problems found.")
+        elif cmd == "face" and args[:1] in (["on"], ["off"], ["add"]):
+            code = as_root(argv)
+            if code is not None:
+                return code
+            if args[0] == "add":
+                result_out(face_add(args[1] if len(args) > 1 else
+                                    os.environ.get("SUDO_USER", "root"), log))
+            else:
+                result_out(do_face(args[0] == "on", log))
+        elif cmd == "password" and len(args) == 1:
+            code = as_root(argv)
+            if code is not None:
+                return code
+            result_out(set_password(args[0], sys.stdin.readline().rstrip("\n")))
         elif cmd in ("service", "services"):
             states = service_states()
             if args and args[0] == "--all":
@@ -3495,6 +3594,7 @@ def run_gui(update=False, tab=None):
             self.build_display()
             self.build_defaults()
             self.build_cloud()
+            self.build_security()
             self.build_printers()
             self.build_startup()
             self.build_disk()
@@ -3511,8 +3611,7 @@ def run_gui(update=False, tab=None):
                               ("_Done getting help", lambda: self.get_help(False)),
                               ("Get help from a sighted helper (TeamViewer)",
                                self.sighted_help),
-                              ("Done with sighted help", self.sighted_help_stop),
-                              ("Set up _fingerprint", self.setup_fingerprint)):
+                              ("Done with sighted help", self.sighted_help_stop)):
                 b = Gtk.Button.new_with_label(nm(label))
                 b.connect("clicked", lambda w, f=cb: f())
                 page.pack_start(b, False, False, 0)
@@ -4706,7 +4805,8 @@ def run_gui(update=False, tab=None):
         # ----- tabs: showing, hiding, going to one -----
         TAB_ORDER = ["find", "popular", "installed", "startup", "recommended", "all",
                      "accounts", "sound", "speech", "network", "bluetooth", "power",
-                     "keyboard", "display", "defaults", "cloud", "printers", "hardware", "system", "disk", "health", "settings",
+                     "keyboard", "display", "defaults", "cloud", "security", "printers",
+                     "hardware", "system", "disk", "health", "settings",
                      "changes", "update", "advanced", "log"]
         # Hidden until someone shows them in the Categories menu.
         HIDDEN_AT_FIRST = {"advanced"}
@@ -5381,6 +5481,87 @@ def run_gui(update=False, tab=None):
                     pass
             self.say(f"{what}: {apps[got].get_display_name()}.")
             self.refresh_defaults()
+
+        # ----- Sign-in and Security category -----
+
+        def build_security(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "How you get into this computer: your password, your "
+                      "fingerprint, and your face with an IR camera. Face recognition "
+                      "is handy but less safe than a password: a good photo can "
+                      "sometimes fool it. Automatic login is in Accounts.")
+            self.sec_list = self.make_list("Sign-in", None, "")
+            page.pack_start(self.titled("Sign-in", self.sec_list), True, True, 0)
+            btns = self.buttons(page, [
+                ("Set up fingerprint", self.setup_fingerprint),
+                ("Set up face recognition", self.face_setup),
+                ("Turn face recognition off", self.face_off),
+                ("Change my password", self.change_password),
+            ])
+            page.on_show = self.refresh_security
+            self.add_tab(page, "Sign-in and Security", [self.sec_list] + btns, "security")
+
+        def refresh_security(self):
+            def read_state():
+                return fingerprint_reader(), ir_camera(), face_state()
+
+            def done(result, error):
+                if error:
+                    self.say("Couldn't read the sign-in settings: " + str(result))
+                    return
+                finger, cam, face = result
+                rows = [("finger", "Fingerprint reader: " + (finger or "none found")),
+                        ("camera", "IR camera for face recognition: "
+                                   + (cam[0] if cam else "none found")),
+                        ("face", "Face recognition: " + ("on" if face else "off"))]
+                self.fill(self.sec_list, rows)
+            self.background(read_state, done)
+
+        def face_setup(self):
+            if not self.need_installed():
+                return
+            if not ir_camera():
+                self.say("This computer has no IR camera, which face recognition needs.")
+                return
+            me = pwd.getpwuid(os.getuid()).pw_name
+
+            def add(r=None, e=False):
+                if e:
+                    self.tell(r, e)
+                    return
+                if r:
+                    self.say(r)
+                self.work("Adding your face. Look at the camera.",
+                          self.as_root(["face", "add", me]),
+                          lambda r2, e2: (self.tell(r2, e2), self.refresh_security()))
+            if face_state():
+                add()
+            elif self.ask("Turn on face recognition? It takes a few minutes. Then "
+                          "you'll look at the camera so it learns your face. It is "
+                          "less safe than a password."):
+                self.work("Turning on face recognition. You may be asked for your "
+                          "password.", self.as_root(["face", "on"]),
+                          lambda r, e: add(r, e))
+
+        def face_off(self):
+            if not face_state():
+                self.say("Face recognition is already off.")
+                return
+            if self.ask("Turn face recognition off?"):
+                self.work("Turning face recognition off.", self.as_root(["face", "off"]),
+                          lambda r, e: (self.tell(r, e), self.refresh_security()))
+
+        def change_password(self):
+            me = pwd.getpwuid(os.getuid()).pw_name
+            got = self.form("Change my password", [
+                ("New password:", "password", ""),
+                ("Type it again:", "password", "")], ok="_Change",
+                check=lambda v: None if v[0] and v[0] == v[1]
+                else "The two passwords aren't the same.")
+            if got:
+                self.work("Changing your password. You may be asked for the old one.",
+                          self.as_root(["password", me], stdin=got[0] + "\n"),
+                          lambda r, e: self.tell(r, e))
 
         # ----- Cloud Storage category -----
 
