@@ -109,19 +109,40 @@ def main_program(name):
     return name
 
 
-def run_logged(cmd, log):
-    """Run a command, passing each output line to log. True if it worked."""
+def run_logged(cmd, log, codes=False):
+    """Run a command, passing each output line to log. True if it worked,
+    or with codes=True, the command's exit code."""
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, bufsize=1)
     for line in p.stdout:
         log(line.rstrip())
-    return p.wait() == 0
+    code = p.wait()
+    return code if codes else code == 0
+
+
+def failed_services():
+    """The names of the services that failed to start, without .service."""
+    out = subprocess.run(["systemctl", "list-units", "--failed", "--plain",
+                          "--no-legend", "--type=service"],
+                         capture_output=True, text=True)
+    return [line.split()[0].removesuffix(".service")
+            for line in out.stdout.splitlines() if line.split()]
 
 
 def rebuild(log):
     global REBUILT
     log("Building the new system. This can take a few minutes.")
-    ok = run_logged(["nixos-rebuild", "switch", "--flake", flake()], log)
+    code = run_logged(["nixos-rebuild", "switch", "--flake", flake()], log, codes=True)
+    # 4 means the new system is in place and running, but some background
+    # service did not start. That is not a failed update, so say which
+    # service it was instead of saying nothing changed.
+    if code == 4:
+        names = failed_services()
+        log("The new system is in place, but "
+            + (("these services didn't start: " + ", ".join(names)) if names
+               else "a service didn't start")
+            + ". Everything else works. Restarting the computer often fixes it.")
+    ok = code in (0, 4)
     if ok:
         REBUILT = True
     return ok

@@ -226,6 +226,12 @@ in
 
   # VMware Workstation, with its networking and USB pass-through services.
   virtualisation.vmware.host.enable = on.vmware;
+  # VMware's USB pass-through can't work when Sona itself runs in a virtual
+  # machine, and its failing to start made updates there look as if they had
+  # failed. In a virtual machine it is skipped instead.
+  systemd.services.vmware-usbarbitrator = lib.mkIf on.vmware {
+    unitConfig.ConditionVirtualization = "!vm";
+  };
 
   # A fix for a bug in NixOS 26.11 (found 2026-11-28 while testing this
   # setup). NixOS 26.11 expects every kernel driver to come with a small
