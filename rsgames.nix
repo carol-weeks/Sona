@@ -10,6 +10,10 @@
 #   - Its own copy of the ALSA sound library is left out, so it uses
 #     NixOS's. Its own copy can't read NixOS's settings that send ALSA sound
 #     to PipeWire, and crashed at startup when it opened the sound card.
+#   - It speaks through Speech Dispatcher, with the "speechd" Python module,
+#     which the download doesn't include (on other Linux systems it comes
+#     from python3-speechd). Without it RS Games is silent, so its menus
+#     never speak. NixOS's copy of the module is added next to its own.
 # Its settings and logs go in ~/.ZGP.
 
 {
@@ -23,6 +27,8 @@
   libdrm,
   libxcb,
   alsa-lib,
+  speechd,
+  python3,
 }:
 
 let
@@ -57,6 +63,11 @@ stdenvNoCC.mkDerivation {
     cp -r . $out/share/rsgames/
     # NixOS's ALSA library is used instead (see the top of this file).
     rm -f $out/share/rsgames/_internal/libasound.so.2
+    # Speech (see the top of this file).
+    mkdir -p $out/share/rsgames/_internal/speechd
+    for f in __init__.py client.py paths.py; do
+      install -m644 ${speechd}/${python3.sitePackages}/speechd/$f $out/share/rsgames/_internal/speechd/$f
+    done
 
     mkdir -p $out/bin
     cat > $out/bin/rsgames <<EOF
