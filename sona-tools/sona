@@ -2604,8 +2604,8 @@ and shows them again.
 
 Find New Software: type in the search box and press Enter. In the
 results, Space or Enter picks a program and T tries it once without
-installing it. Install picked programs (Alt+C) asks once, then installs
-everything you picked; No clears your picks.
+installing it. Install picked programs (Control+Enter in the list) asks once, then
+installs everything you picked; No clears your picks.
 
 Popular Software: programs most people want, like Discord, Zoom, Chrome
 and LibreOffice. Show picks a kind (chat, music, games and so on). Space
@@ -2808,8 +2808,9 @@ def run_gui(update=False, tab=None):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             note = Gtk.Label(xalign=0, label=(
                 "Programs most people want. Space or Enter picks the selected one "
-                "to install (press it again to unpick it), then Install picked "
-                "programs installs everything you picked, after asking. Delete "
+                "to install (press it again to unpick it). Control+Enter, or the "
+                "Install picked programs button, installs everything you picked, "
+                "after asking. Delete "
                 "uninstalls one you installed. T tries one without installing."))
             note.set_line_wrap(True)
             page.pack_start(note, False, False, 4)
@@ -3786,7 +3787,7 @@ def run_gui(update=False, tab=None):
         # ----- picking programs to install together -----
 
         def pick_button(self, page):
-            b = Gtk.Button.new_with_mnemonic(nm("Install pi_cked programs"))
+            b = Gtk.Button.new_with_label("Install picked programs")
             b.connect("clicked", lambda w: self.install_picked())
             page.pack_start(b, False, False, 4)
             self.pick_buttons.append(b)
@@ -3795,10 +3796,9 @@ def run_gui(update=False, tab=None):
 
         def update_pick_buttons(self):
             n = len(self.picked)
-            text = nm("Install pi_cked programs") + (f" ({n})" if n else "")
+            text = "Install picked programs" + (f" ({n})" if n else "")
             for b in self.pick_buttons:
                 b.set_label(text)
-                b.set_use_underline(True)
 
         def toggle_pick(self, lb, name, label):
             row = lb.get_selected_row()
@@ -3807,8 +3807,8 @@ def run_gui(update=False, tab=None):
                 self.say(f"Unpicked {label}. {len(self.picked)} picked.")
             else:
                 self.picked[name] = label
-                self.say(f"Picked {label}. {len(self.picked)} picked. Install picked "
-                         "programs installs them.")
+                self.say(f"Picked {label}. {len(self.picked)} picked. Control+Enter "
+                         "installs everything you picked.")
             # Show the pick in every list the program is in.
             for other in (self.results, self.popular):
                 for r in other.get_children():
@@ -3870,6 +3870,9 @@ def run_gui(update=False, tab=None):
             self.tell(result, error)
 
         def on_popular_key(self, widget, event):
+            if self.control_enter(event):
+                self.install_picked()
+                return True
             if not self.plain(event):
                 return False
             key = Gdk.keyval_name(event.keyval)
@@ -4893,10 +4896,17 @@ def run_gui(update=False, tab=None):
             self.work("Stopping sighted help.", fn, lambda r, e: self.tell(r, e))
 
         # ----- keys in the lists -----
+        def control_enter(self, event):
+            return (event.state & Gdk.ModifierType.CONTROL_MASK
+                    and Gdk.keyval_name(event.keyval) in ("Return", "KP_Enter"))
+
         def plain(self, event):
             return not event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK)
 
         def on_results_key(self, widget, event):
+            if self.control_enter(event):
+                self.install_picked()
+                return True
             if not self.plain(event):
                 return False
             key = Gdk.keyval_name(event.keyval)

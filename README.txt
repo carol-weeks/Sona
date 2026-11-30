@@ -145,8 +145,8 @@ hides the tabs you don't use.
   or audio editor) and press Enter. In the results, Space or Enter picks
   a program (press it again to unpick it), and T tries it once without
   installing it. When you have picked everything you want, Install
-  picked programs (Alt+C) asks once and installs them all together; No
-  clears your picks.
+  picked programs (Control+Enter in the list, or the button below it)
+  asks once and installs them all together; No clears your picks.
 - Popular Software (Alt+P): programs most people want, like Discord,
   Zoom, Signal, Chrome, LibreOffice, Audacity, OBS and Steam. Show picks
   a kind: chat and calls, web browsers, music and video, games and so
