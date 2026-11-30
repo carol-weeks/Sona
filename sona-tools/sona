@@ -34,6 +34,7 @@ import json
 import re
 import os
 import shutil
+import socket
 import subprocess
 import sys
 
@@ -456,6 +457,64 @@ def battery_lines():
             health = info["capacity"].split(".")[0].rstrip("%")
             lines.append(f"Battery health: it holds {health}% of what it held when new.")
     return lines
+
+
+# ---------- Bluetooth ----------
+
+BT_KINDS = {
+    "audio-headset": "headset", "audio-headphones": "headphones",
+    "audio-card": "speaker", "input-keyboard": "keyboard", "input-mouse": "mouse",
+    "input-tablet": "tablet", "input-gaming": "game controller", "phone": "phone",
+    "computer": "computer", "printer": "printer", "camera-video": "camera",
+}
+
+
+def bt(*args, timeout=20):
+    return subprocess.run(["bluetoothctl", *args], capture_output=True, text=True,
+                          timeout=timeout)
+
+
+def bt_adapter():
+    """{Powered, Discoverable, ...} of the Bluetooth adapter, or None."""
+    try:
+        out = bt("show", timeout=8).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if "Controller" not in out:
+        return None
+    info = {}
+    for line in out.splitlines():
+        if ":" in line and line.startswith(("\t", " ")):
+            k, v = line.strip().split(":", 1)
+            info[k] = v.strip()
+    return info
+
+
+def bt_devices():
+    """(address, name, kind, paired, connected) for every known device."""
+    found = []
+    for line in bt("devices", timeout=8).stdout.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) < 2 or parts[0] != "Device":
+            continue
+        address = parts[1]
+        name = parts[2] if len(parts) > 2 else address
+        info = {}
+        for l in bt("info", address, timeout=8).stdout.splitlines():
+            if ":" in l:
+                k, v = l.strip().split(":", 1)
+                info[k] = v.strip()
+        found.append((address, info.get("Alias", name),
+                      BT_KINDS.get(info.get("Icon", ""), ""),
+                      info.get("Paired") == "yes", info.get("Connected") == "yes"))
+    # Connected first, then paired, then the rest by name, and last the
+    # devices that don't say their name (only their address).
+    def unnamed(d):
+        return re.fullmatch(r"[0-9A-Fa-f]{2}([-:][0-9A-Fa-f]{2}){5}", d[1]) is not None
+    found = [(a, "Unnamed device" if unnamed((a, n)) else n, k, p, c)
+             for a, n, k, p, c in found]
+    return sorted(found, key=lambda d: (not d[4], not d[3], d[1] == "Unnamed device",
+                                        d[1].lower()))
 
 
 # ---------- settings, the System category, and accounts ----------
@@ -3006,6 +3065,7 @@ def run_gui(update=False, tab=None):
             self.build_speech()
             self.build_network()
             self.build_power()
+            self.build_bluetooth()
             self.build_printers()
             self.build_startup()
             self.build_disk()
@@ -4584,6 +4644,135 @@ def run_gui(update=False, tab=None):
                 Gio.Settings.sync()
                 self.say("Changed.")
                 self.refresh_power_opts()
+
+        # ----- Bluetooth category -----
+
+        def build_bluetooth(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Enter pairs and connects the selected device, or "
+                      "disconnects it if it's connected. Delete forgets a device. To add "
+                      "a new one, put it in pairing mode, then use Search for devices.")
+            self.bt_list = self.make_list("Bluetooth devices", None,
+                                          "No devices yet. Use Search for devices.")
+            page.pack_start(self.titled("Bluetooth devices", self.bt_list), True, True, 0)
+            self.keyed(self.bt_list, {"Return": self.bt_enter, "KP_Enter": self.bt_enter,
+                                      "Delete": self.bt_forget, "KP_Delete": self.bt_forget})
+            self.bt_buttons = self.buttons(page, [
+                ("Search for devices", self.bt_search),
+                ("Let other devices find this computer", self.bt_visible),
+                ("Turn Bluetooth off", self.bt_power),
+            ])
+            page.on_show = self.refresh_bluetooth
+            self.add_tab(page, "Bluetooth", [self.bt_list] + self.bt_buttons, "bluetooth")
+
+        def refresh_bluetooth(self, then=None):
+            def read():
+                adapter = bt_adapter()
+                return adapter, (bt_devices() if adapter else [])
+
+            def done(result, error):
+                if error:
+                    self.say("Couldn't read Bluetooth: " + str(result))
+                    return
+                adapter, devices = result
+                self.bt_on = bool(adapter) and adapter.get("Powered") == "yes"
+                self.bt_buttons[2].set_label("Turn Bluetooth off" if self.bt_on
+                                             else "Turn Bluetooth on")
+                if not adapter:
+                    self.fill(self.bt_list, [("", "No Bluetooth found. If the computer has "
+                                              "Bluetooth, switch it on in Recommended "
+                                              "Services.")])
+                    return
+                keep = self.selected(self.bt_list)
+                rows = []
+                for address, name, kind, paired, connected in devices:
+                    state = "connected" if connected else "paired" if paired else "not paired"
+                    rows.append((address, f"{name}{', ' + kind if kind else ''}, {state}"))
+                if not self.bt_on:
+                    rows.insert(0, ("", "Bluetooth is off. Turn Bluetooth on is below."))
+                self.fill(self.bt_list, rows)
+                if keep:
+                    self.reselect(self.bt_list, keep)
+                if then:
+                    then()
+            self.background(read, done)
+
+        def bt_run(self, start, steps, done_text):
+            """Run bluetoothctl steps in the background, saying how it went."""
+            self.say(start)
+
+            def run():
+                for args in steps:
+                    r = bt(*args, timeout=40)
+                    text = (r.stdout + r.stderr)
+                    if r.returncode != 0 or "Failed" in text or "not available" in text:
+                        reason = next((l.strip() for l in text.splitlines()
+                                       if "Failed" in l or "rror" in l), "it didn't work")
+                        raise RuntimeError(reason)
+                return done_text
+
+            def done(result, error):
+                self.say(("That didn't work: " if error else "") + str(result))
+                self.refresh_bluetooth()
+            self.background(run, done)
+
+        def bt_selected(self):
+            address = self.selected(self.bt_list)
+            if not address:
+                return None, None
+            row = self.bt_list.get_selected_row()
+            return address, row.plain_text.split(",")[0]
+
+        def bt_enter(self):
+            address, name = self.bt_selected()
+            if not address:
+                return
+            text = self.bt_list.get_selected_row().plain_text
+            if text.endswith("connected") and not text.endswith("not connected"):
+                self.bt_run(f"Disconnecting {name}.", [("disconnect", address)],
+                            f"{name} is disconnected.")
+            elif text.endswith("not paired"):
+                self.bt_run(f"Pairing with {name}. If it shows or asks for a code, "
+                            "answer it on the device and in the window that opens.",
+                            [("pair", address), ("trust", address), ("connect", address)],
+                            f"{name} is paired and connected.")
+            else:
+                self.bt_run(f"Connecting {name}.", [("connect", address)],
+                            f"{name} is connected.")
+
+        def bt_forget(self):
+            address, name = self.bt_selected()
+            if address and self.ask(f"Forget {name}? To use it again, you'll have to pair "
+                                    "it again."):
+                self.bt_run(f"Forgetting {name}.", [("remove", address)],
+                            f"{name} is forgotten.")
+
+        def bt_search(self):
+            if not getattr(self, "bt_on", False):
+                self.say("Bluetooth is off. Turn it on first.")
+                return
+            self.say("Searching for 10 seconds. Put the device in pairing mode now.")
+
+            def run():
+                bt("--timeout", "10", "scan", "on", timeout=20)
+                return None
+
+            def done(result, error):
+                self.refresh_bluetooth(lambda: self.say(
+                    "Search done. New devices say not paired; Enter pairs one."))
+            self.background(run, done)
+
+        def bt_visible(self):
+            self.bt_run("Other devices can find this computer for the next 3 minutes.",
+                        [("discoverable-timeout", "180"), ("discoverable", "on")],
+                        "This computer can be found for 3 minutes, as "
+                        f"{socket.gethostname()}.")
+
+        def bt_power(self):
+            on = not getattr(self, "bt_on", False)
+            self.bt_run(f"Turning Bluetooth {'on' if on else 'off'}.",
+                        [("power", "on" if on else "off")],
+                        f"Bluetooth is {'on' if on else 'off'}.")
 
         # ----- Speech category -----
         def build_speech(self):
