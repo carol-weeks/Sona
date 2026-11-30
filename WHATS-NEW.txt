@@ -10,6 +10,13 @@ says.
 November 30, 2026
 -----------------
 
+- Installing programs in Sona Manager no longer happens with one press of
+  Enter. In Find New Software and Popular Software, Space or Enter now
+  picks a program (press it again to unpick it). When you're done, Install
+  picked programs (Alt+C) lists everything you picked and asks once: Yes
+  installs them all together, No clears your picks. In Popular Software,
+  Delete uninstalls one you installed.
+
 - OpenEVV, Linda's voice, is now also the voice of everything else that
   talks through Speech Dispatcher: Fenrir on the text consoles, RS Games,
   TeamTalk's announcements and spd-say. eSpeak NG is still there as the

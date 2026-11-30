@@ -142,13 +142,18 @@ move and Tab leaves the list. The Tabs menu (F10, then Right arrow)
 hides the tabs you don't use.
 
 - Find New Software (Alt+N): type what you want (for example: email,
-  or audio editor) and press Enter. In the results, Enter installs the
-  selected program, and T tries it once without installing it.
+  or audio editor) and press Enter. In the results, Space or Enter picks
+  a program (press it again to unpick it), and T tries it once without
+  installing it. When you have picked everything you want, Install
+  picked programs (Alt+C) asks once and installs them all together; No
+  clears your picks.
 - Popular Software (Alt+P): programs most people want, like Discord,
   Zoom, Signal, Chrome, LibreOffice, Audacity, OBS and Steam. Show picks
   a kind: chat and calls, web browsers, music and video, games and so
-  on. Enter installs the selected one, or uninstalls it if you
-  installed it. T tries it without installing.
+  on. Space or Enter picks one to install, the same as in Find New
+  Software (your picks are shared between the two tabs). Delete
+  uninstalls one you installed, after asking. T tries it without
+  installing.
 - Installed Programs (Alt+I): every program on the computer. Delete
   uninstalls one you added; the ones that are part of Sona stay.
 - Startup Programs (Alt+O): the programs that start when you log in.

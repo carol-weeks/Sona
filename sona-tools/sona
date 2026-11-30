@@ -2603,13 +2603,14 @@ The Tabs menu (F10, then the Right arrow key) hides tabs you don't use,
 and shows them again.
 
 Find New Software: type in the search box and press Enter. In the
-results, Enter installs the program, and T tries it once without
-installing it.
+results, Space or Enter picks a program and T tries it once without
+installing it. Install picked programs (Alt+C) asks once, then installs
+everything you picked; No clears your picks.
 
 Popular Software: programs most people want, like Discord, Zoom, Chrome
-and LibreOffice. Show picks a kind (chat, music, games and so on). Enter
-installs the selected one, or uninstalls it if you installed it. T
-tries it without installing.
+and LibreOffice. Show picks a kind (chat, music, games and so on). Space
+or Enter picks one to install (picks are shared with Find New Software).
+Delete uninstalls one you installed. T tries it without installing.
 
 Installed Programs: every program on the computer. Type in its search
 box and press Enter to narrow the list. Delete uninstalls a program you
@@ -2793,14 +2794,23 @@ def run_gui(update=False, tab=None):
             self.results = self.make_list("Search results", self.on_results_key,
                                           "Type in the search box and press Enter.")
             page.pack_start(self.titled("Search results", self.results), True, True, 0)
-            self.add_tab(page, "Find _New Software", [self.find, self.results], "find")
+            # Programs are picked first (Space or Enter) and installed together
+            # with this button, after a question, so nothing is installed by a
+            # stray Enter. The picks are shared with the Popular Software tab.
+            self.picked = {}
+            self.pick_buttons = []
+            find_install = self.pick_button(page)
+            self.add_tab(page, "Find _New Software", [self.find, self.results, find_install],
+                         "find")
             page.search_widget = self.find
 
             # Popular Software tab: a hand-picked list.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             note = Gtk.Label(xalign=0, label=(
-                "Programs most people want. Enter installs the selected one, or "
-                "uninstalls it if you installed it. T tries it without installing."))
+                "Programs most people want. Space or Enter picks the selected one "
+                "to install (press it again to unpick it), then Install picked "
+                "programs installs everything you picked, after asking. Delete "
+                "uninstalls one you installed. T tries one without installing."))
             note.set_line_wrap(True)
             page.pack_start(note, False, False, 4)
             cbox = Gtk.Box(spacing=6)
@@ -2818,8 +2828,9 @@ def run_gui(update=False, tab=None):
             self.popular = self.make_list("Popular software", self.on_popular_key,
                                           "Nothing here.")
             page.pack_start(self.titled("Popular software", self.popular), True, True, 0)
-            self.add_tab(page, "_Popular Software", [self.pop_category, self.popular],
-                         "popular")
+            pop_install = self.pick_button(page)
+            self.add_tab(page, "_Popular Software", [self.pop_category, self.popular,
+                                                     pop_install], "popular")
 
             # Installed Programs tab: everything on the computer.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -3082,6 +3093,9 @@ def run_gui(update=False, tab=None):
             for name, text in items:
                 row = Gtk.ListBoxRow()
                 row.app_name = name
+                row.plain_text = text
+                if name in getattr(self, "picked", {}) and lb in (self.results, self.popular):
+                    text = "Picked: " + text
                 lab = Gtk.Label(label=text, xalign=0)
                 lab.set_line_wrap(True)
                 lab.set_margin_start(6)
@@ -3209,7 +3223,8 @@ def run_gui(update=False, tab=None):
                     self.say("Nothing found. Try other words.")
                     return
                 more = f" Showing the first 100." if len(found) > 100 else ""
-                self.say(f"Found {len(found)} programs.{more} Enter installs, T tries.")
+                self.say(f"Found {len(found)} programs.{more} Space picks one to install, "
+                         "T tries one.")
                 self.results.get_selected_row().grab_focus()
             def find(log):
                 return search_all(words)
@@ -3750,13 +3765,103 @@ def run_gui(update=False, tab=None):
                               self.as_root(["service", service, "on" if turn_on else "off"]),
                               self.after_popular)
             elif st == "installed by you":
-                if self.ask(f"Uninstall {label}?"):
-                    self.work(f"Uninstalling {label}. You may be asked for your password.",
-                              self.as_root(["remove", name]), self.after_popular)
-            elif self.ask(f"Install {label}?"):
-                self.work(f"Installing {label}. This can take a few minutes. You may be "
-                          "asked for your password.",
-                          self.as_root(["add", name]), self.after_popular)
+                self.say(f"{label} is already installed. Delete uninstalls it.")
+            else:
+                self.toggle_pick(self.popular, name, label)
+
+        def popular_uninstall(self):
+            name = self.selected(self.popular)
+            item = next((i for i in popular() if i[1] == name), None)
+            if not item:
+                return
+            _, name, label, _, st = item
+            if st != "installed by you":
+                self.say(f"{label} wasn't installed by you, so there is nothing to "
+                         "uninstall.")
+                return
+            if self.ask(f"Uninstall {label}?"):
+                self.work(f"Uninstalling {label}. You may be asked for your password.",
+                          self.as_root(["remove", name]), self.after_popular)
+
+        # ----- picking programs to install together -----
+
+        def pick_button(self, page):
+            b = Gtk.Button.new_with_mnemonic(nm("Install pi_cked programs"))
+            b.connect("clicked", lambda w: self.install_picked())
+            page.pack_start(b, False, False, 4)
+            self.pick_buttons.append(b)
+            self.update_pick_buttons()
+            return b
+
+        def update_pick_buttons(self):
+            n = len(self.picked)
+            text = nm("Install pi_cked programs") + (f" ({n})" if n else "")
+            for b in self.pick_buttons:
+                b.set_label(text)
+                b.set_use_underline(True)
+
+        def toggle_pick(self, lb, name, label):
+            row = lb.get_selected_row()
+            if name in self.picked:
+                del self.picked[name]
+                self.say(f"Unpicked {label}. {len(self.picked)} picked.")
+            else:
+                self.picked[name] = label
+                self.say(f"Picked {label}. {len(self.picked)} picked. Install picked "
+                         "programs installs them.")
+            # Show the pick in every list the program is in.
+            for other in (self.results, self.popular):
+                for r in other.get_children():
+                    if getattr(r, "app_name", None) == name:
+                        text = r.plain_text
+                        if name in self.picked:
+                            text = "Picked: " + text
+                        r.get_child().set_label(text)
+                        r.get_accessible().set_name(text)
+            self.update_pick_buttons()
+            if row:
+                row.grab_focus()
+
+        def clear_picks(self):
+            self.picked.clear()
+            for lb in (self.results, self.popular):
+                for r in lb.get_children():
+                    if hasattr(r, "plain_text"):
+                        r.get_child().set_label(r.plain_text)
+                        r.get_accessible().set_name(r.plain_text)
+            self.update_pick_buttons()
+
+        def install_picked(self):
+            if not self.picked:
+                self.say("Nothing is picked yet. In a list, Space picks a program.")
+                return
+            names = list(self.picked)
+            flat = [n.removeprefix("flatpak:") for n in names if n.startswith("flatpak:")]
+            nix = [n for n in names if not n.startswith("flatpak:")]
+            if nix and not self.need_installed():
+                return
+            listing = "\n".join(f"- {self.picked[n]}" for n in names)
+            if not self.ask(f"Install these {len(names)} programs?\n\n{listing}\n\n"
+                            "No clears your picks."):
+                self.clear_picks()
+                self.say("Your picks were cleared. Nothing was installed.")
+                return
+            root_add = self.as_root(["add", *nix]) if nix else None
+
+            def fn(log):
+                said = []
+                for app in flat:
+                    said.append(flatpak_add(app, log))
+                if root_add:
+                    said.append(root_add(log))
+                return " ".join(x for x in said if x) or "Done."
+
+            def done(result, error):
+                if not error:
+                    self.clear_picks()
+                self.after_popular(result, error)
+            self.work(f"Installing {len(names)} programs. This can take a few minutes. "
+                      "You may be asked for your password.", fn, done)
 
         def after_popular(self, result, error):
             self.refresh_popular()
@@ -3768,8 +3873,11 @@ def run_gui(update=False, tab=None):
             if not self.plain(event):
                 return False
             key = Gdk.keyval_name(event.keyval)
-            if key in ("Return", "KP_Enter"):
+            if key in ("Return", "KP_Enter", "space"):
                 self.popular_selected()
+                return True
+            if key in ("Delete", "KP_Delete"):
+                self.popular_uninstall()
                 return True
             if key in ("t", "T"):
                 name = self.selected(self.popular)
@@ -4792,8 +4900,10 @@ def run_gui(update=False, tab=None):
             if not self.plain(event):
                 return False
             key = Gdk.keyval_name(event.keyval)
-            if key in ("Return", "KP_Enter"):
-                self.add_selected()
+            if key in ("Return", "KP_Enter", "space"):
+                name = self.selected(self.results)
+                if name:
+                    self.toggle_pick(self.results, name, name.removeprefix("flatpak:"))
                 return True
             if key in ("t", "T"):
                 self.try_selected()
