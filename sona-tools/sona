@@ -238,7 +238,11 @@ def do_update(log):
         raise RuntimeError("Couldn't download the updates. Is the internet connected?")
     if not rebuild(log):
         raise RuntimeError("The update didn't work. Your system is unchanged.")
-    return "Everything is up to date."
+    later = restart_needed()
+    if later:
+        return (f"Everything is up to date. Restart the computer to finish: {later} "
+                "changed, and the new version is used after a restart.")
+    return "Everything is up to date. No restart is needed."
 
 
 def do_undo(log):
@@ -2756,22 +2760,32 @@ LAST_CHECK = os.path.join(STATE_DIR, "last-update-check")
 
 
 def notify_at_login():
-    """Run at login: wait a minute for the network, check for updates at
-    most once a day, and if there are any, ask in a normal window (MATE's
-    panel notifications are hard to use with a screen reader)."""
+    """Run at login and stay running: wait a minute for the network, then
+    check for updates at most once a day for as long as you're logged in
+    (people who never log out still hear about updates), and if there are
+    any, ask in a normal window (MATE's panel notifications are hard to use
+    with a screen reader)."""
     import time
     if not flake():
         return 0
-    try:
-        if time.time() - os.path.getmtime(LAST_CHECK) < 20 * 3600:
-            return 0
-    except OSError:
-        pass
     time.sleep(60)
+    while True:
+        try:
+            due = time.time() - os.path.getmtime(LAST_CHECK) >= 20 * 3600
+        except OSError:
+            due = True
+        if due:
+            check_once()
+        time.sleep(3600)
+
+
+def check_once():
+    """Check for updates once, and offer them if there are any."""
+    import time
     try:
         changed = check_updates()
     except RuntimeError:
-        return 0  # no internet: try again next login
+        return 0  # no internet: try again in an hour
     os.makedirs(STATE_DIR, exist_ok=True)
     with open(LAST_CHECK, "w") as f:
         f.write(str(int(time.time())))
@@ -2797,6 +2811,20 @@ def notify_at_login():
         me = os.path.realpath(sys.argv[0])
         subprocess.Popen([me, "gui", "--update"], start_new_session=True)
     return 0
+
+
+def restart_needed():
+    """What changed that only takes effect after a restart, in plain words,
+    or "" if nothing did: the running system started with one Linux kernel,
+    and the new one has another."""
+    parts = []
+    for name, what in (("kernel", "the Linux kernel"), ("initrd", "the start-up files"),
+                       ("kernel-modules", "hardware drivers")):
+        booted = os.path.realpath(f"/run/booted-system/{name}")
+        now = os.path.realpath(f"/run/current-system/{name}")
+        if os.path.exists(booted) and os.path.exists(now) and booted != now:
+            parts.append(what)
+    return " and ".join(dict.fromkeys(parts))
 
 
 # ---------- fingerprint ----------

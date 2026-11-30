@@ -10,6 +10,14 @@ says.
 December 1, 2026
 ----------------
 
+- Sona now checks for updates every day for as long as you're logged in,
+  not just when you log in, so computers that are never restarted still
+  hear about updates.
+
+- After Update everything, Sona says whether a restart is needed. Most
+  updates work straight away; only a new Linux kernel or new drivers need
+  a restart.
+
 - Sona Manager now says how an update or install is going: checking for
   updates, downloading, building, 25, 50 and 75 percent done, and
   switching to the new version. It only speaks while Linda is running, and
