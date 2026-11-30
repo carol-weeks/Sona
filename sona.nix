@@ -19,6 +19,7 @@ let
   wine-access = pkgs.callPackage ./wine-access.nix { inherit wine; };
   virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
   teamtalk = pkgs.callPackage ./teamtalk.nix { };
+  rsgames = pkgs.callPackage ./rsgames.nix { };
 in
 {
   # Sona Manager (sona-tools.nix).
@@ -174,6 +175,9 @@ in
     virtual-cables
     # TeamTalk 5, from BearWare's official Linux download (teamtalk.nix).
     teamtalk
+    # RS Games, accessible online games, from its official Linux build
+    # (rsgames.nix).
+    rsgames
   ] ++ (with pkgs; [
     # Web browser.
     brave

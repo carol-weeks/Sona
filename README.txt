@@ -36,6 +36,7 @@ What you get
 - Braille display support (BRLTTY).
 - Programs: Brave (web browser), Evolution (email,
   contacts and calendar), Thunderbird (email), Spotify, TeamTalk 5,
+  RS Games (accessible online games, under Games in the menu),
   VLC, Wine with Wine Access (so Windows programs talk with Linda), Steam,
   VMware Workstation, Virtual Cables, Syncthing, the Onboard on-screen
   keyboard, and many command line tools (git, yt-dlp, sox, wormhole and
