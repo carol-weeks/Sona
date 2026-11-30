@@ -158,6 +158,11 @@ in
 
   # ===== Everyday services =====
 
+  # Power modes (Power saver, Balanced, Performance), the standard Linux
+  # service that GNOME and KDE use too. Sona Manager's Power category
+  # switches between them.
+  services.power-profiles-daemon.enable = true;
+
   # Bluetooth, with the Blueman panel icon.
   hardware.bluetooth.enable = on.bluetooth;
   services.blueman.enable = on.bluetooth;

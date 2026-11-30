@@ -31,6 +31,7 @@ to edit Nix files by hand.
 """
 
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -390,6 +391,71 @@ def do_extra(name, value, log):
     raise RuntimeError("That didn't work, so nothing was changed. Some services need "
                        "more settings than a switch, and have to be set up in the Nix "
                        "files. The log says why.")
+
+
+# ---------- power ----------
+
+POWER_MODE_NAMES = {
+    "power-saver": "Power saver: longest battery life, a bit slower",
+    "balanced": "Balanced: the usual choice",
+    "performance": "Performance: fastest, uses more power and gets warmer",
+}
+POWER_ACTIONS = [("suspend", "Sleep"), ("hibernate", "Hibernate"),
+                 ("shutdown", "Shut down"), ("blank", "Turn the screen off"),
+                 ("interactive", "Ask what to do"), ("nothing", "Do nothing")]
+POWER_TIMES = [(0, "Never"), (300, "after 5 minutes"), (600, "after 10 minutes"),
+               (900, "after 15 minutes"), (1800, "after 30 minutes"),
+               (3600, "after 1 hour"), (7200, "after 2 hours")]
+# MATE's power settings: (key, what it is, "action" or "time").
+POWER_SETTINGS = [
+    ("button-lid-battery", "When the lid is closed on battery", "action"),
+    ("button-lid-ac", "When the lid is closed and plugged in", "action"),
+    ("button-power", "When the power button is pressed", "action"),
+    ("sleep-computer-battery", "Sleep when not in use, on battery", "time"),
+    ("sleep-computer-ac", "Sleep when not in use, plugged in", "time"),
+    ("sleep-display-battery", "Turn the screen off when not in use, on battery", "time"),
+    ("sleep-display-ac", "Turn the screen off when not in use, plugged in", "time"),
+]
+
+
+def power_modes():
+    """The power modes this computer has, and which one is on."""
+    out = subprocess.run(["powerprofilesctl", "list"], capture_output=True, text=True)
+    modes, current = [], None
+    for line in out.stdout.splitlines():
+        m = re.match(r"^\s*(\*?)\s*([a-z-]+):\s*$", line)
+        if m:
+            modes.append(m.group(2))
+            if m.group(1):
+                current = m.group(2)
+    return modes, current
+
+
+def battery_lines():
+    """Plain-English lines about the battery, or why there are none."""
+    devices = subprocess.run(["upower", "-e"], capture_output=True, text=True).stdout.split()
+    batteries = [d for d in devices if "battery_" in d]
+    if not batteries:
+        return ["No battery: this computer runs on mains power."]
+    lines = []
+    for b in batteries:
+        info = {}
+        for line in subprocess.run(["upower", "-i", b], capture_output=True,
+                                   text=True).stdout.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                info[k.strip()] = v.strip()
+        level = info.get("percentage", "unknown")
+        state = info.get("state", "").replace("-", " ")
+        text = f"Battery {level}, {state}" if state else f"Battery {level}"
+        for key, what in (("time to empty", "left"), ("time to full", "until full")):
+            if info.get(key):
+                text += f", {info[key]} {what}"
+        lines.append(text + ".")
+        if info.get("capacity"):
+            health = info["capacity"].split(".")[0].rstrip("%")
+            lines.append(f"Battery health: it holds {health}% of what it held when new.")
+    return lines
 
 
 # ---------- settings, the System category, and accounts ----------
@@ -2707,7 +2773,7 @@ def run_gui(update=False, tab=None):
     import threading
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk, Gdk, GLib
+    from gi.repository import Gtk, Gdk, GLib, Gio
 
     def cycle_focus(win, stops, event):
         """Tab and Shift+Tab move between the stops; a list is one stop, so
@@ -2939,6 +3005,7 @@ def run_gui(update=False, tab=None):
             self.build_sound()
             self.build_speech()
             self.build_network()
+            self.build_power()
             self.build_printers()
             self.build_startup()
             self.build_disk()
@@ -4378,6 +4445,145 @@ def run_gui(update=False, tab=None):
                           "you will hear it played back.")
                 self.background(lambda: mic_test(name), lambda r, e: self.say(
                     "That was the microphone test."))
+
+        # ----- Power category -----
+
+        def build_power(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Enter uses the selected power mode, or changes the selected "
+                      "setting. On Screen brightness, Plus and Minus change it.")
+            self.power_modes = self.make_list("Power mode", None, "Power modes aren't "
+                                              "available on this computer.")
+            page.pack_start(self.titled("Power mode", self.power_modes), True, True, 0)
+            self.power_info = self.make_list("Battery", None, "")
+            page.pack_start(self.titled("Battery", self.power_info), False, True, 0)
+            self.power_opts = self.make_list("Power settings", None, "")
+            page.pack_start(self.titled("Power settings", self.power_opts), True, True, 0)
+            self.keyed(self.power_modes, {"Return": self.power_use_mode,
+                                          "KP_Enter": self.power_use_mode})
+            self.keyed(self.power_opts, {
+                "Return": self.power_change, "KP_Enter": self.power_change,
+                "plus": lambda: self.power_brightness(+10),
+                "equal": lambda: self.power_brightness(+10),
+                "KP_Add": lambda: self.power_brightness(+10),
+                "minus": lambda: self.power_brightness(-10),
+                "KP_Subtract": lambda: self.power_brightness(-10),
+            })
+            page.on_show = self.refresh_power
+            self.add_tab(page, "Power", [self.power_modes, self.power_info, self.power_opts],
+                         "power")
+
+        def power_settings(self):
+            try:
+                return Gio.Settings.new("org.mate.power-manager")
+            except Exception:  # noqa: BLE001
+                return None
+
+        def brightness(self, value=None):
+            """The screen brightness in percent (or set it), or None if the screen
+            has no brightness control."""
+            try:
+                bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+                args = ("SetBrightness", GLib.Variant("(u)", (value,))) if value is not None \
+                    else ("GetBrightness", None)
+                r = bus.call_sync("org.mate.PowerManager", "/org/mate/PowerManager/Backlight",
+                                  "org.mate.PowerManager.Backlight", args[0], args[1], None,
+                                  Gio.DBusCallFlags.NONE, 2000, None)
+                return value if value is not None else r.unpack()[0]
+            except Exception:  # noqa: BLE001
+                return None
+
+        def refresh_power(self):
+            def read():
+                return power_modes(), battery_lines()
+
+            def done(result, error):
+                if error:
+                    self.say("Couldn't read the power settings: " + str(result))
+                    return
+                (modes, current), battery = result
+                keep = self.selected(self.power_modes)
+                self.fill(self.power_modes, [
+                    (m, POWER_MODE_NAMES.get(m, m) + (", in use" if m == current else ""))
+                    for m in modes])
+                self.reselect(self.power_modes, keep or current)
+                self.fill(self.power_info, [(str(i), t) for i, t in enumerate(battery)])
+                self.refresh_power_opts()
+            self.background(read, done)
+
+        def refresh_power_opts(self):
+            keep = self.selected(self.power_opts)
+            rows = []
+            level = self.brightness()
+            if level is not None:
+                rows.append(("brightness", f"Screen brightness: {level}%"))
+            st = self.power_settings()
+            if st:
+                for key, what, kind in POWER_SETTINGS:
+                    if kind == "action":
+                        v = st.get_string(key)
+                        shown = dict(POWER_ACTIONS).get(v, v)
+                    else:
+                        v = st.get_int(key)
+                        shown = dict(POWER_TIMES).get(v, f"after {v // 60} minutes")
+                    rows.append((key, f"{what}: {shown}"))
+            self.fill(self.power_opts, rows)
+            if keep:
+                self.reselect(self.power_opts, keep)
+
+        def power_use_mode(self):
+            mode = self.selected(self.power_modes)
+            if not mode:
+                return
+            r = subprocess.run(["powerprofilesctl", "set", mode], capture_output=True, text=True)
+            if r.returncode != 0:
+                self.say("Couldn't change the power mode: " + (r.stderr.strip() or "unknown error"))
+                return
+            self.say(f"Using {POWER_MODE_NAMES.get(mode, mode).split(':')[0]} now.")
+            self.refresh_power()
+
+        def power_brightness(self, step):
+            if self.selected(self.power_opts) != "brightness":
+                return
+            level = self.brightness()
+            if level is None:
+                return
+            level = max(5, min(100, level + step))
+            self.brightness(level)
+            self.say(f"Brightness {level}%.")
+            self.refresh_power_opts()
+
+        def power_change(self):
+            key = self.selected(self.power_opts)
+            if not key:
+                return
+            if key == "brightness":
+                levels = [str(n) for n in range(10, 101, 10)]
+                got = self.choose_from("Screen brightness", levels,
+                                       {n: f"{n}%" for n in levels})
+                if got:
+                    self.brightness(int(got))
+                    self.say(f"Brightness {got}%.")
+                    self.refresh_power_opts()
+                return
+            st = self.power_settings()
+            what, kind = next((w, k) for x, w, k in POWER_SETTINGS if x == key)
+            if kind == "action":
+                choices = [a for a, _ in POWER_ACTIONS]
+                if key == "button-power":
+                    choices = [a for a in choices if a != "blank"]
+                got = self.choose_from(what, choices, dict(POWER_ACTIONS))
+                if got:
+                    st.set_string(key, got)
+            else:
+                choices = [str(t) for t, _ in POWER_TIMES]
+                got = self.choose_from(what, choices, {str(t): w for t, w in POWER_TIMES})
+                if got:
+                    st.set_int(key, int(got))
+            if got:
+                Gio.Settings.sync()
+                self.say("Changed.")
+                self.refresh_power_opts()
 
         # ----- Speech category -----
         def build_speech(self):

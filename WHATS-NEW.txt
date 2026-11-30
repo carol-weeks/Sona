@@ -10,6 +10,15 @@ says.
 November 30, 2026
 -----------------
 
+- Sona Manager's tabs are now called categories (the Tabs menu is now
+  Categories).
+
+- A new Power category in Sona Manager (also in the menu under System,
+  Preferences): power modes (Power saver, Balanced, Performance), the
+  battery's charge, time left and health, screen brightness (Plus and
+  Minus), and what happens when the lid closes, when the power button is
+  pressed, and when the computer or screen sleeps.
+
 - Installing programs in Sona Manager no longer happens with one press of
   Enter. In Find New Software and Popular Software, Space or Enter now
   picks a program (press it again to unpick it). When you're done,

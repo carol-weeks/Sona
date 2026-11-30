@@ -45,6 +45,7 @@ let
       tab startup "Startup Programs" "Programs that start when you log in" system-run "Settings;X-MATE-PersonalSettings;"
       tab accounts "Accounts" "Add and change the people who use this computer" system-users "Settings;System;"
       tab recommended "Services" "Switch services such as Bluetooth, SSH and printing on and off" preferences-system "Settings;System;"
+      tab power "Power" "Power mode, battery, brightness, and what the lid and power button do" battery "Settings;HardwareSettings;"
       tab system "System Information" "This computer's hardware and the Sona version" computer "Settings;System;"
       tab disk "Disk Space" "See what is using space, and free some" drive-harddisk "Settings;System;"
       tab health "Health Check" "Check the internet, sound, Linda and disk space" utilities-system-monitor "Settings;System;"
