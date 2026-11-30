@@ -286,7 +286,7 @@ in
     onboard
     # The GitHub command line, and AI coding helpers for the terminal:
     # Claude Code (claude) and OpenAI's Codex (codex). Google's Antigravity
-    # and Gemini CLI are in Sona Manager's Popular Software.
+    # is in Sona Manager's Popular Software.
     gh
     claude-code
     codex
