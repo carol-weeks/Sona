@@ -25,6 +25,23 @@ let
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
   sona-dictate = pkgs.callPackage ./dictate.nix { };
+  # Runs a Windows program with Wine when it's opened in the file manager.
+  # Wine's own entry misses the type file managers give .exe files
+  # (application/x-msdownload), so .exe files opened in the archive manager.
+  windows-program-types = [
+    "application/x-msdownload" "application/x-ms-dos-executable"
+    "application/vnd.microsoft.portable-executable" "application/x-msi"
+    "application/x-ms-shortcut" "application/x-bat"
+  ];
+  wine-open = pkgs.makeDesktopItem {
+    name = "sona-wine";
+    desktopName = "Wine (Windows program)";
+    comment = "Run a Windows program; Linda reads it through Wine Access";
+    exec = "wine start /unix %f";
+    icon = "wine";
+    noDisplay = true;
+    mimeTypes = windows-program-types;
+  };
 in
 {
   # Sona Manager (sona-tools.nix).
@@ -158,6 +175,11 @@ in
 
   # ===== Everyday services =====
 
+  # Enter on a Windows program (.exe, .msi, .bat, shortcuts) in the file
+  # manager runs it with Wine. People can still pick another program in
+  # Default Programs or the file manager's Open With.
+  xdg.mime.defaultApplications = lib.genAttrs windows-program-types (t: "sona-wine.desktop");
+
   # AppImages (single-file programs from websites) run when opened, like on
   # other Linux systems. Sona Manager's Advanced Software category has
   # "Run an AppImage" too.
@@ -247,6 +269,8 @@ in
     pkgs.ifuse
     # Dictation: Control+Alt+V, talk, Control+Alt+V again (dictate.nix).
     sona-dictate
+    # Opening a Windows program in the file manager runs it with Wine.
+    wine-open
     # Barnard, a terminal client for Mumble voice chat (barnard.nix).
     barnard
     # Fenrir, the console screen reader (fenrir.nix); it runs as a service

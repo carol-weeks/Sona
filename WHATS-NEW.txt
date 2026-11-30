@@ -10,6 +10,10 @@ says.
 November 30, 2026
 -----------------
 
+- Pressing Enter on a Windows program (.exe, .msi, .bat, or a Windows
+  shortcut) in the file manager now runs it with Wine, and Linda reads it
+  through Wine Access. Before, .exe files opened in the archive manager.
+
 - OpenAI's Codex is installed, next to Claude Code: type codex in a
   terminal (you need your own OpenAI account). Google's Antigravity is in
   Sona Manager's Popular Software, in the new Programming and AI helpers
