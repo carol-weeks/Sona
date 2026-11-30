@@ -27,9 +27,11 @@
   # The live user's extra permissions, the same as on Chase's computers.
   users.users.nixos.extraGroups = [ "networkmanager" "audio" "video" "brlapi" ];
 
-  # NetworkManager handles Wi-Fi, so the older wpa_supplicant setting the
-  # installer turns on is switched off.
-  networking.wireless.enable = lib.mkForce false;
+  # NetworkManager handles Wi-Fi. It runs wpa_supplicant itself (NixOS's
+  # networkmanager module turns networking.wireless on, controlled by
+  # NetworkManager), so networking.wireless must not be forced off here: that
+  # left the live system with no wpa_supplicant, and Wi-Fi stayed
+  # "unavailable" with no networks found.
 
   # Call it Sona: the ISO file is sona-<version>-x86_64-linux.iso and the
   # USB stick's name is sona-<release>-x86_64.
