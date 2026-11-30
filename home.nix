@@ -1,8 +1,8 @@
 # home.nix: your own settings, looked after by Home Manager.
 #
 # configuration.nix sets up the whole computer. This file sets up your own
-# account: your MATE settings, the XP look and sounds, and what plays when
-# you log in and out. It is applied every time you run nixos-rebuild, so a
+# account: your MATE settings, the XP look, the sound packs, and what plays
+# when you log in and out or plug in a USB device. It is applied every time you run nixos-rebuild, so a
 # new computer gets the same desktop as the old one.
 #
 # MATE keeps its settings in a settings store called dconf. Each group below
@@ -11,17 +11,35 @@
 # back to these values at the next rebuild. To keep a change for good, change
 # it here instead.
 
-{ pkgs, ... }:
+{ pkgs, lib, ... }:
 
 let
   xp = pkgs.callPackage ./xp-theme.nix { };
-  # The command that plays a sound file through PipeWire.
-  play = "${pkgs.pulseaudio}/bin/paplay";
-  sound = name: "${xp}/share/sounds/windows-xp/stereo/${name}.wav";
+
+  # sona-sounds plays the sounds MATE does not play by itself (log in, log
+  # out, USB devices), from the sound pack chosen in Sound Preferences.
+  sona-sounds = pkgs.writeShellScriptBin "sona-sounds" ''
+    export SONA_SOUND_PLAYER=${pkgs.pulseaudio}/bin/paplay
+    export SONA_DCONF=${pkgs.dconf}/bin/dconf
+    export GI_TYPELIB_PATH=${pkgs.glib.out}/lib/girepository-1.0
+    exec ${pkgs.python3.withPackages (p: [ p.pygobject3 p.pyudev ])}/bin/python3 ${./sona-sounds.py} "$@"
+  '';
+
+  # The sound packs. Pick one in System, Preferences, Sound, under Sound
+  # Theme. Add your own by putting a sound theme folder in
+  # ~/.local/share/sounds.
+  soundPacks = [
+    xp                                   # Windows XP
+    pkgs.kdePackages.oxygen-sounds       # Oxygen, from KDE
+    pkgs.kdePackages.ocean-sound-theme   # Ocean, from KDE
+    pkgs.yaru-theme                      # Yaru, from Ubuntu
+    pkgs.sound-theme-freedesktop         # freedesktop, the plain standard set
+  ];
 in
 {
-  # Install the XP theme, icons and sounds into your account.
-  home.packages = [ xp ];
+  # Install the XP theme and icons, the sound packs and sona-sounds into
+  # your account.
+  home.packages = [ sona-sounds ] ++ soundPacks;
 
   dconf.settings = {
     # ===== The XP look =====
@@ -39,10 +57,11 @@ in
       theme = "Windows XP Luna";
     };
 
-    # ===== The XP sounds =====
+    # ===== Sounds =====
 
+    # The sound pack itself (theme-name) is not set here, so the one you pick
+    # stays picked; see soundPackDefault below.
     "org/mate/desktop/sound" = {
-      theme-name = "windows-xp";
       # Play sounds for events like errors, minimizing and emptying the trash.
       event-sounds = true;
       # No click sounds on every button press: with a screen reader talking
@@ -92,27 +111,39 @@ in
     };
   };
 
-  # ===== Log in and log out sounds =====
+  # ===== The sound pack, log in and log out sounds, USB sounds =====
 
-  # The XP startup sound when you log in. This makes a MATE startup entry.
-  xdg.configFile."autostart/xp-login-sound.desktop".text = ''
+  # A new account starts with the Oxygen sound pack. Once a pack is picked,
+  # it is left alone, even by rebuilds.
+  home.activation.soundPackDefault = lib.hm.dag.entryAfter [ "dconfSettings" ] ''
+    dconf=${pkgs.dconf}/bin/dconf
+    if [ -z "''${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+      dconf="${pkgs.dbus}/bin/dbus-run-session $dconf"
+    fi
+    if [ -z "$($dconf read /org/mate/desktop/sound/theme-name)" ]; then
+      $dconf write /org/mate/desktop/sound/theme-name "'oxygen'"
+    fi
+  '';
+
+  # The log in sound. This makes a MATE startup entry.
+  xdg.configFile."autostart/sona-login-sound.desktop".text = ''
     [Desktop Entry]
     Type=Application
-    Name=Windows XP startup sound
-    Exec=${play} "${sound "desktop-login"}"
+    Name=Log in sound
+    Exec=${sona-sounds}/bin/sona-sounds login
     NoDisplay=true
   '';
 
-  # The XP shutdown sound when you log out, restart or shut down. A small
-  # program (logout-sound.py) asks the MATE session to tell it when the
-  # session is about to end, and plays the sound then, before the sound
-  # system is stopped. (A service that played it as it was stopped came too
-  # late: by then the sound system was already gone.)
-  xdg.configFile."autostart/xp-logout-sound.desktop".text = ''
+  # USB device sounds, and the log out sound when you log out, restart or
+  # shut down. sona-sounds asks the MATE session to tell it when the session
+  # is about to end and plays the sound then, before the sound system stops.
+  # (A service that played it as it was stopped came too late: by then the
+  # sound system was already gone.)
+  xdg.configFile."autostart/sona-sounds.desktop".text = ''
     [Desktop Entry]
     Type=Application
-    Name=Windows XP shutdown sound
-    Exec=${pkgs.coreutils}/bin/env GI_TYPELIB_PATH=${pkgs.glib.out}/lib/girepository-1.0 ${pkgs.python3.withPackages (p: [ p.pygobject3 ])}/bin/python3 ${./logout-sound.py} ${play} "${sound "desktop-logout"}"
+    Name=Desktop sounds
+    Exec=${sona-sounds}/bin/sona-sounds session
     NoDisplay=true
     X-MATE-AutoRestart=true
   '';

@@ -24,7 +24,11 @@ straight away. See "Installing Sona" below.
 What you get
 ------------
 
-- The MATE desktop, with the Windows XP look and sounds.
+- The MATE desktop, with the Windows XP look.
+- Sound packs to choose from: Oxygen (the default), Windows XP, Ocean, Yaru
+  and freedesktop. Pick one in System, Preferences, Sound, under Sound
+  Theme. The log in, log out and USB plug-in sounds follow your choice. To
+  add your own pack, put a sound theme folder in ~/.local/share/sounds.
 - Linda, the screen reader. Linda is NVDA made to run on Linux, with the
   openevv voice. It starts by itself when you log in. Linda is the only
   screen reader on Sona.
