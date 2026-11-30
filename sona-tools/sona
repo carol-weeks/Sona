@@ -974,6 +974,28 @@ def fingerprint_reader():
     return None
 
 
+def installed_versions():
+    """("Sona version", "from November 30, 2026 (ac6cc29)") and the same for
+    Linda, from this computer's flake.lock. Empty on the live system."""
+    import datetime
+    where = flake()
+    if not where:
+        return []
+    nodes = load_json(os.path.join(where.split("#")[0], "flake.lock"), {}).get("nodes", {})
+    out = []
+    for key, label in (("sona", "Sona version"), ("linda", "Linda version"),
+                       ("openevv", "OpenEVV version")):
+        node = nodes.get(key) or next((n for k, n in nodes.items()
+                                       if k.startswith(key + "_")), None)
+        locked = (node or {}).get("locked", {})
+        if locked.get("lastModified"):
+            day = datetime.date.fromtimestamp(locked["lastModified"])
+            rev = locked.get("rev", "")[:7]
+            out.append((label, f"from {day.strftime('%B')} {day.day}, {day.year}"
+                               + (f" ({rev})" if rev else "")))
+    return out
+
+
 def hardware_summary():
     """(item, value) lines, like the summary in Windows' System Information."""
     import platform
@@ -985,6 +1007,8 @@ def hardware_summary():
     os_name = dict(line.split("=", 1) for line in read("/etc/os-release").splitlines()
                    if "=" in line).get("PRETTY_NAME", "").strip('"')
     add("Operating system", f"Sona, built on {os_name}" if os_name else "Sona")
+    for label, when in installed_versions():
+        add(label, when)
     add("Linux kernel", platform.release())
     add("Computer name", platform.node())
     dmi = "/sys/class/dmi/id"

@@ -1,0 +1,53 @@
+# Every day: if Linda (or its OpenEVV voice) has a new version, bring it in,
+# check that Linda, Sona's OpenEVV voice for Speech Dispatcher and the whole
+# system still build, and only then save it. Linda's fixes then reach every
+# Sona computer with its next "Update everything", the next day instead of
+# the next weekly update.
+name: Linda update
+
+on:
+  schedule:
+    - cron: "0 7 * * *"   # every day, 7:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linda:
+    runs-on: ubuntu-latest
+    env:
+      HAS_CACHIX: ${{ secrets.CACHIX_AUTH_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: cachix/cachix-action@v16
+        if: env.HAS_CACHIX == 'true'
+        with:
+          name: sona-linux
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Bring in the newest Linda
+        run: nix flake update linda
+      - name: Stop here if Linda hasn't changed
+        id: changed
+        run: |
+          if git diff --quiet; then
+            echo "Linda hasn't changed."
+            echo "changed=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check that Linda, OpenEVV and the system build
+        if: steps.changed.outputs.changed == 'yes'
+        run: |
+          nix eval --raw .#nixosConfigurations.sona-iso.config.system.build.toplevel.drvPath
+          echo
+          nix build -L --no-link .#linda .#openevv-speechd .#fenrir
+      - name: Save the update
+        if: steps.changed.outputs.changed == 'yes'
+        run: |
+          rev=$(nix flake metadata --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["locks"]["nodes"]["linda"]["locked"]["rev"][:7])')
+          git config user.name "Sona Linda update"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Linda update: $rev"
+          git push

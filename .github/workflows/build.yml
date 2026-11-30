@@ -35,4 +35,4 @@ jobs:
         run: |
           nix build -L --no-link \
             .#teamtalk .#rsgames .#barnard .#fenrir .#sona-dictate \
-            .#virtual-cables .#wine-access .#xp-theme
+            .#virtual-cables .#wine-access .#xp-theme .#openevv-speechd
