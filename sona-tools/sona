@@ -131,10 +131,35 @@ def failed_services():
             for line in out.stdout.splitlines() if line.split()]
 
 
+class Progress:
+    """Turns nixos-rebuild's output into "Progress:" lines (stages, and every
+    quarter of the downloads and builds), which Sona Manager says aloud."""
+
+    def __init__(self, log):
+        self.log, self.total, self.done, self.said = log, 0, 0, 0
+
+    def __call__(self, line):
+        self.log(line)
+        m = re.match(r"\s*these (\d+) (?:derivations will be built|paths will be fetched)", line)
+        if m:
+            self.total += int(m.group(1))
+            return
+        if re.match(r"\s*(building '|copying path ')", line) and self.total:
+            self.done += 1
+            quarter = min(3, self.done * 4 // self.total)
+            if quarter > self.said:
+                self.said = quarter
+                self.log(f"Progress: {quarter * 25} percent done.")
+        elif "activating the configuration" in line:
+            self.log("Progress: Switching to the new version.")
+
+
 def rebuild(log):
     global REBUILT
     log("Building the new system. This can take a few minutes.")
-    code = run_logged(["nixos-rebuild", "switch", "--flake", flake()], log, codes=True)
+    log("Progress: Building the new system.")
+    code = run_logged(["nixos-rebuild", "switch", "--flake", flake()], Progress(log),
+                      codes=True)
     # 4 means the new system is in place and running, but some background
     # service did not start. That is not a failed update, so say which
     # service it was instead of saying nothing changed.
@@ -208,6 +233,7 @@ def do_update(log):
     need_flake()
     directory = flake().split("#")[0]
     log("Downloading the newest versions.")
+    log("Progress: Downloading the newest versions.")
     if not run_logged(["nix", "flake", "update", "--flake", directory], log):
         raise RuntimeError("Couldn't download the updates. Is the internet connected?")
     if not rebuild(log):
@@ -2424,6 +2450,23 @@ def linda_running():
     return subprocess.run(["linda", "-k"], capture_output=True).returncode == 0
 
 
+MANAGER_PREFS = os.path.expanduser("~/.config/sona/manager.json")
+
+
+def say_aloud(text):
+    """Say a progress message, through Speech Dispatcher, while Linda is
+    running and "Speak progress" is on. Without a screen reader it stays quiet."""
+    if not load_json(MANAGER_PREFS, {}).get("speak_progress", True):
+        return
+    if not linda_running():
+        return
+    try:
+        subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
 def set_autoconnect(value):
     """Set Linda Remote's "connect when Linda starts" in Linda's settings."""
     import re
@@ -3446,6 +3489,12 @@ def run_gui(update=False, tab=None):
                 b.connect("clicked", lambda w, f=cb: f())
                 page.pack_start(b, False, False, 0)
                 buttons.append(b)
+            self.speak_check = Gtk.CheckButton.new_with_label(
+                "Speak progress of updates and installs (while Linda is running)")
+            self.speak_check.set_active(load_json(MANAGER_PREFS, {}).get("speak_progress", True))
+            self.speak_check.connect("toggled", self.on_speak_toggled)
+            page.pack_start(self.speak_check, False, False, 0)
+            buttons.append(self.speak_check)
             self.add_tab(page, "Upda_te and Help", buttons, "update")
 
             # Log category: everything Sona Manager has said.
@@ -3628,7 +3677,11 @@ def run_gui(update=False, tab=None):
             self.say(start_text)
 
             def log(line):
-                if line.strip():
+                if line.startswith("Progress: "):
+                    said = line.removeprefix("Progress: ")
+                    say_aloud(said)
+                    GLib.idle_add(lambda: self.say(said) and False)
+                elif line.strip():
                     GLib.idle_add(lambda: self.say(line) and False)
 
             def run():
@@ -3673,7 +3726,7 @@ def run_gui(update=False, tab=None):
                     if line:
                         last = line
                     # Only the plain-English lines; the build itself is noisy.
-                    if line.startswith(("Building", "Downloading", "Going back", "Fixed",
+                    if line.startswith(("Building", "Downloading", "Going back", "Fixed", "Progress:",
                                         "Installed", "Removed", "Done", "Error",
                                         "Turned", "Your programs", "That didn't",
                                         "Changed", "Added", "Made", "Password",
@@ -4872,6 +4925,14 @@ def run_gui(update=False, tab=None):
                           "you will hear it played back.")
                 self.background(lambda: mic_test(name), lambda r, e: self.say(
                     "That was the microphone test."))
+
+        def on_speak_toggled(self, w):
+            prefs = load_json(MANAGER_PREFS, {})
+            prefs["speak_progress"] = w.get_active()
+            os.makedirs(os.path.dirname(MANAGER_PREFS), exist_ok=True)
+            save_json(MANAGER_PREFS, prefs)
+            self.say("Progress will be spoken." if w.get_active()
+                     else "Progress won't be spoken.")
 
         # ----- Power category -----
 

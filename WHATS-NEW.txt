@@ -10,6 +10,11 @@ says.
 December 1, 2026
 ----------------
 
+- Sona Manager now says how an update or install is going: checking for
+  updates, downloading, building, 25, 50 and 75 percent done, and
+  switching to the new version. It only speaks while Linda is running, and
+  "Speak progress" in Update and Help turns it off.
+
 - A spoken tour of Sona: a few short windows about Linda's keys, the
   desktop, Sona Manager, dictation, updates and help, and what to do if the
   desktop doesn't start. Next and Back move through it, Escape ends it. It
