@@ -104,23 +104,18 @@ in
   '';
 
   # The XP shutdown sound when you log out, restart or shut down. A small
-  # background service does nothing while you are logged in, and plays the
-  # sound as it is stopped, before the sound system itself stops.
-  systemd.user.services.xp-logout-sound = {
-    Unit = {
-      Description = "Play the Windows XP shutdown sound when the session ends";
-      PartOf = [ "graphical-session.target" ];
-      After = [ "graphical-session.target" "pipewire.service" "pipewire-pulse.service" ];
-    };
-    Service = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-      ExecStart = "${pkgs.coreutils}/bin/true";
-      ExecStop = "${play} \"${sound "desktop-logout"}\"";
-      TimeoutStopSec = 10;
-    };
-    Install.WantedBy = [ "graphical-session.target" ];
-  };
+  # program (logout-sound.py) asks the MATE session to tell it when the
+  # session is about to end, and plays the sound then, before the sound
+  # system is stopped. (A service that played it as it was stopped came too
+  # late: by then the sound system was already gone.)
+  xdg.configFile."autostart/xp-logout-sound.desktop".text = ''
+    [Desktop Entry]
+    Type=Application
+    Name=Windows XP shutdown sound
+    Exec=${pkgs.coreutils}/bin/env GI_TYPELIB_PATH=${pkgs.glib.out}/lib/girepository-1.0 ${pkgs.python3.withPackages (p: [ p.pygobject3 ])}/bin/python3 ${./logout-sound.py} ${play} "${sound "desktop-logout"}"
+    NoDisplay=true
+    X-MATE-AutoRestart=true
+  '';
 
   # The Home Manager release this file was first written for. Like
   # system.stateVersion, leave it alone.
