@@ -271,6 +271,9 @@ in
     sona-dictate
     # Opening a Windows program in the file manager runs it with Wine.
     wine-open
+    # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's
+    # Cloud Storage category.
+    pkgs.rclone
     # Barnard, a terminal client for Mumble voice chat (barnard.nix).
     barnard
     # Fenrir, the console screen reader (fenrir.nix); it runs as a service

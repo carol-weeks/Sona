@@ -10,6 +10,13 @@ says.
 November 30, 2026
 -----------------
 
+- Cloud storage: a new Cloud Storage category in Sona Manager (also in
+  the menu). Add a Google Drive, OneDrive, Dropbox, Box or pCloud account
+  (your web browser opens to sign in), or a Nextcloud, WebDAV or SFTP
+  server. Each account appears as a folder in Cloud, in your home folder,
+  and comes back after every restart. Delete removes an account from this
+  computer without deleting anything in the account.
+
 - Pressing Enter on a Windows program (.exe, .msi, .bat, or a Windows
   shortcut) in the file manager now runs it with Wine, and Linda reads it
   through Wine Access. Before, .exe files opened in the archive manager.

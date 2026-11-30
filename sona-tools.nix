@@ -57,6 +57,7 @@ let
       tab keyboard "Keyboard and Mouse" "Key repeat, mouse speed, and touchpad settings like tap to click" input-keyboard "Settings;HardwareSettings;"
       tab display "Display" "Screen resolution and the main screen" video-display "Settings;HardwareSettings;"
       tab defaults "Default Programs" "Which program opens web links, email, music, videos, pictures and documents" preferences-desktop "Settings;X-MATE-PersonalSettings;"
+      tab cloud "Cloud Storage" "Google Drive, OneDrive, Dropbox and others as folders" folder-remote "Settings;X-MATE-NetworkSettings;"
       tab power "Power" "Power mode, battery, brightness, and what the lid and power button do" battery "Settings;HardwareSettings;"
       tab system "System Information" "This computer's hardware and the Sona version" computer "Settings;System;"
       tab disk "Disk Space" "See what is using space, and free some" drive-harddisk "Settings;System;"

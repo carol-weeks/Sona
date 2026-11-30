@@ -555,6 +555,92 @@ def screens():
     return [tuple(s) for s in found]
 
 
+# ---------- cloud storage (rclone) ----------
+
+# (rclone type, what people call it, how you sign in: "browser" or a list of
+# (setting, question, kind) to ask)
+CLOUD_KINDS = [
+    ("drive", "Google Drive", "browser"),
+    ("onedrive", "Microsoft OneDrive", "browser"),
+    ("dropbox", "Dropbox", "browser"),
+    ("box", "Box", "browser"),
+    ("pcloud", "pCloud", "browser"),
+    ("webdav", "Nextcloud, ownCloud or another WebDAV server",
+     [("url", "Server address (for Nextcloud, ends in /remote.php/dav/files/your-name):",
+       "text"), ("user", "User name:", "text"), ("pass", "Password:", "password")]),
+    ("sftp", "Another computer, over SFTP (SSH)",
+     [("host", "Computer name or address:", "text"), ("user", "User name:", "text"),
+      ("pass", "Password:", "password")]),
+]
+CLOUD_DIR = os.path.expanduser("~/Cloud")
+
+
+def cloud_accounts():
+    """(name, what kind, shown as a folder) for each rclone account."""
+    out = subprocess.run(["rclone", "listremotes", "--long"], capture_output=True,
+                         text=True).stdout
+    kinds = {k: label for k, label, _ in CLOUD_KINDS}
+    found = []
+    for line in out.splitlines():
+        if ":" not in line:
+            continue
+        name, kind = line.split(":", 1)
+        kind = kind.strip()
+        found.append((name.strip(), kinds.get(kind, kind),
+                      os.path.ismount(os.path.join(CLOUD_DIR, name.strip()))))
+    return found
+
+
+def cloud_unit(name):
+    return f"sona-cloud@{name}.service"
+
+
+def cloud_show(name, log=print):
+    """Show an account as a folder in ~/Cloud, from now on at every login."""
+    unit = cloud_unit(name)
+    subprocess.run(["systemctl", "--user", "add-wants", "default.target", unit],
+                   capture_output=True, text=True)
+    r = subprocess.run(["systemctl", "--user", "start", unit], capture_output=True,
+                       text=True)
+    if r.returncode != 0:
+        raise RuntimeError("Couldn't show it as a folder: " + r.stderr.strip())
+    return f"{name} is in the Cloud folder in your home folder."
+
+
+def cloud_add(name, kind, settings, log=print):
+    """Set up an rclone account. With "browser" sign-in, rclone opens the
+    web browser and waits for you to sign in there."""
+    cmd = ["rclone", "config", "create", name, kind]
+    cmd += [f"{k}={v}" for k, v in settings.items()]
+    if settings:
+        cmd.append("--obscure")
+    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                       timeout=900)
+    if r.returncode != 0:
+        subprocess.run(["rclone", "config", "delete", name], capture_output=True)
+        reason = next((l.strip() for l in r.stderr.splitlines() if "rror" in l),
+                      "signing in didn't finish")
+        raise RuntimeError(f"Couldn't add it: {reason}")
+    return cloud_show(name, log)
+
+
+def cloud_remove(name):
+    subprocess.run(["systemctl", "--user", "stop", cloud_unit(name)], capture_output=True)
+    try:
+        os.remove(os.path.expanduser("~/.config/systemd/user/default.target.wants/"
+                                     + cloud_unit(name)))
+    except OSError:
+        pass
+    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+    subprocess.run(["rclone", "config", "delete", name], capture_output=True)
+    try:
+        os.rmdir(os.path.join(CLOUD_DIR, name))
+    except OSError:
+        pass
+    return f"{name} is removed from this computer. Nothing in the account itself was "\
+           "deleted."
+
+
 # ---------- hardware ----------
 
 HARDWARE_FILE = "/etc/nixos/sona-hardware.json"
@@ -3270,6 +3356,7 @@ def run_gui(update=False, tab=None):
             self.build_keyboard()
             self.build_display()
             self.build_defaults()
+            self.build_cloud()
             self.build_printers()
             self.build_startup()
             self.build_disk()
@@ -4471,7 +4558,7 @@ def run_gui(update=False, tab=None):
         # ----- tabs: showing, hiding, going to one -----
         TAB_ORDER = ["find", "popular", "installed", "startup", "recommended", "all",
                      "accounts", "sound", "speech", "network", "bluetooth", "power",
-                     "keyboard", "display", "defaults", "printers", "hardware", "system", "disk", "health", "settings",
+                     "keyboard", "display", "defaults", "cloud", "printers", "hardware", "system", "disk", "health", "settings",
                      "changes", "update", "advanced", "log"]
         # Hidden until someone shows them in the Categories menu.
         HIDDEN_AT_FIRST = {"advanced"}
@@ -5138,6 +5225,90 @@ def run_gui(update=False, tab=None):
                     pass
             self.say(f"{what}: {apps[got].get_display_name()}.")
             self.refresh_defaults()
+
+        # ----- Cloud Storage category -----
+
+        def build_cloud(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Your cloud accounts show up as folders in Cloud, in your "
+                      "home folder, like any other folder. Enter opens the selected one "
+                      "in the file manager. Delete removes it from this computer; the "
+                      "files in the account itself stay.")
+            self.cloud_list = self.make_list("Cloud accounts", None,
+                                             "No accounts yet. Use Add a cloud account.")
+            page.pack_start(self.titled("Cloud accounts", self.cloud_list), True, True, 0)
+            self.keyed(self.cloud_list, {"Return": self.cloud_open,
+                                         "KP_Enter": self.cloud_open,
+                                         "Delete": self.cloud_delete,
+                                         "KP_Delete": self.cloud_delete})
+            btns = self.buttons(page, [("Add a cloud account", self.cloud_new)])
+            page.on_show = self.refresh_cloud
+            self.add_tab(page, "Cloud Storage", [self.cloud_list] + btns, "cloud")
+
+        def refresh_cloud(self):
+            def done(found, error):
+                if error:
+                    self.say("Couldn't read the cloud accounts: " + str(found))
+                    return
+                keep = self.selected(self.cloud_list)
+                self.fill(self.cloud_list, [
+                    (n, f"{n}, {kind}, " + ("in the Cloud folder" if shown
+                                            else "not showing as a folder yet"))
+                    for n, kind, shown in found])
+                if keep:
+                    self.reselect(self.cloud_list, keep)
+            self.background(cloud_accounts, done)
+
+        def cloud_open(self):
+            name = self.selected(self.cloud_list)
+            if not name:
+                return
+            path = os.path.join(CLOUD_DIR, name)
+            if not os.path.ismount(path):
+                self.work(f"Connecting {name}.", lambda log: cloud_show(name, log),
+                          lambda r, e: (self.tell(r, e), self.refresh_cloud()))
+                return
+            subprocess.Popen(["xdg-open", path], start_new_session=True)
+
+        def cloud_delete(self):
+            name = self.selected(self.cloud_list)
+            if name and self.ask(f"Remove {name} from this computer? The files in the "
+                                 "account itself are not deleted."):
+                self.work(f"Removing {name}.", lambda log: cloud_remove(name),
+                          lambda r, e: (self.tell(r, e), self.refresh_cloud()))
+
+        def cloud_new(self):
+            kinds = [k for k, _, _ in CLOUD_KINDS]
+            kind = self.choose_from("Add a cloud account", kinds,
+                                    {k: label for k, label, _ in CLOUD_KINDS})
+            if not kind:
+                return
+            label, how = next((l, h) for k, l, h in CLOUD_KINDS if k == kind)
+            default = re.sub(r"[^A-Za-z0-9]+", "-", label.split(",")[0]).strip("-")
+            fields = [("Name for this account (a folder of this name appears in Cloud):",
+                       "text", default)]
+            if how != "browser":
+                fields += [(q, k, "") for _, q, k in how]
+            got = self.form(f"Add {label}", fields, ok="_Add")
+            if not got:
+                return
+            name = re.sub(r"[^A-Za-z0-9_-]+", "-", got[0].strip()).strip("-")
+            if not name:
+                self.say("Type a name for the account first.")
+                return
+            if name in [n for n, _, _ in cloud_accounts()]:
+                self.say(f"There is already an account called {name}.")
+                return
+            settings = {} if how == "browser" else {
+                key: value for (key, _, _), value in zip(how, got[1:])}
+            if kind == "webdav":
+                settings["vendor"] = "nextcloud" if "remote.php" in settings.get("url", "") \
+                    else "other"
+            start = (f"Adding {label}. Your web browser opens to sign in; when it says "
+                     "success, come back here." if how == "browser"
+                     else f"Adding {label}.")
+            self.work(start, lambda log: cloud_add(name, kind, settings, log),
+                      lambda r, e: (self.tell(r, e), self.refresh_cloud()))
 
         # ----- Hardware category -----
 

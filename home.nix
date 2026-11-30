@@ -115,6 +115,29 @@ in
     };
   };
 
+  # ===== Cloud storage =====
+
+  # Each cloud account added in Sona Manager's Cloud Storage category shows
+  # up as a folder in ~/Cloud, from login on. sona-cloud@NAME runs
+  # "rclone mount" for the account called NAME.
+  systemd.user.services."sona-cloud@" = {
+    Unit = {
+      Description = "Cloud storage %i, in the Cloud folder";
+      After = [ "network-online.target" ];
+    };
+    Service = {
+      Type = "notify";
+      Environment = "PATH=/run/wrappers/bin";
+      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p %h/Cloud/%i";
+      ExecStart = "${pkgs.rclone}/bin/rclone mount %i: %h/Cloud/%i --vfs-cache-mode full";
+      ExecStop = "/run/wrappers/bin/fusermount3 -u %h/Cloud/%i";
+      Restart = "on-failure";
+      RestartSec = 15;
+    };
+    # No [Install] here: Home Manager would try to start the template itself.
+    # Sona Manager adds each account with "systemctl --user add-wants".
+  };
+
   # ===== The menu =====
 
   # Sona Manager's tabs have their own menu entries (sona-tools.nix). These
