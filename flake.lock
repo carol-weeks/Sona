@@ -29,11 +29,11 @@
         "openevv": "openevv"
       },
       "locked": {
-        "lastModified": 1795899941,
-        "narHash": "sha256-jPm6WY4CyAtLG7WmeYx3yJrD627BOMPpAqcMLFoDe8c=",
+        "lastModified": 1796049989,
+        "narHash": "sha256-GEBx0gClr3TV6McvVqPZiKWuK2ldY25WPco0PQGigO8=",
         "owner": "Mudb0y",
         "repo": "linda",
-        "rev": "d599448b2d6cd1f85e78765f7704517f046123ba",
+        "rev": "8a95bbc503bba0470ceb0fba4ccdba5b2ec4d70a",
         "type": "github"
       },
       "original": {
