@@ -10,6 +10,17 @@ says.
 November 30, 2026
 -----------------
 
+- For power users: an Advanced Software category in Sona Manager, hidden
+  until you show it in the Categories menu. It installs a newer version of
+  a program (from nixpkgs-unstable) or a program from any flake, for your
+  account only, lists them with Delete to remove one, and can update them.
+  These aren't part of the system, so Undo doesn't cover them. It also runs
+  AppImages, which now also start when opened in the file manager.
+
+- Linda updates now reach Sona the day after they come out, instead of
+  with the weekly update. System in Sona Manager shows which Sona, Linda
+  and OpenEVV versions this computer has.
+
 - Sona Manager's tabs are now called categories (the Tabs menu is now
   Categories).
 

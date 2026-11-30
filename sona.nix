@@ -158,6 +158,14 @@ in
 
   # ===== Everyday services =====
 
+  # AppImages (single-file programs from websites) run when opened, like on
+  # other Linux systems. Sona Manager's Advanced Software category has
+  # "Run an AppImage" too.
+  programs.appimage = {
+    enable = true;
+    binfmt = true;
+  };
+
   # Power modes (Power saver, Balanced, Performance), the standard Linux
   # service that GNOME and KDE use too. Sona Manager's Power category
   # switches between them.

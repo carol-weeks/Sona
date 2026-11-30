@@ -459,6 +459,40 @@ def battery_lines():
     return lines
 
 
+# ---------- advanced: per-person installs (nix profile) and AppImages ----------
+
+UNSTABLE = "github:NixOS/nixpkgs/nixos-unstable"
+
+
+def profile_items():
+    """(name, where it came from) for what's installed with nix profile."""
+    out = subprocess.run(["nix", "profile", "list", "--json"], capture_output=True,
+                         text=True)
+    try:
+        elements = json.loads(out.stdout or "{}").get("elements", {})
+    except ValueError:
+        return []
+    if isinstance(elements, list):
+        elements = {e.get("attrPath", str(i)): e for i, e in enumerate(elements)}
+    items = []
+    for name, e in elements.items():
+        url = e.get("originalUrl") or e.get("url") or ""
+        where = ("newer version from nixpkgs-unstable" if "nixos-unstable" in url
+                 else url.removeprefix("flake:") or "unknown")
+        items.append((name, where))
+    return sorted(items)
+
+
+def profile_add(ref, log):
+    log(f"Installing {ref} for your account. The first time can take a while.")
+    r = subprocess.run(["nix", "profile", "add", ref], capture_output=True, text=True)
+    if r.returncode != 0:
+        reason = next((l.strip() for l in r.stderr.splitlines() if "error:" in l),
+                      r.stderr.strip()[-300:] or "it didn't work")
+        raise RuntimeError(f"Couldn't install {ref}: {reason}")
+    return f"Installed {ref} for your account. Programs with a window are in the menu."
+
+
 # ---------- hardware ----------
 
 HARDWARE_FILE = "/etc/nixos/sona-hardware.json"
@@ -3170,6 +3204,7 @@ def run_gui(update=False, tab=None):
             self.build_power()
             self.build_bluetooth()
             self.build_hardware()
+            self.build_advanced()
             self.build_printers()
             self.build_startup()
             self.build_disk()
@@ -4370,8 +4405,11 @@ def run_gui(update=False, tab=None):
 
         # ----- tabs: showing, hiding, going to one -----
         TAB_ORDER = ["find", "popular", "installed", "startup", "recommended", "all",
-                     "accounts", "sound", "speech", "network", "printers", "system",
-                     "disk", "health", "settings", "changes", "update", "log"]
+                     "accounts", "sound", "speech", "network", "bluetooth", "power",
+                     "printers", "hardware", "system", "disk", "health", "settings",
+                     "changes", "update", "advanced", "log"]
+        # Hidden until someone shows them in the Categories menu.
+        HIDDEN_AT_FIRST = {"advanced"}
         PREFS = os.path.expanduser("~/.config/sona/manager.json")
 
         def page(self, tab_id):
@@ -4394,7 +4432,9 @@ def run_gui(update=False, tab=None):
                 if tab_id in self.page_of:
                     self.tabs.reorder_child(self.page_of[tab_id], i)
             self.tabs.connect("switch-page", self.on_switch_page)
-            hidden = load_json(self.PREFS, {}).get("hidden_tabs", [])
+            prefs = load_json(self.PREFS, {})
+            hidden = set(prefs.get("hidden_tabs", [])) | (
+                self.HIDDEN_AT_FIRST - set(prefs.get("shown_tabs", [])))
             self.tab_items = {}
             items = []
             for tab_id in self.TAB_ORDER:
@@ -4438,6 +4478,10 @@ def run_gui(update=False, tab=None):
             hidden = set(prefs.get("hidden_tabs", []))
             (hidden.discard if show else hidden.add)(tab_id)
             prefs["hidden_tabs"] = sorted(hidden)
+            if tab_id in self.HIDDEN_AT_FIRST:
+                shown = set(prefs.get("shown_tabs", []))
+                (shown.add if show else shown.discard)(tab_id)
+                prefs["shown_tabs"] = sorted(shown)
             os.makedirs(os.path.dirname(self.PREFS), exist_ok=True)
             save_json(self.PREFS, prefs)
             self.say(f"The {page.tab_title} category is {'shown' if show else 'hidden'}.")
@@ -4748,6 +4792,102 @@ def run_gui(update=False, tab=None):
                 Gio.Settings.sync()
                 self.say("Changed.")
                 self.refresh_power_opts()
+
+        # ----- Advanced Software category (hidden at first) -----
+
+        def build_advanced(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "For power users. What you install here is only for your "
+                      "account and isn't part of the system, so Undo in Update and Help "
+                      "doesn't cover it, and Sona can't check it works. Newer versions "
+                      "come from nixpkgs-unstable, which is tested less. Installing from "
+                      "a flake runs whatever that project says. Delete removes the "
+                      "selected one.")
+            self.adv_list = self.make_list("Installed for your account", None,
+                                           "Nothing installed here yet.")
+            page.pack_start(self.titled("Installed for your account", self.adv_list),
+                            True, True, 0)
+            self.keyed(self.adv_list, {"Delete": self.adv_remove,
+                                       "KP_Delete": self.adv_remove})
+            btns = self.buttons(page, [
+                ("Install a newer version of a program", self.adv_newer),
+                ("Install from a flake", self.adv_flake),
+                ("Update these", self.adv_update),
+                ("Run an AppImage", self.adv_appimage),
+            ])
+            page.on_show = self.refresh_advanced
+            self.add_tab(page, "Advanced Software", [self.adv_list] + btns, "advanced")
+
+        def refresh_advanced(self):
+            def done(items, error):
+                if error:
+                    self.say("Couldn't read the list: " + str(items))
+                    return
+                self.fill(self.adv_list, [(n, f"{n}, {w}") for n, w in items])
+            self.background(profile_items, done)
+
+        def adv_after(self, result, error):
+            self.tell(result, error)
+            self.refresh_advanced()
+
+        def adv_newer(self):
+            got = self.form("Install a newer version", [
+                ("Program name, as in Find New Software (for example firefox):",
+                 "text", "")], ok="_Install")
+            name = got[0].strip() if got else ""
+            if name and self.ask(f"Install the newest {name} from nixpkgs-unstable, for "
+                                 "your account? It is tested less than Sona's own."):
+                self.work(f"Installing the newest {name}.",
+                          lambda log: profile_add(f"{UNSTABLE}#{name}", log), self.adv_after)
+
+        def adv_flake(self):
+            got = self.form("Install from a flake", [
+                ("Flake address (for example github:owner/project, or "
+                 "github:owner/project#program):", "text", "")], ok="_Install")
+            ref = got[0].strip() if got else ""
+            if ref and self.ask(f"Install {ref} for your account? It runs whatever that "
+                                "project's flake says, and Sona can't check it."):
+                self.work(f"Installing {ref}.", lambda log: profile_add(ref, log),
+                          self.adv_after)
+
+        def adv_update(self):
+            def run(log):
+                r = subprocess.run(["nix", "profile", "upgrade", "--all"],
+                                   capture_output=True, text=True)
+                if r.returncode != 0:
+                    raise RuntimeError("Couldn't update: " + r.stderr.strip()[-300:])
+                return "Everything installed here is up to date."
+            self.work("Updating what's installed here.", run, self.adv_after)
+
+        def adv_remove(self):
+            name = self.selected(self.adv_list)
+            if name and self.ask(f"Remove {name}?"):
+                def run(log):
+                    r = subprocess.run(["nix", "profile", "remove", name],
+                                       capture_output=True, text=True)
+                    if r.returncode != 0:
+                        raise RuntimeError("Couldn't remove it: " + r.stderr.strip()[-300:])
+                    return f"Removed {name}."
+                self.work(f"Removing {name}.", run, self.adv_after)
+
+        def adv_appimage(self):
+            d = Gtk.FileChooserDialog(title="Run an AppImage", transient_for=self,
+                                      action=Gtk.FileChooserAction.OPEN)
+            d.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Run", Gtk.ResponseType.OK)
+            filt = Gtk.FileFilter()
+            filt.set_name("AppImages")
+            filt.add_pattern("*.AppImage")
+            filt.add_pattern("*.appimage")
+            d.add_filter(filt)
+            d.set_current_folder(os.path.expanduser("~/Downloads"))
+            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            if path:
+                os.chmod(path, os.stat(path).st_mode | 0o111)
+                subprocess.Popen(["appimage-run", path], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.say(f"Starting {os.path.basename(path)}. From now on it also runs "
+                         "when you open it in the file manager.")
 
         # ----- Hardware category -----
 
