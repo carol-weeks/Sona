@@ -75,7 +75,7 @@ in
     (final: prev: {
       calamares-nixos-extensions = prev.calamares-nixos-extensions.overrideAttrs (old: {
         postInstall = (old.postInstall or "") + ''
-          ${final.python3}/bin/python3 ${./installer/patch-calamares.py} $out
+          ${final.python3}/bin/python3 ${./installer/patch-calamares.py} $out ${./installer/sona-hardware.py}
         '';
       });
     })

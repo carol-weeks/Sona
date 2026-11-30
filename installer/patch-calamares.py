@@ -2,6 +2,8 @@
 # installer.nix with the installer's folder as the only argument.
 import sys
 root = sys.argv[1]
+# sona-hardware.py, which finds NVIDIA graphics and virtual machines.
+hardware = open(sys.argv[2]).read().split('\nif __name__ == "__main__":')[0]
 
 # 1. Only two choices: Sona (the default) and a talking console with no
 #    desktop. The other desktops are removed, because they would install a
@@ -45,11 +47,11 @@ cfgsona = """\\
 '''
 anchor = "\ndef run():"
 assert s.count(anchor) == 1
-s = s.replace(anchor, cfgsona + anchor, 1)
+s = s.replace(anchor, cfgsona + "\n" + hardware + "\n" + anchor, 1)
 
 old = '    if gs.value("packagechooser_packagechooser") == "gnome":'
 assert s.count(old) == 1
-s = s.replace(old, '    if gs.value("packagechooser_packagechooser") == "sona":\n        cfg += cfgsona\n    elif gs.value("packagechooser_packagechooser") == "gnome":', 1)
+s = s.replace(old, '    if gs.value("packagechooser_packagechooser") == "sona":\n        cfg += cfgsona\n        # NVIDIA graphics and virtual machines (sona-hardware.py).\n        cfg += sona_hardware()\n    elif gs.value("packagechooser_packagechooser") == "gnome":', 1)
 
 # Sound, graphics and braille display permissions for the Sona user.
 old = '        groups = ["networkmanager", "wheel"]'

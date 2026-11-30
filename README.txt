@@ -114,9 +114,19 @@ Installing Sona
    After) have no labels; tab past them to reach the buttons.
 5. Install, then restart and take out the USB stick.
 
-The installer finds your hardware by itself: disks, Wi-Fi, sound and so
-on. NVIDIA graphics cards need one more setting after installing (see
-Changing your system).
+The installer finds your hardware by itself: disks, Wi-Fi, sound,
+graphics and so on.
+- AMD and Intel graphics work as they are.
+- NVIDIA graphics get NVIDIA's own driver. On a laptop that also has
+  Intel or AMD graphics, the installer sets up PRIME offload: the built-in
+  graphics run the desktop, which saves battery, and a program started
+  with nvidia-offload (for example "nvidia-offload steam") runs on the
+  NVIDIA card. NVIDIA cards older than the GTX 900 series keep the free
+  driver.
+- In a virtual machine (VMware, VirtualBox, QEMU/KVM or Hyper-V), Sona gets
+  that machine's guest tools: shared clipboard and screen resizing.
+The installer writes what it found into configuration.nix, under headings
+that say "found by the installer".
 
 
 Sona Manager: adding programs, updating, undoing
@@ -319,10 +329,13 @@ to the "packages" list of your user in configuration.nix, for example:
 
     packages = with pkgs; [ audacity ];
 
-For an NVIDIA graphics card, add these lines to configuration.nix:
+The installer sets up NVIDIA graphics by itself. If you add an NVIDIA
+card (GTX 16, RTX or newer) to a computer later, add these lines to
+configuration.nix:
 
     services.xserver.videoDrivers = [ "nvidia" ];
     hardware.nvidia.open = true;
+    hardware.nvidia.modesetting.enable = true;
 
 
 Trying a program without installing it
