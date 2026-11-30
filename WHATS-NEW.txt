@@ -10,6 +10,11 @@ says.
 November 30, 2026
 -----------------
 
+- OpenEVV, Linda's voice, is now also the voice of everything else that
+  talks through Speech Dispatcher: Fenrir on the text consoles, RS Games,
+  TeamTalk's announcements and spd-say. eSpeak NG is still there as the
+  second voice; programs that let you pick a voice can choose it.
+
 - Fenrir, a screen reader for the text consoles. If the desktop ever
   doesn't start, or you switch to a text console with Control+Alt+F2 to F6,
   Fenrir talks. It stays quiet on the desktop and leaves the keyboard to

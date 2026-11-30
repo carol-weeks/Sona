@@ -22,6 +22,8 @@ let
   rsgames = pkgs.callPackage ./rsgames.nix { };
   barnard = pkgs.callPackage ./barnard.nix { };
   fenrir = pkgs.callPackage ./fenrir.nix { };
+  # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
+  openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
   sona-dictate = pkgs.callPackage ./dictate.nix { };
 in
 {
@@ -75,20 +77,24 @@ in
 
   # Linda is the only screen reader. Orca was removed on 2026-11-29.
 
-  # speech-dispatcher, the speech service other programs (like TeamTalk's
-  # spoken announcements) talk through, with eSpeak NG as its voice. Linda
-  # has openevv built in and doesn't need this.
+  # speech-dispatcher, the speech service other programs talk through:
+  # Fenrir on the text consoles, RS Games, TeamTalk's announcements, spd-say.
+  # Linda has OpenEVV built in and doesn't need this.
   services.speechd.enable = true;
-  # Its voice is eSpeak NG. Only eSpeak NG is loaded, so speech-dispatcher
+  # Its voice is OpenEVV (Eloquence), the same voice as Linda, with eSpeak
+  # NG as the second choice. Only these two are loaded, so speech-dispatcher
   # can never fall back to the Pico voice, which is hard to understand.
   services.speechd.config =
     builtins.readFile "${config.services.speechd.package}/etc/speech-dispatcher/speechd.conf"
     + ''
+      AddModule "openevv" "${openevv-speechd}/libexec/speech-dispatcher-modules/sd_openevv" "openevv.conf"
       AddModule "espeak-ng" "sd_espeak-ng" "espeak-ng.conf"
-      DefaultModule espeak-ng
+      DefaultModule openevv
       DefaultLanguage "en"
       DefaultRate 50
     '';
+  services.speechd.modules.openevv =
+    builtins.readFile "${openevv-speechd}/etc/speech-dispatcher/modules/openevv.conf";
   services.speechd.modules.espeak-ng =
     builtins.readFile "${config.services.speechd.package}/etc/speech-dispatcher/modules/espeak-ng.conf";
 
@@ -109,7 +115,8 @@ in
     environment.PULSE_SERVER = "unix:/run/user/1000/pulse/native";
     path = [ pkgs.speechd ];
     serviceConfig = {
-      ExecStart = "${fenrir}/bin/fenrir -f";
+      # The OpenEVV voice, like Linda.
+      ExecStart = "${fenrir}/bin/fenrir -f -speech-module openevv";
       Restart = "on-failure";
       RestartSec = 3;
       StateDirectory = "fenrir";   # /var/lib/fenrir, its clipboard
