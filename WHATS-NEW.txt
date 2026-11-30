@@ -10,6 +10,11 @@ says.
 November 30, 2026
 -----------------
 
+- OpenAI's Codex is installed, next to Claude Code: type codex in a
+  terminal (you need your own OpenAI account). Google's Antigravity and
+  Gemini CLI are in Sona Manager's Popular Software, in the new
+  Programming and AI helpers group, for anyone who wants them.
+
 - For power users: an Advanced Software category in Sona Manager, hidden
   until you show it in the Categories menu. It installs a newer version of
   a program (from nixpkgs-unstable) or a program from any flake, for your

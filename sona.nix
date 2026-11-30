@@ -284,9 +284,12 @@ in
     pavucontrol
     # The on-screen keyboard.
     onboard
-    # The GitHub command line and Claude Code.
+    # The GitHub command line, and AI coding helpers for the terminal:
+    # Claude Code (claude) and OpenAI's Codex (codex). Google's Antigravity
+    # and Gemini CLI are in Sona Manager's Popular Software.
     gh
     claude-code
+    codex
     # Headset settings (battery, sidetone).
     headsetcontrol
     # Game tools.

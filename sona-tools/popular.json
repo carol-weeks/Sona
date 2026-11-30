@@ -65,8 +65,10 @@
   ["Remote help and creative tools", "rustdesk", "RustDesk", "remote control another computer, like TeamViewer"],
   ["Remote help and creative tools", "anydesk", "AnyDesk", "remote control another computer"],
   ["Remote help and creative tools", "remmina", "Remmina", "connect to Windows remote desktop and VNC"],
-  ["Remote help and creative tools", "vscode", "Visual Studio Code", "Microsoft's code editor"],
   ["Remote help and creative tools", "gimp", "GIMP", "edit photos and pictures"],
   ["Remote help and creative tools", "inkscape", "Inkscape", "drawings and logos"],
-  ["Remote help and creative tools", "blender", "Blender", "3D models and animation"]
+  ["Remote help and creative tools", "blender", "Blender", "3D models and animation"],
+  ["Programming and AI helpers", "vscode", "Visual Studio Code", "Microsoft's code editor"],
+  ["Programming and AI helpers", "antigravity", "Google Antigravity", "Google's AI coding editor, where agents write and test code with you (based on VS Code)"],
+  ["Programming and AI helpers", "gemini-cli", "Gemini CLI", "Google's AI helper in the terminal: type gemini"]
 ]
