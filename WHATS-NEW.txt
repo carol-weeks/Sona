@@ -10,6 +10,11 @@ says.
 December 1, 2026
 ----------------
 
+- About 680 MB less disk space: eSpeak NG's extra MBROLA voices are cut
+  down to one per language, as on the Sona ISO. Sona's own voices
+  (OpenEVV, RHVoice, eSpeak NG) don't change. Installing from the ISO also
+  downloads much less, because the installed system now matches the ISO.
+
 - Fixed: switching Printing off in Services didn't work on computers set
   up with the installer; the change failed and nothing happened.
 

@@ -132,6 +132,17 @@ in
   services.speechd.modules.espeak-ng =
     builtins.readFile "${config.services.speechd.package}/etc/speech-dispatcher/modules/espeak-ng.conf";
 
+  # One MBROLA voice per language instead of all of them (about 680 MB
+  # less), the same as NixOS's installer ISO does. Sona's voices are
+  # OpenEVV, RHVoice and eSpeak NG; MBROLA is only an eSpeak NG extra.
+  # Matching the ISO also means installing copies speech-dispatcher, eSpeak
+  # NG, TeamTalk and RS Games from the ISO instead of downloading them.
+  nixpkgs.overlays = [
+    (_: prev: {
+      mbrola-voices = prev.mbrola-voices.override { languages = [ "*1" ]; };
+    })
+  ];
+
   # ===== Fenrir, the screen reader for the text consoles =====
 
   # Linda reads the desktop. Fenrir reads the text consoles (Control+Alt+F1
