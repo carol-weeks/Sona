@@ -10,6 +10,11 @@ says.
 December 1, 2026
 ----------------
 
+- Fewer doubles in the settings menus. MATE's Bluetooth Manager, Bluetooth
+  Adapters, Power Management and Preferred Applications are hidden, because
+  Sona's Bluetooth, Power and Default Programs do the same jobs. They still
+  work if started another way, such as the Bluetooth icon on the panel.
+
 - Fixed: the log in sound was cut off after 8 seconds. Long ones, like
   Oxygen's, now play to the end.
 

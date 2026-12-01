@@ -173,6 +173,10 @@ in
       "cups"                      # Manage Printing (a web page): the same
       "mate-session-properties"   # Startup Applications: Startup Programs
       "mate-system-info"          # System Information: Sona's System tab
+      "blueman-manager"           # Bluetooth Manager: Sona's Bluetooth tab
+      "blueman-adapters"          # Bluetooth Adapters: the same tab
+      "mate-power-preferences"    # Power Management: Sona's Power tab
+      "mate-default-applications-properties" # Preferred Applications: Default Programs
     ])
     (path: {
       text = ''
