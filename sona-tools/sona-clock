@@ -1,0 +1,658 @@
+#!/usr/bin/env python3
+"""Talking Clock: chimes, alarms and timers that talk.
+
+    sona-clock            the Talking Clock window
+    sona-clock now        say the time and date (Control+Alt+K)
+    sona-clock daemon     runs from login: plays the chimes and rings alarms
+    sona-clock ring ...   the window an alarm or timer opens (used by the daemon)
+
+Settings, alarms and timers are kept in ~/.config/sona/clock.json.
+Speech goes through speech-dispatcher (spd-say); sounds play with paplay.
+The Westminster chime is made once with sox and kept in ~/.cache/sona-clock.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+
+CONFIG = os.path.expanduser("~/.config/sona/clock.json")
+CACHE = os.path.expanduser("~/.cache/sona-clock")
+ALARM_SOUNDS = ["alarm-clock-elapsed", "phone-incoming-call", "bell"]
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+REPEATS = [("once", "Once"), ("daily", "Every day"), ("weekdays", "Weekdays"),
+           ("weekends", "Weekends")] + [(d, f"Every {d.capitalize()}") for d in DAYS]
+CHIMES = [("off", "Off"), ("hour", "Every hour"), ("half", "Every half hour"),
+          ("quarter", "Every quarter hour")]
+STYLES = [("speak", "Say the time"), ("chime", "Westminster chime"),
+          ("both", "Chime, then say the time")]
+DEFAULTS = {"chime": "off", "style": "speak", "hour24": False, "quiet": True,
+            "quiet_from": "22:00", "quiet_to": "07:00", "alarms": [], "timers": []}
+
+
+# ---------- settings ----------
+
+def load():
+    try:
+        with open(CONFIG) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    return {**DEFAULTS, **data}
+
+
+def save(data):
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, CONFIG)
+
+
+def new_id(items):
+    return max([i.get("id", 0) for i in items] + [0]) + 1
+
+
+def parse_time(text):
+    """'7:30', '7:30 pm', '19:30', '7 am' -> '19:30', or None."""
+    t = text.strip().lower().replace(".", "").replace(" ", "")
+    suffix = None
+    for s in ("am", "pm", "a", "p"):
+        if t.endswith(s):
+            suffix, t = s[0], t[: -len(s)]
+            break
+    if ":" in t:
+        h, _, m = t.partition(":")
+    elif len(t) in (3, 4) and t.isdigit():
+        h, m = t[:-2], t[-2:]
+    else:
+        h, m = t, "0"
+    try:
+        h, m = int(h), int(m)
+    except ValueError:
+        return None
+    if suffix:
+        if not 1 <= h <= 12:
+            return None
+        h = h % 12 + (12 if suffix == "p" else 0)
+    if not (0 <= h < 24 and 0 <= m < 60):
+        return None
+    return f"{h:02d}:{m:02d}"
+
+
+# ---------- saying the time ----------
+
+def time_words(dt, hour24):
+    if hour24:
+        return f"{dt.hour}:{dt.minute:02d}"
+    h = dt.hour % 12 or 12
+    ampm = "AM" if dt.hour < 12 else "PM"
+    return f"{h} o'clock {ampm}" if dt.minute == 0 else f"{h}:{dt.minute:02d} {ampm}"
+
+
+def hhmm_words(hhmm, hour24):
+    h, m = (int(x) for x in hhmm.split(":"))
+    return time_words(datetime(2000, 1, 1, h, m), hour24)
+
+
+def speak(text, wait=False):
+    try:
+        cmd = ["spd-say", "-P", "important", "--", text]
+        if wait:
+            subprocess.run(cmd[:1] + ["-w"] + cmd[1:], timeout=30,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def say_now():
+    data = load()
+    now = datetime.now()
+    speak(f"It's {time_words(now, data['hour24'])}, {now:%A}, {now:%B} {now.day}.")
+
+
+# ---------- sounds ----------
+
+def find_sound(names):
+    """A sound from the chosen sound pack (or freedesktop's)."""
+    theme = "freedesktop"
+    try:
+        out = subprocess.run(["gsettings", "get", "org.mate.sound", "theme-name"],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+        theme = out.strip("'") or theme
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    dirs = [os.path.expanduser("~/.local/share")] + os.environ.get(
+        "XDG_DATA_DIRS", "/run/current-system/sw/share").split(":")
+    for t in (theme, "freedesktop"):
+        for name in names:
+            for d in dirs:
+                for ext in (".oga", ".ogg", ".wav"):
+                    p = os.path.join(d, "sounds", t, "stereo", name + ext)
+                    if os.path.exists(p):
+                        return p
+    return None
+
+
+# The Westminster Quarters: four four-note phrases, from E major's bells.
+PHRASES = [["G#4", "F#4", "E4", "B3"], ["E4", "G#4", "F#4", "B3"],
+           ["E4", "F#4", "G#4", "E4"], ["G#4", "E4", "F#4", "B3"],
+           ["B3", "F#4", "G#4", "E4"]]
+QUARTERS = {15: [0], 30: [1, 2], 45: [3, 4, 0], 0: [1, 2, 3, 4]}
+
+
+def chime_file(minute, hour):
+    """A WAV of the Westminster chime for this quarter (and the hour's strikes)."""
+    os.makedirs(CACHE, exist_ok=True)
+    strikes = (hour % 12 or 12) if minute == 0 else 0
+    path = os.path.join(CACHE, f"westminster-{minute:02d}-{strikes:02d}.wav")
+    if os.path.exists(path):
+        return path
+    parts = []
+
+    def bell(note, length, name):
+        p = os.path.join(CACHE, name)
+        subprocess.run(["sox", "-n", "-r", "44100", "-c", "1", p, "synth", str(length),
+                        "pluck", note, "pluck", note, "remix", "-", "fade", "0", str(length),
+                        str(length * 0.9), "gain", "-6"],
+                       check=True, capture_output=True)
+        return p
+    for i, phrase in enumerate(QUARTERS[minute]):
+        for j, note in enumerate(PHRASES[phrase]):
+            parts.append(bell(note, 1.4 if j == 3 else 0.7, f"n-{phrase}-{j}.wav"))
+    for _ in range(strikes):
+        parts.append(bell("E3", 1.8, "strike.wav"))
+    subprocess.run(["sox", *parts, path], check=True, capture_output=True)
+    return path
+
+
+def play(path, wait=True):
+    if not path:
+        return
+    try:
+        if wait:
+            subprocess.run(["paplay", path], timeout=60)
+        else:
+            subprocess.Popen(["paplay", path])
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def in_quiet_hours(data, now):
+    if not data.get("quiet"):
+        return False
+    start, end = data["quiet_from"], data["quiet_to"]
+    hm = f"{now.hour:02d}:{now.minute:02d}"
+    if start <= end:
+        return start <= hm < end
+    return hm >= start or hm < end
+
+
+def do_chime(data, now):
+    style = data["style"]
+    if style in ("chime", "both"):
+        try:
+            play(chime_file(now.minute, now.hour))
+        except (OSError, subprocess.CalledProcessError):
+            play(find_sound(["complete", "bell"]))
+    if style in ("speak", "both"):
+        speak(f"It's {time_words(now, data['hour24'])}.")
+
+
+# ---------- the background part ----------
+
+def alarm_due(alarm, now):
+    if not alarm.get("on", True) or alarm["time"] != f"{now.hour:02d}:{now.minute:02d}":
+        return False
+    rep, day = alarm.get("repeat", "once"), DAYS[now.weekday()]
+    return (rep in ("once", "daily") or (rep == "weekdays" and now.weekday() < 5)
+            or (rep == "weekends" and now.weekday() >= 5) or rep == day)
+
+
+def ring(kind, ident, label):
+    subprocess.Popen([os.path.realpath(sys.argv[0]), "ring", kind, str(ident), label],
+                     start_new_session=True)
+
+
+def daemon():
+    last_minute = datetime.now().replace(second=0, microsecond=0)
+    while True:
+        now = datetime.now()
+        data = load()
+        changed = False
+        minute = now.replace(second=0, microsecond=0)
+        if minute != last_minute:
+            mode = data["chime"]
+            due = ((mode in ("hour", "half", "quarter") and now.minute == 0)
+                   or (mode in ("half", "quarter") and now.minute == 30)
+                   or (mode == "quarter" and now.minute in (15, 45)))
+            if due and not in_quiet_hours(data, now):
+                do_chime(data, now)
+            # Every minute since the last check: an alarm that fell due while
+            # the computer was asleep (up to an hour ago) still rings.
+            missed = minute - last_minute
+            start = last_minute + timedelta(minutes=1) if missed <= timedelta(hours=1) \
+                else minute
+            last_minute = minute
+            check = start
+            while check <= minute:
+                for alarm in data["alarms"]:
+                    if alarm_due(alarm, check):
+                        ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
+                        if alarm.get("repeat", "once") == "once":
+                            alarm["on"] = False
+                            changed = True
+                check += timedelta(minutes=1)
+        stamp = time.time()
+        for alarm in data["alarms"]:
+            if alarm.get("snooze_until") and stamp >= alarm["snooze_until"]:
+                alarm["snooze_until"] = None
+                changed = True
+                ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
+        for timer in list(data["timers"]):
+            if stamp >= timer["end"]:
+                data["timers"].remove(timer)
+                changed = True
+                ring("timer", timer["id"], timer.get("label") or "Timer")
+        if changed:
+            save(data)
+        time.sleep(1)
+
+
+# ---------- the window ----------
+
+def gtk():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib
+    return Gtk, Gdk, GLib
+
+
+def ring_window(kind, ident, label):
+    """The alarm going off: sound until Stop or Snooze (or ten minutes)."""
+    Gtk, Gdk, GLib = gtk()
+    data = load()
+    now = datetime.now()
+    title = f"{label}, {time_words(now, data['hour24'])}"
+    d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.NONE,
+                          text=title)
+    d.set_title("Alarm" if kind == "alarm" else "Timer")
+    d.set_keep_above(True)
+    d.set_urgency_hint(True)
+    d.format_secondary_text("Enter or S stops it. Z snoozes it for 10 minutes.")
+    d.add_button("_Snooze 10 minutes", 1)
+    stop = d.add_button("_Stop", 2)
+    stop.grab_default()
+    d.set_default_response(2)
+    sound = find_sound(ALARM_SOUNDS)
+    started = time.monotonic()
+    speak(f"{label}. It's {time_words(now, data['hour24'])}.")
+
+    def again():
+        if time.monotonic() - started > 600:
+            d.response(2)
+            return False
+        play(sound, wait=False)
+        return True
+    play(sound, wait=False)
+    GLib.timeout_add_seconds(5, again)
+
+    def on_key(w, e):
+        key = Gdk.keyval_name(e.keyval).lower()
+        if key == "z":
+            d.response(1)
+            return True
+        if key == "s":
+            d.response(2)
+            return True
+        return False
+    d.connect("key-press-event", on_key)
+    d.show_all()
+    d.present()
+    answer = d.run()
+    d.destroy()
+    subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "^paplay .*" +
+                    os.path.basename(sound or "none")], capture_output=True)
+    if answer == 1:
+        data = load()
+        if kind == "alarm":
+            for a in data["alarms"]:
+                if a["id"] == ident:
+                    a["snooze_until"] = time.time() + 600
+        else:
+            data["timers"].append({"id": new_id(data["timers"]), "end": time.time() + 600,
+                                   "label": label})
+        save(data)
+        speak("Snoozed for 10 minutes.")
+
+
+def window():
+    Gtk, Gdk, GLib = gtk()
+
+    class Clock(Gtk.Window):
+        def __init__(self):
+            super().__init__(title="Talking Clock")
+            self.set_default_size(560, 520)
+            self.connect("destroy", Gtk.main_quit)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            box.set_border_width(8)
+            self.add(box)
+            note = Gtk.Label(label="Enter changes or switches the selected line. In "
+                             "Alarms, Insert or the button adds one, Delete removes one, "
+                             "and Space switches one on or off. Control+Alt+K says the "
+                             "time anywhere.", xalign=0)
+            note.set_line_wrap(True)
+            box.pack_start(note, False, False, 0)
+            self.settings = self.listbox("Clock settings", box, False)
+            self.alarms = self.listbox("Alarms and timers", box, True)
+            buttons = Gtk.Box(spacing=6)
+            for text, fn in (("_Add an alarm", self.add_alarm),
+                             ("Start a _timer", self.add_timer),
+                             ("Say the _time", say_now), ("_Close", self.destroy)):
+                b = Gtk.Button.new_with_mnemonic(text)
+                b.connect("clicked", lambda w, f=fn: f())
+                buttons.pack_start(b, True, True, 0)
+            box.pack_start(buttons, False, False, 0)
+            self.settings.connect("key-press-event", self.on_settings_key)
+            self.alarms.connect("key-press-event", self.on_alarms_key)
+            self.refresh()
+            GLib.timeout_add_seconds(5, self.tick)
+            self.show_all()
+            self.settings.get_row_at_index(0).grab_focus()
+
+        def listbox(self, title, box, expand):
+            frame = Gtk.Frame(label=title)
+            lb = Gtk.ListBox()
+            lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            lb.get_accessible().set_name(title)
+            sw = Gtk.ScrolledWindow()
+            sw.add(lb)
+            sw.set_min_content_height(150)
+            frame.add(sw)
+            box.pack_start(frame, expand, True, 0)
+            return lb
+
+        def fill(self, lb, rows):
+            keep = self.key_of(lb)
+            for child in lb.get_children():
+                lb.remove(child)
+            for key, text in rows:
+                row = Gtk.ListBoxRow()
+                row.key = key
+                label = Gtk.Label(label=text, xalign=0)
+                label.set_margin_start(6)
+                row.add(label)
+                row.get_accessible().set_name(text)
+                lb.add(row)
+            lb.show_all()
+            for row in lb.get_children():
+                if row.key == keep:
+                    lb.select_row(row)
+                    break
+            else:
+                first = lb.get_row_at_index(0)
+                if first:
+                    lb.select_row(first)
+
+        def key_of(self, lb):
+            row = lb.get_selected_row()
+            return getattr(row, "key", None) if row else None
+
+        def tell(self, lb, key):
+            for row in lb.get_children():
+                if row.key == key:
+                    row.grab_focus()
+                    speak(row.get_accessible().get_name())
+
+        def refresh(self):
+            data = self.data = load()
+            h24 = data["hour24"]
+            self.fill(self.settings, [
+                ("chime", "Chimes: " + dict(CHIMES)[data["chime"]]),
+                ("style", "Chimes are: " + dict(STYLES)[data["style"]]),
+                ("quiet", "Quiet hours: " + (
+                    f"on, from {hhmm_words(data['quiet_from'], h24)} to "
+                    f"{hhmm_words(data['quiet_to'], h24)}" if data["quiet"] else "off")),
+                ("quiet_from", "Quiet hours start at " + hhmm_words(data["quiet_from"], h24)),
+                ("quiet_to", "Quiet hours end at " + hhmm_words(data["quiet_to"], h24)),
+                ("hour24", "Time is said in: " + ("24-hour time" if h24 else "12-hour time")),
+                ("test", "Play a chime now, to try it"),
+            ])
+            rows = []
+            for a in sorted(data["alarms"], key=lambda a: a["time"]):
+                state = "on" if a.get("on", True) else "off"
+                snooze = ", snoozed" if a.get("snooze_until") else ""
+                rows.append((("alarm", a["id"]),
+                             f"{a.get('label') or 'Alarm'}, {hhmm_words(a['time'], h24)}, "
+                             f"{dict(REPEATS)[a.get('repeat', 'once')].lower()}, "
+                             f"{state}{snooze}"))
+            for t in data["timers"]:
+                left = max(0, int(t["end"] - time.time()))
+                rows.append((("timer", t["id"]),
+                             f"{t.get('label') or 'Timer'}, timer, "
+                             f"{left // 60} minutes {left % 60} seconds left"))
+            if not rows:
+                rows = [(None, "No alarms or timers. Use Add an alarm or Start a timer.")]
+            self.fill(self.alarms, rows)
+
+        def tick(self):
+            if not self.alarms.has_focus() and not any(
+                    r.has_focus() for r in self.alarms.get_children()):
+                self.refresh()
+            return True
+
+        # --- dialogs ---
+        def choose(self, title, options, current):
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button("_Choose", Gtk.ResponseType.OK)
+            d.set_default_size(360, 320)
+            lb = Gtk.ListBox()
+            lb.get_accessible().set_name(title)
+            for key, text in options:
+                row = Gtk.ListBoxRow()
+                row.key = key
+                row.add(Gtk.Label(label=text, xalign=0))
+                row.get_accessible().set_name(text)
+                lb.add(row)
+            sw = Gtk.ScrolledWindow()
+            sw.add(lb)
+            d.get_content_area().pack_start(sw, True, True, 0)
+            lb.connect("row-activated", lambda *_: d.response(Gtk.ResponseType.OK))
+            d.show_all()
+            for row in lb.get_children():
+                if row.key == current:
+                    lb.select_row(row)
+                    row.grab_focus()
+                    break
+            else:
+                first = lb.get_row_at_index(0)
+                lb.select_row(first)
+                first.grab_focus()
+            got = None
+            if d.run() == Gtk.ResponseType.OK and lb.get_selected_row():
+                got = lb.get_selected_row().key
+            d.destroy()
+            return got
+
+        def ask_text(self, title, label, current=""):
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button("_OK", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            box = d.get_content_area()
+            box.set_border_width(8)
+            lab = Gtk.Label.new_with_mnemonic(label)
+            lab.set_xalign(0)
+            entry = Gtk.Entry()
+            entry.set_text(current)
+            entry.set_activates_default(True)
+            lab.set_mnemonic_widget(entry)
+            entry.get_accessible().set_name(label.replace("_", ""))
+            box.pack_start(lab, False, False, 0)
+            box.pack_start(entry, False, False, 4)
+            d.show_all()
+            entry.grab_focus()
+            got = entry.get_text() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            return got
+
+        def ask_time(self, title, current=""):
+            while True:
+                got = self.ask_text(title, "_Time (for example 7:30 am, or 19:30):", current)
+                if got is None:
+                    return None
+                t = parse_time(got)
+                if t:
+                    return t
+                speak("That isn't a time. Try for example 7:30 am.")
+                current = got
+
+        # --- settings ---
+        def on_settings_key(self, w, e):
+            if Gdk.keyval_name(e.keyval) not in ("Return", "KP_Enter", "space"):
+                return False
+            key = self.key_of(self.settings)
+            data = load()
+            if key == "chime":
+                got = self.choose("Chimes", CHIMES, data["chime"])
+                if got:
+                    data["chime"] = got
+            elif key == "style":
+                got = self.choose("Chimes are", STYLES, data["style"])
+                if got:
+                    data["style"] = got
+            elif key in ("quiet", "hour24"):
+                data[key] = not data[key]
+            elif key in ("quiet_from", "quiet_to"):
+                got = self.ask_time("Quiet hours " + ("start" if key == "quiet_from"
+                                                      else "end"), data[key])
+                if got:
+                    data[key] = got
+            elif key == "test":
+                # A short quarter-hour chime, and the real time.
+                now = datetime.now()
+                if data["style"] in ("chime", "both"):
+                    play(chime_file(15, now.hour))
+                if data["style"] in ("speak", "both"):
+                    speak(f"It's {time_words(now, data['hour24'])}.")
+                return True
+            save(data)
+            self.refresh()
+            self.tell(self.settings, key)
+            return True
+
+        # --- alarms and timers ---
+        def on_alarms_key(self, w, e):
+            key = Gdk.keyval_name(e.keyval)
+            sel = self.key_of(self.alarms)
+            if key in ("Insert", "KP_Insert"):
+                self.add_alarm()
+                return True
+            if not sel:
+                return False
+            kind, ident = sel
+            data = load()
+            items = data["alarms"] if kind == "alarm" else data["timers"]
+            item = next((i for i in items if i["id"] == ident), None)
+            if item is None:
+                return False
+            if key in ("Delete", "KP_Delete"):
+                items.remove(item)
+                save(data)
+                speak("Deleted.")
+                self.refresh()
+                return True
+            if kind == "alarm" and key == "space":
+                item["on"] = not item.get("on", True)
+                item["snooze_until"] = None
+                save(data)
+                self.refresh()
+                self.tell(self.alarms, sel)
+                return True
+            if kind == "alarm" and key in ("Return", "KP_Enter"):
+                self.edit_alarm(item)
+                return True
+            return False
+
+        def edit_alarm(self, alarm=None):
+            new = alarm is None
+            alarm = dict(alarm or {"time": "07:00", "label": "", "repeat": "once",
+                                   "on": True})
+            t = self.ask_time("Alarm time", "" if new else hhmm_words(alarm["time"], False))
+            if not t:
+                return
+            label = self.ask_text("Alarm name", "_Name (optional, for example Wake up):",
+                                  alarm.get("label", ""))
+            if label is None:
+                return
+            repeat = self.choose("Repeat", REPEATS, alarm.get("repeat", "once"))
+            if not repeat:
+                return
+            data = load()
+            alarm.update(time=t, label=label.strip(), repeat=repeat, on=True,
+                         snooze_until=None)
+            if new:
+                alarm["id"] = new_id(data["alarms"])
+                data["alarms"].append(alarm)
+            else:
+                data["alarms"] = [alarm if a["id"] == alarm["id"] else a
+                                  for a in data["alarms"]]
+            save(data)
+            self.refresh()
+            speak(f"Alarm set for {hhmm_words(t, data['hour24'])}, "
+                  f"{dict(REPEATS)[repeat].lower()}.")
+            self.tell(self.alarms, ("alarm", alarm["id"]))
+
+        def add_alarm(self):
+            self.edit_alarm(None)
+
+        def add_timer(self):
+            got = self.ask_text("Timer", "_Minutes (for example 20, or 1.5):")
+            if got is None:
+                return
+            try:
+                minutes = float(got.strip().replace(",", "."))
+            except ValueError:
+                speak("That isn't a number of minutes.")
+                return
+            if minutes <= 0:
+                return
+            label = self.ask_text("Timer name", "_Name (optional, for example Pizza):") or ""
+            data = load()
+            timer = {"id": new_id(data["timers"]), "end": time.time() + minutes * 60,
+                     "label": label.strip()}
+            data["timers"].append(timer)
+            save(data)
+            self.refresh()
+            speak(f"Timer set for {got.strip()} minutes.")
+            self.tell(self.alarms, ("timer", timer["id"]))
+
+    Clock()
+    Gtk.main()
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        window()
+    elif args[0] == "now":
+        say_now()
+    elif args[0] == "daemon":
+        daemon()
+    elif args[0] == "ring" and len(args) >= 4:
+        ring_window(args[1], int(args[2]), " ".join(args[3:]))
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

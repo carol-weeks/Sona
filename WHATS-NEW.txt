@@ -10,6 +10,15 @@ says.
 December 1, 2026
 ----------------
 
+- Talking Clock (in the menu under Accessories, or sona-clock in a
+  terminal). Chimes every hour, half hour or quarter hour, as spoken time,
+  a Westminster chime (like Big Ben), or both, with quiet hours for the
+  night. Alarms with a name, repeating once, every day, on weekdays,
+  weekends or one day of the week; when one rings, a window says what it
+  is, S or Enter stops it and Z snoozes it for 10 minutes. Timers too.
+  Control+Alt+K says the time and date anywhere. Chimes start off: turn
+  them on in the Talking Clock.
+
 - Drop-down lists in Sona Manager now say what's chosen (for example
   "Show: Web browsers"), and Up, Down, Home and End change the choice
   without opening the list.

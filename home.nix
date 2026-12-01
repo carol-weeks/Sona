@@ -87,10 +87,13 @@ in
       # Control+Alt+V: dictation. Press it, talk, and press it again; what
       # you said is typed into the window you are in.
       run-command-2 = "<Primary><Alt>v";
+      # Control+Alt+K: the Talking Clock says the time and date.
+      run-command-3 = "<Primary><Alt>k";
     };
     "org/mate/marco/keybinding-commands" = {
       command-1 = "linda";
       command-2 = "sona-dictate";
+      command-3 = "sona-clock now";
     };
     # Control+Alt+E opens email, Control+Alt+W the web browser and
     # Control+Shift+Alt+H your home folder.

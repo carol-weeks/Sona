@@ -27,6 +27,29 @@ let
     installPhase = ''
       install -Dm755 sona $out/bin/sona
       install -Dm755 sona-agent-speech $out/bin/sona-agent-speech
+      install -Dm755 sona-clock $out/bin/sona-clock
+      # Talking Clock: its window in the menu, and its background part
+      # (chimes, alarms, timers) from login on.
+      mkdir -p $out/share/applications
+      cat > $out/share/applications/sona-clock.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Talking Clock
+      Comment=Chimes every hour, half or quarter hour, alarms and timers that talk
+      Exec=sona-clock
+      Icon=alarm-clock
+      Terminal=false
+      Categories=Utility;Clock;
+      EOF
+      mkdir -p $out/etc/xdg/autostart
+      cat > $out/etc/xdg/autostart/sona-clock.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Talking Clock chimes and alarms
+      Exec=sona-clock daemon
+      NoDisplay=true
+      X-MATE-AutoRestart=true
+      EOF
       install -Dm644 popular.json $out/share/sona/popular.json
       # The installer's hardware detection, for the Hardware category.
       install -Dm644 ${./installer/sona-hardware.py} $out/share/sona/sona_hardware.py
@@ -71,7 +94,9 @@ let
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';
     postFixup = ''
-      sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/.sona-wrapped
+      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped; do
+        [ -e $out/bin/$f ] && sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/$f
+      done
     '';
     meta.mainProgram = "sona";
   };
@@ -267,6 +292,8 @@ in
       # day, asking in a window if there are updates).
       environment.etc."xdg/autostart/sona-update-check.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-update-check.desktop";
+      environment.etc."xdg/autostart/sona-clock.desktop".source =
+        "${sona-manager}/etc/xdg/autostart/sona-clock.desktop";
       environment.etc."xdg/autostart/sona-welcome.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-welcome.desktop";
 
