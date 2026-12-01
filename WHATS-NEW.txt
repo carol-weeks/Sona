@@ -10,6 +10,19 @@ says.
 December 1, 2026
 ----------------
 
+- Claude Code and Codex, the AI coding helpers in the terminal, read their
+  replies aloud, because scrolling back in a terminal doesn't work well
+  with a screen reader. Claude Code also says "Action required" when it
+  needs your OK and "I have a question" when it asks you something. New
+  speech cuts off old speech; spd-say -C stops it. To switch it off for
+  your account, create the file .config/sona/agent-speech-off in your
+  home folder.
+
+- Google's Antigravity is now the terminal version (the agy command),
+  installed with Claude Code and Codex. The graphical Antigravity editor
+  is gone from Popular Software, because it can't be used with a screen
+  reader.
+
 - Fixed: programs you installed only showed up in the menu after a
   restart. Now they're there straight away. (The panel restarts for a
   moment to read the new menu.)

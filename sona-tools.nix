@@ -26,6 +26,7 @@ let
     '';
     installPhase = ''
       install -Dm755 sona $out/bin/sona
+      install -Dm755 sona-agent-speech $out/bin/sona-agent-speech
       install -Dm644 popular.json $out/share/sona/popular.json
       # The installer's hardware detection, for the Hardware category.
       install -Dm644 ${./installer/sona-hardware.py} $out/share/sona/sona_hardware.py
@@ -226,6 +227,40 @@ in
         pkgs.pulseaudio ]
         ++ map (name: lib.attrByPath (lib.splitString "." name)
           (throw "Sona Manager: there is no program called ${name}") pkgs) config.sona.apps;
+
+      # AI coding helpers in the terminal read their replies aloud
+      # (sona-agent-speech), because scrolling back doesn't work well with a
+      # screen reader. These are settings for everyone on the computer;
+      # people's own settings files stay theirs. Claude Code also gets its
+      # screen reader mode.
+      environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
+        env = {
+          CLAUDE_CODE_ACCESSIBILITY = "1";
+          CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = "1";
+        };
+        prefersReducedMotion = true;
+        spinnerTipsEnabled = false;
+        hooks = lib.genAttrs [ "UserPromptSubmit" "PermissionRequest" "Stop" ] (event: [{
+          hooks = [{
+            type = "command";
+            command = "${sona-manager}/bin/sona-agent-speech --claude";
+            timeout = 3;
+          }];
+        }]) // {
+          PreToolUse = [{
+            matcher = "AskUserQuestion";
+            hooks = [{
+              type = "command";
+              command = "${sona-manager}/bin/sona-agent-speech --claude";
+              timeout = 3;
+            }];
+          }];
+        };
+      };
+      environment.etc."codex/config.toml".text = ''
+        # Sona: read each finished Codex reply aloud (sona-agent-speech).
+        notify = ["${sona-manager}/bin/sona-agent-speech", "--codex"]
+      '';
 
       # After login: the welcome window (once) and the update check (once a
       # day, asking in a window if there are updates).

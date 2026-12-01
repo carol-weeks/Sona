@@ -343,11 +343,14 @@ in
     # The on-screen keyboard.
     onboard
     # The GitHub command line, and AI coding helpers for the terminal:
-    # Claude Code (claude) and OpenAI's Codex (codex). Google's Antigravity
-    # is in Sona Manager's Popular Software.
+    # Claude Code (claude), OpenAI's Codex (codex) and Google's Antigravity
+    # (agy). Claude Code and Codex read their replies aloud (sona-tools.nix).
+    # Antigravity's graphical editor isn't usable with a screen reader, so
+    # it's the terminal version.
     gh
     claude-code
     codex
+    antigravity-cli
     # Headset settings (battery, sidetone).
     headsetcontrol
     # Game tools.
