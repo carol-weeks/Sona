@@ -4274,9 +4274,12 @@ def run_gui(update=False, tab=None):
             # stray Enter. The picks are shared with the Popular Software category.
             self.picked = {}
             self.pick_buttons = []
+            find_btns = self.buttons(page, [
+                ("Pick or unpick the selected program", self.results_pick),
+                ("Try it", self.try_selected)])
             find_install = self.pick_button(page)
-            self.add_tab(page, "Find _New Software", [self.find, self.results, find_install],
-                         "find")
+            self.add_tab(page, "Find _New Software",
+                         [self.find, self.results] + find_btns + [find_install], "find")
             page.search_widget = self.find
 
             # Popular Software category: a hand-picked list.
@@ -4304,9 +4307,13 @@ def run_gui(update=False, tab=None):
             self.popular = self.make_list("Popular software", self.on_popular_key,
                                           "Nothing here.")
             page.pack_start(self.titled("Popular software", self.popular), True, True, 0)
+            pop_btns = self.buttons(page, [
+                ("Pick or unpick the selected one", self.popular_selected),
+                ("Uninstall", self.popular_uninstall),
+                ("Try it", self.popular_try)])
             pop_install = self.pick_button(page)
-            self.add_tab(page, "_Popular Software", [self.pop_category, self.popular,
-                                                     pop_install], "popular")
+            self.add_tab(page, "_Popular Software", [self.pop_category, self.popular]
+                         + pop_btns + [pop_install], "popular")
 
             # Installed Programs category: everything on the computer.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -4345,12 +4352,17 @@ def run_gui(update=False, tab=None):
             hint.set_line_wrap(True)
             page.pack_start(hint, False, False, 4)
             page.pack_start(self.titled("Recommended services", self.services), True, True, 0)
-            self.add_tab(page, "Reco_mmended Services", [self.services], "recommended")
+            svc_btns = self.buttons(page, [
+                ("Switch the selected service on or off", self.toggle_service)])
+            self.add_tab(page, "Reco_mmended Services", [self.services] + svc_btns,
+                         "recommended")
 
             # All Services category (advanced).
             page = self.build_all_services()
+            all_btns = self.buttons(page, [
+                ("Switch the selected service on or off", self.toggle_all)])
             self.add_tab(page, "All Ser_vices",
-                         [self.all_find, self.all_only_on, self.all_list], "all")
+                         [self.all_find, self.all_only_on, self.all_list] + all_btns, "all")
             page.search_widget = self.all_find
 
             # Accounts category: the people who use the computer.
@@ -4380,6 +4392,7 @@ def run_gui(update=False, tab=None):
             settings_frame = self.titled("System settings", self.system)
             settings_frame.set_size_request(-1, 130)
             page.pack_start(settings_frame, False, True, 0)
+            sys_btns = self.buttons(page, [("Change the selected setting", self.system_edit)])
             self.summary = self.make_list("Summary: this computer's hardware", None,
                                           "Looking at the hardware.")
             page.pack_start(self.titled("Summary: this computer's hardware", self.summary),
@@ -4387,7 +4400,8 @@ def run_gui(update=False, tab=None):
             copy = Gtk.Button.new_with_label(nm("_Copy the summary"))
             copy.connect("clicked", lambda w: self.copy_summary())
             page.pack_start(copy, False, False, 0)
-            self.add_tab(page, "S_ystem", [self.system, self.summary, copy], "system")
+            self.add_tab(page, "S_ystem", [self.system] + sys_btns + [self.summary, copy],
+                         "system")
 
             # Settings category: every setting NixOS has.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -4409,8 +4423,9 @@ def run_gui(update=False, tab=None):
             self.settings = self.make_list("Settings", self.on_settings_key,
                                            "Type in the search box and press Enter.")
             page.pack_start(self.titled("Settings", self.settings), True, True, 0)
+            set_btns = self.buttons(page, [("Change the selected setting", self.settings_edit)])
             self.add_tab(page, "Settin_gs", [self.set_find, self.set_changed_only,
-                                             self.settings], "settings")
+                                             self.settings] + set_btns, "settings")
             page.search_widget = self.set_find
 
             # The tabs for the rest of the computer.
@@ -5469,16 +5484,40 @@ def run_gui(update=False, tab=None):
                 self.popular_uninstall()
                 return True
             if key in ("t", "T"):
-                name = self.selected(self.popular)
-                if name and name.startswith("service:"):
-                    self.say("That one is a service, so it can't be tried.")
-                elif name:
-                    self.work(f"Getting {name} ready to try.",
-                              lambda log: do_try(name, log, wait=False) or
-                              f"{name} is starting. It can take a minute the first time.",
-                              lambda r, e: self.say(("Error: " if e else "") + r))
+                self.popular_try()
                 return True
             return False
+
+        def popular_try(self):
+            name = self.selected(self.popular)
+            if name and name.startswith("service:"):
+                self.say("That one is a service, so it can't be tried.")
+            elif name:
+                self.work(f"Getting {name} ready to try.",
+                          lambda log: do_try(name, log, wait=False) or
+                          f"{name} is starting. It can take a minute the first time.",
+                          lambda r, e: self.say(("Error: " if e else "") + r))
+            else:
+                self.say("Pick a program first.")
+
+        def results_pick(self):
+            name = self.selected(self.results)
+            if name:
+                self.toggle_pick(self.results, name, name.removeprefix("flatpak:"))
+            else:
+                self.say("Pick a program in Search results first.")
+
+        def system_edit(self):
+            name = self.selected(self.system)
+            if name:
+                self.edit_setting(name)
+
+        def settings_edit(self):
+            name = self.selected(self.settings)
+            if name:
+                self.edit_setting(name)
+            else:
+                self.say("Search for a setting and select it first.")
 
         def refresh_summary(self):
             def done(rows, error):
@@ -5932,8 +5971,24 @@ def run_gui(update=False, tab=None):
                       "volume, M mutes or unmutes it, and T tests it.")
             self.outputs = self.make_list("Speakers and headphones", None, "None found.")
             page.pack_start(self.titled("Speakers and headphones", self.outputs), True, True, 0)
+            out_btns = self.buttons(page, [
+                ("Use this speaker", lambda: self.sound_use("output", self.outputs)),
+                ("Speaker louder", lambda: self.sound_vol("output", self.outputs, "+5%")),
+                ("Speaker quieter", lambda: self.sound_vol("output", self.outputs, "-5%")),
+                ("Mute or unmute the speaker",
+                 lambda: self.sound_vol("output", self.outputs, "toggle")),
+                ("Play a test sound", lambda: self.sound_test_selected("output", self.outputs)),
+            ])
             self.inputs = self.make_list("Microphones", None, "None found.")
             page.pack_start(self.titled("Microphones", self.inputs), True, True, 0)
+            in_btns = self.buttons(page, [
+                ("Use this microphone", lambda: self.sound_use("input", self.inputs)),
+                ("Microphone louder", lambda: self.sound_vol("input", self.inputs, "+5%")),
+                ("Microphone quieter", lambda: self.sound_vol("input", self.inputs, "-5%")),
+                ("Mute or unmute the microphone",
+                 lambda: self.sound_vol("input", self.inputs, "toggle")),
+                ("Test the microphone", lambda: self.sound_test_selected("input", self.inputs)),
+            ])
             for lb, kind in ((self.outputs, "output"), (self.inputs, "input")):
                 self.keyed(lb, {
                     "Return": lambda k=kind, l=lb: self.sound_use(k, l),
@@ -5953,14 +6008,14 @@ def run_gui(update=False, tab=None):
                                      "space": self.sounds_change,
                                      "t": self.sounds_test})
             btns = self.buttons(page, [
-                ("Play a test sound", lambda: self.sound_test_selected("output", self.outputs)),
-                ("Test the microphone", lambda: self.sound_test_selected("input", self.inputs)),
+                ("Change the selected sound setting", self.sounds_change),
+                ("Play the selected sound", self.sounds_test),
                 ("Sound settings with more choices", lambda: subprocess.Popen(
                     ["pavucontrol"], start_new_session=True)),
             ])
             page.on_show = lambda: (self.refresh_sound(), self.refresh_sounds())
-            self.add_tab(page, "_Sound", [self.outputs, self.inputs, self.sounds] + btns,
-                         "sound")
+            self.add_tab(page, "_Sound", [self.outputs] + out_btns + [self.inputs] + in_btns
+                         + [self.sounds] + btns, "sound")
 
         def mate_sound(self):
             try:
@@ -6089,10 +6144,17 @@ def run_gui(update=False, tab=None):
             self.power_modes = self.make_list("Power mode", None, "Power modes aren't "
                                               "available on this computer.")
             page.pack_start(self.titled("Power mode", self.power_modes), True, True, 0)
+            mode_btns = self.buttons(page, [
+                ("Use the selected power mode", self.power_use_mode)])
             self.power_info = self.make_list("Battery", None, "")
             page.pack_start(self.titled("Battery", self.power_info), False, True, 0)
             self.power_opts = self.make_list("Power settings", None, "")
             page.pack_start(self.titled("Power settings", self.power_opts), True, True, 0)
+            opt_btns = self.buttons(page, [
+                ("Change the selected setting", self.power_change),
+                ("Screen brighter", lambda: self.power_brightness(+10, True)),
+                ("Screen dimmer", lambda: self.power_brightness(-10, True)),
+            ])
             self.keyed(self.power_modes, {"Return": self.power_use_mode,
                                           "KP_Enter": self.power_use_mode})
             self.keyed(self.power_opts, {
@@ -6104,11 +6166,16 @@ def run_gui(update=False, tab=None):
                 "KP_Subtract": lambda: self.power_brightness(-10),
             })
             page.on_show = self.refresh_power
-            self.add_tab(page, "Power", [self.power_modes, self.power_info, self.power_opts],
-                         "power")
+            self.add_tab(page, "Power", [self.power_modes] + mode_btns
+                         + [self.power_info, self.power_opts] + opt_btns, "power")
 
         def power_settings(self):
             try:
+                # Asking for settings that aren't installed stops the whole
+                # program, so look first.
+                source = Gio.SettingsSchemaSource.get_default()
+                if not source or not source.lookup("org.mate.power-manager", True):
+                    return None
                 return Gio.Settings.new("org.mate.power-manager")
             except Exception:  # noqa: BLE001
                 return None
@@ -6176,8 +6243,10 @@ def run_gui(update=False, tab=None):
             self.say(f"Using {POWER_MODE_NAMES.get(mode, mode).split(':')[0]} now.")
             self.refresh_power()
 
-        def power_brightness(self, step):
-            if self.selected(self.power_opts) != "brightness":
+        def power_brightness(self, step, button=False):
+            # The Plus and Minus keys only on the brightness line; the
+            # buttons from anywhere.
+            if not button and self.selected(self.power_opts) != "brightness":
                 return
             level = self.brightness()
             if level is None:
@@ -6236,6 +6305,7 @@ def run_gui(update=False, tab=None):
             self.keyed(self.adv_list, {"Delete": self.adv_remove,
                                        "KP_Delete": self.adv_remove})
             btns = self.buttons(page, [
+                ("Remove the selected one", self.adv_remove),
                 ("Install a newer version of a program", self.adv_newer),
                 ("Install from a flake", self.adv_flake),
                 ("Update these", self.adv_update),
@@ -6330,6 +6400,8 @@ def run_gui(update=False, tab=None):
                                          "Delete": self.game_delete,
                                          "KP_Delete": self.game_delete})
             btns = self.buttons(page, [
+                ("Play the selected game", self.game_play),
+                ("Remove the selected game", self.game_delete),
                 ("Set up a game from a file (zip, installer or program)", self.game_from_file),
                 ("Set up a game from a folder", self.game_from_folder),
                 ("Change which program starts the game", self.game_pick_program),
@@ -6432,8 +6504,9 @@ def run_gui(update=False, tab=None):
                             True, True, 0)
             self.keyed(self.input_list, {"Return": self.input_change,
                                          "KP_Enter": self.input_change})
+            btns = self.buttons(page, [("Change the selected setting", self.input_change)])
             page.on_show = self.refresh_keyboard
-            self.add_tab(page, "Keyboard and Mouse", [self.input_list], "keyboard")
+            self.add_tab(page, "Keyboard and Mouse", [self.input_list] + btns, "keyboard")
 
         def input_settings(self, schema):
             try:
@@ -6505,8 +6578,9 @@ def run_gui(update=False, tab=None):
             page.pack_start(self.titled("Main menu settings", self.menu_list), True, True, 0)
             self.keyed(self.menu_list, {"Return": self.menu_change,
                                         "KP_Enter": self.menu_change})
+            btns = self.buttons(page, [("Change the selected setting", self.menu_change)])
             page.on_show = self.refresh_menu
-            self.add_tab(page, "Main Menu", [self.menu_list], "menu")
+            self.add_tab(page, "Main Menu", [self.menu_list] + btns, "menu")
 
         def refresh_menu(self):
             keep = self.selected(self.menu_list)
@@ -6556,8 +6630,11 @@ def run_gui(update=False, tab=None):
             self.keyed(self.screen_list, {"Return": self.display_change,
                                           "KP_Enter": self.display_change,
                                           "m": self.display_main})
+            btns = self.buttons(page, [
+                ("Change the selected screen", self.display_change),
+                ("Make it the main screen", self.display_main)])
             page.on_show = self.refresh_display
-            self.add_tab(page, "Display", [self.screen_list], "display")
+            self.add_tab(page, "Display", [self.screen_list] + btns, "display")
 
         def describe_screen(self, s, state):
             if not s["on"] or not s["mode"]:
@@ -6814,8 +6891,9 @@ def run_gui(update=False, tab=None):
             page.pack_start(self.titled("Default programs", self.default_list), True, True, 0)
             self.keyed(self.default_list, {"Return": self.default_change,
                                            "KP_Enter": self.default_change})
+            btns = self.buttons(page, [("Change the selected one", self.default_change)])
             page.on_show = self.refresh_defaults
-            self.add_tab(page, "Default Programs", [self.default_list], "defaults")
+            self.add_tab(page, "Default Programs", [self.default_list] + btns, "defaults")
 
         def refresh_defaults(self):
             keep = self.selected(self.default_list)
@@ -6946,7 +7024,10 @@ def run_gui(update=False, tab=None):
                                          "KP_Enter": self.cloud_open,
                                          "Delete": self.cloud_delete,
                                          "KP_Delete": self.cloud_delete})
-            btns = self.buttons(page, [("Add a cloud account", self.cloud_new)])
+            btns = self.buttons(page, [
+                ("Open the selected account", self.cloud_open),
+                ("Remove the selected account", self.cloud_delete),
+                ("Add a cloud account", self.cloud_new)])
             page.on_show = self.refresh_cloud
             self.add_tab(page, "Cloud Storage", [self.cloud_list] + btns, "cloud")
 
@@ -7029,7 +7110,8 @@ def run_gui(update=False, tab=None):
             page.pack_start(self.titled("This computer's hardware", self.hw_list),
                             True, True, 0)
             self.keyed(self.hw_problems, {"Return": self.hw_fix, "KP_Enter": self.hw_fix})
-            btns = self.buttons(page, [("Check again", self.refresh_hardware)])
+            btns = self.buttons(page, [("Fix the selected problem", self.hw_fix),
+                                       ("Check again", self.refresh_hardware)])
             page.on_show = self.refresh_hardware
             self.add_tab(page, "Hardware", [self.hw_problems, self.hw_list] + btns,
                          "hardware")
@@ -7077,6 +7159,8 @@ def run_gui(update=False, tab=None):
                 ("Search for devices", self.bt_search),
                 ("Let other devices find this computer", self.bt_visible),
                 ("Turn Bluetooth off", self.bt_power),
+                ("Connect, disconnect or pair the selected device", self.bt_enter),
+                ("Forget the selected device", self.bt_forget),
             ])
             page.on_show = self.refresh_bluetooth
             self.add_tab(page, "Bluetooth", [self.bt_list] + self.bt_buttons, "bluetooth")
@@ -7200,6 +7284,7 @@ def run_gui(update=False, tab=None):
             page.pack_start(self.titled("Speech", self.speech), True, True, 0)
             self.keyed(self.speech, {"Return": self.edit_speech, "KP_Enter": self.edit_speech})
             btns = self.buttons(page, [
+                ("Change the selected setting", self.edit_speech),
                 ("Test Speech Dispatcher", lambda: speechd_say(
                     "This is how Speech Dispatcher sounds.")),
             ])
@@ -7295,6 +7380,8 @@ def run_gui(update=False, tab=None):
             self.wifi = self.make_list("Wi-Fi networks", None, "Looking for networks.")
             page.pack_start(self.titled("Wi-Fi networks", self.wifi), True, True, 0)
             self.keyed(self.wifi, {"Return": self.wifi_connect, "KP_Enter": self.wifi_connect})
+            wifi_btns = self.buttons(page, [
+                ("Connect to the selected network", self.wifi_connect)])
             self.saved = self.make_list("Saved networks", None, "None saved.")
             frame = self.titled("Saved networks (Delete forgets one)", self.saved)
             frame.set_size_request(-1, 100)
@@ -7306,8 +7393,8 @@ def run_gui(update=False, tab=None):
                 ("Forget the selected saved network", self.wifi_forget),
             ])
             page.on_show = lambda: self.refresh_network(False)
-            self.add_tab(page, "Net_work", [self.net_status, self.wifi, self.saved] + btns,
-                         "network")
+            self.add_tab(page, "Net_work", [self.net_status, self.wifi] + wifi_btns
+                         + [self.saved] + btns, "network")
 
         def refresh_network(self, rescan=False):
             def look():
@@ -7482,7 +7569,8 @@ def run_gui(update=False, tab=None):
                                       "KP_Enter": self.startup_toggle,
                                       "space": self.startup_toggle,
                                       "Delete": self.startup_remove})
-            btns = self.buttons(page, [("Add a program...", self.startup_add),
+            btns = self.buttons(page, [("Switch the selected one on or off", self.startup_toggle),
+                                       ("Add a program...", self.startup_add),
                                        ("Remove the one I added", self.startup_remove)])
             page.on_show = self.refresh_startup
             self.add_tab(page, "Startup Pr_ograms", [self.startup] + btns, "startup")
@@ -7625,8 +7713,9 @@ def run_gui(update=False, tab=None):
             self.changes = self.make_list("Recent changes", None, "No changes yet.")
             page.pack_start(self.titled("Recent changes", self.changes), True, True, 0)
             self.keyed(self.changes, {"Return": self.revert, "KP_Enter": self.revert})
+            btns = self.buttons(page, [("Undo the selected change", self.revert)])
             page.on_show = self.refresh_changes
-            self.add_tab(page, "_Recent Changes", [self.changes], "changes")
+            self.add_tab(page, "_Recent Changes", [self.changes] + btns, "changes")
 
         def refresh_changes(self):
             import time

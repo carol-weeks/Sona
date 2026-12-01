@@ -10,8 +10,12 @@ says.
 December 1, 2026
 ----------------
 
-- Installed Programs in Sona Manager now has an Uninstall button and a
-  Try it button after the list. The Delete key and T still work.
+- Sona Manager now has a button for everything that used to need a
+  keyboard shortcut you had to know about. After each list there are
+  buttons such as Change the selected setting, Switch on or off,
+  Uninstall, Try it, Connect, Louder and Quieter. Tab from a list
+  reaches them. The shortcuts (Enter, Delete, T, Plus and Minus) all
+  still work.
 
 - Fixed: arrowing through Sona Manager's Categories list could say "tab
   selected" instead of the category's name. It now always says the name.
