@@ -15,7 +15,8 @@ December 1, 2026
   buttons such as Change the selected setting, Switch on or off,
   Uninstall, Try it, Connect, Louder and Quieter. Tab from a list
   reaches them. The shortcuts (Enter, Delete, T, Plus and Minus) all
-  still work.
+  still work. The note at the top of each category, the keyboard help
+  (F1), the welcome window and the README now name the buttons too.
 
 - Fixed: arrowing through Sona Manager's Categories list could say "tab
   selected" instead of the category's name. It now always says the name.

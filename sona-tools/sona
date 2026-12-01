@@ -3221,16 +3221,19 @@ TOUR = [
      "voices and settings. If Linda ever stops talking, press Control+Alt+N "
      "to start her again."),
     ("The desktop",
-     "Alt+F1 opens the menu with all your programs. Alt+Tab switches between "
+     "Tap the Super key (the Windows key) to open the Sona Main Menu: "
+     "Programs, Settings, Files, Search, and Shut Down. Arrow keys move, Enter "
+     "chooses, Escape closes. Alt+F1 opens MATE's own menu. Alt+Tab switches between "
      "open windows. Control+Alt+D shows the desktop, where the Sona README "
      "and What's new in Sona are. Control+Alt+T opens a terminal."),
     ("Sona Manager",
      "Sona Manager is the control panel: System, Administration, Sona "
      "Manager. Its categories are in a list on the left: software, sound, "
      "Wi-Fi, Bluetooth, power, printers, accounts and more. Control+Page Down "
-     "goes to the next category. To install programs, find them in Find New "
-     "Software or Popular Software, press Space to pick each one, then "
-     "Control+Enter installs them, after asking."),
+     "goes to the next category. Each list has buttons after it for what you "
+     "can do; Tab reaches them. To install programs, find them in Find New "
+     "Software or Popular Software, pick each one with the Pick button or "
+     "Space, then Install picked programs installs them, after asking."),
     ("Dictation",
      "To type with your voice, press Control+Alt+V, talk, then press "
      "Control+Alt+V again. What you said is typed where you are. It works on "
@@ -4006,6 +4009,11 @@ Tab moves around inside the category you are on. In a list, the arrow keys
 move and Tab leaves the list. Control+F goes to the search box of the category
 you are on.
 
+Every list has buttons after it for what you can do with the line you are
+on, such as Change the selected setting, Switch on or off, Uninstall and
+Try it. Tab from the list reaches them. The keys below (Enter, Space,
+Delete, T, Plus, Minus, M) are shortcuts for those same buttons.
+
 The Categories menu (F10, then the Right arrow key) hides categories you
 don't use,
 and shows them again.
@@ -4285,11 +4293,11 @@ def run_gui(update=False, tab=None):
             # Popular Software category: a hand-picked list.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             note = Gtk.Label(xalign=0, label=(
-                "Programs most people want. Space or Enter picks the selected one "
-                "to install (press it again to unpick it). Control+Enter, or the "
-                "Install picked programs button, installs everything you picked, "
-                "after asking. Delete "
-                "uninstalls one you installed. T tries one without installing."))
+                "Programs most people want. The buttons after the list work on the "
+                "selected one: Pick or unpick marks it to install (Space or Enter), "
+                "Uninstall removes one you installed (Delete), and Try it runs it "
+                "without installing (T). Install picked programs, or Control+Enter, "
+                "installs everything you picked, after asking."))
             note.set_line_wrap(True)
             page.pack_start(note, False, False, 4)
             cbox = Gtk.Box(spacing=6)
@@ -4318,9 +4326,9 @@ def run_gui(update=False, tab=None):
             # Installed Programs category: everything on the computer.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             note = Gtk.Label(xalign=0, label=(
-                "Every program on this computer. The Uninstall button, or the Delete "
-                "key, uninstalls one you added; the ones that are part of Sona stay. "
-                "Try it, or T, runs one."))
+                "Every program on this computer. The buttons after the list work on "
+                "the selected one: Uninstall removes one you added (Delete); the ones "
+                "that are part of Sona stay. Try it runs it (T)."))
             note.set_line_wrap(True)
             page.pack_start(note, False, False, 4)
             self.inst_find = self.search_box(page, "_Search installed programs:",
@@ -4346,9 +4354,10 @@ def run_gui(update=False, tab=None):
             self.services = self.make_list("Recommended services", self.on_services_key,
                                            "No services found.")
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            hint = Gtk.Label(xalign=0, label="The services most people want. Enter or "
-                             "Space switches the selected one on or off. Every other "
-                             "service is in the All Services category.")
+            hint = Gtk.Label(xalign=0, label="The services most people want. The button "
+                             "after the list, or Enter or Space, switches the selected "
+                             "one on or off. Every other service is in the All Services "
+                             "category.")
             hint.set_line_wrap(True)
             page.pack_start(hint, False, False, 4)
             page.pack_start(self.titled("Recommended services", self.services), True, True, 0)
@@ -4385,7 +4394,8 @@ def run_gui(update=False, tab=None):
 
             # System category: computer name, time zone, language, keyboard.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            hint = Gtk.Label(xalign=0, label="Enter changes the selected setting.")
+            hint = Gtk.Label(xalign=0, label="The Change the selected setting button, or "
+                             "Enter, changes the selected setting.")
             page.pack_start(hint, False, False, 4)
             self.system = self.make_list("System settings", self.on_system_key,
                                          "Nothing here.")
@@ -4407,9 +4417,10 @@ def run_gui(update=False, tab=None):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             note = Gtk.Label(xalign=0, label=(
                 "Every setting NixOS has with a simple value: on or off, a number, "
-                "words, or a choice. Type in the search box and press Enter, then "
-                "Enter on a setting to change it. Undo last change puts things back "
-                "if something goes wrong."))
+                "words, or a choice. Type in the search box and press Enter. Then "
+                "select a setting and use the Change the selected setting button, or "
+                "press Enter on it. Undo last change puts things back if something "
+                "goes wrong."))
             note.set_line_wrap(True)
             page.pack_start(note, False, False, 4)
             self.set_find = self.search_box(page, "_Search settings:", "Search settings",
@@ -4997,7 +5008,8 @@ def run_gui(update=False, tab=None):
                 "Every service and switch NixOS has. Most are for servers. Only "
                 "switch on what you know you need; some need more settings and "
                 "won't switch on from here. Services that are part of Sona can't "
-                "be switched off here."))
+                "be switched off here. The button after the list, or Enter or Space, "
+                "switches the selected one on or off."))
             note.set_line_wrap(True)
             box.pack_start(note, False, False, 4)
             self.all_find = self.search_box(box, "_Search services:", "Search services",
@@ -5967,8 +5979,10 @@ def run_gui(update=False, tab=None):
         # ----- Sound category -----
         def build_sound(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Enter uses the selected one. Plus and Minus change its "
-                      "volume, M mutes or unmutes it, and T tests it.")
+            self.note(page, "Each list has its buttons after it, for the selected "
+                      "line: use it, make it louder or quieter, mute or unmute it, and "
+                      "test it. The keys do the same in a list: Enter uses it, Plus and "
+                      "Minus change its volume, M mutes or unmutes it, and T tests it.")
             self.outputs = self.make_list("Speakers and headphones", None, "None found.")
             page.pack_start(self.titled("Speakers and headphones", self.outputs), True, True, 0)
             out_btns = self.buttons(page, [
@@ -6139,8 +6153,10 @@ def run_gui(update=False, tab=None):
 
         def build_power(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Enter uses the selected power mode, or changes the selected "
-                      "setting. On Screen brightness, Plus and Minus change it.")
+            self.note(page, "The buttons after each list work on the selected line: Use "
+                      "the selected power mode, Change the selected setting, and Screen "
+                      "brighter and dimmer. Enter does the same as the first two; on "
+                      "Screen brightness, Plus and Minus change it.")
             self.power_modes = self.make_list("Power mode", None, "Power modes aren't "
                                               "available on this computer.")
             page.pack_start(self.titled("Power mode", self.power_modes), True, True, 0)
@@ -6296,8 +6312,8 @@ def run_gui(update=False, tab=None):
                       "account and isn't part of the system, so Undo in Update and Help "
                       "doesn't cover it, and Sona can't check it works. Newer versions "
                       "come from nixpkgs-unstable, which is tested less. Installing from "
-                      "a flake runs whatever that project says. Delete removes the "
-                      "selected one.")
+                      "a flake runs whatever that project says. Remove the selected "
+                      "one, or Delete, removes it.")
             self.adv_list = self.make_list("Installed for your account", None,
                                            "Nothing installed here yet.")
             page.pack_start(self.titled("Installed for your account", self.adv_list),
@@ -6392,7 +6408,8 @@ def run_gui(update=False, tab=None):
             self.note(page, "Windows audio games, each in its own Windows folder, with "
                       "Linda reading them. Set one up from its zip file, its installer or "
                       "its folder; Sona finds the game's program and adds it to the menu "
-                      "under Games. Enter plays the selected game, Delete removes it.")
+                      "under Games. The buttons after the list play the selected game "
+                      "(Enter) and remove it (Delete).")
             self.games_list = self.make_list("Audio games", None,
                                              "No games yet. Use Set up a game.")
             page.pack_start(self.titled("Audio games", self.games_list), True, True, 0)
@@ -6494,8 +6511,9 @@ def run_gui(update=False, tab=None):
 
         def build_keyboard(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Enter switches the selected setting on or off, or lets "
-                      "you choose a new value. Changes work straight away. The list has the "
+            self.note(page, "The Change the selected setting button, or Enter, switches "
+                      "the selected setting on or off, or lets you choose a new value. "
+                      "Changes work straight away. The list has the "
                       "keyboard, typing help (sticky, slow and bounce keys), the mouse "
                       "and the touchpad. The keyboard layout is in System, and keyboard "
                       "shortcuts are in MATE's Keyboard Shortcuts.")
@@ -6570,8 +6588,9 @@ def run_gui(update=False, tab=None):
         def build_menu(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.note(page, "The Sona Main Menu opens when you tap the Super key (the "
-                      "Windows key), or with Super+Space. Enter on a setting changes it, "
-                      "and the change works the next time the menu opens. You can also "
+                      "Windows key), or with Super+Space. The Change the selected "
+                      "setting button, or Enter, changes a setting, and the change "
+                      "works the next time the menu opens. You can also "
                       "take MATE's own menu (Applications, Places, System) off the "
                       "panel; Alt+F1 then opens the Sona Main Menu too.")
             self.menu_list = self.make_list("Main menu settings", None, "")
@@ -6619,12 +6638,13 @@ def run_gui(update=False, tab=None):
 
         def build_display(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Enter on a screen lets you change its resolution, refresh "
+            self.note(page, "Change the selected screen, or Enter, lets you change a "
+                      "screen's resolution, refresh "
                       "rate, rotation, position or main screen, or turn it on or off. "
                       "A change goes back by itself after 15 seconds unless you choose "
                       "Keep, in case the screen goes blank. Kept changes are saved and "
-                      "come back at the next log in. M makes the selected screen the "
-                      "main one.")
+                      "come back at the next log in. Make it the main screen, or M, "
+                      "makes the selected screen the main one.")
             self.screen_list = self.make_list("Screens", None, "No screens found.")
             page.pack_start(self.titled("Screens", self.screen_list), True, True, 0)
             self.keyed(self.screen_list, {"Return": self.display_change,
@@ -6885,8 +6905,9 @@ def run_gui(update=False, tab=None):
 
         def build_defaults(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Which program opens each kind of thing. Enter chooses a "
-                      "different one from the programs that can.")
+            self.note(page, "Which program opens each kind of thing. Change the selected "
+                      "one, or Enter, chooses a different one from the programs that "
+                      "can.")
             self.default_list = self.make_list("Default programs", None, "")
             page.pack_start(self.titled("Default programs", self.default_list), True, True, 0)
             self.keyed(self.default_list, {"Return": self.default_change,
@@ -7014,9 +7035,10 @@ def run_gui(update=False, tab=None):
         def build_cloud(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.note(page, "Your cloud accounts show up as folders in Cloud, in your "
-                      "home folder, like any other folder. Enter opens the selected one "
-                      "in the file manager. Delete removes it from this computer; the "
-                      "files in the account itself stay.")
+                      "home folder, like any other folder. The buttons after the list "
+                      "open the selected one in the file manager (Enter), and remove "
+                      "it from this computer (Delete); the files in the account itself "
+                      "stay.")
             self.cloud_list = self.make_list("Cloud accounts", None,
                                              "No accounts yet. Use Add a cloud account.")
             page.pack_start(self.titled("Cloud accounts", self.cloud_list), True, True, 0)
@@ -7101,8 +7123,9 @@ def run_gui(update=False, tab=None):
         def build_hardware(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.note(page, "Problems Sona found with this computer's hardware, and "
-                      "the main hardware with whether it works. Enter on a problem "
-                      "explains the fix and asks before fixing it. Fixes can be undone "
+                      "the main hardware with whether it works. Fix the selected "
+                      "problem, or Enter on a problem, explains the fix and asks before "
+                      "fixing it. Fixes can be undone "
                       "in Update and Help.")
             self.hw_problems = self.make_list("Problems found", None, "Checking...")
             page.pack_start(self.titled("Problems found", self.hw_problems), True, True, 0)
@@ -7147,9 +7170,11 @@ def run_gui(update=False, tab=None):
 
         def build_bluetooth(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Enter pairs and connects the selected device, or "
-                      "disconnects it if it's connected. Delete forgets a device. To add "
-                      "a new one, put it in pairing mode, then use Search for devices.")
+            self.note(page, "The buttons after the list work on the selected device: "
+                      "Connect, disconnect or pair (Enter) pairs and connects it, or "
+                      "disconnects it if it's connected, and Forget the selected device "
+                      "(Delete) forgets it. To add a new one, put it in pairing mode, "
+                      "then use Search for devices.")
             self.bt_list = self.make_list("Bluetooth devices", None,
                                           "No devices yet. Use Search for devices.")
             page.pack_start(self.titled("Bluetooth devices", self.bt_list), True, True, 0)
@@ -7277,7 +7302,8 @@ def run_gui(update=False, tab=None):
         # ----- Speech category -----
         def build_speech(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Enter changes the selected one, or switches it on or off. "
+            self.note(page, "Change the selected setting, or Enter, changes the selected "
+                      "one, or switches it on or off. "
                       "Changing Linda's voice restarts Linda, so it is quiet for a few "
                       "seconds.")
             self.speech = self.make_list("Speech", None, "Nothing here.")
@@ -7376,14 +7402,16 @@ def run_gui(update=False, tab=None):
             frame = self.titled("Status", self.net_status)
             frame.set_size_request(-1, 80)
             page.pack_start(frame, False, True, 0)
-            self.note(page, "Wi-Fi networks: Enter connects to the selected one.")
+            self.note(page, "Wi-Fi networks: Connect to the selected network, or Enter, "
+                      "connects to the selected one. Saved networks: Forget the "
+                      "selected saved network, or Delete, forgets one.")
             self.wifi = self.make_list("Wi-Fi networks", None, "Looking for networks.")
             page.pack_start(self.titled("Wi-Fi networks", self.wifi), True, True, 0)
             self.keyed(self.wifi, {"Return": self.wifi_connect, "KP_Enter": self.wifi_connect})
             wifi_btns = self.buttons(page, [
                 ("Connect to the selected network", self.wifi_connect)])
             self.saved = self.make_list("Saved networks", None, "None saved.")
-            frame = self.titled("Saved networks (Delete forgets one)", self.saved)
+            frame = self.titled("Saved networks", self.saved)
             frame.set_size_request(-1, 100)
             page.pack_start(frame, False, True, 0)
             self.keyed(self.saved, {"Delete": self.wifi_forget, "KP_Delete": self.wifi_forget})
@@ -7561,8 +7589,9 @@ def run_gui(update=False, tab=None):
         # ----- Startup Programs category -----
         def build_startup(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Programs that start when you log in. Enter or Space "
-                      "switches the selected one on or off.")
+            self.note(page, "Programs that start when you log in. Switch the selected "
+                      "one on or off, or Enter or Space, switches it. Remove the one I "
+                      "added, or Delete, removes one you added.")
             self.startup = self.make_list("Startup programs", None, "Nothing starts.")
             page.pack_start(self.titled("Startup programs", self.startup), True, True, 0)
             self.keyed(self.startup, {"Return": self.startup_toggle,
@@ -7708,8 +7737,9 @@ def run_gui(update=False, tab=None):
         # ----- Recent Changes category -----
         def build_changes(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Changes made with Sona Manager, newest first. Enter on one "
-                      "goes back to how things were before it.")
+            self.note(page, "Changes made with Sona Manager, newest first. Undo the "
+                      "selected change, or Enter on one, goes back to how things were "
+                      "before it.")
             self.changes = self.make_list("Recent changes", None, "No changes yet.")
             page.pack_start(self.titled("Recent changes", self.changes), True, True, 0)
             self.keyed(self.changes, {"Return": self.revert, "KP_Enter": self.revert})

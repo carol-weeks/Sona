@@ -127,6 +127,33 @@ The installer writes what it found into configuration.nix, under headings
 that say "found by the installer".
 
 
+The Sona Main Menu
+------------------
+
+Tap the Super key (the Windows key) and let go, or press Super+Space. The
+Sona Main Menu opens. It is a plain menu, laid out like the Windows 2000
+Start menu:
+
+- Programs: your programs, in groups such as Internet and Office, or as
+  one list from A to Z. The last entry in Programs switches between the
+  two.
+- Settings: everything that changes how the computer works.
+- Files: your home folder.
+- Search: one list of everything with a "Type to search" box. Type a few
+  letters; when you stop, the best match is said. Enter starts it, and
+  Down Arrow goes into the list.
+- Help, Run, Log Out, and Shut Down or Restart.
+
+Arrow keys move. Right Arrow or Enter opens a submenu and Left Arrow goes
+back. A letter jumps to the entries that start with it. Escape closes.
+
+Sona Manager's Main Menu category chooses the style (this menu, or the
+search list straight away) and how Programs are shown. It can also take
+MATE's own menu (Applications, Places, System) off the panel; Alt+F1 then
+opens the Sona Main Menu too. Until you do that, Alt+F1 opens MATE's menu
+as before.
+
+
 Sona Manager: adding programs, updating, undoing
 ------------------------------------------------
 
@@ -137,6 +164,12 @@ one before, and Alt with a letter goes straight to one (F1 lists them).
 Tab moves around inside the category you are on; in a list, the arrow keys
 move and Tab leaves the list. The Categories menu (F10, then Right
 arrow) hides the categories you don't use.
+
+You never have to know a shortcut. After each list there are buttons for
+what you can do with the line you are on, such as Change the selected
+setting, Switch on or off, Uninstall or Try it; Tab from the list reaches
+them. The keys named below (Enter, Space, Delete, T, Plus, Minus, M) are
+shortcuts for those same buttons.
 
 - Find New Software (Alt+N): type what you want (for example: email,
   or audio editor) and press Enter. In the results, Space or Enter picks
@@ -151,8 +184,9 @@ arrow) hides the categories you don't use.
   Software (your picks are shared between the two categories). Delete
   uninstalls one you installed, after asking. T tries it without
   installing.
-- Installed Programs (Alt+I): every program on the computer. Delete
-  uninstalls one you added; the ones that are part of Sona stay.
+- Installed Programs (Alt+I): every program on the computer. Uninstall
+  (or Delete) removes one you added; the ones that are part of Sona
+  stay. Try it (or T) runs one.
 - Startup Programs (Alt+O): the programs that start when you log in.
   Enter or Space switches one on or off; Add a program adds one.
 - Recommended Services (Alt+M): see Services below.
@@ -160,13 +194,18 @@ arrow) hides the categories you don't use.
 - Accounts (Alt+U): the people who can log in. Add a person, change a
   password, make someone an administrator or not, choose who logs in
   automatically, or remove a person you added (their files stay).
-- Sound (Alt+S): speakers, headphones and microphones. Enter uses the
-  selected one, Plus and Minus change its volume, M mutes it, and T
-  tests it (a microphone test records four seconds and plays it back).
+- Sound (Alt+S): speakers, headphones and microphones. Each list has
+  buttons to use the selected one, make it louder or quieter, mute it
+  and test it; in the list, Enter uses it, Plus and Minus change its
+  volume, M mutes it, and T tests it (a microphone test records four
+  seconds and plays it back).
 - Speech (Alt+E): Linda's voice, speed, pitch, volume and punctuation,
   and Speech Dispatcher's speed, pitch, volume and voice.
-- Network (Alt+W): Wi-Fi networks in range; Enter connects. Saved
-  networks: Delete forgets one. Also turns Wi-Fi on or off.
+- Network (Alt+W): Wi-Fi networks in range; Connect to the selected
+  network (or Enter) connects. Saved networks: Forget the selected
+  saved network (or Delete) forgets one. Also turns Wi-Fi on or off.
+- Main Menu: the Sona Main Menu's style, how its Programs are shown, and
+  whether MATE's own menu stays on the panel.
 - Printers and Scanners (Alt+C): add a printer (most printers on your
   network or plugged in work without a driver), print a test page,
   choose the default, and scan a page into your Documents folder.
@@ -191,7 +230,8 @@ arrow) hides the categories you don't use.
   default undoes your change. If a change breaks something, Undo last
   change puts the system back.
 - Recent Changes (Alt+R): the changes made with Sona Manager, newest
-  first. Enter on one goes back to how things were before it.
+  first. Undo the selected change (or Enter on one) goes back to how
+  things were before it.
 - Update and Help (Alt+T): check for updates, update everything, undo
   the last change, get help, and set up your fingerprint.
 - Log (Alt+L): everything Sona Manager has said.
