@@ -10,6 +10,11 @@ says.
 December 1, 2026
 ----------------
 
+- Window open and close sounds, like i38's: switch them on in the Sound
+  category's Sounds list (they start off). Few sound packs have these
+  sounds, so the nearest ones stand in, for example XP's Restore and
+  Minimize. They start working after you log in again.
+
 - The Sound category has a new Sounds list: choose the sound pack, and
   switch event sounds, click sounds, the log in sound, the log out sound
   and the USB sounds on or off one by one. T plays the selected sound.

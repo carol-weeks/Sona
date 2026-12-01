@@ -98,13 +98,23 @@ def findSound(events):
 SWITCHES = os.path.expanduser("~/.config/sona/sounds.json")
 
 
+# Off unless switched on.
+OFF_BY_DEFAULT = {"windows"}
+# Few packs have window open and close sounds, so the nearest ones they
+# have stand in (XP: Restore and Minimize).
+WINDOW_OPEN = ["window-new", "window-open", "window-unminimized", "window-maximized"]
+WINDOW_CLOSE = ["window-close", "window-minimized"]
+
+
 def enabled(kind):
+	default = kind not in OFF_BY_DEFAULT
 	try:
 		import json
 		with open(SWITCHES) as f:
-			return json.load(f).get(kind, True) is not False
+			value = json.load(f).get(kind, default)
+		return value is not False if default else value is True
 	except Exception:
-		return True
+		return default
 
 
 def play(events, wait=True, limit=8):
@@ -154,6 +164,57 @@ def session():
 		GLib.io_add_watch(monitor.fileno(), GLib.IO_IN, onUdev)
 	except Exception as e:
 		print(f"sona-sounds: no USB sounds: {e}", file=sys.stderr)
+
+	# ----- Windows opening and closing (like i38) -----
+	# Watches the desktop's list of windows; a window that joins it plays the
+	# open sound, one that leaves it the close sound. Only ordinary windows
+	# and dialogs count, not menus or tooltips.
+	try:
+		from Xlib import X, display as xdisplay
+
+		dpy = xdisplay.Display()
+		root = dpy.screen().root
+		root.change_attributes(event_mask=X.PropertyChangeMask)
+		clientList = dpy.intern_atom("_NET_CLIENT_LIST")
+		wmType = dpy.intern_atom("_NET_WM_WINDOW_TYPE")
+		kinds = {dpy.intern_atom("_NET_WM_WINDOW_TYPE_NORMAL"),
+				 dpy.intern_atom("_NET_WM_WINDOW_TYPE_DIALOG")}
+
+		def windows():
+			prop = root.get_full_property(clientList, X.AnyPropertyType)
+			return set(prop.value) if prop else set()
+
+		def counts(wid):
+			try:
+				prop = dpy.create_resource_object("window", wid).get_full_property(
+					wmType, X.AnyPropertyType)
+			except Exception:
+				return False
+			return not prop or bool(set(prop.value) & kinds)
+
+		known = [windows()]
+		lastSound = [0.0]
+
+		def onX(_fd, _cond):
+			changed = False
+			while dpy.pending_events():
+				event = dpy.next_event()
+				if event.type == X.PropertyNotify and event.atom == clientList:
+					changed = True
+			if changed:
+				now = windows()
+				opened = [w for w in now - known[0] if counts(w)]
+				closed = known[0] - now
+				known[0] = now
+				if (opened or closed) and enabled("windows") and time.monotonic() - lastSound[0] > 0.3:
+					lastSound[0] = time.monotonic()
+					play(WINDOW_OPEN if opened else WINDOW_CLOSE, wait=False)
+			return True
+
+		dpy.flush()
+		GLib.io_add_watch(dpy.fileno(), GLib.IO_IN, onX)
+	except Exception as e:
+		print(f"sona-sounds: no window sounds: {e}", file=sys.stderr)
 
 	# ----- Log out, restart and shut down -----
 	# Signed up with the MATE session as a program that wants to know when

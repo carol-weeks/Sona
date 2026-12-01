@@ -22,7 +22,7 @@ let
     export SONA_SOUND_PLAYER=${pkgs.pulseaudio}/bin/paplay
     export SONA_DCONF=${pkgs.dconf}/bin/dconf
     export GI_TYPELIB_PATH=${pkgs.glib.out}/lib/girepository-1.0
-    exec ${pkgs.python3.withPackages (p: [ p.pygobject3 p.pyudev ])}/bin/python3 ${./sona-sounds.py} "$@"
+    exec ${pkgs.python3.withPackages (p: [ p.pygobject3 p.pyudev p.xlib ])}/bin/python3 ${./sona-sounds.py} "$@"
   '';
 
   # The sound packs. Pick one in System, Preferences, Sound, under Sound

@@ -2517,7 +2517,10 @@ SOUND_ROWS = [
     ("logout", "Log out and shut down sound",
      ["desktop-logout", "desktop-logoff", "service-logout"]),
     ("usb", "USB plug-in and pull-out sounds", ["device-added"]),
+    ("windows", "Window open and close sounds",
+     ["window-new", "window-open", "window-unminimized", "window-maximized"]),
 ]
+SOUNDS_OFF_BY_DEFAULT = {"windows"}
 
 
 def sound_packs():
@@ -5679,6 +5682,8 @@ def run_gui(update=False, tab=None):
             for key, what, _ in SOUND_ROWS:
                 if key in ("event-sounds", "input-feedback-sounds"):
                     on = st.get_boolean(key) if st else False
+                elif key in SOUNDS_OFF_BY_DEFAULT:
+                    on = switches.get(key, False) is True
                 else:
                     on = switches.get(key, True) is not False
                 rows.append((key, f"{what}: {'on' if on else 'off'}"))
@@ -5706,6 +5711,8 @@ def run_gui(update=False, tab=None):
                 if st:
                     st.set_boolean(key, not st.get_boolean(key))
                     Gio.Settings.sync()
+            elif key in SOUNDS_OFF_BY_DEFAULT:
+                set_sound_switch(key, not (sound_switches().get(key, False) is True))
             else:
                 set_sound_switch(key, not (sound_switches().get(key, True) is not False))
             self.refresh_sounds()
