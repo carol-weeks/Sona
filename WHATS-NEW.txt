@@ -10,6 +10,14 @@ says.
 December 1, 2026
 ----------------
 
+- Drop-down lists in Sona Manager now say what's chosen (for example
+  "Show: Web browsers"), and Up, Down, Home and End change the choice
+  without opening the list.
+
+- Dictation (Control+Alt+V) reads back everything it typed, so you can
+  check it. To switch that off, create the file .config/sona/dictate-quiet
+  in your home folder.
+
 - Fixed: searching in the Settings category seemed to do nothing with a
   screen reader. It found the settings but said nothing and stayed in the
   search box. Now it says how many it found and goes to the first one.

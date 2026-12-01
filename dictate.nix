@@ -1,7 +1,8 @@
 # dictate.nix: sona-dictate, talking instead of typing.
 #
 # Press Control+Alt+V, talk, and press Control+Alt+V again. What you said is
-# typed into the window you are in, and also put on the clipboard. A short
+# typed into the window you are in, and also put on the clipboard, and
+# read back to you so you can check it. A short
 # sound plays when it starts listening, when it stops, and when the text has
 # been typed (or an error sound if it heard nothing).
 #
@@ -21,11 +22,12 @@
   curl,
   libnotify,
   sound-theme-freedesktop,
+  speechd,
 }:
 
 writeShellApplication {
   name = "sona-dictate";
-  runtimeInputs = [ whisper-cpp pipewire pulseaudio xdotool xclip coreutils gnused curl libnotify ];
+  runtimeInputs = [ whisper-cpp pipewire pulseaudio xdotool xclip coreutils gnused curl libnotify speechd ];
   text = ''
     model_name="small.en-q5_1"
     dir="''${XDG_DATA_HOME:-$HOME/.local/share}/sona-dictate"
@@ -64,6 +66,12 @@ writeShellApplication {
       printf '%s' "$text" | xclip -selection clipboard
       xdotool type --clearmodifiers --delay 6 -- "$text"
       say complete
+      # Read back what was typed, so you can check it. To switch this off,
+      # create the file ~/.config/sona/dictate-quiet.
+      if [ ! -e "$HOME/.config/sona/dictate-quiet" ]; then
+        sleep 0.3
+        spd-say -P important -C -w -- "Typed: $text" >/dev/null 2>&1 || true
+      fi
     else
       # First press: start listening.
       rm -f "$run/speech.wav"

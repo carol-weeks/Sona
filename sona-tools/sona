@@ -4336,18 +4336,43 @@ def run_gui(update=False, tab=None):
             return top
 
         def name_combo(self, combo, name):
-            """Combo boxes are a button inside; give the button the name too."""
+            """Combo boxes are a button inside. The button gets the name and
+            the current choice ("Show: Games"), kept up to date, so a screen
+            reader says what's chosen; and Up, Down, Home and End change the
+            choice without opening the list (GTK only does that when open)."""
+            hooked = set()
+
+            def on_key(w, e):
+                key = Gdk.keyval_name(e.keyval)
+                if not self.plain(e) or key not in ("Up", "Down", "Home", "End",
+                                                    "KP_Up", "KP_Down"):
+                    return False
+                count = combo.get_model().iter_n_children(None) if combo.get_model() else 0
+                if not count:
+                    return True
+                i = combo.get_active()
+                i = {"Up": i - 1, "KP_Up": i - 1, "Down": i + 1, "KP_Down": i + 1,
+                     "Home": 0, "End": count - 1}[key]
+                combo.set_active(max(0, min(count - 1, i)))
+                return True
+
             def apply(*_):
-                combo.get_accessible().set_name(name)
+                text = combo.get_active_text() or ""
+                full = f"{name}: {text}" if text else name
+                combo.get_accessible().set_name(full)
 
                 def each(w):
                     if isinstance(w, Gtk.ToggleButton):
-                        w.get_accessible().set_name(name)
+                        w.get_accessible().set_name(full)
+                        if id(w) not in hooked:
+                            hooked.add(id(w))
+                            w.connect("key-press-event", on_key)
                     elif isinstance(w, Gtk.Container):
                         w.forall(each)
                 combo.forall(each)
             apply()
             combo.connect("realize", apply)
+            combo.connect("changed", apply)
 
         def make_list(self, name, on_key, placeholder):
             lb = Gtk.ListBox()
