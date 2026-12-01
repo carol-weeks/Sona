@@ -83,6 +83,19 @@ in
 
   environment.systemPackages = [ sona-install install-sona-menu test-computer-menu ];
 
+  # Spoken progress in the installer: says each step (partitioning,
+  # formatting, installing Sona and how far along) after Install is
+  # pressed, instead of silence until it finishes.
+  systemd.services.sona-install-speech = {
+    description = "Say what the Sona installer is doing";
+    wantedBy = [ "multi-user.target" ];
+    path = [ pkgs.util-linux pkgs.coreutils pkgs.speechd ];
+    serviceConfig = {
+      ExecStart = "${pkgs.python3}/bin/python3 ${./installer/sona-install-speech.py} ${config.services.displayManager.autoLogin.user}";
+      Restart = "always";
+    };
+  };
+
   # The sources of NixOS, Linda and Home Manager, so the installer doesn't
   # have to download them.
   system.extraDependencies = sonaInputs;

@@ -10,6 +10,11 @@ says.
 December 1, 2026
 ----------------
 
+- The installer now says what it is doing after you press Install:
+  partitioning, formatting, then "Installing Sona" with the percentage
+  every 10 percent, and "Sona is installed" at the end. Before, it was
+  silent until it finished.
+
 - Sona Manager's categories are now a real list called Categories, so a
   screen reader says "Categories list" and the category's name, where
   before it said "tab control". The keys are the same: Control+Page Down

@@ -86,5 +86,26 @@ new = '''    if gs.value("packagechooser_packagechooser") == "sona":
 '''
 assert s.count(old) == 1
 s = s.replace(old, new, 1)
+# 4. Spoken progress while Sona installs. Each 10 percent, and the end,
+#    is written to the installer's log as a "SONA-SAY:" line, which
+#    sona-install-speech (installer.nix) reads and says.
+old = """            libcalamares.job.setprogress(mapped)
+"""
+assert s.count(old) == 1
+s = s.replace(old, old + """            tenth = int(progress.fraction * 10)
+            if 0 < tenth < 10 and tenth > sona_said:
+                sona_said = tenth
+                libcalamares.utils.debug("SONA-SAY: Installing Sona, {} percent.".format(tenth * 10))
+""", 1)
+old = """    progress = NixProgress()
+"""
+assert s.count(old) == 1
+s = s.replace(old, old + "    sona_said = 0\n", 1)
+old = """    libcalamares.job.setprogress(INSTALL_PROGRESS_END)
+    return None"""
+assert s.count(old) == 1
+s = s.replace(old, """    libcalamares.utils.debug("SONA-SAY: Sona is installed.")
+""" + old, 1)
+
 open(py, "w").write(s)
 print("Sona added to the installer")
