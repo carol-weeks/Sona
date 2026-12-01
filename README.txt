@@ -139,8 +139,14 @@ hear, the computer seems dead.
   the first time you log in on one after installing, Sona goes through
   the outputs one at a time. On each it plays a chime and says "Press
   Enter to use this sound card", and waits a few seconds. Press Enter
-  when you hear it. It goes round three times, then leaves things as
-  they were.
+  when you hear it, or Escape to keep the sound as it was. It goes round
+  three times, then leaves things as they were.
+- After you have chosen, it does not ask again at every log in. It asks
+  only when a sound output appears that was never there before (a new
+  USB headset, say), or when the one you chose is gone. To stop it asking
+  at all, open Sona Manager, Sound, and switch off "Ask which sound card
+  to use when a new one is found". The button "Choose a sound card by
+  listening" there starts it whenever you want.
 - At any time, Control+Alt+S goes to the next sound output and says its
   name through it. Press it until you hear speech.
 - Sona Manager's Sound category has the same outputs in a list, with

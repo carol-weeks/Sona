@@ -67,7 +67,8 @@ let
       # On a computer with more than one sound output, the first log in
       # (and every start of the live ISO) goes through them one at a time,
       # saying "Press Enter to use this sound card", so speech ends up on
-      # one you can hear.
+      # one you can hear. After that it only asks again when a sound
+      # output appears that wasn't there before, or the chosen one is gone.
       cat > $out/etc/xdg/autostart/sona-sound-pick.desktop <<EOF
       [Desktop Entry]
       Type=Application

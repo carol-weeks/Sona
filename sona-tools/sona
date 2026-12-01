@@ -2629,6 +2629,9 @@ SOUND_ROWS = [
      ["window-new", "window-open", "window-unminimized", "window-maximized"]),
 ]
 SOUNDS_OFF_BY_DEFAULT = {"windows"}
+# What sona-sound remembers: the chosen output, the ones seen, and whether
+# it may ask at login.
+SOUND_CHOOSER = os.path.expanduser("~/.config/sona/sound.json")
 
 
 def sound_packs():
@@ -6026,6 +6029,8 @@ def run_gui(update=False, tab=None):
             btns = self.buttons(page, [
                 ("Change the selected sound setting", self.sounds_change),
                 ("Play the selected sound", self.sounds_test),
+                ("Choose a sound card by listening", lambda: subprocess.Popen(
+                    ["sona-sound", "pick"], start_new_session=True)),
                 ("Sound settings with more choices", lambda: subprocess.Popen(
                     ["pavucontrol"], start_new_session=True)),
             ])
@@ -6053,6 +6058,10 @@ def run_gui(update=False, tab=None):
                 else:
                     on = switches.get(key, True) is not False
                 rows.append((key, f"{what}: {'on' if on else 'off'}"))
+            # The sound card chooser that opens at login (sona-sound).
+            ask = load_json(SOUND_CHOOSER, {}).get("ask") is not False
+            rows.append(("ask-card", "Ask which sound card to use when a new one is "
+                                     f"found: {'on' if ask else 'off'}"))
             keep = self.selected(self.sounds)
             self.fill(self.sounds, rows)
             if keep:
@@ -6073,6 +6082,10 @@ def run_gui(update=False, tab=None):
                     st.set_string("theme-name", got)
                     Gio.Settings.sync()
                     self.say(f"Sound pack: {dict(packs)[got]}. T plays its log in sound.")
+            elif key == "ask-card":
+                ask = load_json(SOUND_CHOOSER, {}).get("ask") is not False
+                subprocess.run(["sona-sound", "ask", "off" if ask else "on"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             elif key in ("event-sounds", "input-feedback-sounds"):
                 if st:
                     st.set_boolean(key, not st.get_boolean(key))

@@ -9,10 +9,17 @@ screen reader user with a computer that seems dead.
                             (Control+Alt+S)
     sona-sound pick         go through the outputs one at a time, saying
                             "Press Enter to use this sound card" on each
-    sona-sound pick --once  the same, but only when there is more than one
-                            output and this account hasn't chosen yet (this
-                            runs when you log in)
+    sona-sound pick --once  the same, but only when it is needed (this runs
+                            when you log in): there is more than one output,
+                            and either you haven't chosen yet, a sound
+                            output has appeared that wasn't there before,
+                            or the one you chose is gone
+    sona-sound ask on|off   whether pick --once may ask at all ("sona-sound
+                            ask" says which)
     sona-sound list         print the outputs
+
+What you chose, and the outputs seen so far, are kept in
+~/.config/sona/sound.json.
 
 A choice moves everything that is playing (Linda too) to that output, turns
 it up if it was low, and unmutes it.
@@ -24,7 +31,7 @@ import subprocess
 import sys
 import time
 
-CHOSEN = os.path.expanduser("~/.config/sona/sound-picked")
+STATE = os.path.expanduser("~/.config/sona/sound.json")
 CHIME = "/run/current-system/sw/share/sounds/freedesktop/stereo/complete.oga"
 SECONDS_EACH = 7      # how long each output waits for Enter
 ROUNDS = 3            # how many times the chooser goes through the outputs
@@ -108,10 +115,42 @@ def speak(text, name=None):
             move_everything(name)
 
 
+def load_state():
+    """{"chosen": output name, "seen": [output names], "ask": True or False}"""
+    try:
+        with open(STATE) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(data):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE + ".new", "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(STATE + ".new", STATE)
+
+
 def remember():
-    os.makedirs(os.path.dirname(CHOSEN), exist_ok=True)
-    with open(CHOSEN, "w") as f:
-        f.write(current() + "\n")
+    """The output in use now is the chosen one, and every output here now
+    has been seen, so none of them is a reason to ask again."""
+    data = load_state()
+    data["chosen"] = current()
+    data["seen"] = sorted(set(data.get("seen") or []) | {o["name"] for o in outputs()})
+    save_state(data)
+
+
+def should_ask(found):
+    """Whether the chooser should open by itself at login."""
+    data = load_state()
+    if data.get("ask") is False or len(found) < 2:
+        return False
+    names = {o["name"] for o in found}
+    if data.get("chosen") not in names:
+        return True          # never chosen, or the chosen one is gone
+    return not names <= set(data.get("seen") or [])   # one that wasn't there before
 
 
 def next_output():
@@ -137,11 +176,11 @@ def next_output():
 
 
 def pick(once):
-    if once and os.path.exists(CHOSEN):
+    if once and load_state().get("ask") is False:
         return 0
     wait_for_sound()
     found = outputs()
-    if len(found) < 2:
+    if len(found) < 2 or (once and not should_ask(found)):
         return 0
     before = current()
 
@@ -200,7 +239,9 @@ def pick(once):
                 finish()
             return True
         if event.keyval == Gdk.KEY_Escape:
+            # Happy with the sound as it was: that is a choice too.
             use(before)
+            state["chosen"] = "before"
             finish()
             return True
         return True
@@ -229,7 +270,10 @@ def pick(once):
     win.destroy()
 
     chosen = state["chosen"]
-    if chosen:
+    if chosen == "before":
+        remember()
+        print("Left as it was.")
+    elif chosen:
         use(chosen["name"])
         remember()
         speak("This sound card will be used. Control, Alt, S changes to the next one "
@@ -245,6 +289,13 @@ def main():
         return next_output()
     if args[:1] == ["pick"]:
         return pick("--once" in args)
+    if args[:1] == ["ask"]:
+        data = load_state()
+        if args[1:2] in (["on"], ["off"]):
+            data["ask"] = args[1] == "on"
+            save_state(data)
+        print("on" if data.get("ask") is not False else "off")
+        return 0
     if args[:1] == ["list"]:
         here = current()
         for n, o in enumerate(outputs(), 1):
