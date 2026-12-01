@@ -381,8 +381,13 @@ in
   # without one, so the whole system fails to build. These lines take
   # NixOS's normal set of kernel drivers and add the missing signatures to
   # the VMware ones with kmodigest, the tool NixOS uses for its own drivers.
-  # Once NixOS fixes the bug, this block can be deleted.
-  boot.kernelPackages = pkgs.linuxPackages.extend (final: prev: {
+  # Once NixOS fixes the bug, the .extend part can be deleted.
+  #
+  # The newest Linux kernel (linuxPackages_latest), not the long-term one:
+  # newer kernels support newer hardware (Wi-Fi, Bluetooth, graphics).
+  # A computer can go back to the long-term kernel with the Settings tab
+  # or "boot.kernelPackages = lib.mkForce pkgs.linuxPackages;".
+  boot.kernelPackages = pkgs.linuxPackages_latest.extend (final: prev: {
     vmware = prev.vmware.overrideAttrs (old: {
       nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.kmodigest ];
       # postFixup runs last, after the drivers are trimmed, so the

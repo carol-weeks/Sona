@@ -10,6 +10,11 @@ says.
 December 1, 2026
 ----------------
 
+- Sona now uses the newest Linux kernel (7.3) instead of the long-term
+  one (6.18). Newer kernels support newer hardware better: Wi-Fi,
+  Bluetooth, graphics and touch screens. After this update, restart the
+  computer to start using it (Sona says so when the update finishes).
+
 - Talking Clock (in the menu under Accessories, or sona-clock in a
   terminal). Chimes every hour, half hour or quarter hour, as spoken time,
   a Westminster chime (like Big Ben), or both, with quiet hours for the

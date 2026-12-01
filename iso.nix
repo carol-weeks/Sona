@@ -19,6 +19,11 @@
 
   networking.hostName = "sona-live";
 
+  # NixOS's installer ISO includes ZFS, which Sona's installer doesn't use
+  # and which often doesn't support the newest kernel yet (Sona uses
+  # linuxPackages_latest), so it's left out.
+  boot.supportedFilesystems.zfs = lib.mkForce false;
+
   # Log in to MATE automatically as the live user.
   services.displayManager.autoLogin = {
     enable = true;
