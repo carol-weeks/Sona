@@ -2507,6 +2507,9 @@ def set_linda_speech(values, log):
     return "Linda's voice is changed. Linda restarted to use it."
 
 
+# Files that switch these off (sona-agent-speech and sona-dictate look for them).
+AGENT_SPEECH_OFF = os.path.expanduser("~/.config/sona/agent-speech-off")
+DICTATE_QUIET = os.path.expanduser("~/.config/sona/dictate-quiet")
 SOUND_SWITCHES = os.path.expanduser("~/.config/sona/sounds.json")
 # (key, what it is, the sound T plays to test it)
 SOUND_ROWS = [
@@ -6884,8 +6887,9 @@ def run_gui(update=False, tab=None):
         # ----- Speech category -----
         def build_speech(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Enter changes the selected one. Changing Linda's voice "
-                      "restarts Linda, so it is quiet for a few seconds.")
+            self.note(page, "Enter changes the selected one, or switches it on or off. "
+                      "Changing Linda's voice restarts Linda, so it is quiet for a few "
+                      "seconds.")
             self.speech = self.make_list("Speech", None, "Nothing here.")
             page.pack_start(self.titled("Speech", self.speech), True, True, 0)
             self.keyed(self.speech, {"Return": self.edit_speech, "KP_Enter": self.edit_speech})
@@ -6908,6 +6912,10 @@ def run_gui(update=False, tab=None):
                 ("pitch", f"Linda's pitch: {linda['pitch']}"),
                 ("volume", f"Linda's volume: {linda['volume']}"),
                 ("punctuation", f"Linda reads punctuation: {punct}"),
+                ("agent-speech", "AI helpers (Claude Code, Codex) read their replies aloud: "
+                                 + ("off" if os.path.exists(AGENT_SPEECH_OFF) else "on")),
+                ("dictate-readback", "Dictation reads back what it typed: "
+                                     + ("off" if os.path.exists(DICTATE_QUIET) else "on")),
                 ("DefaultModule", "Speech Dispatcher engine: "
                                   + SPEECHD_ENGINES.get(sd["DefaultModule"], sd["DefaultModule"])),
                 ("DefaultRate", f"Speech Dispatcher speed: {sd['DefaultRate']}"),
@@ -6921,6 +6929,18 @@ def run_gui(update=False, tab=None):
         def edit_speech(self):
             key = self.selected(self.speech)
             if not key:
+                return
+            if key in ("agent-speech", "dictate-readback"):
+                path = AGENT_SPEECH_OFF if key == "agent-speech" else DICTATE_QUIET
+                if os.path.exists(path):
+                    os.remove(path)
+                else:
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    open(path, "w").close()
+                self.refresh_speech()
+                for row in self.speech.get_children():
+                    if row.app_name == key:
+                        self.say(row.plain_text)
                 return
             linda, sd = linda_speech(), speechd_settings()
             if key in ("synth", "rate", "pitch", "volume", "punctuation"):
