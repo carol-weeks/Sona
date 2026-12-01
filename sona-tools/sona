@@ -4095,12 +4095,24 @@ def run_gui(update=False, tab=None):
                  None, None),
             ]))
 
-            # The window is a row of tabs, so Tab only moves around the page
-            # you are on. Control+Page Down and Control+Page Up (or Alt and
-            # the underlined letter) change tabs.
+            # The window has a list of categories and one page for each, so
+            # Tab only moves around the page you are on. Control+Page Down and
+            # Control+Page Up (or Alt and the underlined letter) change category.
             self.tabs = Gtk.Notebook()
-            self.tabs.set_tab_pos(Gtk.PositionType.LEFT)
-            vbox.pack_start(self.tabs, True, True, 0)
+            # The pages are in a notebook, but its own row of tabs is hidden:
+            # a screen reader calls that a "tab control". The categories are
+            # a real list instead, named Categories, down the left side.
+            self.tabs.set_show_tabs(False)
+            self.cats = Gtk.ListBox()
+            self.cats.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            self.cats.get_accessible().set_name("Categories")
+            self.cats.connect("row-selected", self.on_category_selected)
+            self.cat_rows = {}
+            self.cat_sync = False
+            hbox = Gtk.Box(spacing=6)
+            hbox.pack_start(self.scrolled(self.cats), False, False, 0)
+            hbox.pack_start(self.tabs, True, True, 0)
+            vbox.pack_start(hbox, True, True, 0)
 
             # Find New Software category: search box and results.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -4431,17 +4443,79 @@ def run_gui(update=False, tab=None):
             child.tab_stops = stops
             child.tab_id = tab_id
             child.tab_title = nm(title)
+            # The letter after "_": Alt and that letter goes to the category.
+            child.tab_letter = title[title.index("_") + 1].lower() if "_" in title else None
+            child.tab_markup = (GLib.markup_escape_text(title[:title.index("_")])
+                                + "<u>" + GLib.markup_escape_text(title[title.index("_") + 1])
+                                + "</u>" + GLib.markup_escape_text(title[title.index("_") + 2:])
+                                if "_" in title else GLib.markup_escape_text(title))
             self.page_of[tab_id] = child
             return self.tabs.append_page(child, label)
 
         def on_tab_key(self, widget, event):
             key = Gdk.keyval_name(event.keyval)
+            control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+            alt = bool(event.state & Gdk.ModifierType.MOD1_MASK)
+            if os.environ.get("SONA_DEBUG_FOCUS"):
+                print("key:", key, "control" if control else "", "alt" if alt else "",
+                      flush=True)
+            # Control+Page Down and Control+Page Up: the next and the
+            # previous category.
+            if control and not alt and key in ("Page_Down", "Page_Up", "KP_Page_Down",
+                                               "KP_Page_Up", "Next", "Prior"):
+                self.step_category(1 if key in ("Page_Down", "KP_Page_Down", "Next") else -1)
+                return True
+            # Alt and a category's underlined letter goes to it.
+            if alt and not control and key and len(key) == 1:
+                for tab_id, page in self.page_of.items():
+                    if page.tab_letter == key.lower() and page.get_visible():
+                        self.go_to_category(tab_id)
+                        return True
+                return False
             if key not in ("Tab", "ISO_Left_Tab", "KP_Tab"):
                 return False
-            if event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
+            if control or alt:
                 return False
             page = self.tabs.get_nth_page(self.tabs.get_current_page())
-            return cycle_focus(self, [self.tabs] + page.tab_stops, event)
+            return cycle_focus(self, [self.cats] + page.tab_stops, event)
+
+        def shown_categories(self):
+            """The ids of the categories that aren't hidden, in order."""
+            pages = [self.tabs.get_nth_page(i) for i in range(self.tabs.get_n_pages())]
+            return [p.tab_id for p in pages if p.get_visible()]
+
+        def step_category(self, step):
+            ids = self.shown_categories()
+            if not ids:
+                return
+            here = self.current_id()
+            i = ids.index(here) if here in ids else 0
+            self.go_to_category(ids[(i + step) % len(ids)])
+
+        def go_to_category(self, tab_id):
+            """Go to a category with the focus on its name in the Categories
+            list, so the screen reader says the name. The focus moves first:
+            changing page with the focus inside the old page would send it
+            into the new page for a moment, and that would be read too."""
+            row = self.cat_rows.get(tab_id)
+            if row:
+                row.grab_focus()
+            self.go_to(tab_id)
+
+        def on_category_selected(self, lb, row):
+            if row is None or self.cat_sync:
+                return
+            page = self.page_of.get(row.tab_id)
+            if page is not None and self.tabs.page_num(page) != self.tabs.get_current_page():
+                self.tabs.set_current_page(self.tabs.page_num(page))
+
+        def select_category(self, tab_id):
+            """Show tab_id as the selected one in the Categories list."""
+            row = self.cat_rows.get(tab_id)
+            if row and self.cats.get_selected_row() is not row:
+                self.cat_sync = True
+                self.cats.select_row(row)
+                self.cat_sync = False
 
         def fill(self, lb, items):
             for child in lb.get_children():
@@ -5510,7 +5584,7 @@ def run_gui(update=False, tab=None):
                      "accounts", "sound", "speech", "network", "bluetooth", "power",
                      "keyboard", "display", "defaults", "cloud", "security", "printers",
                      "hardware", "system", "disk", "health", "settings",
-                     "changes", "update", "advanced", "log"]
+                     "changes", "update", "advanced", "games", "log"]
         # Hidden until someone shows them in the Categories menu.
         HIDDEN_AT_FIRST = {"advanced"}
         PREFS = os.path.expanduser("~/.config/sona/manager.json")
@@ -5534,6 +5608,21 @@ def run_gui(update=False, tab=None):
             for i, tab_id in enumerate(self.TAB_ORDER):
                 if tab_id in self.page_of:
                     self.tabs.reorder_child(self.page_of[tab_id], i)
+            # The Categories list, in the same order as the pages.
+            for i in range(self.tabs.get_n_pages()):
+                page = self.tabs.get_nth_page(i)
+                row = Gtk.ListBoxRow()
+                row.tab_id = page.tab_id
+                lab = Gtk.Label(xalign=0)
+                lab.set_markup(page.tab_markup)
+                lab.set_margin_start(6)
+                lab.set_margin_end(6)
+                lab.set_margin_top(2)
+                lab.set_margin_bottom(2)
+                row.add(lab)
+                row.get_accessible().set_name(page.tab_title)
+                self.cats.add(row)
+                self.cat_rows[page.tab_id] = row
             self.tabs.connect("switch-page", self.on_switch_page)
             prefs = load_json(self.PREFS, {})
             hidden = set(prefs.get("hidden_tabs", [])) | (
@@ -5566,6 +5655,8 @@ def run_gui(update=False, tab=None):
             for tab_id in self.hidden_at_start:
                 if tab_id in self.page_of:
                     self.page_of[tab_id].hide()
+                    self.cat_rows[tab_id].hide()
+            self.select_category(self.current_id())
 
         def show_tab(self, tab_id, show):
             page = self.page_of[tab_id]
@@ -5575,6 +5666,7 @@ def run_gui(update=False, tab=None):
                 self.tab_items[tab_id].set_active(True)
                 return
             page.set_visible(show)
+            self.cat_rows[tab_id].set_visible(show)
             if self.tab_items[tab_id].get_active() != show:
                 self.tab_items[tab_id].set_active(show)
             prefs = load_json(self.PREFS, {})
@@ -5590,6 +5682,7 @@ def run_gui(update=False, tab=None):
             self.say(f"The {page.tab_title} category is {'shown' if show else 'hidden'}.")
 
         def on_switch_page(self, notebook, page, num):
+            self.select_category(getattr(page, "tab_id", None))
             show = getattr(page, "on_show", None)
             if show:
                 GLib.idle_add(lambda: show() and False)

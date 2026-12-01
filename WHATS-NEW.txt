@@ -10,6 +10,12 @@ says.
 December 1, 2026
 ----------------
 
+- Sona Manager's categories are now a real list called Categories, so a
+  screen reader says "Categories list" and the category's name, where
+  before it said "tab control". The keys are the same: Control+Page Down
+  and Control+Page Up, Alt and a category's letter, and the arrow keys
+  on the list.
+
 - Fixed: Undo and Recent Changes now also undo hardware fixes (such as
   the NVIDIA driver) and face recognition. Before, Undo said it was done
   but those stayed as they were.
