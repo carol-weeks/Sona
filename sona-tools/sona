@@ -4221,7 +4221,7 @@ def run_gui(update=False, tab=None):
             note.set_line_wrap(True)
             page.pack_start(note, False, False, 4)
             self.set_find = self.search_box(page, "_Search settings:", "Search settings",
-                                            lambda w: self.refill_settings())
+                                            lambda w: self.refill_settings(announce=True))
             self.set_changed_only = Gtk.CheckButton.new_with_label(nm(
                 "Show only settings I've _changed"))
             self.set_changed_only.connect("toggled", lambda w: self.refill_settings())
@@ -5240,7 +5240,7 @@ def run_gui(update=False, tab=None):
             self.tell("The summary is copied. You can paste it into an email or a "
                       "message to someone helping you.")
 
-        def refill_settings(self):
+        def refill_settings(self, announce=False):
             words = self.set_find.get_text().split()
             changed_only = self.set_changed_only.get_active()
             if not words and not changed_only:
@@ -5258,6 +5258,16 @@ def run_gui(update=False, tab=None):
             more = (f" Showing the first {len(shown)}; type more words to narrow it down."
                     if len(found) > len(shown) else "")
             self.set_count.set_text(f"{len(found)} settings found.{more}")
+            if announce:
+                # Say what happened and go to the results, as Find New
+                # Software does; otherwise nothing seems to happen.
+                if not found:
+                    self.say("No settings found. Try other words.")
+                else:
+                    self.say(f"{len(found)} settings found.{more} Enter on one changes it.")
+                    row = self.settings.get_selected_row()
+                    if row:
+                        row.grab_focus()
 
         def edit_setting(self, name):
             if not self.need_installed():

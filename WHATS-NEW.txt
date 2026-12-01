@@ -10,6 +10,10 @@ says.
 December 1, 2026
 ----------------
 
+- Fixed: searching in the Settings category seemed to do nothing with a
+  screen reader. It found the settings but said nothing and stayed in the
+  search box. Now it says how many it found and goes to the first one.
+
 - Window open and close sounds, like i38's: switch them on in the Sound
   category's Sounds list (they start off). Few sound packs have these
   sounds, so the nearest ones stand in, for example XP's Restore and
