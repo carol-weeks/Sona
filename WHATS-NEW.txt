@@ -10,6 +10,9 @@ says.
 December 1, 2026
 ----------------
 
+- Installed Programs in Sona Manager now has an Uninstall button and a
+  Try it button after the list. The Delete key and T still work.
+
 - Fixed: arrowing through Sona Manager's Categories list could say "tab
   selected" instead of the category's name. It now always says the name.
 

@@ -4311,8 +4311,9 @@ def run_gui(update=False, tab=None):
             # Installed Programs category: everything on the computer.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             note = Gtk.Label(xalign=0, label=(
-                "Every program on this computer. Delete uninstalls one you added; "
-                "the ones that are part of Sona stay. T tries one."))
+                "Every program on this computer. The Uninstall button, or the Delete "
+                "key, uninstalls one you added; the ones that are part of Sona stay. "
+                "Try it, or T, runs one."))
             note.set_line_wrap(True)
             page.pack_start(note, False, False, 4)
             self.inst_find = self.search_box(page, "_Search installed programs:",
@@ -4327,8 +4328,11 @@ def run_gui(update=False, tab=None):
             self.mine = self.make_list("Installed programs", self.on_mine_key,
                                        "No programs match.")
             page.pack_start(self.titled("Installed programs", self.mine), True, True, 0)
+            inst_btns = self.buttons(page, [("Uninstall", self.remove_selected),
+                                            ("Try it", self.try_selected)])
             self.add_tab(page, "_Installed Programs",
-                         [self.inst_find, self.inst_mine_only, self.mine], "installed")
+                         [self.inst_find, self.inst_mine_only, self.mine] + inst_btns,
+                         "installed")
             page.search_widget = self.inst_find
 
             # Recommended Services category.
