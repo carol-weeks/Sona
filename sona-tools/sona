@@ -3100,9 +3100,10 @@ def get_help(on, log):
         raise RuntimeError("Linda's settings weren't found. Start Linda once first.")
     restart_linda(lambda: set_autoconnect(on), log)
     if on:
-        return (f"Linda is connecting to {HELP_SERVER} with the key {HELP_KEY}. Tell "
-                "your helper to connect with the same key. When you're done, choose "
-                "Stop Getting Help, so nobody else can connect.")
+        return (f"Linda is connecting to {HELP_SERVER} with the key {HELP_KEY}, so "
+                "Sona's developer can connect and help you. Let the developer know "
+                "you are ready. When you're done, choose Stop Getting Help, so "
+                "nobody can connect.")
     return "Linda Remote won't connect by itself any more."
 
 
@@ -3242,7 +3243,8 @@ TOUR = [
      "Update everything, in Sona Manager's Update and Help category, brings "
      "new versions of Sona, Linda and your programs, and Undo goes back if an "
      "update causes trouble. What's new in Sona, on your desktop, lists every "
-     "change. For help, Get Help lets a friend connect with Linda Remote, and "
+     "change. For help, Get Help from the Developer lets Sona's developer "
+     "connect with Linda Remote, and "
      "Get Help from a Sighted Helper sets up TeamViewer for someone like Aira."),
     ("If the desktop doesn't start",
      "Press Control+Alt+F2 for a text console, where the Fenrir screen reader "
@@ -4083,7 +4085,7 @@ Recent Changes: the changes made with Sona Manager, newest first. Enter
 on one goes back to how things were before it.
 
 Update and Help: check for updates, update everything, undo the last
-change, get help from someone, and set up your fingerprint.
+change, get help from the developer, and set up your fingerprint.
 
 Log: everything Sona Manager has said, to read again.
 
@@ -4091,9 +4093,9 @@ F10 opens the Actions menu. Other keys anywhere in the window:
 Control+F: search for new software.
 Control+U: update everything. (Check for Updates is in the Actions menu.)
 Control+Z: undo the last change.
-Control+H: get help from someone. Linda connects to Linda Remote so a
-helper can control your computer with you. Stop Getting Help (Actions
-menu) ends it.
+Control+H: get help from the developer. Linda connects to Linda Remote
+so Sona's developer can control your computer with you. Stop Getting Help
+(Actions menu) ends it.
 Get Help from a Sighted Helper (Actions menu, and the Update and Help
 category): for Aira, Be My Eyes or a sighted friend. Sona starts TeamViewer
 for you, with a new password each time, and shows the ID and password in
@@ -4229,7 +4231,7 @@ def run_gui(update=False, tab=None):
                 ("Show _All Services (Advanced)...", self.show_all_services, "<Control>l", accel),
                 ("Set Up _Fingerprint", self.setup_fingerprint, None, None),
                 (None, None, None, None),
-                ("Get _Help from Someone", lambda: self.get_help(True), "<Control>h", accel),
+                ("Get _Help from the Developer", lambda: self.get_help(True), "<Control>h", accel),
                 ("_Stop Getting Help", lambda: self.get_help(False), None, None),
                 ("Get Help from a _Sighted Helper (TeamViewer)...", self.sighted_help, None, None),
                 ("Stop Sighted _Help", self.sighted_help_stop, None, None),
@@ -4466,7 +4468,7 @@ def run_gui(update=False, tab=None):
             for label, cb in (("_Check for updates", self.check),
                               ("Update every_thing", self.update),
                               ("Und_o last change", self.undo),
-                              ("Get help from _someone", lambda: self.get_help(True)),
+                              ("Get help from the de_veloper", lambda: self.get_help(True)),
                               ("_Done getting help", lambda: self.get_help(False)),
                               ("Get help from a sighted helper (TeamViewer)",
                                self.sighted_help),

@@ -10,6 +10,10 @@ says.
 December 1, 2026
 ----------------
 
+- "Get help from someone" in Sona Manager is now called "Get help from
+  the developer", because that is who connects. It works the same:
+  Control+H, the Actions menu, or the button in Update and Help.
+
 - New: help when a computer has more than one sound card and speech
   comes out of one you can't hear (a monitor's HDMI sound, say).
   Control+Alt+S goes to the next sound output and says its name through

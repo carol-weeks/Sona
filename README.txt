@@ -65,13 +65,14 @@ Insert. Most NVDA commands work the same, for example:
 Getting help with Linda Remote
 ------------------------------
 
-Sona can let a helper connect to your computer and control it with you,
-the same as NVDA Remote. It only happens when you ask:
+Sona can let its developer connect to your computer and control it with
+you, the same as NVDA Remote. It only happens when you ask:
 
-1. Open Sona Manager and press Control+H (or the "Get help from someone"
-   button). Linda restarts and connects to the server 95alive.net with the
-   key sona-support.
-2. Your helper connects with the same server and key.
+1. Open Sona Manager and press Control+H (or the "Get help from the
+   developer" button in the Update and Help category). Linda restarts and
+   connects to the server 95alive.net with the key sona-support.
+2. Let the developer know you are ready. The developer connects with the
+   same server and key.
 3. When you're done, choose Stop Getting Help in Sona Manager's Actions
    menu. After that, nobody can connect until you ask for help again.
 
@@ -252,7 +253,8 @@ shortcuts for those same buttons.
   first. Undo the selected change (or Enter on one) goes back to how
   things were before it.
 - Update and Help (Alt+T): check for updates, update everything, undo
-  the last change, get help, and set up your fingerprint.
+  the last change, get help from the developer or a sighted helper, and
+  set up your fingerprint.
 - Log (Alt+L): everything Sona Manager has said.
 - F1: keyboard help. F10: the menus.
 
