@@ -10,6 +10,9 @@ says.
 December 1, 2026
 ----------------
 
+- Fixed: arrowing through Sona Manager's Categories list could say "tab
+  selected" instead of the category's name. It now always says the name.
+
 - New: the Sona Main Menu. Tap the Super key (the Windows key) and let
   go, or press Super+Space. It is a plain menu laid out like the Windows
   2000 Start menu: Programs, Settings, Files, Search, Help, Run, Log Out,

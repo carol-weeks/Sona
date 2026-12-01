@@ -4116,6 +4116,58 @@ def run_gui(update=False, tab=None):
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, Gdk, GLib, Gio
 
+    class Pages(Gtk.Stack):
+        """The categories' pages, one shown at a time. It answers to the few
+        Gtk.Notebook calls Sona Manager uses, but it is not a notebook: a
+        notebook, even with its row of tabs hidden, still tells screen
+        readers "tab selected" each time the page changes, which was read
+        instead of the category's name in the Categories list."""
+
+        def __init__(self):
+            super().__init__()
+            self.pages = []
+            self.switch_handlers = []
+            self.connect("notify::visible-child", self.on_visible_child)
+
+        def append_page(self, child, label=None):
+            self.pages.append(child)
+            self.add(child)
+            return len(self.pages) - 1
+
+        def get_n_pages(self):
+            return len(self.pages)
+
+        def get_nth_page(self, num):
+            return self.pages[num] if 0 <= num < len(self.pages) else None
+
+        def page_num(self, child):
+            return self.pages.index(child) if child in self.pages else -1
+
+        def get_current_page(self):
+            return self.page_num(self.get_visible_child())
+
+        def set_current_page(self, num):
+            page = self.get_nth_page(num)
+            if page is not None:
+                self.set_visible_child(page)
+
+        def reorder_child(self, child, position):
+            if child in self.pages:
+                self.pages.remove(child)
+                self.pages.insert(position, child)
+
+        def connect(self, signal, handler, *args):
+            if signal == "switch-page":
+                self.switch_handlers.append(handler)
+                return 0
+            return super().connect(signal, handler, *args)
+
+        def on_visible_child(self, stack, param):
+            page = self.get_visible_child()
+            if page is not None:
+                for handler in self.switch_handlers:
+                    handler(self, page, self.page_num(page))
+
     def cycle_focus(win, stops, event):
         """Tab and Shift+Tab move between the stops; a list is one stop, so
         Tab leaves it instead of going through every row."""
@@ -4194,11 +4246,11 @@ def run_gui(update=False, tab=None):
             # The window has a list of categories and one page for each, so
             # Tab only moves around the page you are on. Control+Page Down and
             # Control+Page Up (or Alt and the underlined letter) change category.
-            self.tabs = Gtk.Notebook()
-            # The pages are in a notebook, but its own row of tabs is hidden:
-            # a screen reader calls that a "tab control". The categories are
-            # a real list instead, named Categories, down the left side.
-            self.tabs.set_show_tabs(False)
+            # The pages are in a stack (Pages, above), not a notebook: a
+            # screen reader calls a notebook a "tab control" and reads "tab
+            # selected" when its page changes. The categories are a real
+            # list instead, named Categories, down the left side.
+            self.tabs = Pages()
             self.cats = Gtk.ListBox()
             self.cats.set_selection_mode(Gtk.SelectionMode.BROWSE)
             self.cats.get_accessible().set_name("Categories")
