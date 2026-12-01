@@ -10,6 +10,9 @@ says.
 December 1, 2026
 ----------------
 
+- Fixed: the log in sound was cut off after 8 seconds. Long ones, like
+  Oxygen's, now play to the end.
+
 - Log Out, Restart and Shut Down are now always offered in the menu and
   the shut down dialog. If a setting had hidden them by mistake, the next
   update brings them back.

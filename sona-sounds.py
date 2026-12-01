@@ -93,7 +93,7 @@ def findSound(events):
 	return None
 
 
-def play(events, wait=True):
+def play(events, wait=True, limit=8):
 	if setting("event-sounds") == "false":
 		return
 	path = findSound(events)
@@ -102,7 +102,9 @@ def play(events, wait=True):
 	try:
 		if wait:
 			# Never hold anything up for long, even if the sound system is stuck.
-			subprocess.run([PLAYER, path], timeout=8)
+			# The log in sound holds nothing up, so it gets longer: some packs'
+			# log in sounds are over 8 seconds (Oxygen's is 13).
+			subprocess.run([PLAYER, path], timeout=limit)
 		else:
 			subprocess.Popen([PLAYER, path])
 	except Exception:
@@ -197,7 +199,7 @@ def main():
 	if args[0] == "play" and len(args) > 1:
 		play(args[1:])
 	elif args[0] == "login":
-		play(LOGIN)
+		play(LOGIN, limit=60)
 	elif args[0] == "session":
 		session()
 	elif args[0] == "find" and len(args) > 1:
