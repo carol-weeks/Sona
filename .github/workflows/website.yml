@@ -1,0 +1,30 @@
+# Puts the website (the website folder) on https://sona-linux.sourceforge.io
+# each time something in that folder changes on GitHub.
+name: Website
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ "website/**" ]
+  workflow_dispatch:
+
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Copy to SourceForge
+        env:
+          SF_SSH_KEY: ${{ secrets.SF_SSH_KEY }}
+          SF_KNOWN_HOSTS: ${{ secrets.SF_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SF_SSH_KEY" > ~/.ssh/sourceforge
+          printf '%s\n' "$SF_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/sourceforge
+          rsync -rt --delete -e "ssh -i $HOME/.ssh/sourceforge" \
+            website/ chasecichorz@web.sourceforge.net:/home/project-web/sona-linux/htdocs/
+          rm -f ~/.ssh/sourceforge

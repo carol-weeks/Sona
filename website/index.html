@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sona: an accessible Linux that talks from the start</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1a1a1a;
+    --link: #0b5fff;
+    --link-visited: #6b3fa0;
+    --panel: #eef2ff;
+    --border: #c9d2e3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12131a;
+      --fg: #f0f0f3;
+      --link: #8ab4ff;
+      --link-visited: #c9a7ff;
+      --panel: #1d2030;
+      --border: #333a4d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font: 1.15rem/1.6 system-ui, "Segoe UI", Arial, sans-serif;
+    margin: 0 auto;
+    max-width: 44rem;
+    padding: 1rem 1.2rem 4rem;
+  }
+  a { color: var(--link); }
+  a:visited { color: var(--link-visited); }
+  a:focus, .button:focus { outline: 3px solid var(--link); outline-offset: 2px; }
+  h1 { font-size: 2.1rem; line-height: 1.2; margin: 1rem 0 0.2rem; }
+  h2 { font-size: 1.5rem; margin: 2.2rem 0 0.4rem; border-bottom: 2px solid var(--border); padding-bottom: 0.2rem; }
+  h3 { font-size: 1.2rem; margin: 1.4rem 0 0.3rem; }
+  .tagline { font-size: 1.25rem; margin: 0 0 1rem; }
+  .skip { position: absolute; left: -999px; }
+  .skip:focus { left: 1rem; top: 1rem; position: fixed; background: var(--panel); padding: 0.6rem 1rem; border: 2px solid var(--link); }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.2rem; margin: 1rem 0; }
+  .button {
+    display: inline-block;
+    background: var(--link);
+    color: #fff;
+    text-decoration: none;
+    font-weight: 700;
+    font-size: 1.2rem;
+    padding: 0.8rem 1.4rem;
+    border-radius: 8px;
+    margin: 0.5rem 0;
+  }
+  .button:visited { color: #fff; }
+  code, .hash { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.95rem; word-break: break-all; }
+  pre { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem 1rem; overflow-x: auto; }
+  ul, ol { padding-left: 1.4rem; }
+  li { margin: 0.3rem 0; }
+  footer { margin-top: 3rem; border-top: 2px solid var(--border); padding-top: 1rem; font-size: 1rem; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the main content</a>
+<header>
+  <h1>Sona</h1>
+  <p class="tagline">An accessible Linux system that talks from the moment it starts, with no command line to learn.</p>
+</header>
+
+<main id="main">
+
+<section aria-labelledby="what">
+  <h2 id="what">What Sona is</h2>
+  <p>Sona is a free Linux system made by and for blind and low-vision people. When you start a computer from Sona, the Linda screen reader is already talking, so you are never left in silence. Linda is NVDA brought to Linux, so most NVDA commands work the way you expect.</p>
+  <p>Everything you need is set up for you: the MATE desktop, email, a web browser, music, TeamTalk, RS Games, and dictation. A program called Sona Manager lets you install software, change settings, manage your sound, Wi-Fi, printers and accounts, check the computer's health, and get help from a friend, all in plain windows that a screen reader reads. You never have to type a command.</p>
+</section>
+
+<section aria-labelledby="download">
+  <h2 id="download">Download</h2>
+  <p>
+    <a class="button" href="https://sourceforge.net/projects/sona-linux/files/latest/download">Download Sona (about 7 GB)</a>
+  </p>
+  <p>This is a disk image (an ISO file) for a 64-bit PC. After it downloads, write it to a USB stick that is 8 GB or larger (see the next section).</p>
+  <p>Sona is built fresh every night, so this is always the newest Sona.</p>
+  <p>If SourceForge doesn't work for you, the same ISO is also on GitHub: <a href="https://nightly.link/chasecichorz/Sona/workflows/sona-iso/main/sona-iso.zip">Download Sona from GitHub</a>. That one comes as a zip file; open the zip to get the ISO.</p>
+  <div class="panel">
+    <h3>Check the download (optional)</h3>
+    <p>If you want to be sure the file arrived whole, compare it with the <a href="https://sourceforge.net/projects/sona-linux/files/nightly/SHA256SUMS/download">SHA-256 checksum file</a>. It is also inside the GitHub zip.</p>
+    <p>On Linux or Mac, run <code>sha256sum</code> (or <code>shasum -a 256</code>) on the file and compare.</p>
+  </div>
+</section>
+
+<section aria-labelledby="usb">
+  <h2 id="usb">Put Sona on a USB stick</h2>
+  <p>You need a USB stick of 8 GB or more. Writing Sona to it erases everything already on the stick.</p>
+  <h3>Windows</h3>
+  <ol>
+    <li>Download and open <a href="https://etcher.balena.io/">balenaEtcher</a>, a simple and accessible tool.</li>
+    <li>Choose the Sona ISO file, choose your USB stick, and select Flash.</li>
+  </ol>
+  <h3>Mac</h3>
+  <ol>
+    <li>Use balenaEtcher the same way as on Windows.</li>
+  </ol>
+  <h3>Linux</h3>
+  <ol>
+    <li>Use balenaEtcher, or the GNOME Disks tool, or this command (replace <code>sona.iso</code> with the name of the file you downloaded, and <code>sdX</code> with your stick):</li>
+  </ol>
+  <pre>sudo dd if=sona.iso of=/dev/sdX bs=4M status=progress oflag=sync</pre>
+</section>
+
+<section aria-labelledby="try">
+  <h2 id="try">Try Sona, then install it</h2>
+  <p>Start your computer from the USB stick. (Most computers let you pick the boot device with a key such as F12, F10 or Escape right after turning on.) Sona starts talking by itself.</p>
+  <ul>
+    <li><strong>Try it first:</strong> in the menu, choose <em>Test This Computer</em> to check that the sound, network and hardware work, before you change anything.</li>
+    <li><strong>Install it:</strong> when you are ready, choose <em>Install Sona</em> in the menu and follow the steps. The installer talks too.</li>
+  </ul>
+  <p>Trying Sona from the USB stick changes nothing on your computer until you choose to install.</p>
+</section>
+
+<section aria-labelledby="included">
+  <h2 id="included">What is included</h2>
+  <ul>
+    <li><strong>Linda</strong>, the screen reader, talking from the start, with the OpenEVV voice. Control+Alt+N brings Linda back if it ever stops.</li>
+    <li><strong>Sona Manager</strong>, a single accessible window with tabs for: finding and installing software, a list of popular programs, the programs already installed, services, user accounts, sound, speech, Wi-Fi, printers and scanners, system information, disk space, a health check, settings, and the changes you have made.</li>
+    <li><strong>Getting help:</strong> a friend can connect with Linda Remote (like NVDA Remote) and work alongside you, or a sighted helper such as Aira can connect with TeamViewer, all set up for you with one button.</li>
+    <li><strong>Dictation:</strong> press Control+Alt+V, talk, and press it again, and your words are typed for you. It runs on your own computer, so nothing you say is sent anywhere.</li>
+    <li><strong>Talking and games:</strong> TeamTalk 5 for voice chat, and RS Games, the accessible online games.</li>
+    <li><strong>Everyday programs:</strong> Brave (web browser), Evolution and Thunderbird (email), Spotify, VLC, Steam, and Wine with Wine Access, so Windows programs talk with Linda. Many more are a click away in Sona Manager.</li>
+    <li><strong>Sound packs:</strong> choose Oxygen, Windows XP, Ocean, Yaru or freedesktop for your desktop sounds, including log in, log out and USB plug-in sounds.</li>
+    <li><strong>Hardware set up for you:</strong> the installer sets up NVIDIA graphics by itself (with PRIME on laptops that also have built-in graphics), and the guest tools for VMware, VirtualBox and QEMU virtual machines. An iPhone's Personal Hotspot works over a USB cable, even from the USB stick.</li>
+    <li><strong>Updates:</strong> Sona keeps itself up to date, and new features reach your computer through Update everything in Sona Manager. A "What's new in Sona" file on your desktop lists each change and how to turn it off.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="help">
+  <h2 id="help">Getting help and keeping in touch</h2>
+  <p>Sona is made by a small group of blind users. If you have a question, want to help, or hit a problem, get in touch:</p>
+  <ul>
+    <li>Email: <a href="mailto:chasecichorz@gmail.com">chasecichorz@gmail.com</a></li>
+    <li>Project page: <a href="https://sourceforge.net/projects/sona-linux/">sourceforge.net/projects/sona-linux</a></li>
+    <li>Source code and the full guide: <a href="https://github.com/chasecichorz/Sona">github.com/chasecichorz/Sona</a></li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  <p>Sona is built on NixOS. It is not an official NixOS project. Linda is a separate project; questions about Sona go to the addresses above, not to NixOS or Linda.</p>
+  <p>The Windows XP look and the Windows XP sound pack are offered for familiarity; Microsoft owns those and they are not part of the Sona code.</p>
+</footer>
+
+</body>
+</html>
