@@ -10,6 +10,10 @@ says.
 December 1, 2026
 ----------------
 
+- Fixed: when the computer started, setting up your account's sound
+  settings could fail with an error, so some account settings were not
+  applied until later. It now works at startup.
+
 - Sona now uses the newest Linux kernel (7.3) instead of the long-term
   one (6.18). Newer kernels support newer hardware better: Wi-Fi,
   Bluetooth, graphics and touch screens. After this update, restart the

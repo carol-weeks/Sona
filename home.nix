@@ -214,7 +214,7 @@ in
   home.activation.soundPackDefault = lib.hm.dag.entryAfter [ "dconfSettings" ] ''
     dconf=${pkgs.dconf}/bin/dconf
     if [ -z "''${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-      dconf="${pkgs.dbus}/bin/dbus-run-session $dconf"
+      dconf="${pkgs.dbus}/bin/dbus-run-session --dbus-daemon=${pkgs.dbus}/bin/dbus-daemon $dconf"
     fi
     if [ -z "$($dconf read /org/mate/desktop/sound/theme-name)" ]; then
       $dconf write /org/mate/desktop/sound/theme-name "'oxygen'"
