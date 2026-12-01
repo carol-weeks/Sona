@@ -32,6 +32,9 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /opt/hostedtoolcache /usr/local/share/boost "$AGENT_TOOLSDIRECTORY"
           sudo docker image prune --all --force >/dev/null || true
+          # VMware Workstation's build uses bubblewrap, which Ubuntu blocks
+          # by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo mkdir -p /mnt/nix /nix
           sudo mount --bind /mnt/nix /nix
           df -h / /mnt
