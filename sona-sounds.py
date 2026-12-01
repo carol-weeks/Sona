@@ -93,6 +93,20 @@ def findSound(events):
 	return None
 
 
+# Sona Manager's Sound category can switch these off one by one:
+# {"login": false, "logout": false, "usb": false}
+SWITCHES = os.path.expanduser("~/.config/sona/sounds.json")
+
+
+def enabled(kind):
+	try:
+		import json
+		with open(SWITCHES) as f:
+			return json.load(f).get(kind, True) is not False
+	except Exception:
+		return True
+
+
 def play(events, wait=True, limit=8):
 	if setting("event-sounds") == "false":
 		return
@@ -130,7 +144,8 @@ def session():
 		def onUdev(_fd, _cond):
 			device = monitor.poll(timeout=0)
 			while device is not None:
-				if device.action in ("add", "remove") and time.monotonic() - last[0] > 1.0:
+				if (device.action in ("add", "remove") and time.monotonic() - last[0] > 1.0
+						and enabled("usb")):
 					last[0] = time.monotonic()
 					play(["device-added"] if device.action == "add" else ["device-removed"], wait=False)
 				device = monitor.poll(timeout=0)
@@ -175,7 +190,8 @@ def session():
 			if signal == "QueryEndSession":
 				answer()
 			elif signal == "EndSession":
-				play(LOGOUT)
+				if enabled("logout"):
+					play(LOGOUT)
 				answer()
 				loop.quit()
 			elif signal == "Stop":
@@ -199,7 +215,8 @@ def main():
 	if args[0] == "play" and len(args) > 1:
 		play(args[1:])
 	elif args[0] == "login":
-		play(LOGIN, limit=60)
+		if enabled("login"):
+			play(LOGIN, limit=60)
 	elif args[0] == "session":
 		session()
 	elif args[0] == "find" and len(args) > 1:

@@ -10,6 +10,15 @@ says.
 December 1, 2026
 ----------------
 
+- The Sound category has a new Sounds list: choose the sound pack, and
+  switch event sounds, click sounds, the log in sound, the log out sound
+  and the USB sounds on or off one by one. T plays the selected sound.
+
+- Fewer MATE entries in the menu: Time and Date, About Me, Assistive
+  Technologies, Screensaver, Network Proxy, Popup Notifications and the
+  menu editor are hidden. Appearance, Windows, File Management, Keyboard
+  Shortcuts and the Control Center stay.
+
 - The Speech category can now choose Speech Dispatcher's engine: OpenEVV
   (the same voice as Linda), RHVoice or eSpeak NG. Speech Dispatcher is
   what Fenrir, TeamTalk, RS Games and the AI helpers speak through.

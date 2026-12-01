@@ -2507,6 +2507,57 @@ def set_linda_speech(values, log):
     return "Linda's voice is changed. Linda restarted to use it."
 
 
+SOUND_SWITCHES = os.path.expanduser("~/.config/sona/sounds.json")
+# (key, what it is, the sound T plays to test it)
+SOUND_ROWS = [
+    ("event-sounds", "Event sounds (errors, windows, the trash and so on)",
+     ["dialog-information", "bell"]),
+    ("input-feedback-sounds", "Click sounds for buttons", ["button-pressed", "bell"]),
+    ("login", "Log in sound", ["desktop-login", "service-login"]),
+    ("logout", "Log out and shut down sound",
+     ["desktop-logout", "desktop-logoff", "service-logout"]),
+    ("usb", "USB plug-in and pull-out sounds", ["device-added"]),
+]
+
+
+def sound_packs():
+    """[(folder name, name)] of the sound packs on this computer."""
+    import configparser
+    dirs = [os.path.expanduser("~/.local/share")] + os.environ.get(
+        "XDG_DATA_DIRS", "/run/current-system/sw/share").split(":")
+    found = {}
+    for d in dirs:
+        base = os.path.join(d, "sounds")
+        try:
+            names = os.listdir(base)
+        except OSError:
+            continue
+        for n in names:
+            index = os.path.join(base, n, "index.theme")
+            if n in found or not os.path.isfile(index):
+                continue
+            c = configparser.ConfigParser(interpolation=None, strict=False)
+            try:
+                c.read(index, encoding="utf-8")
+                found[n] = c.get("Sound Theme", "Name", fallback=n)
+            except configparser.Error:
+                found[n] = n
+    return sorted(found.items(), key=lambda kv: kv[1].lower())
+
+
+def sound_switches():
+    return load_json(SOUND_SWITCHES, {})
+
+
+def set_sound_switch(kind, on):
+    switches = sound_switches()
+    switches[kind] = bool(on)
+    os.makedirs(os.path.dirname(SOUND_SWITCHES), exist_ok=True)
+    with open(SOUND_SWITCHES, "w") as f:
+        json.dump(switches, f, indent=2)
+        f.write("\n")
+
+
 SPEECHD_CHOICES = os.path.expanduser("~/.config/sona/speechd.json")
 SPEECHD_MARK = "# Set by Sona Manager's Speech category"
 SPEECHD_KEYS = ("DefaultRate", "DefaultPitch", "DefaultVolume", "DefaultVoiceType",
@@ -5597,14 +5648,79 @@ def run_gui(update=False, tab=None):
                     "m": lambda k=kind, l=lb: self.sound_vol(k, l, "toggle"),
                     "t": lambda k=kind, l=lb: self.sound_test_selected(k, l),
                 })
+            self.sounds = self.make_list("Sounds", None, "")
+            page.pack_start(self.titled("Sounds", self.sounds), True, True, 0)
+            self.keyed(self.sounds, {"Return": self.sounds_change,
+                                     "KP_Enter": self.sounds_change,
+                                     "space": self.sounds_change,
+                                     "t": self.sounds_test})
             btns = self.buttons(page, [
                 ("Play a test sound", lambda: self.sound_test_selected("output", self.outputs)),
                 ("Test the microphone", lambda: self.sound_test_selected("input", self.inputs)),
                 ("Sound settings with more choices", lambda: subprocess.Popen(
                     ["pavucontrol"], start_new_session=True)),
             ])
-            page.on_show = self.refresh_sound
-            self.add_tab(page, "_Sound", [self.outputs, self.inputs] + btns, "sound")
+            page.on_show = lambda: (self.refresh_sound(), self.refresh_sounds())
+            self.add_tab(page, "_Sound", [self.outputs, self.inputs, self.sounds] + btns,
+                         "sound")
+
+        def mate_sound(self):
+            try:
+                return Gio.Settings.new("org.mate.sound")
+            except Exception:  # noqa: BLE001
+                return None
+
+        def refresh_sounds(self):
+            st = self.mate_sound()
+            switches = sound_switches()
+            packs = dict(sound_packs())
+            theme = st.get_string("theme-name") if st else ""
+            rows = [("pack", "Sound pack: " + packs.get(theme, theme or "none"))]
+            for key, what, _ in SOUND_ROWS:
+                if key in ("event-sounds", "input-feedback-sounds"):
+                    on = st.get_boolean(key) if st else False
+                else:
+                    on = switches.get(key, True) is not False
+                rows.append((key, f"{what}: {'on' if on else 'off'}"))
+            keep = self.selected(self.sounds)
+            self.fill(self.sounds, rows)
+            if keep:
+                self.reselect(self.sounds, keep)
+
+        def sounds_change(self):
+            key = self.selected(self.sounds)
+            st = self.mate_sound()
+            if not key:
+                return
+            if key == "pack":
+                packs = sound_packs()
+                if not packs or not st:
+                    self.say("No sound packs found.")
+                    return
+                got = self.choose_from("Sound pack", [p for p, _ in packs], dict(packs))
+                if got:
+                    st.set_string("theme-name", got)
+                    Gio.Settings.sync()
+                    self.say(f"Sound pack: {dict(packs)[got]}. T plays its log in sound.")
+            elif key in ("event-sounds", "input-feedback-sounds"):
+                if st:
+                    st.set_boolean(key, not st.get_boolean(key))
+                    Gio.Settings.sync()
+            else:
+                set_sound_switch(key, not (sound_switches().get(key, True) is not False))
+            self.refresh_sounds()
+            if key != "pack":
+                for row in self.sounds.get_children():
+                    if row.app_name == key:
+                        self.say(row.plain_text)
+
+        def sounds_test(self):
+            key = self.selected(self.sounds)
+            events = (["desktop-login", "service-login"] if key == "pack" else
+                      dict((k, e) for k, _, e in SOUND_ROWS).get(key))
+            if events:
+                subprocess.Popen(["sona-sounds", "play", *events], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         def refresh_sound(self):
             def done(devices, error):

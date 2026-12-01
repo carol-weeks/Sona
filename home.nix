@@ -59,15 +59,10 @@ in
 
     # ===== Sounds =====
 
-    # The sound pack itself (theme-name) is not set here, so the one you pick
-    # stays picked; see soundPackDefault below.
-    "org/mate/desktop/sound" = {
-      # Play sounds for events like errors, minimizing and emptying the trash.
-      event-sounds = true;
-      # No click sounds on every button press: with a screen reader talking
-      # too, they would get in the way.
-      input-feedback-sounds = false;
-    };
+    # The sound pack, event sounds and click sounds aren't set here, so
+    # what you choose in Sona Manager's Sound category stays chosen. New
+    # accounts start with Oxygen and event sounds on (soundPackDefault
+    # below); click sounds stay off, MATE's default.
 
     # ===== Screen readers =====
 
@@ -180,6 +175,15 @@ in
       "mate-display-properties"   # Displays: Sona's Display tab
       "mate-keyboard"             # Keyboard: Keyboard and Mouse
       "mate-settings-mouse"       # Mouse: Keyboard and Mouse
+      "mate-time-admin"           # Time And Date: the System tab's time zone; the
+                                  # clock sets itself from the internet
+      "mate-about-me"             # About Me: Accounts, and Sign-in and Security
+      "mate-at-properties"        # Assistive Technologies: switching these off
+                                  # can stop Linda reading programs
+      "mate-screensaver-preferences" # Screensaver: Sona keeps it off
+      "mate-network-properties"   # Network Proxy: rarely needed
+      "mate-notification-properties" # Popup Notifications: only where they appear
+      "mozo"                      # Main Menu: the menu editor, hard to use
     ])
     (path: {
       text = ''
@@ -211,6 +215,11 @@ in
     fi
     if [ -z "$($dconf read /org/mate/desktop/sound/theme-name)" ]; then
       $dconf write /org/mate/desktop/sound/theme-name "'oxygen'"
+    fi
+    # Event sounds start on (MATE's own default is off). Once someone
+    # switches them off in Sona Manager's Sound category, that stays.
+    if [ -z "$($dconf read /org/mate/desktop/sound/event-sounds)" ]; then
+      $dconf write /org/mate/desktop/sound/event-sounds true
     fi
   '';
 
