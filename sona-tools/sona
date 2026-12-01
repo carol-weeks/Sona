@@ -177,22 +177,64 @@ def rebuild(log):
     return ok
 
 
-def refresh_menus():
-    """Make the MATE menu show new and removed programs now, not after a
-    restart. A rebuild doesn't change the folder of program entries, it
-    switches the system to a new one, and the menu keeps showing the old
-    folder it read at login. Restarting the panel makes it read the new one;
-    the MATE session starts it again straight away (about a second)."""
-    import signal
+def panels():
+    """{pid: (uid, environment)} of each person's running MATE panel."""
+    found = {}
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
             continue
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
                 argv0 = f.read().split(b"\0")[0]
-            if os.path.basename(argv0) == b"mate-panel" and os.stat(f"/proc/{pid}").st_uid >= 1000:
-                os.kill(int(pid), signal.SIGTERM)
-        except (OSError, IndexError):
+            uid = os.stat(f"/proc/{pid}").st_uid
+            if os.path.basename(argv0) != b"mate-panel" or uid < 1000:
+                continue
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                env = dict(item.split(b"=", 1) for item in f.read().split(b"\0")
+                           if b"=" in item)
+            found[int(pid)] = (uid, env)
+        except (OSError, ValueError):
+            pass
+    return found
+
+
+def refresh_menus():
+    """Make the MATE menu show new and removed programs now, not after a
+    restart. A rebuild doesn't change the folder of program entries, it
+    switches the system to a new one, and the menu keeps showing the old
+    folder it read at login. Restarting the panel makes it read the new one.
+    The MATE session normally starts it again at once, but not if it was
+    restarted very recently, so then Sona starts it itself."""
+    import signal
+    import time
+    old = panels()
+    for pid in old:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    if not old:
+        return
+    time.sleep(4)
+    running = {uid for uid, _ in panels().values()}
+    for uid, env in old.values():
+        if uid in running:
+            continue
+        running.add(uid)
+        try:
+            user = pwd.getpwuid(uid)
+            env = {k.decode(): v.decode() for k, v in env.items()}
+            env.pop("DESKTOP_AUTOSTART_ID", None)
+
+            def become(user=user):
+                os.setgid(user.pw_gid)
+                os.initgroups(user.pw_name, user.pw_gid)
+                os.setuid(user.pw_uid)
+            subprocess.Popen(["mate-panel", "--replace"], env=env, cwd=user.pw_dir,
+                             preexec_fn=become, start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except (OSError, KeyError, UnicodeDecodeError):
             pass
 
 
