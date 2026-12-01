@@ -10,6 +10,12 @@ says.
 December 1, 2026
 ----------------
 
+- Audio Games in Sona Manager (also "Set Up an Audio Game" in the menu
+  under Games): set up a Windows audio game from its zip file, installer
+  or folder. Sona gives it its own Windows folder, sets Linda up to read
+  it (the game talks to Linda as it would to NVDA), and adds it to the
+  Games menu. In a terminal: sona game add FILE.
+
 - Claude Code and Codex, the AI coding helpers in the terminal, read their
   replies aloud, because scrolling back in a terminal doesn't work well
   with a screen reader. Claude Code also says "Action required" when it

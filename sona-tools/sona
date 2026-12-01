@@ -24,6 +24,9 @@ Terminal:
     sona fingerprint     set up your fingerprint (also: fingerprint test,
                          fingerprint remove)
     sona info            the hardware summary
+    sona game add FILE   set up a Windows audio game (zip, installer or folder) with
+                         Linda reading it (also: game list, game run NAME,
+                         game remove NAME)
     sona gui             open the Sona Manager window (also: no command)
 
 Programs added here are kept in /etc/nixos/sona-apps.json, so nobody has
@@ -3240,6 +3243,237 @@ def fingerprint(args):
               "password for sudo and password windows.")
 
 
+# ---------- audio games (Windows games in Wine, read by Linda) ----------
+
+GAMES_DIR = os.path.expanduser("~/Games")
+GAME_CONFIG = "sona-game.json"
+# Programs in a game folder that aren't the game itself.
+NOT_THE_GAME = re.compile(
+    r"unins|uninst|setup|install|update|patch|crash|report|redist|vcredist|"
+    r"dxsetup|dxwebsetup|directx|dotnet|ndp\d|bootstrap|helper|linda_|wine-access|"
+    r"notification_helper|unitycrash|ue4prereq|python\.exe|pythonw\.exe", re.I)
+WINDOWS_PROGRAM = (".exe",)
+ARCHIVES = (".zip", ".7z", ".rar")
+
+
+def game_slug(name):
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return slug or "game"
+
+
+def game_name_from(path):
+    base = os.path.basename(path.rstrip("/"))
+    for ext in ARCHIVES + (".exe", ".msi"):
+        if base.lower().endswith(ext):
+            base = base[: -len(ext)]
+    base = re.sub(r"[_]+", " ", base)
+    base = re.sub(r"(?i)[ -]*(setup|installer|install)$", "", base).strip()
+    return base or "Game"
+
+
+def wine_env(prefix):
+    env = dict(os.environ)
+    env.update(WINEPREFIX=prefix, WINEDEBUG="-all", WINEARCH="win64")
+    env.pop("WINELOADER", None)
+    return env
+
+
+def wine_run(args, prefix, log=None, timeout=300, cwd=None):
+    r = subprocess.run(["wine", *args], env=wine_env(prefix), cwd=cwd, timeout=timeout,
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    return r.returncode == 0
+
+
+def game_programs(base):
+    """The Windows programs in a set-up game (its folder and the Windows
+    folder's Program Files), likeliest to be the game first."""
+    found = []
+    roots = [os.path.join(base, "game")]
+    drive = os.path.join(base, "prefix", "drive_c")
+    for sub in ("Program Files", "Program Files (x86)", "Games", "users"):
+        roots.append(os.path.join(drive, sub))
+    for root in roots:
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d.lower() not in (
+                "linda", "common files", "internet explorer", "windows media player",
+                "windows nt", "windowspowershell", "temp", "appdata")]
+            for f in files:
+                if f.lower().endswith(WINDOWS_PROGRAM) and not NOT_THE_GAME.search(f):
+                    found.append(os.path.join(folder, f))
+    return found
+
+
+def rank_programs(found, name):
+    words = [w for w in re.split(r"[^a-z0-9]+", name.lower()) if len(w) > 2]
+
+    def score(path):
+        f = os.path.basename(path).lower()
+        hits = sum(w in f for w in words)
+        size = os.path.getsize(path) if os.path.exists(path) else 0
+        return (-hits, -min(size, 10**9), len(path))
+    return sorted(found, key=score)
+
+
+def has_screen_reader_route(base):
+    """Whether the game can talk to a screen reader itself (the NVDA
+    controller, Tolk or accessible_output2), which Linda answers."""
+    for folder, dirs, files in os.walk(os.path.join(base, "game")):
+        names = {f.lower() for f in files} | {d.lower() for d in dirs}
+        if names & {"nvdacontrollerclient64.dll", "nvdacontrollerclient32.dll",
+                    "nvdacontrollerclient.dll", "tolk.dll", "accessible_output2"}:
+            return True
+    drive = os.path.join(base, "prefix", "drive_c")
+    for sub in ("Program Files", "Program Files (x86)"):
+        for folder, dirs, files in os.walk(os.path.join(drive, sub)):
+            if "Linda" in folder:
+                continue
+            names = {f.lower() for f in files} | {d.lower() for d in dirs}
+            if names & {"nvdacontrollerclient64.dll", "nvdacontrollerclient32.dll",
+                        "tolk.dll", "accessible_output2"}:
+                return True
+    return False
+
+
+def load_game(slug):
+    path = os.path.join(GAMES_DIR, slug, GAME_CONFIG)
+    with open(path) as f:
+        return json.load(f)
+
+
+def save_game(slug, info):
+    path = os.path.join(GAMES_DIR, slug, GAME_CONFIG)
+    with open(path, "w") as f:
+        json.dump(info, f, indent=2)
+        f.write("\n")
+
+
+def games():
+    """[(slug, name)] of the games set up with Sona Manager."""
+    out = []
+    try:
+        names = sorted(os.listdir(GAMES_DIR))
+    except OSError:
+        return out
+    for slug in names:
+        try:
+            out.append((slug, load_game(slug)["name"]))
+        except (OSError, ValueError, KeyError):
+            pass
+    return sorted(out, key=lambda g: g[1].lower())
+
+
+def game_menu_entry(slug, name):
+    folder = os.path.expanduser("~/.local/share/applications")
+    os.makedirs(folder, exist_ok=True)
+    me = shutil.which("sona") or "sona"
+    with open(os.path.join(folder, f"sona-game-{slug}.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\n"
+                f"Name={name}\nComment=Audio game, set up by Sona Manager\n"
+                f"Exec={me} game run {slug}\nIcon=applications-games\n"
+                "Terminal=false\nCategories=Game;\n")
+
+
+def game_set_program(slug, program):
+    info = load_game(slug)
+    info["program"] = program
+    save_game(slug, info)
+
+
+def game_setup(source, log, name=None):
+    """Set up a Windows audio game from a zip (or 7z, rar) file, an installer
+    or program (.exe, .msi), or a folder: its own Windows folder (Wine
+    prefix), Linda's Wine setup so the game's speech reaches Linda, and a
+    menu entry. Returns (message, slug, other programs to choose from)."""
+    source = os.path.abspath(os.path.expanduser(source))
+    if not os.path.exists(source):
+        raise RuntimeError(f"There is no file or folder called {source}.")
+    if not shutil.which("wine"):
+        raise RuntimeError("Wine isn't installed, so Windows games can't run.")
+    name = (name or game_name_from(source)).strip()
+    slug = game_slug(name)
+    base = os.path.join(GAMES_DIR, slug)
+    if os.path.exists(base):
+        raise RuntimeError(f"{name} is already set up. Remove it first to set it up again.")
+    prefix = os.path.join(base, "prefix")
+    gamedir = os.path.join(base, "game")
+    os.makedirs(gamedir)
+    try:
+        log(f"Making a Windows folder for {name}. This takes about a minute.")
+        log("Progress: Making a Windows folder.")
+        wine_run(["wineboot", "-i"], prefix, timeout=600)
+        wine_run(["reg", "add", r"HKCU\Software\Wine", "/v", "Version", "/d", "win10", "/f"],
+                 prefix)
+        log("Progress: Setting up Linda for the game.")
+        if shutil.which("linda"):
+            r = subprocess.run(["linda", "--setup-wine", "--wine-prefix", prefix],
+                               env=wine_env(prefix), capture_output=True, text=True,
+                               timeout=300)
+            if r.returncode != 0:
+                log("Linda's Wine setup didn't work: " + (r.stderr or r.stdout).strip()[-200:])
+        low = source.lower()
+        if os.path.isdir(source):
+            log("Progress: Copying the game.")
+            shutil.copytree(source, os.path.join(gamedir, os.path.basename(source.rstrip("/"))))
+        elif low.endswith(ARCHIVES):
+            log("Progress: Unpacking the game.")
+            r = subprocess.run(["7zz", "x", "-y", f"-o{gamedir}", source],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError("Couldn't unpack it: " + r.stderr.strip()[-200:])
+        elif low.endswith((".exe", ".msi")) and (
+                low.endswith(".msi") or re.search(r"setup|install", os.path.basename(low))):
+            log("Progress: Starting the game's installer. Install it as usual; "
+                "Linda reads the installer. Sona carries on when it closes.")
+            args = ["msiexec", "/i", source] if low.endswith(".msi") else [source]
+            subprocess.run(["wine", *args], env=wine_env(prefix), cwd=os.path.dirname(source))
+            subprocess.run(["wineserver", "-k"], env=wine_env(prefix))
+        elif low.endswith(".exe"):
+            shutil.copy2(source, gamedir)
+        else:
+            raise RuntimeError("Pick a zip, 7z or rar file, an installer (.exe or .msi), "
+                               "or the game's folder.")
+        found = rank_programs(game_programs(base), name)
+        if not found:
+            raise RuntimeError("No Windows program was found in it. If it has an installer, "
+                               "pick the installer instead.")
+        if has_screen_reader_route(base):
+            # Games that talk to screen readers often try Windows' own voices
+            # (SAPI) too, and Wine's incomplete SAPI makes some of them crash
+            # before they speak. Linda answers them as a screen reader.
+            for key in (r"HKEY_CLASSES_ROOT\SAPI.SpVoice", r"HKEY_CLASSES_ROOT\SAPI.SpVoice.1"):
+                wine_run(["reg", "delete", key, "/f"], prefix)
+        subprocess.run(["wineserver", "-k"], env=wine_env(prefix))
+        info = {"name": name, "program": found[0], "prefix": prefix, "source": source}
+        save_game(slug, info)
+        game_menu_entry(slug, name)
+    except BaseException:
+        subprocess.run(["wineserver", "-k"], env=wine_env(prefix))
+        shutil.rmtree(base, ignore_errors=True)
+        raise
+    return (f"{name} is set up. Find it in the menu under Games, or in Sona Manager's "
+            "Audio Games.", slug, found)
+
+
+def game_run(slug):
+    info = load_game(slug)
+    program = info["program"]
+    log = open(os.path.join(GAMES_DIR, slug, "last-run.log"), "w")
+    subprocess.Popen(["wine", program], env=wine_env(info["prefix"]),
+                     cwd=os.path.dirname(program), stdin=subprocess.DEVNULL,
+                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def game_remove(slug):
+    info = load_game(slug)
+    subprocess.run(["wineserver", "-k"], env=wine_env(info["prefix"]))
+    shutil.rmtree(os.path.join(GAMES_DIR, slug), ignore_errors=True)
+    try:
+        os.remove(os.path.expanduser(f"~/.local/share/applications/sona-game-{slug}.desktop"))
+    except OSError:
+        pass
+    return f"Removed {info['name']} and its Windows folder."
+
+
 # ---------- terminal ----------
 
 def as_root(argv):
@@ -3433,6 +3667,34 @@ def cli(argv):
             if code != 0:
                 return code
             print(restore_user(args[0], log))
+        elif cmd == "game":
+            sub = args[0] if args else "list"
+            if sub == "list":
+                found = games()
+                for slug, gname in found:
+                    print(f"{gname} ({slug})")
+                if not found:
+                    print("No audio games set up yet. To set one up: sona game add FILE")
+            elif sub == "add" and len(args) >= 2:
+                text, slug, found = game_setup(args[1], log,
+                                               " ".join(args[2:]) or None)
+                print(text)
+                if len(found) > 1:
+                    print(f"It starts {found[0]}. If that's the wrong program, use: "
+                          f"sona game program {slug} PATH. Others found:")
+                    for f in found[1:10]:
+                        print("  " + f)
+            elif sub == "program" and len(args) == 3:
+                game_set_program(args[1], os.path.abspath(args[2]))
+                print("Changed.")
+            elif sub == "run" and len(args) == 2:
+                game_run(args[1])
+            elif sub == "remove" and len(args) == 2:
+                print(game_remove(args[1]))
+            else:
+                print("sona game list | add FILE-OR-FOLDER [NAME] | run NAME | remove NAME | "
+                      "program NAME PATH")
+                return 2
         elif cmd == "try":
             if len(args) != 1:
                 print("Say which program, for example: sona try audacity")
@@ -3849,6 +4111,7 @@ def run_gui(update=False, tab=None):
             self.build_bluetooth()
             self.build_hardware()
             self.build_advanced()
+            self.build_games()
             self.build_keyboard()
             self.build_display()
             self.build_defaults()
@@ -5555,6 +5818,109 @@ def run_gui(update=False, tab=None):
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.say(f"Starting {os.path.basename(path)}. From now on it also runs "
                          "when you open it in the file manager.")
+
+        # ----- Audio Games category -----
+
+        def build_games(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Windows audio games, each in its own Windows folder, with "
+                      "Linda reading them. Set one up from its zip file, its installer or "
+                      "its folder; Sona finds the game's program and adds it to the menu "
+                      "under Games. Enter plays the selected game, Delete removes it.")
+            self.games_list = self.make_list("Audio games", None,
+                                             "No games yet. Use Set up a game.")
+            page.pack_start(self.titled("Audio games", self.games_list), True, True, 0)
+            self.keyed(self.games_list, {"Return": self.game_play, "KP_Enter": self.game_play,
+                                         "Delete": self.game_delete,
+                                         "KP_Delete": self.game_delete})
+            btns = self.buttons(page, [
+                ("Set up a game from a file (zip, installer or program)", self.game_from_file),
+                ("Set up a game from a folder", self.game_from_folder),
+                ("Change which program starts the game", self.game_pick_program),
+            ])
+            page.on_show = self.refresh_games
+            self.add_tab(page, "Audio Games", [self.games_list] + btns, "games")
+
+        def refresh_games(self):
+            keep = self.selected(self.games_list)
+            self.fill(self.games_list, [(slug, name) for slug, name in games()])
+            if keep:
+                self.reselect(self.games_list, keep)
+
+        def game_play(self):
+            slug = self.selected(self.games_list)
+            if slug:
+                game_run(slug)
+                self.say("Starting the game.")
+
+        def game_delete(self):
+            slug = self.selected(self.games_list)
+            if not slug:
+                return
+            name = dict(games()).get(slug, slug)
+            if self.ask(f"Remove {name}? Its folder, saved games and settings inside it "
+                        "are deleted."):
+                self.work(f"Removing {name}.", lambda log: game_remove(slug),
+                          lambda r, e: (self.tell(r, e), self.refresh_games()))
+
+        def game_from_file(self):
+            d = Gtk.FileChooserDialog(title="Set up a game from a file", transient_for=self,
+                                      action=Gtk.FileChooserAction.OPEN)
+            d.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Set up", Gtk.ResponseType.OK)
+            filt = Gtk.FileFilter()
+            filt.set_name("Games (zip, 7z, rar, exe, msi)")
+            for pattern in ("*.zip", "*.7z", "*.rar", "*.exe", "*.msi",
+                            "*.ZIP", "*.EXE", "*.MSI"):
+                filt.add_pattern(pattern)
+            d.add_filter(filt)
+            d.set_current_folder(os.path.expanduser("~/Downloads"))
+            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            if path:
+                self.game_setup_from(path)
+
+        def game_from_folder(self):
+            path = self.choose_folder("The game's folder")
+            if path:
+                self.game_setup_from(path)
+
+        def game_setup_from(self, path):
+            got = self.form("Set up an audio game", [
+                ("Game _name:", "text", game_name_from(path))], ok="_Set up")
+            if not got or not got[0].strip():
+                return
+            name = got[0].strip()
+
+            def done(result, error):
+                if error:
+                    self.tell(result, error)
+                    return
+                text, slug, found = result
+                self.refresh_games()
+                self.reselect(self.games_list, slug)
+                if len(found) > 1:
+                    self.tell(text + " It has more than one program; choose the one that "
+                              "starts the game.", False)
+                    self.game_pick_program(slug, found)
+                else:
+                    self.tell(text, False)
+            self.work(f"Setting up {name}.", lambda log: game_setup(path, log, name), done)
+
+        def game_pick_program(self, slug=None, found=None):
+            slug = slug or self.selected(self.games_list)
+            if not slug:
+                return
+            found = found or rank_programs(game_programs(os.path.join(GAMES_DIR, slug)),
+                                           dict(games()).get(slug, slug))
+            if not found:
+                self.say("No Windows programs found for this game.")
+                return
+            base = os.path.join(GAMES_DIR, slug)
+            labels = {f: os.path.relpath(f, base) for f in found}
+            got = self.choose_from("Which program starts the game?", found, labels)
+            if got:
+                game_set_program(slug, got)
+                self.say(f"The game now starts {os.path.basename(got)}.")
 
         # ----- Keyboard and Mouse category -----
 
