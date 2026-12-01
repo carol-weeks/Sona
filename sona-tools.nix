@@ -29,6 +29,7 @@ let
       install -Dm755 sona-agent-speech $out/bin/sona-agent-speech
       install -Dm755 sona-clock $out/bin/sona-clock
       install -Dm755 sona-menu $out/bin/sona-menu
+      install -Dm755 sona-sound $out/bin/sona-sound
       # Talking Clock: its window in the menu, and its background part
       # (chimes, alarms, timers) from login on.
       mkdir -p $out/share/applications
@@ -62,6 +63,17 @@ let
       Exec=sona-menu --background
       NoDisplay=true
       X-MATE-AutoRestart=true
+      EOF
+      # On a computer with more than one sound output, the first log in
+      # (and every start of the live ISO) goes through them one at a time,
+      # saying "Press Enter to use this sound card", so speech ends up on
+      # one you can hear.
+      cat > $out/etc/xdg/autostart/sona-sound-pick.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Choose a sound card, if there is more than one
+      Exec=sona-sound pick --once
+      NoDisplay=true
       EOF
       cat > $out/etc/xdg/autostart/sona-menu-key.desktop <<EOF
       [Desktop Entry]
@@ -115,7 +127,7 @@ let
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';
     postFixup = ''
-      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped; do
+      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped; do
         [ -e $out/bin/$f ] && sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/$f
       done
     '';
@@ -321,6 +333,8 @@ in
         "${sona-manager}/etc/xdg/autostart/sona-menu.desktop";
       environment.etc."xdg/autostart/sona-menu-key.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-menu-key.desktop";
+      environment.etc."xdg/autostart/sona-sound-pick.desktop".source =
+        "${sona-manager}/etc/xdg/autostart/sona-sound-pick.desktop";
 
       environment.etc."sona/flake" = lib.mkIf (config.sona.flake != "") {
         text = config.sona.flake;

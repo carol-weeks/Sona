@@ -127,6 +127,25 @@ The installer writes what it found into configuration.nix, under headings
 that say "found by the installer".
 
 
+If you hear nothing: more than one sound card
+---------------------------------------------
+
+A computer can have several sound outputs: its speakers or headphone
+jack, a monitor's HDMI sound, a USB headset. If Sona picks one you can't
+hear, the computer seems dead.
+
+- When the live USB starts on a computer with more than one output, and
+  the first time you log in on one after installing, Sona goes through
+  the outputs one at a time. On each it plays a chime and says "Press
+  Enter to use this sound card", and waits a few seconds. Press Enter
+  when you hear it. It goes round three times, then leaves things as
+  they were.
+- At any time, Control+Alt+S goes to the next sound output and says its
+  name through it. Press it until you hear speech.
+- Sona Manager's Sound category has the same outputs in a list, with
+  volume, mute and test buttons.
+
+
 The Sona Main Menu
 ------------------
 

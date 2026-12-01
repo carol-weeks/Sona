@@ -92,12 +92,17 @@ in
       # Super+Space: the Sona Main Menu. A tap of the Super (Windows) key
       # alone does the same (xcape, sona-tools.nix).
       run-command-4 = "<Mod4>space";
+      # Control+Alt+S: the next sound output, said through it. For when
+      # speech went to a sound card you can't hear. (run-command-5 is
+      # left for Sona Manager's Main Menu category, which gives it Alt+F1.)
+      run-command-6 = "<Primary><Alt>s";
     };
     "org/mate/marco/keybinding-commands" = {
       command-1 = "linda";
       command-2 = "sona-dictate";
       command-3 = "sona-clock now";
       command-4 = "sona-menu";
+      command-6 = "sona-sound next";
     };
     # Control+Alt+E opens email, Control+Alt+W the web browser and
     # Control+Shift+Alt+H your home folder.

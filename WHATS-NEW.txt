@@ -10,6 +10,15 @@ says.
 December 1, 2026
 ----------------
 
+- New: help when a computer has more than one sound card and speech
+  comes out of one you can't hear (a monitor's HDMI sound, say).
+  Control+Alt+S goes to the next sound output and says its name through
+  it; press it until you hear speech. And the first time you log in on
+  a computer with more than one output, and every time the live USB
+  starts on one, Sona goes through them one at a time saying "Press
+  Enter to use this sound card". Press Enter when you hear it. A
+  computer with one output never asks.
+
 - Sona Manager now has a button for everything that used to need a
   keyboard shortcut you had to know about. After each list there are
   buttons such as Change the selected setting, Switch on or off,

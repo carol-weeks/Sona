@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Sona sound outputs: get speech onto a sound card you can hear.
+
+A computer can have several sound outputs (the speakers, a monitor's HDMI
+sound, a USB headset), and the one it picks may be silent. That leaves a
+screen reader user with a computer that seems dead.
+
+    sona-sound next         go to the next sound output, and say so through it
+                            (Control+Alt+S)
+    sona-sound pick         go through the outputs one at a time, saying
+                            "Press Enter to use this sound card" on each
+    sona-sound pick --once  the same, but only when there is more than one
+                            output and this account hasn't chosen yet (this
+                            runs when you log in)
+    sona-sound list         print the outputs
+
+A choice moves everything that is playing (Linda too) to that output, turns
+it up if it was low, and unmutes it.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+CHOSEN = os.path.expanduser("~/.config/sona/sound-picked")
+CHIME = "/run/current-system/sw/share/sounds/freedesktop/stereo/complete.oga"
+SECONDS_EACH = 7      # how long each output waits for Enter
+ROUNDS = 3            # how many times the chooser goes through the outputs
+
+
+def pactl(*args):
+    try:
+        return subprocess.run(["pactl", *args], capture_output=True, text=True,
+                              timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def outputs():
+    """The sound outputs: a list of {"name", "description"}."""
+    try:
+        sinks = json.loads(pactl("-f", "json", "list", "sinks") or "[]")
+    except ValueError:
+        return []
+    return [{"name": s["name"], "description": s.get("description") or s["name"]}
+            for s in sinks if s.get("name")]
+
+
+def wait_for_sound(longest=20):
+    """At login the sound system is still starting: wait until it answers
+    and the list of outputs has stopped changing."""
+    end, last, same = time.time() + longest, None, 0
+    while time.time() < end:
+        now = [o["name"] for o in outputs()]
+        same = same + 1 if now and now == last else 0
+        if same >= 3:
+            return
+        last = now
+        time.sleep(1)
+
+
+def current():
+    return pactl("get-default-sink").strip()
+
+
+def move_everything(name):
+    """Move what is already playing to this output."""
+    for line in pactl("list", "short", "sink-inputs").splitlines():
+        stream = line.split("\t")[0]
+        if stream.isdigit():
+            pactl("move-sink-input", stream, name)
+
+
+def use(name):
+    pactl("set-default-sink", name)
+    pactl("set-sink-mute", name, "0")
+    # Turn it up if it is too low to hear; leave it alone otherwise.
+    volume = 100
+    for word in pactl("get-sink-volume", name).split():
+        if word.endswith("%") and word[:-1].isdigit():
+            volume = int(word[:-1])
+            break
+    if volume < 50:
+        pactl("set-sink-volume", name, "70%")
+    move_everything(name)
+
+
+def chime(name):
+    try:
+        subprocess.Popen(["paplay", "-d", name, CHIME],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def speak(text, name=None):
+    """Say text, and make sure the speech itself is on the output."""
+    try:
+        subprocess.Popen(["spd-say", "-P", "important", "--", text],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return
+    if name:
+        for _ in range(3):
+            time.sleep(0.3)
+            move_everything(name)
+
+
+def remember():
+    os.makedirs(os.path.dirname(CHOSEN), exist_ok=True)
+    with open(CHOSEN, "w") as f:
+        f.write(current() + "\n")
+
+
+def next_output():
+    found = outputs()
+    if not found:
+        print("No sound outputs found.")
+        return 1
+    names = [o["name"] for o in found]
+    here = names.index(current()) if current() in names else -1
+    chosen = found[(here + 1) % len(found)]
+    use(chosen["name"])
+    chime(chosen["name"])
+    if len(found) == 1:
+        text = f"This computer has one sound output: {chosen['description']}."
+    else:
+        text = (f"Sound output {names.index(chosen['name']) + 1} of {len(found)}: "
+                f"{chosen['description']}.")
+    print(text)
+    time.sleep(0.6)
+    speak(text, chosen["name"])
+    remember()
+    return 0
+
+
+def pick(once):
+    if once and os.path.exists(CHOSEN):
+        return 0
+    wait_for_sound()
+    found = outputs()
+    if len(found) < 2:
+        return 0
+    before = current()
+
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk
+
+    state = {"at": -1, "round": 0, "chosen": None, "timer": 0}
+
+    win = Gtk.Window(title="Choose a sound card")
+    win.set_default_size(520, 160)
+    win.set_position(Gtk.WindowPosition.CENTER)
+    win.set_keep_above(True)
+    label = Gtk.Label()
+    label.set_line_wrap(True)
+    label.set_margin_start(16)
+    label.set_margin_end(16)
+    label.set_margin_top(16)
+    label.set_margin_bottom(16)
+    win.add(label)
+
+    def finish():
+        if state["timer"]:
+            GLib.source_remove(state["timer"])
+            state["timer"] = 0
+        Gtk.main_quit()
+
+    def step():
+        state["timer"] = 0
+        state["at"] += 1
+        if state["at"] >= len(found):
+            state["at"] = 0
+            state["round"] += 1
+            if state["round"] >= ROUNDS:
+                # Nobody answered: leave the sound where it was.
+                use(before)
+                finish()
+                return False
+        out = found[state["at"]]
+        number = state["at"] + 1
+        label.set_text(f"Sound card {number} of {len(found)}: {out['description']}\n\n"
+                       "Press Enter if you can hear this sound card.\n"
+                       "Escape leaves the sound as it was.")
+        use(out["name"])
+        chime(out["name"])
+        GLib.timeout_add(700, lambda: speak(
+            f"Sound card {number}. Press Enter to use this sound card.", out["name"]) and False)
+        state["timer"] = GLib.timeout_add_seconds(SECONDS_EACH, step)
+        return False
+
+    def on_key(widget, event):
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            if state["at"] >= 0:
+                state["chosen"] = found[state["at"]]
+                finish()
+            return True
+        if event.keyval == Gdk.KEY_Escape:
+            use(before)
+            finish()
+            return True
+        return True
+
+    def grab(*args):
+        # Take the keyboard whichever window has it (the installer and the
+        # welcome window open at the same time), so Enter reaches us.
+        try:
+            seat = Gdk.Display.get_default().get_default_seat()
+            seat.grab(win.get_window(), Gdk.SeatCapabilities.KEYBOARD, True, None, None, None)
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+    win.connect("key-press-event", on_key)
+    win.connect("delete-event", lambda *a: (use(before), finish()) and False)
+    win.connect("map-event", lambda *a: GLib.timeout_add(300, grab) and False)
+    win.show_all()
+    win.present()
+    GLib.timeout_add(500, step)
+    Gtk.main()
+    try:
+        Gdk.Display.get_default().get_default_seat().ungrab()
+    except Exception:  # noqa: BLE001
+        pass
+    win.destroy()
+
+    chosen = state["chosen"]
+    if chosen:
+        use(chosen["name"])
+        remember()
+        speak("This sound card will be used. Control, Alt, S changes to the next one "
+              "at any time.", chosen["name"])
+        print(f"Chosen: {chosen['description']}")
+        time.sleep(1.5)
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["next"]:
+        return next_output()
+    if args[:1] == ["pick"]:
+        return pick("--once" in args)
+    if args[:1] == ["list"]:
+        here = current()
+        for n, o in enumerate(outputs(), 1):
+            print(f"{n}. {o['description']}" + (" (in use)" if o["name"] == here else ""))
+        return 0
+    print(__doc__)
+    return 0 if args[:1] in (["-h"], ["--help"], []) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
