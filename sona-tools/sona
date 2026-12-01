@@ -235,7 +235,7 @@ def do_update(log):
     directory = flake().split("#")[0]
     log("Downloading the newest versions.")
     log("Progress: Downloading the newest versions.")
-    if not run_logged(["nix", "flake", "update", "--flake", directory], log):
+    if not run_logged(["nix", "flake", "update", "--refresh", "--flake", directory], log):
         raise RuntimeError("Couldn't download the updates. Is the internet connected?")
     if not rebuild(log):
         # Put the old version list back too, or the next change (adding a
@@ -3021,7 +3021,7 @@ def check_updates():
     with tempfile.TemporaryDirectory() as tmp:
         for name in ("flake.nix", "flake.lock"):
             shutil.copy(os.path.join(directory, name), tmp)
-        out = subprocess.run(["nix", "flake", "update", "--flake", "path:" + tmp],
+        out = subprocess.run(["nix", "flake", "update", "--refresh", "--flake", "path:" + tmp],
                              capture_output=True, text=True)
         if out.returncode != 0:
             raise RuntimeError("Couldn't check for updates. Is the internet connected?")

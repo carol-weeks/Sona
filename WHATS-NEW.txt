@@ -10,6 +10,9 @@ says.
 December 1, 2026
 ----------------
 
+- Update everything and the update check always ask for the newest Sona,
+  instead of sometimes using what they found up to an hour before.
+
 - Fixed: Undo went back to the system before the last change, but the next
   change (adding a program, switching a service) quietly brought the
   undone change back. Undo now puts everything back, the same way Recent
