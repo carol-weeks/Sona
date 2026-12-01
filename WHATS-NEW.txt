@@ -10,6 +10,10 @@ says.
 December 1, 2026
 ----------------
 
+- Fixed: programs you installed only showed up in the menu after a
+  restart. Now they're there straight away. (The panel restarts for a
+  moment to read the new menu.)
+
 - About 680 MB less disk space: eSpeak NG's extra MBROLA voices are cut
   down to one per language, as on the Sona ISO. Sona's own voices
   (OpenEVV, RHVoice, eSpeak NG) don't change. Installing from the ISO also

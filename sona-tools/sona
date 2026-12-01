@@ -173,7 +173,27 @@ def rebuild(log):
     ok = code in (0, 4)
     if ok:
         REBUILT = True
+        refresh_menus()
     return ok
+
+
+def refresh_menus():
+    """Make the MATE menu show new and removed programs now, not after a
+    restart. A rebuild doesn't change the folder of program entries, it
+    switches the system to a new one, and the menu keeps showing the old
+    folder it read at login. Restarting the panel makes it read the new one;
+    the MATE session starts it again straight away (about a second)."""
+    import signal
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                argv0 = f.read().split(b"\0")[0]
+            if os.path.basename(argv0) == b"mate-panel" and os.stat(f"/proc/{pid}").st_uid >= 1000:
+                os.kill(int(pid), signal.SIGTERM)
+        except (OSError, IndexError):
+            pass
 
 
 # ---------- actions (add, remove, update and undo need root) ----------
