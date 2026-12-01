@@ -110,8 +110,7 @@
         ];
       };
       # The live ISO, and Sona's own programs (the ones NixOS doesn't have),
-      # so GitHub can build them for the Sona download server and keep their
-      # versions up to date (.github/workflows).
+      # so they can be built on their own: nix build .#sona-iso, .#teamtalk...
       packages.x86_64-linux =
         let
           # The package set of an ordinary installed Sona computer (not the
