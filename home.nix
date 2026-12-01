@@ -113,6 +113,28 @@ in
     "org/mate/desktop/peripherals/keyboard" = {
       numlock-state = "off";
     };
+
+    # ===== Log out, restart and shut down =====
+    # Make sure nothing has hidden Log Out, Switch User or Shut Down from
+    # the menu, the Alt+F4 desktop dialog or Ctrl+Alt+Delete. These go back
+    # on at every update, in case a setting got changed by mistake.
+    "org/mate/lockdown" = {
+      disable-log-out = false;
+      disable-user-switching = false;
+      disable-lock-screen = false;
+      disable-command-line = false;
+    };
+    "org/gnome/desktop/lockdown" = {
+      disable-log-out = false;
+      disable-user-switching = false;
+      disable-lock-screen = false;
+      disable-command-line = false;
+    };
+    # Ask before logging out or shutting down, so the dialog with Shut Down
+    # and Restart comes up.
+    "org/mate/session" = {
+      logout-prompt = true;
+    };
   };
 
   # ===== Cloud storage =====

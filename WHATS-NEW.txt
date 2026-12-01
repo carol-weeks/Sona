@@ -10,6 +10,10 @@ says.
 December 1, 2026
 ----------------
 
+- Log Out, Restart and Shut Down are now always offered in the menu and
+  the shut down dialog. If a setting had hidden them by mistake, the next
+  update brings them back.
+
 - The installer has one page fewer: it no longer asks which desktop to
   install. It always installs Sona (the console-only choice is gone).
 
