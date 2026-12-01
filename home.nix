@@ -89,11 +89,15 @@ in
       run-command-2 = "<Primary><Alt>v";
       # Control+Alt+K: the Talking Clock says the time and date.
       run-command-3 = "<Primary><Alt>k";
+      # Super+Space: the Sona Main Menu. A tap of the Super (Windows) key
+      # alone does the same (xcape, sona-tools.nix).
+      run-command-4 = "<Mod4>space";
     };
     "org/mate/marco/keybinding-commands" = {
       command-1 = "linda";
       command-2 = "sona-dictate";
       command-3 = "sona-clock now";
+      command-4 = "sona-menu";
     };
     # Control+Alt+E opens email, Control+Alt+W the web browser and
     # Control+Shift+Alt+H your home folder.

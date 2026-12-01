@@ -28,6 +28,7 @@ let
       install -Dm755 sona $out/bin/sona
       install -Dm755 sona-agent-speech $out/bin/sona-agent-speech
       install -Dm755 sona-clock $out/bin/sona-clock
+      install -Dm755 sona-menu $out/bin/sona-menu
       # Talking Clock: its window in the menu, and its background part
       # (chimes, alarms, timers) from login on.
       mkdir -p $out/share/applications
@@ -49,6 +50,25 @@ let
       Exec=sona-clock daemon
       NoDisplay=true
       X-MATE-AutoRestart=true
+      EOF
+      # Sona Main Menu: kept ready from login on, so it opens at once, and
+      # xcape, which turns a tap of the Super (Windows) key into
+      # Super+Space, the menu's shortcut (home.nix). Holding Super with
+      # another key still works as before.
+      cat > $out/etc/xdg/autostart/sona-menu.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Sona Main Menu, ready in the background
+      Exec=sona-menu --background
+      NoDisplay=true
+      X-MATE-AutoRestart=true
+      EOF
+      cat > $out/etc/xdg/autostart/sona-menu-key.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Super key opens the Sona Main Menu
+      Exec=${pkgs.xcape}/bin/xcape -e "Super_L=Super_L|space;Super_R=Super_R|space"
+      NoDisplay=true
       EOF
       install -Dm644 popular.json $out/share/sona/popular.json
       # The installer's hardware detection, for the Hardware category.
@@ -79,6 +99,7 @@ let
       tab bluetooth "Bluetooth" "Pair and connect headphones, speakers, keyboards and other devices" bluetooth "Settings;HardwareSettings;"
       tab hardware "Hardware" "Find and fix hardware problems, like graphics or Wi-Fi drivers" computer "Settings;HardwareSettings;"
       tab keyboard "Keyboard and Mouse" "Key repeat, mouse speed, and touchpad settings like tap to click" input-keyboard "Settings;HardwareSettings;"
+      tab menu "Main Menu" "The Sona Main Menu's style, and whether MATE's own menu is shown" start-here "Settings;X-MATE-PersonalSettings;"
       tab display "Display" "Screen resolution and the main screen" video-display "Settings;HardwareSettings;"
       tab defaults "Default Programs" "Which program opens web links, email, music, videos, pictures and documents" preferences-desktop "Settings;X-MATE-PersonalSettings;"
       tab cloud "Cloud Storage" "Google Drive, OneDrive, Dropbox and others as folders" folder-remote "Settings;X-MATE-NetworkSettings;"
@@ -94,7 +115,7 @@ let
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';
     postFixup = ''
-      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped; do
+      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped; do
         [ -e $out/bin/$f ] && sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/$f
       done
     '';
@@ -296,6 +317,10 @@ in
         "${sona-manager}/etc/xdg/autostart/sona-clock.desktop";
       environment.etc."xdg/autostart/sona-welcome.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-welcome.desktop";
+      environment.etc."xdg/autostart/sona-menu.desktop".source =
+        "${sona-manager}/etc/xdg/autostart/sona-menu.desktop";
+      environment.etc."xdg/autostart/sona-menu-key.desktop".source =
+        "${sona-manager}/etc/xdg/autostart/sona-menu-key.desktop";
 
       environment.etc."sona/flake" = lib.mkIf (config.sona.flake != "") {
         text = config.sona.flake;

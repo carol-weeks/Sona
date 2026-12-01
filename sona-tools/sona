@@ -687,6 +687,102 @@ INPUT_SETTINGS = [
      "bool", None),
 ]
 
+# ----- Main Menu category: the Sona Main Menu (sona-menu) and MATE's menu -----
+
+MENU_CONFIG = os.path.expanduser("~/.config/sona/menu.json")
+MENU_STYLES = [("classic", "classic, like the Windows 2000 Start menu"),
+               ("search", "one list with a search box")]
+MENU_VIEWS = [("groups", "in groups, such as Internet and Office"),
+              ("list", "one list, A to Z")]
+
+
+def menu_settings():
+    try:
+        with open(MENU_CONFIG) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def menu_save(key, value):
+    data = menu_settings()
+    data[key] = value
+    os.makedirs(os.path.dirname(MENU_CONFIG), exist_ok=True)
+    with open(MENU_CONFIG + ".new", "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(MENU_CONFIG + ".new", MENU_CONFIG)
+
+
+def dconf_read(path):
+    """A dconf value as Python (a string, a list...), or None if unset."""
+    import ast
+    out = subprocess.run(["dconf", "read", path], capture_output=True, text=True).stdout.strip()
+    if not out:
+        return None
+    try:
+        return ast.literal_eval(out.split(" ", 1)[1] if out.startswith("@") else out)
+    except (ValueError, SyntaxError):
+        return None
+
+
+def dconf_write(path, value):
+    """Set a dconf value (a string or a list of strings); None puts back
+    the default."""
+    if value is None:
+        subprocess.run(["dconf", "reset", path])
+    elif isinstance(value, str):
+        subprocess.run(["dconf", "write", path, "'" + value.replace("'", "\\'") + "'"])
+    else:
+        text = "[" + ", ".join("'" + v + "'" for v in value) + "]"
+        subprocess.run(["dconf", "write", path, text if value else "@as []"])
+
+
+PANEL_OBJECTS = "/org/mate/panel/general/object-id-list"
+MARCO_KEYS = "/org/mate/marco/global-keybindings/"
+MARCO_COMMANDS = "/org/mate/marco/keybinding-commands/"
+
+
+def mate_menus_on_panel():
+    """The ids of MATE's own menus on the panel (the Applications, Places,
+    System bar, or a single menu button)."""
+    found = []
+    for oid in dconf_read(PANEL_OBJECTS) or []:
+        if dconf_read(f"/org/mate/panel/objects/{oid}/object-type") in ("menu-bar", "menu"):
+            found.append(oid)
+    return found
+
+
+def mate_menu_is_on():
+    return bool(mate_menus_on_panel()) or dconf_read(MARCO_KEYS + "panel-main-menu") != "disabled"
+
+
+def mate_menu_switch(on):
+    """Takes MATE's own menu off the panel and gives its key, Alt+F1, to
+    the Sona Main Menu; or puts both back. What was taken off is kept in
+    menu.json, so it goes back in the same place."""
+    objects = dconf_read(PANEL_OBJECTS) or []
+    if on:
+        removed = menu_settings().get("mate_menu_removed") or []
+        for position, oid in sorted(removed):
+            if oid not in objects:
+                objects.insert(min(position, len(objects)), oid)
+        dconf_write(PANEL_OBJECTS, objects)
+        dconf_write(MARCO_KEYS + "panel-main-menu", None)
+        dconf_write(MARCO_KEYS + "run-command-5", None)
+        dconf_write(MARCO_COMMANDS + "command-5", None)
+        menu_save("mate_menu_removed", [])
+    else:
+        menus = mate_menus_on_panel()
+        if menus:
+            menu_save("mate_menu_removed", [[objects.index(m), m] for m in menus])
+            dconf_write(PANEL_OBJECTS, [o for o in objects if o not in menus])
+        dconf_write(MARCO_KEYS + "panel-main-menu", "disabled")
+        dconf_write(MARCO_COMMANDS + "command-5", "sona-menu")
+        dconf_write(MARCO_KEYS + "run-command-5", "<Alt>F1")
+
+
 # (what, the file types it opens; the first one decides which programs are offered)
 DEFAULT_KINDS = [
     ("Web browser", ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"]),
@@ -4271,6 +4367,7 @@ def run_gui(update=False, tab=None):
             self.build_advanced()
             self.build_games()
             self.build_keyboard()
+            self.build_menu()
             self.build_display()
             self.build_defaults()
             self.build_cloud()
@@ -5582,7 +5679,7 @@ def run_gui(update=False, tab=None):
         # ----- tabs: showing, hiding, going to one -----
         TAB_ORDER = ["find", "popular", "installed", "startup", "recommended", "all",
                      "accounts", "sound", "speech", "network", "bluetooth", "power",
-                     "keyboard", "display", "defaults", "cloud", "security", "printers",
+                     "keyboard", "menu", "display", "defaults", "cloud", "security", "printers",
                      "hardware", "system", "disk", "health", "settings",
                      "changes", "update", "advanced", "games", "log"]
         # Hidden until someone shows them in the Categories menu.
@@ -6338,6 +6435,55 @@ def run_gui(update=False, tab=None):
                 self.say(f"{what}: {dict((str(v), l) for v, l in choices)[got]}.")
             Gio.Settings.sync()
             self.refresh_keyboard()
+
+        # ----- Main Menu category -----
+
+        def build_menu(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "The Sona Main Menu opens when you tap the Super key (the "
+                      "Windows key), or with Super+Space. Enter on a setting changes it, "
+                      "and the change works the next time the menu opens. You can also "
+                      "take MATE's own menu (Applications, Places, System) off the "
+                      "panel; Alt+F1 then opens the Sona Main Menu too.")
+            self.menu_list = self.make_list("Main menu settings", None, "")
+            page.pack_start(self.titled("Main menu settings", self.menu_list), True, True, 0)
+            self.keyed(self.menu_list, {"Return": self.menu_change,
+                                        "KP_Enter": self.menu_change})
+            page.on_show = self.refresh_menu
+            self.add_tab(page, "Main Menu", [self.menu_list], "menu")
+
+        def refresh_menu(self):
+            keep = self.selected(self.menu_list)
+            data = menu_settings()
+            style = data.get("style") if data.get("style") in dict(MENU_STYLES) else "classic"
+            view = data.get("programs") if data.get("programs") in dict(MENU_VIEWS) else "groups"
+            self.fill(self.menu_list, [
+                ("style", f"Menu style: {dict(MENU_STYLES)[style]}"),
+                ("programs", f"Programs in the classic menu: {dict(MENU_VIEWS)[view]}"),
+                ("mate", "MATE's own menu on the panel: "
+                         + ("on" if mate_menu_is_on() else "off")),
+            ])
+            if keep:
+                self.reselect(self.menu_list, keep)
+
+        def menu_change(self):
+            sel = self.selected(self.menu_list)
+            if sel == "mate":
+                on = not mate_menu_is_on()
+                mate_menu_switch(on)
+                self.say("MATE's own menu is back on the panel, on Alt+F1." if on else
+                         "MATE's own menu is off. Alt+F1 opens the Sona Main Menu.")
+            elif sel in ("style", "programs"):
+                choices = MENU_STYLES if sel == "style" else MENU_VIEWS
+                title = "Menu style" if sel == "style" else "Programs in the classic menu"
+                got = self.choose_from(title, [v for v, _ in choices], dict(choices))
+                if got is None:
+                    return
+                menu_save(sel, got)
+                self.say(f"{title}: {dict(choices)[got]}.")
+            else:
+                return
+            self.refresh_menu()
 
         # ----- Display category -----
 

@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+"""Sona Main Menu.
+
+    sona-menu               open the menu (or close it if it is open)
+    sona-menu --search      open straight on the search window
+    sona-menu --background  start without a window, so it opens at once later
+    sona-menu --list [WORDS]  print what the search would find (for testing)
+    sona-menu --tree        print the classic menu (for testing)
+
+Tapping the Super key (the Windows key) opens it; so does Super+Space.
+
+There are two styles. ~/.config/sona/menu.json says which:
+    {"style": "classic"}    the default
+    {"style": "search"}
+and how the classic menu's Programs are shown:
+    {"programs": "groups"}  in groups (Internet, Office...), the default
+    {"programs": "list"}    one list, A to Z, as Windows XP had it
+The last entry in Programs switches between the two.
+
+Classic is laid out like the Windows 2000 Start menu, a plain menu with
+submenus:
+    Programs      the programs, in groups (Internet, Office, Games...)
+                  or as one list from A to Z
+    Settings      everything that changes how the computer works
+    Files         your home folder
+    Search        the search window (below)
+    Help, Run, Log Out, Shut Down or Restart
+  Arrow keys move, Right Arrow or Enter opens a submenu, Left Arrow goes
+  back, a letter jumps to the entries starting with it, Escape closes.
+
+Search is one list of everything with a search box:
+  - It opens on the search box. A screen reader says "Sona Main Menu,
+    Type to search".
+  - Typing narrows the list. After a short pause the best match and the
+    number of matches are said. Enter starts the best match.
+  - Down Arrow goes into the list; Enter starts the program you are on.
+    Typing while in the list goes on searching.
+  - Escape closes it. Opening another window closes it too.
+
+The programs are the same ones MATE's menu shows (the .desktop files).
+"""
+
+import json
+import os
+
+import subprocess
+import sys
+
+TITLE = "Sona Main Menu"
+HINT = "Type to search"
+CONFIG = os.path.expanduser("~/.config/sona/menu.json")
+STYLES = ("classic", "search")
+
+# The groups under Programs, in the order a program is tried against them:
+# (group, the .desktop categories that put a program in it). A program
+# that fits none goes in Other. Programs with the Settings category go in
+# the Settings menu instead.
+GROUPS = [
+    ("Universal Access", {"Accessibility"}),
+    ("Games", {"Game"}),
+    ("Sound and Video", {"AudioVideo", "Audio", "Video"}),
+    ("Graphics", {"Graphics"}),
+    ("Internet", {"Network"}),
+    ("Office", {"Office"}),
+    ("Programming", {"Development"}),
+    ("Education", {"Education", "Science"}),
+    ("System Tools", {"System"}),
+    ("Accessories", {"Utility"}),
+]
+OTHER = "Other"
+
+# The classic menu's entries that are not programs.
+# (name, command)
+FILES = ("Files", ["xdg-open", os.path.expanduser("~")])
+HELP = ("Help", ["sona", "gui", "--tab", "update"])
+RUN = ("Run", ["mate-panel", "--run-dialog"])
+
+
+VIEWS = ("groups", "list")
+
+
+def settings():
+    try:
+        with open(CONFIG) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def style():
+    chosen = settings().get("style")
+    return chosen if chosen in STYLES else STYLES[0]
+
+
+def programs_view():
+    chosen = settings().get("programs")
+    return chosen if chosen in VIEWS else VIEWS[0]
+
+
+def save_setting(key, value):
+    """Change one setting, keeping the others. Written to a new file that
+    then replaces the old one, so it is never left half-written."""
+    data = settings()
+    data[key] = value
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(CONFIG + ".new", "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(CONFIG + ".new", CONFIG)
+
+# Entries that are not programs, at the end of the list.
+# (name, what it does, command, extra words to find it by)
+SESSION = [
+    ("Log Out", "Leave your account, so someone else can log in",
+     ["mate-session-save", "--logout-dialog"], "sign out logout leave"),
+    ("Shut Down or Restart", "Turn the computer off, restart it or put it to sleep",
+     ["mate-session-save", "--shutdown-dialog"],
+     "power off turn off reboot restart sleep suspend shutdown"),
+]
+
+
+class Item:
+    """One line of the menu."""
+
+    def __init__(self, name, comment="", words="", app=None, command=None, icon=None,
+                 categories=()):
+        self.name = name
+        self.categories = set(categories)
+        self.comment = comment or ""
+        self.app = app
+        self.command = command
+        self.icon = icon
+        self.low_name = name.lower()
+        self.low_rest = " ".join([self.comment, words]).lower()
+
+    def rank(self, words):
+        """How well this matches the search words: lower is better, None is
+        no match. Every word has to be somewhere in the entry."""
+        worst = 0
+        for w in words:
+            if self.low_name.startswith(w):
+                r = 0
+            elif any(part.startswith(w) for part in self.low_name.split()):
+                r = 1
+            elif w in self.low_name:
+                r = 2
+            elif w in self.low_rest:
+                r = 3
+            else:
+                return None
+            worst = max(worst, r)
+        return worst
+
+
+def load_items():
+    """Every program the menu shows, A to Z, then the session entries."""
+    from gi.repository import Gio
+    items, seen = [], set()
+    for app in Gio.AppInfo.get_all():
+        if not app.should_show():
+            continue
+        name = app.get_display_name() or app.get_name()
+        if not name:
+            continue
+        # Two entries with the same name and command are one program.
+        key = (name, app.get_commandline())
+        if key in seen:
+            continue
+        seen.add(key)
+        words = []
+        if hasattr(app, "get_keywords"):    # a .desktop file's extra words
+            words += [app.get_generic_name() or ""]
+            words += list(app.get_keywords() or [])
+        words.append((app.get_executable() or "").rsplit("/", 1)[-1])
+        categories = []
+        if hasattr(app, "get_categories"):
+            categories = [c for c in (app.get_categories() or "").split(";") if c]
+        items.append(Item(name, app.get_description(), " ".join(words), app=app,
+                          icon=app.get_icon(), categories=categories))
+    items.sort(key=lambda i: i.low_name)
+    for name, comment, command, words in SESSION:
+        items.append(Item(name, comment, words, command=command))
+    return items
+
+
+def classic_tree(items):
+    """The classic menu's two submenus: (programs, settings). programs is a
+    list of (group name, its items), groups A to Z with Other last and
+    empty groups left out; settings is a list of items. Items stay A to Z."""
+    groups, settings = {}, []
+    for item in items:
+        if item.app is None:
+            continue
+        if "Settings" in item.categories:
+            settings.append(item)
+            continue
+        for name, categories in GROUPS:
+            if item.categories & categories:
+                break
+        else:
+            name = OTHER
+        groups.setdefault(name, []).append(item)
+    programs = sorted((g for g in groups.items() if g[0] != OTHER), key=lambda g: g[0])
+    if OTHER in groups:
+        programs.append((OTHER, groups[OTHER]))
+    return programs, settings
+
+
+def one_list(programs):
+    """classic_tree's groups as one list of programs, A to Z."""
+    return sorted((i for group, members in programs for i in members),
+                  key=lambda i: i.low_name)
+
+
+def search(items, text):
+    """The items matching text, best first. Empty text is everything."""
+    words = text.lower().split()
+    if not words:
+        return list(items)
+    found = [(i.rank(words), n, i) for n, i in enumerate(items)]
+    return [i for r, n, i in sorted(f for f in found if f[0] is not None)]
+
+
+def speak(text):
+    try:
+        subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def summary(matches):
+    """What is said after typing stops."""
+    if not matches:
+        return "No matches"
+    if len(matches) == 1:
+        return f"{matches[0].name}. 1 match"
+    return f"{matches[0].name}. {len(matches)} matches"
+
+
+def run_gui(argv):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk
+
+    class Menu(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id="org.sona.Menu",
+                             flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+            self.win = None
+            self.config_time = 0
+            self.anchor = None
+            self.menu = None
+            self.items = []
+            self.stale = True       # the list of programs needs reading again
+            self.shown_at = 0
+            self.say_timer = 0
+
+        # ----- starting and opening -----
+
+        def do_startup(self):
+            Gtk.Application.do_startup(self)
+            self.build()
+            # Programs added or removed: read the list again next time.
+            self.monitor = Gio.AppInfoMonitor.get()
+            self.monitor.connect("changed", lambda m: setattr(self, "stale", True))
+            # Stay running with no window, so the menu opens at once.
+            self.hold()
+
+        def do_command_line(self, command_line):
+            args = command_line.get_arguments()[1:]
+            if "--background" in args:
+                return 0
+            if self.win.get_visible() or self.anchor.get_visible():
+                self.close()
+                self.close_classic()
+            elif "--search" in args or style() == "search":
+                self.open()
+            else:
+                self.open_classic()
+            return 0
+
+        def refresh(self):
+            if self.stale:
+                self.items = load_items()
+                self.stale = False
+                self.menu = None
+            # Settings changed (in Sona Manager, say): build the menu again.
+            try:
+                changed = os.stat(CONFIG).st_mtime
+            except OSError:
+                changed = 0
+            if changed != self.config_time:
+                self.config_time = changed
+                self.menu = None
+
+        def front(self, window):
+            """Bring one of our windows forward, asking for the keyboard the
+            way a newly started program would, so the window manager lets it."""
+            stamp = Gdk.CURRENT_TIME
+            try:
+                gi.require_version("GdkX11", "3.0")
+                from gi.repository import GdkX11
+                stamp = GdkX11.x11_get_server_time(window.get_window())
+            except (ValueError, ImportError, TypeError):
+                pass
+            window.present_with_time(stamp)
+
+        # ----- the classic menu -----
+
+        def open_classic(self):
+            self.refresh()
+            if self.menu is None:
+                self.menu = self.build_classic()
+            # A small window for the menu to hang from, so the menu belongs
+            # to the window that has the keyboard and screen readers read it.
+            self.anchor.show_all()
+            self.front(self.anchor)
+            GLib.timeout_add(120, self.pop_classic)
+
+        def pop_classic(self):
+            if self.anchor.get_visible():
+                self.menu.popup_at_widget(self.anchor_label, Gdk.Gravity.SOUTH_WEST,
+                                          Gdk.Gravity.NORTH_WEST, None)
+                self.menu.select_first(True)
+            return False
+
+        def close_classic(self):
+            if self.menu is not None:
+                self.menu.popdown()
+            self.anchor.hide()
+
+        def build_classic(self):
+            programs, settings = classic_tree(self.items)
+
+            def entry(name, action=None, submenu=None):
+                # The first letter is the entry's key: pressing it jumps to
+                # the entries that start with it.
+                mi = Gtk.MenuItem.new_with_mnemonic("_" + name.replace("_", "__"))
+                if submenu is not None:
+                    mi.set_submenu(submenu)
+                elif action is not None:
+                    mi.connect("activate", lambda w: action())
+                return mi
+
+            def program(item):
+                mi = entry(item.name, lambda: self.start(item))
+                if item.comment:
+                    mi.get_accessible().set_description(item.comment)
+                return mi
+
+            def submenu(entries):
+                m = Gtk.Menu()
+                for e in entries:
+                    m.append(e)
+                return m
+
+            def command(name, argv):
+                return entry(name, lambda: self.start(Item(name, command=argv)))
+
+            menu = Gtk.Menu()
+            # A screen reader adds the word "menu" itself, so the name leaves
+            # it out: "Sona Main, menu", not "Sona Main Menu, menu".
+            menu.get_accessible().set_name("Sona Main")
+            if programs_view() == "list":
+                inside = [program(i) for i in one_list(programs)]
+                switch = entry("View in Groups", lambda: self.switch_view("groups"))
+            else:
+                inside = [entry(group, submenu=submenu([program(i) for i in members]))
+                          for group, members in programs]
+                switch = entry("View as One List, A to Z", lambda: self.switch_view("list"))
+            menu.append(entry("Programs", submenu=submenu(
+                inside + [Gtk.SeparatorMenuItem(), switch])))
+            menu.append(entry("Settings", submenu=submenu([program(i) for i in settings])))
+            menu.append(Gtk.SeparatorMenuItem())
+            menu.append(command(*FILES))
+            menu.append(Gtk.SeparatorMenuItem())
+            menu.append(entry("Search", self.search_from_classic))
+            menu.append(command(*HELP))
+            menu.append(command(*RUN))
+            menu.append(Gtk.SeparatorMenuItem())
+            for name, comment, argv, words in SESSION:
+                menu.append(command(name, argv))
+            menu.show_all()
+            # Closed, by Escape or by choosing something: the small window
+            # goes too.
+            menu.connect("deactivate", lambda m: GLib.idle_add(self.after_classic))
+            self.to_search = False
+            return menu
+
+        def search_from_classic(self):
+            self.to_search = True
+
+        def switch_view(self, view):
+            """Programs in groups, or as one list: remember it, say so, and
+            open the menu again the new way."""
+            save_setting("programs", view)
+            self.menu = None
+            speak("Programs are now one list, A to Z." if view == "list"
+                  else "Programs are now in groups.")
+            GLib.timeout_add(300, lambda: self.open_classic() and False)
+
+        def after_classic(self):
+            self.anchor.hide()
+            if self.to_search:
+                self.to_search = False
+                self.open()
+            return False
+
+        # ----- the search window -----
+
+        def open(self):
+            self.refresh()
+            self.entry.set_text("")
+            self.fill()
+            self.win.show_all()
+            self.front(self.win)
+            self.entry.grab_focus()
+            self.shown_at = GLib.get_monotonic_time()
+
+        def close(self):
+            if self.say_timer:
+                GLib.source_remove(self.say_timer)
+                self.say_timer = 0
+            self.win.hide()
+
+        # ----- the window -----
+
+        def build(self):
+            # The classic menu's small window, in the bottom left corner
+            # where the Start button was.
+            anchor = Gtk.ApplicationWindow(application=self, title=TITLE)
+            anchor.set_decorated(False)
+            anchor.set_resizable(False)
+            anchor.set_skip_taskbar_hint(True)
+            anchor.set_skip_pager_hint(True)
+            anchor.set_keep_above(True)
+            anchor.set_gravity(Gdk.Gravity.SOUTH_WEST)
+            self.anchor_label = Gtk.Label(label=TITLE)
+            self.anchor_label.set_margin_start(8)
+            self.anchor_label.set_margin_end(8)
+            self.anchor_label.set_margin_top(4)
+            self.anchor_label.set_margin_bottom(4)
+            anchor.add(self.anchor_label)
+            anchor.connect("delete-event", lambda *a: self.close_classic() or True)
+            anchor.connect("realize", lambda w: w.move(
+                0, Gdk.Screen.get_default().get_height() - 30))
+            self.anchor = anchor
+
+            win = Gtk.ApplicationWindow(application=self, title=TITLE)
+            win.set_default_size(520, 560)
+            win.set_position(Gtk.WindowPosition.CENTER)
+            win.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+            win.set_skip_taskbar_hint(True)
+            win.set_skip_pager_hint(True)
+            win.set_keep_above(True)
+            win.connect("delete-event", lambda *a: self.close() or True)
+            win.connect("key-press-event", self.on_window_key)
+            win.connect("notify::is-active", self.on_active)
+            self.win = win
+
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            box.set_border_width(8)
+            win.add(box)
+
+            entry = Gtk.SearchEntry()
+            entry.set_placeholder_text(HINT)
+            entry.get_accessible().set_name(HINT)
+            entry.connect("search-changed", self.on_typed)
+            entry.connect("activate", self.on_entry_enter)
+            entry.connect("key-press-event", self.on_entry_key)
+            box.pack_start(entry, False, False, 0)
+            self.entry = entry
+
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            box.pack_start(scroll, True, True, 0)
+            lb = Gtk.ListBox()
+            lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            lb.set_activate_on_single_click(True)
+            lb.get_accessible().set_name("Programs")
+            lb.connect("row-activated", lambda box_, row: self.start(row.item))
+            lb.connect("key-press-event", self.on_list_key)
+            scroll.add(lb)
+            self.listbox = lb
+            self.matches = []
+
+        def fill(self):
+            """Show the entries matching what is in the search box."""
+            self.matches = search(self.items, self.entry.get_text())
+            for row in self.listbox.get_children():
+                self.listbox.remove(row)
+            for item in self.matches:
+                row = Gtk.ListBoxRow()
+                row.item = item
+                line = Gtk.Box(spacing=8)
+                line.set_border_width(4)
+                if item.icon is not None:
+                    line.pack_start(Gtk.Image.new_from_gicon(item.icon, Gtk.IconSize.LARGE_TOOLBAR),
+                                    False, False, 0)
+                label = Gtk.Label(label=item.name, xalign=0)
+                line.pack_start(label, True, True, 0)
+                row.add(line)
+                acc = row.get_accessible()
+                acc.set_name(item.name)
+                if item.comment:
+                    acc.set_description(item.comment)
+                self.listbox.add(row)
+            self.listbox.show_all()
+            first = self.listbox.get_row_at_index(0)
+            if first is not None:
+                self.listbox.select_row(first)
+
+        # ----- keys -----
+
+        def on_typed(self, entry):
+            self.fill()
+            # Say the best match once typing pauses, not after every letter.
+            if self.say_timer:
+                GLib.source_remove(self.say_timer)
+                self.say_timer = 0
+            if entry.get_text().strip():
+                self.say_timer = GLib.timeout_add(700, self.say_matches)
+
+        def say_matches(self):
+            self.say_timer = 0
+            if self.win.get_visible() and self.entry.is_focus():
+                speak(summary(self.matches))
+            return False
+
+        def on_entry_enter(self, entry):
+            if self.matches:
+                self.start(self.matches[0])
+
+        def on_entry_key(self, entry, event):
+            if event.keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down, Gdk.KEY_Tab):
+                first = self.listbox.get_row_at_index(0)
+                if first is not None:
+                    self.listbox.select_row(first)
+                    first.grab_focus()
+                return True
+            return False
+
+        def on_list_key(self, listbox, event):
+            key = event.keyval
+            row = listbox.get_selected_row()
+            if key in (Gdk.KEY_Up, Gdk.KEY_KP_Up) and row is not None and row.get_index() == 0:
+                self.entry.grab_focus()
+                self.entry.set_position(-1)
+                return True
+            if key == Gdk.KEY_BackSpace:
+                self.entry.grab_focus()
+                self.entry.set_text(self.entry.get_text()[:-1])
+                self.entry.set_position(-1)
+                return True
+            # A letter or number typed in the list goes on searching.
+            mods = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
+                                  | Gdk.ModifierType.SUPER_MASK)
+            char = Gdk.keyval_to_unicode(key)
+            if char and not mods and chr(char).isprintable() and key != Gdk.KEY_space:
+                self.entry.grab_focus()
+                self.entry.set_text(self.entry.get_text() + chr(char))
+                self.entry.set_position(-1)
+                return True
+            return False
+
+        def on_window_key(self, win, event):
+            if event.keyval == Gdk.KEY_Escape:
+                self.close()
+                return True
+            return False
+
+        def on_active(self, win, param):
+            # Another window took the keyboard: close, as a menu does. (Not
+            # in the first moment, while the menu is still coming forward.)
+            if win.get_visible() and not win.is_active() \
+                    and GLib.get_monotonic_time() - self.shown_at > 500000:
+                self.close()
+
+        # ----- starting a program -----
+
+        def start(self, item):
+            self.close()
+            self.anchor.hide()
+            try:
+                if item.app is not None:
+                    item.app.launch([], Gdk.Display.get_default().get_app_launch_context())
+                else:
+                    subprocess.Popen(item.command, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+            except (GLib.Error, OSError) as e:
+                speak(f"{item.name} could not be started.")
+                print(f"sona-menu: {item.name}: {e}", file=sys.stderr)
+
+    return Menu().run(argv)
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["--list"]:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        matches = search(load_items(), " ".join(args[1:]))
+        for item in matches:
+            print(item.name)
+        print(summary(matches) if args[1:] else f"{len(matches)} entries", file=sys.stderr)
+        return 0
+    if args[:1] == ["--tree"]:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        programs, settings = classic_tree(load_items())
+        print("Programs")
+        if programs_view() == "list":
+            for item in one_list(programs):
+                print("    " + item.name)
+        for group, members in ([] if programs_view() == "list" else programs):
+            print("    " + group)
+            for item in members:
+                print("        " + item.name)
+        print("Settings")
+        for item in settings:
+            print("    " + item.name)
+        for name in [FILES[0], "Search", HELP[0], RUN[0]] + [e[0] for e in SESSION]:
+            print(name)
+        return 0
+    if args[:1] in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
+    return run_gui(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -10,6 +10,21 @@ says.
 December 1, 2026
 ----------------
 
+- New: the Sona Main Menu. Tap the Super key (the Windows key) and let
+  go, or press Super+Space. It is a plain menu laid out like the Windows
+  2000 Start menu: Programs, Settings, Files, Search, Help, Run, Log Out,
+  and Shut Down or Restart. Arrow keys move, Right Arrow or Enter opens a
+  submenu, a letter jumps to the entries starting with it, and Escape
+  closes. Search opens one list of everything with a "Type to search"
+  box, which says the best match when you stop typing.
+  Programs can be in groups (Internet, Office and so on) or one list from
+  A to Z; the last entry in Programs switches between the two.
+  Sona Manager has a new Main Menu category for this: the menu style,
+  how Programs are shown, and a switch that takes MATE's own menu
+  (Applications, Places, System) off the panel, after which Alt+F1 opens
+  the Sona Main Menu too. MATE's menu stays as it was unless you switch
+  it off there, and the same switch puts it back.
+
 - Postroom is now Sona's email program. It is made for screen readers:
   accounts and folders on the left, messages and the message you are
   reading on the right, and a key for everything. Control+Alt+E and
