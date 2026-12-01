@@ -238,6 +238,10 @@ def do_update(log):
     if not run_logged(["nix", "flake", "update", "--flake", directory], log):
         raise RuntimeError("Couldn't download the updates. Is the internet connected?")
     if not rebuild(log):
+        # Put the old version list back too, or the next change (adding a
+        # program, a service) would try the failed versions again.
+        if BEFORE is not None:
+            put_back(BEFORE)
         raise RuntimeError("The update didn't work. Your system is unchanged.")
     later = restart_needed()
     if later:
@@ -247,7 +251,16 @@ def do_update(log):
 
 
 def do_undo(log):
+    """Go back to before the last change: the system and the files that say
+    what's in it (programs, services, versions), so the next change doesn't
+    quietly bring the undone one back."""
     need_flake()
+    history = load_json(HISTORY, [])
+    if history:
+        do_revert(history[-1]["id"], log)
+        what = history[-1]["text"].split(". ")[0].rstrip(".")
+        return f"Done. Undid: {what}."
+    # Nothing recorded (changes made before Sona kept a list): switch back.
     log("Going back to the system before the last change.")
     if not run_logged(["nixos-rebuild", "switch", "--rollback"], log):
         raise RuntimeError("Couldn't go back.")
@@ -2515,6 +2528,17 @@ def recent_changes():
     return list(reversed(load_json(HISTORY, [])))
 
 
+def put_back(snap):
+    """Write the managed files back as a snapshot has them."""
+    for path, text in snap.items():
+        if text is None:
+            if os.path.exists(path):
+                os.remove(path)
+        else:
+            with open(path, "w") as f:
+                f.write(text)
+
+
 def do_revert(change_id, log):
     history = load_json(HISTORY, [])
     entry = next((h for h in history if h["id"] == change_id), None)
@@ -2522,22 +2546,10 @@ def do_revert(change_id, log):
         raise RuntimeError("That change isn't in the list any more.")
     remember()
     log(f"Going back to before: {entry['text']}")
-    for path, text in entry["before"].items():
-        if text is None:
-            if os.path.exists(path):
-                os.remove(path)
-        else:
-            with open(path, "w") as f:
-                f.write(text)
+    put_back(entry["before"])
     if rebuild(log):
         return f"Went back to before: {entry['text']}"
-    for path, text in BEFORE.items():
-        if text is None:
-            if os.path.exists(path):
-                os.remove(path)
-        else:
-            with open(path, "w") as f:
-                f.write(text)
+    put_back(BEFORE)
     raise RuntimeError("Going back didn't work, so nothing was changed. The log says why.")
 
 

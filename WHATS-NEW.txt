@@ -10,6 +10,14 @@ says.
 December 1, 2026
 ----------------
 
+- Fixed: Undo went back to the system before the last change, but the next
+  change (adding a program, switching a service) quietly brought the
+  undone change back. Undo now puts everything back, the same way Recent
+  Changes does.
+
+- Fixed: when an update failed, the next change tried the failed update
+  again. A failed update now leaves everything as it was.
+
 - Sona Manager's Display category does much more: change the refresh
   rate, rotate a screen, place a second screen left, right, above or below
   the first, show the same picture on two screens, and turn a screen on or
