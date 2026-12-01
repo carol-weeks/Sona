@@ -2,6 +2,7 @@
 # and when started by hand (Actions tab, "Sona ISO", Run workflow).
 # The newest ISO can always be downloaded from:
 #   https://nightly.link/chasecichorz/Sona/workflows/sona-iso/main/sona-iso.zip
+# and a copy goes to https://sourceforge.net/projects/sona-linux/files/nightly/
 name: Sona ISO
 
 permissions:
@@ -60,3 +61,19 @@ jobs:
           compression-level: 0
           retention-days: 30
           if-no-files-found: error
+
+      # Copies the new ISO to SourceForge, into the "nightly" folder of
+      # sourceforge.net/projects/sona-linux/files, replacing the one before.
+      # Uses the SF_SSH_KEY and SF_KNOWN_HOSTS secrets (Settings, Secrets).
+      - name: Copy to SourceForge
+        env:
+          SF_SSH_KEY: ${{ secrets.SF_SSH_KEY }}
+          SF_KNOWN_HOSTS: ${{ secrets.SF_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SF_SSH_KEY" > ~/.ssh/sourceforge
+          printf '%s\n' "$SF_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/sourceforge
+          rsync -rt --delete-after --partial -e "ssh -i $HOME/.ssh/sourceforge" \
+            out/ chasecichorz@frs.sourceforge.net:/home/frs/project/sona-linux/nightly/
+          rm -f ~/.ssh/sourceforge
