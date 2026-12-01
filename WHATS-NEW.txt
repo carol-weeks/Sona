@@ -10,6 +10,18 @@ says.
 December 1, 2026
 ----------------
 
+- The Speech category can now choose Speech Dispatcher's engine: OpenEVV
+  (the same voice as Linda), RHVoice or eSpeak NG. Speech Dispatcher is
+  what Fenrir, TeamTalk, RS Games and the AI helpers speak through.
+
+- Fixed: Speech Dispatcher changes (speed, voice and so on) only took
+  effect after logging out. They work straight away now.
+
+- Fixed: after you changed a Speech Dispatcher setting, your settings could
+  later point at a removed copy of a speech engine, and OpenEVV would go
+  silent for programs that use Speech Dispatcher. Your choices are now kept
+  on their own and applied to the current settings after every update.
+
 - Audio Games in Sona Manager (also "Set Up an Audio Game" in the menu
   under Games): set up a Windows audio game from its zip file, installer
   or folder. Sona gives it its own Windows folder, sets Linda up to read

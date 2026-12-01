@@ -190,6 +190,16 @@ in
       '';
     });
 
+  # Your speech-dispatcher choices from Sona Manager's Speech category sit
+  # on top of the system's settings file, which says where this version's
+  # speech engines are. After each update the personal file is rebuilt from
+  # the new system file, so it never points at engines that were removed.
+  home.activation.speechdRefresh = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    if [ -x /run/current-system/sw/bin/sona ]; then
+      /run/current-system/sw/bin/sona speech-refresh || true
+    fi
+  '';
+
   # ===== The sound pack, log in and log out sounds, USB sounds =====
 
   # A new account starts with the Oxygen sound pack. Once a pack is picked,

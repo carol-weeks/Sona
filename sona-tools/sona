@@ -2507,9 +2507,18 @@ def set_linda_speech(values, log):
     return "Linda's voice is changed. Linda restarted to use it."
 
 
+SPEECHD_CHOICES = os.path.expanduser("~/.config/sona/speechd.json")
+SPEECHD_MARK = "# Set by Sona Manager's Speech category"
+SPEECHD_KEYS = ("DefaultRate", "DefaultPitch", "DefaultVolume", "DefaultVoiceType",
+                "DefaultModule")
+# The engines Sona's speech-dispatcher has (sona.nix), in plain words.
+SPEECHD_ENGINES = {"openevv": "OpenEVV (Eloquence, the same voice as Linda)",
+                   "rhvoice": "RHVoice", "espeak-ng": "eSpeak NG"}
+
+
 def speechd_settings():
     vals = {"DefaultRate": "0", "DefaultPitch": "0", "DefaultVolume": "100",
-            "DefaultVoiceType": "MALE1"}
+            "DefaultVoiceType": "MALE1", "DefaultModule": "espeak-ng"}
     for path in (SPEECHD_SYSTEM, SPEECHD_USER):
         for line in read(path).splitlines():
             parts = line.split(None, 1)
@@ -2518,18 +2527,85 @@ def speechd_settings():
     return vals
 
 
-def set_speechd(values):
+def speechd_engines():
+    """The engines speech-dispatcher has loaded (AddModule lines)."""
+    found = []
+    for line in read(SPEECHD_SYSTEM).splitlines():
+        m = re.match(r'\s*AddModule\s+"?([^"\s]+)', line)
+        if m and m.group(1) not in found:
+            found.append(m.group(1))
+    return found or list(SPEECHD_ENGINES)
+
+
+def speechd_choices():
+    """Your own speech-dispatcher choices. The first time, they are taken
+    from the personal settings file older Sona versions wrote."""
+    try:
+        with open(SPEECHD_CHOICES) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        pass
+    choices = {}
+    lines = read(SPEECHD_USER).splitlines()
+    if SPEECHD_MARK in lines:
+        for line in lines[lines.index(SPEECHD_MARK) + 1:]:
+            parts = line.split(None, 1)
+            if len(parts) == 2 and parts[0] in SPEECHD_KEYS:
+                choices[parts[0]] = parts[1].strip().strip('"')
+    return choices
+
+
+def write_speechd(choices):
+    """Your personal speechd.conf: the system's, which knows where this
+    version's engines are, plus your choices. Rewritten after every change
+    and every update (home.nix), because a copy of an older system file
+    points at engines the weekly cleanup deletes."""
+    os.makedirs(os.path.dirname(SPEECHD_CHOICES), exist_ok=True)
+    with open(SPEECHD_CHOICES, "w") as f:
+        json.dump(choices, f, indent=2)
+        f.write("\n")
+    if not choices:
+        if os.path.exists(SPEECHD_USER):
+            os.remove(SPEECHD_USER)
+        return
     os.makedirs(os.path.dirname(SPEECHD_USER), exist_ok=True)
-    base = read(SPEECHD_USER) or read(SPEECHD_SYSTEM)
-    lines = [ln for ln in base.splitlines()
-             if not (ln.split(None, 1)[:1] and ln.split(None, 1)[0] in values)]
-    lines.append("# Set by Sona Manager's Speech category")
-    for k, v in values.items():
+    lines = [ln for ln in read(SPEECHD_SYSTEM).splitlines()
+             if not (ln.split(None, 1)[:1] and ln.split(None, 1)[0] in choices)]
+    lines.append(SPEECHD_MARK)
+    for k, v in choices.items():
         lines.append(f'{k} "{v}"' if k == "DefaultVoiceType" else f"{k} {v}")
     with open(SPEECHD_USER, "w") as f:
         f.write("\n".join(lines) + "\n")
-    subprocess.run(["pkill", "-u", str(os.getuid()), "-x", "speech-dispatcher"])
-    subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "^sd_espeak-ng"])
+
+
+def set_speechd(values):
+    choices = speechd_choices()
+    system = {}
+    for line in read(SPEECHD_SYSTEM).splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[0] in SPEECHD_KEYS:
+            system[parts[0]] = parts[1].strip().strip('"')
+    for k, v in values.items():
+        # The same as the system's: nothing of your own to keep.
+        if system.get(k) == str(v):
+            choices.pop(k, None)
+        else:
+            choices[k] = str(v)
+    write_speechd(choices)
+    # Restart speech-dispatcher so it reads the change. (pkill -x can't
+    # match it: its process name is longer than the 15 letters pkill sees.)
+    subprocess.run(["systemctl", "--user", "stop", "speech-dispatcher.service"],
+                   capture_output=True)
+    subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "bin/speech-dispatcher"],
+                   capture_output=True)
+    subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "speech-dispatcher-modules/sd_"],
+                   capture_output=True)
+
+
+def speechd_refresh():
+    """After an update: rebuild the personal file from the new system one."""
+    if os.path.exists(SPEECHD_USER) or os.path.exists(SPEECHD_CHOICES):
+        write_speechd(speechd_choices())
 
 
 def speechd_say(text):
@@ -3667,6 +3743,8 @@ def cli(argv):
             if code != 0:
                 return code
             print(restore_user(args[0], log))
+        elif cmd == "speech-refresh":
+            speechd_refresh()
         elif cmd == "game":
             sub = args[0] if args else "list"
             if sub == "list":
@@ -6672,6 +6750,8 @@ def run_gui(update=False, tab=None):
                 ("pitch", f"Linda's pitch: {linda['pitch']}"),
                 ("volume", f"Linda's volume: {linda['volume']}"),
                 ("punctuation", f"Linda reads punctuation: {punct}"),
+                ("DefaultModule", "Speech Dispatcher engine: "
+                                  + SPEECHD_ENGINES.get(sd["DefaultModule"], sd["DefaultModule"])),
                 ("DefaultRate", f"Speech Dispatcher speed: {sd['DefaultRate']}"),
                 ("DefaultPitch", f"Speech Dispatcher pitch: {sd['DefaultPitch']}"),
                 ("DefaultVolume", f"Speech Dispatcher volume: {sd['DefaultVolume']}"),
@@ -6699,7 +6779,11 @@ def run_gui(update=False, tab=None):
                           lambda log: set_linda_speech({key: value}, log),
                           lambda r, e: (self.refresh_speech(), self.tell(r, e)))
             else:
-                if key == "DefaultVoiceType":
+                if key == "DefaultModule":
+                    got = self.pick_value("Speech Dispatcher engine", sd[key],
+                                          [(e, SPEECHD_ENGINES.get(e, e))
+                                           for e in speechd_engines()])
+                elif key == "DefaultVoiceType":
                     voices = ["MALE1", "MALE2", "MALE3", "FEMALE1", "FEMALE2", "FEMALE3",
                               "CHILD_MALE", "CHILD_FEMALE"]
                     got = self.pick_value("Speech Dispatcher voice", sd[key],
