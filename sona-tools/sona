@@ -528,7 +528,20 @@ def profile_add(ref, log):
 
 # (schema, key, what it is, kind, choices). kind: "bool", or "choice" with
 # (value, label) pairs.
+# (settings group, key, what it is, "bool" or "choice", choices). A group
+# without dots is org.mate.peripherals-<group>.
+A11Y_KEYS = "org.mate.accessibility-keyboard"
+POINTER_SPEED = [(-1.0, "normal"), (1.0, "slow"), (3.0, "medium"), (6.0, "fast"),
+      (10.0, "very fast")]
+POINTER_SENSITIVITY = [(-1, "normal"), (1, "low"), (4, "medium"), (7, "high"),
+                       (10, "very high")]
+FINGER_BUTTONS = [(0, "does nothing"), (1, "left click"), (2, "middle click"),
+                  (3, "right click")]
+KEY_DELAYS = [(150, "very short, 0.15 seconds"), (300, "short, 0.3 seconds"),
+              (500, "medium, half a second"), (1000, "long, 1 second"),
+              (1500, "very long, 1.5 seconds")]
 INPUT_SETTINGS = [
+    # Keyboard
     ("keyboard", "repeat", "Keys repeat when held down", "bool", None),
     ("keyboard", "delay", "Wait before keys repeat", "choice",
      [(200, "very short, 0.2 seconds"), (300, "short, 0.3 seconds"),
@@ -537,19 +550,61 @@ INPUT_SETTINGS = [
     ("keyboard", "rate", "Repeat speed", "choice",
      [(10, "slow, 10 a second"), (20, "medium, 20 a second"),
       (30, "fast, 30 a second"), (50, "very fast, 50 a second")]),
-    ("mouse", "motion-acceleration", "Mouse speed", "choice",
-     [(-1.0, "normal"), (1.0, "slow"), (3.0, "medium"), (6.0, "fast"),
-      (10.0, "very fast")]),
+    ("org.mate.interface", "cursor-blink", "Text cursor blinks", "bool", None),
+    # Typing help (MATE's keyboard accessibility settings)
+    (A11Y_KEYS, "stickykeys-enable",
+     "Sticky keys: press Shift, Ctrl or Alt, then the next key, instead of together",
+     "bool", None),
+    (A11Y_KEYS, "slowkeys-enable",
+     "Slow keys: a key only counts after it is held down a moment", "bool", None),
+    (A11Y_KEYS, "slowkeys-delay", "How long slow keys must be held", "choice",
+     KEY_DELAYS),
+    (A11Y_KEYS, "bouncekeys-enable",
+     "Bounce keys: ignore a key pressed again very quickly", "bool", None),
+    (A11Y_KEYS, "bouncekeys-delay", "How quickly bounce keys ignores a key", "choice",
+     KEY_DELAYS),
+    (A11Y_KEYS, "togglekeys-enable", "Beep when Caps Lock or Num Lock changes",
+     "bool", None),
+    (A11Y_KEYS, "mousekeys-enable",
+     "Mouse keys: move the pointer with the number pad (Linda can't use the "
+     "number pad while this is on)", "bool", None),
+    # Mouse
+    ("mouse", "motion-acceleration", "Mouse speed", "choice", POINTER_SPEED),
+    ("mouse", "motion-threshold", "Mouse sensitivity", "choice", POINTER_SENSITIVITY),
     ("mouse", "double-click", "Double-click speed", "choice",
      [(250, "fast"), (400, "medium"), (600, "slow"), (900, "very slow")]),
+    ("mouse", "drag-threshold", "How far to move before a drag starts", "choice",
+     [(4, "short"), (8, "medium"), (16, "long"), (32, "very long")]),
     ("mouse", "left-handed", "Left-handed mouse", "bool", None),
-    ("touchpad", "touchpad-enabled", "Touchpad", "bool", None),
-    ("touchpad", "tap-to-click", "Tap the touchpad to click", "bool", None),
-    ("touchpad", "natural-scroll", "Natural scrolling (content follows your fingers)",
+    ("mouse", "middle-button-enabled", "Middle click by pressing left and right together",
      "bool", None),
+    ("mouse", "locate-pointer", "Pressing Ctrl shows where the pointer is", "bool", None),
+    ("mouse", "cursor-size", "Pointer size (changes after you log in again)", "choice",
+     [(24, "normal"), (32, "large"), (48, "larger"), (64, "largest")]),
+    # Touchpad
+    ("touchpad", "touchpad-enabled", "Touchpad", "bool", None),
+    ("touchpad", "disable-while-typing", "Ignore the touchpad while typing", "bool", None),
+    ("touchpad", "motion-acceleration", "Touchpad speed", "choice", POINTER_SPEED),
+    ("touchpad", "motion-threshold", "Touchpad sensitivity", "choice", POINTER_SENSITIVITY),
+    ("touchpad", "left-handed", "Touchpad buttons", "choice",
+     [("mouse", "the same way round as the mouse"), ("right", "right-handed"),
+      ("left", "left-handed")]),
+    ("touchpad", "tap-to-click", "Tap the touchpad to click", "bool", None),
+    ("touchpad", "tap-button-two-finger", "Tap with two fingers", "choice", FINGER_BUTTONS),
+    ("touchpad", "tap-button-three-finger", "Tap with three fingers", "choice",
+     FINGER_BUTTONS),
+    ("touchpad", "two-finger-click", "Press down with two fingers", "choice",
+     FINGER_BUTTONS),
+    ("touchpad", "three-finger-click", "Press down with three fingers", "choice",
+     FINGER_BUTTONS),
+    ("touchpad", "vertical-two-finger-scrolling", "Scroll with two fingers", "bool", None),
     ("touchpad", "horizontal-two-finger-scrolling",
      "Scroll sideways with two fingers", "bool", None),
-    ("touchpad", "disable-while-typing", "Ignore the touchpad while typing", "bool", None),
+    ("touchpad", "vertical-edge-scrolling", "Scroll along the right edge", "bool", None),
+    ("touchpad", "horizontal-edge-scrolling", "Scroll sideways along the bottom edge",
+     "bool", None),
+    ("touchpad", "natural-scroll", "Natural scrolling (content follows your fingers)",
+     "bool", None),
 ]
 
 # (what, the file types it opens; the first one decides which programs are offered)
@@ -565,25 +620,162 @@ DEFAULT_KINDS = [
 ]
 
 
+ROTATIONS = [("normal", "normal"), ("left", "turned left"), ("right", "turned right"),
+             ("inverted", "upside down")]
+
+
 def screens():
-    """(name, primary, current mode, [modes]) for each connected screen."""
-    out = subprocess.run(["xrandr"], capture_output=True, text=True).stdout
-    found, cur = [], None
+    """Every screen output, from xrandr --verbose, as a list of dicts:
+    name, connected, primary, on, mode (WxH), rate (Hz, float), x, y, rotation,
+    reflect ("", "X", "Y", "XY"), modes [(WxH, rate, mate_rate, preferred)] and
+    edid (bytes)."""
+    out = subprocess.run(["xrandr", "--verbose"], capture_output=True, text=True).stdout
+    found, cur, mode, in_edid = [], None, None, False
     for line in out.splitlines():
-        m = re.match(r"^(\S+) connected( primary)?", line)
+        m = re.match(r"^(\S+) (connected|disconnected)( primary)?"
+                     r"(?: (\d+)x(\d+)\+(\d+)\+(\d+))?(?: \(0x[0-9a-f]+\))?"
+                     r"(?: (normal|left|inverted|right))?"
+                     r"(?: (X axis|Y axis|X and Y axis))? \(", line)
         if m:
-            cur = [m.group(1), bool(m.group(2)), None, []]
+            cur = {"name": m.group(1), "connected": m.group(2) == "connected",
+                   "primary": bool(m.group(3)), "on": m.group(4) is not None,
+                   "mode": None, "rate": None,
+                   "x": int(m.group(6) or 0), "y": int(m.group(7) or 0),
+                   "rotation": m.group(8) or "normal",
+                   "reflect": {"X axis": "X", "Y axis": "Y",
+                               "X and Y axis": "XY"}.get(m.group(9), ""),
+                   "modes": [], "edid": b""}
             found.append(cur)
+            mode, in_edid = None, False
             continue
-        if line.startswith(" ") and cur is not None:
-            m = re.match(r"^\s+(\d+x\d+)\s+(.*)$", line)
-            if m:
-                cur[3].append(m.group(1))
-                if "*" in m.group(2):
-                    cur[2] = m.group(1)
-        elif not line.startswith(" "):
-            cur = None
-    return [tuple(s) for s in found]
+        if cur is None or not line.startswith((" ", "\t")):
+            cur = None if not line.startswith((" ", "\t")) else cur
+            continue
+        if re.match(r"^\s+EDID:", line):
+            in_edid = True
+            continue
+        if in_edid:
+            if re.match(r"^\s+[0-9a-f]{32}$", line):
+                cur["edid"] += bytes.fromhex(line.strip())
+                continue
+            in_edid = False
+        m = re.match(r"^  (\d+x\d+)\S* \(0x[0-9a-f]+\) ([\d.]+)MHz(.*)$", line)
+        if m:
+            mode = {"size": m.group(1), "clock": float(m.group(2)) * 1e6,
+                    "current": "*current" in m.group(3),
+                    "preferred": "+preferred" in m.group(3), "h": 0}
+            continue
+        m = re.match(r"^\s+h: .* total\s+(\d+)", line)
+        if m and mode:
+            mode["h"] = int(m.group(1))
+            continue
+        m = re.match(r"^\s+v: .* total\s+(\d+)", line)
+        if m and mode and mode["h"]:
+            exact = mode["clock"] / (mode["h"] * int(m.group(1)))
+            # MATE's monitors.xml keeps whole Hz, cut off, not rounded.
+            mate = int(int(exact * 1000) / 1000)
+            entry = (mode["size"], round(exact, 2), mate, mode["preferred"])
+            if entry[:2] not in [e[:2] for e in cur["modes"]]:
+                cur["modes"].append(entry)
+            if mode["current"]:
+                cur["mode"], cur["rate"] = mode["size"], round(exact, 2)
+            mode = None
+    return found
+
+
+def xrandr_layout(state):
+    """One xrandr command that sets every screen as state says."""
+    cmd = ["xrandr"]
+    for s in state:
+        if not s["connected"]:
+            continue
+        cmd += ["--output", s["name"]]
+        if not s["on"] or not s["mode"]:
+            cmd += ["--off"]
+            continue
+        cmd += ["--mode", s["mode"], "--pos", f"{s['x']}x{s['y']}",
+                "--rotate", s["rotation"],
+                "--reflect", {"X": "x", "Y": "y", "XY": "xy"}.get(s["reflect"], "normal")]
+        if s["rate"]:
+            cmd += ["--rate", f"{s['rate']:.2f}"]
+        if s["primary"]:
+            cmd += ["--primary"]
+    return cmd
+
+
+def edid_ids(edid):
+    """(vendor, product, serial) the way MATE reads them from a screen's EDID."""
+    if len(edid) < 16:
+        return "???", 0, 0
+    v = (edid[8] << 8) | edid[9]
+    vendor = "".join(chr(((v >> shift) & 0x1f) + ord("@")) for shift in (10, 5, 0))
+    product = edid[10] | (edid[11] << 8)
+    serial = edid[12] | (edid[13] << 8) | (edid[14] << 16) | (edid[15] << 24)
+    return vendor, product, serial
+
+
+def save_screens(state, path=None):
+    """Write the screen layout to ~/.config/monitors.xml, where MATE looks for
+    it at every log in. Layouts saved for other sets of screens are kept."""
+    import xml.etree.ElementTree as ET
+    path = path or os.path.expanduser("~/.config/monitors.xml")
+    esc = __import__("html").escape
+
+    def rate_for(s):
+        for size, rate, mate, _ in s["modes"]:
+            if size == s["mode"] and rate == s["rate"]:
+                return mate
+        return int(s["rate"] or 60)
+
+    def screens_key(outputs):
+        return sorted(outputs)
+
+    ours = sorted((s["name"],) + edid_ids(s["edid"]) for s in state if s["connected"])
+    lines = ['<monitors version="1">']
+    try:
+        old = ET.parse(path).getroot()
+        for conf in old.findall("configuration"):
+            theirs = []
+            for o in conf.findall("output"):
+                if o.find("vendor") is not None:
+                    theirs.append((o.get("name"), o.findtext("vendor"),
+                                   int(o.findtext("product") or "0", 0),
+                                   int(o.findtext("serial") or "0", 0)))
+            if screens_key(theirs) == screens_key(ours):
+                continue
+            lines.append("  " + ET.tostring(conf, encoding="unicode").strip())
+    except (OSError, ET.ParseError, ValueError):
+        pass
+    on = [s for s in state if s["connected"] and s["on"] and s["mode"]]
+    clone = len(on) > 1 and len({(s["x"], s["y"], s["mode"]) for s in on}) == 1
+    lines.append("  <configuration>")
+    lines.append(f"      <clone>{'yes' if clone else 'no'}</clone>")
+    yn = lambda b: "yes" if b else "no"  # noqa: E731
+    for s in state:
+        lines.append(f'      <output name="{esc(s["name"])}">')
+        if s["connected"]:
+            vendor, product, serial = edid_ids(s["edid"])
+            lines.append(f"          <vendor>{esc(vendor)}</vendor>")
+            lines.append(f"          <product>0x{product:04x}</product>")
+            lines.append(f"          <serial>0x{serial:08x}</serial>")
+            if s["on"] and s["mode"]:
+                w, h = s["mode"].split("x")
+                rot = "upside_down" if s["rotation"] == "inverted" else s["rotation"]
+                lines += [f"          <width>{w}</width>", f"          <height>{h}</height>",
+                          f"          <rate>{rate_for(s)}</rate>",
+                          f"          <x>{s['x']}</x>", f"          <y>{s['y']}</y>",
+                          f"          <rotation>{rot}</rotation>",
+                          f"          <reflect_x>{yn('X' in s['reflect'])}</reflect_x>",
+                          f"          <reflect_y>{yn('Y' in s['reflect'])}</reflect_y>",
+                          f"          <primary>{yn(s['primary'])}</primary>"]
+        lines.append("      </output>")
+    lines.append("  </configuration>")
+    lines.append("</monitors>")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, path)
 
 
 # ---------- cloud storage (rclone) ----------
@@ -5302,8 +5494,10 @@ def run_gui(update=False, tab=None):
         def build_keyboard(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.note(page, "Enter switches the selected setting on or off, or lets "
-                      "you choose a new value. Changes work straight away. The keyboard "
-                      "layout is in System.")
+                      "you choose a new value. Changes work straight away. The list has the "
+                      "keyboard, typing help (sticky, slow and bounce keys), the mouse "
+                      "and the touchpad. The keyboard layout is in System, and keyboard "
+                      "shortcuts are in MATE's Keyboard Shortcuts.")
             self.input_list = self.make_list("Keyboard, mouse and touchpad", None, "")
             page.pack_start(self.titled("Keyboard, mouse and touchpad", self.input_list),
                             True, True, 0)
@@ -5314,7 +5508,11 @@ def run_gui(update=False, tab=None):
 
         def input_settings(self, schema):
             try:
-                return Gio.Settings.new(f"org.mate.peripherals-{schema}")
+                name = schema if "." in schema else f"org.mate.peripherals-{schema}"
+                source = Gio.SettingsSchemaSource.get_default()
+                if not source or not source.lookup(name, True):
+                    return None
+                return Gio.Settings.new(name)
             except Exception:  # noqa: BLE001
                 return None
 
@@ -5323,7 +5521,7 @@ def run_gui(update=False, tab=None):
             rows = []
             for schema, key, what, kind, choices in INPUT_SETTINGS:
                 st = self.input_settings(schema)
-                if not st:
+                if not st or key not in st.props.settings_schema.list_keys():
                     continue
                 value = st.get_value(key).unpack()
                 if kind == "bool":
@@ -5341,7 +5539,7 @@ def run_gui(update=False, tab=None):
             sel = self.selected(self.input_list)
             if not sel:
                 return
-            schema, key = sel.split("/", 1)
+            schema, key = sel.rsplit("/", 1)
             _, _, what, kind, choices = next(x for x in INPUT_SETTINGS
                                              if x[0] == schema and x[1] == key)
             st = self.input_settings(schema)
@@ -5355,8 +5553,12 @@ def run_gui(update=False, tab=None):
                 if got is None:
                     return
                 old = st.get_value(key)
-                value = float(got) if old.get_type_string() == "d" else int(float(got))
-                st.set_value(key, GLib.Variant(old.get_type_string(), value))
+                kind_of = old.get_type_string()
+                if kind_of == "s":
+                    st.set_string(key, got)
+                else:
+                    value = float(got) if kind_of == "d" else int(float(got))
+                    st.set_value(key, GLib.Variant(kind_of, value))
                 self.say(f"{what}: {dict((str(v), l) for v, l in choices)[got]}.")
             Gio.Settings.sync()
             self.refresh_keyboard()
@@ -5365,60 +5567,248 @@ def run_gui(update=False, tab=None):
 
         def build_display(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Enter on a screen chooses its resolution. A new resolution "
-                      "goes back by itself after 15 seconds unless you choose Keep, in "
-                      "case the screen goes blank. M makes the selected screen the main "
-                      "one.")
+            self.note(page, "Enter on a screen lets you change its resolution, refresh "
+                      "rate, rotation, position or main screen, or turn it on or off. "
+                      "A change goes back by itself after 15 seconds unless you choose "
+                      "Keep, in case the screen goes blank. Kept changes are saved and "
+                      "come back at the next log in. M makes the selected screen the "
+                      "main one.")
             self.screen_list = self.make_list("Screens", None, "No screens found.")
             page.pack_start(self.titled("Screens", self.screen_list), True, True, 0)
-            self.keyed(self.screen_list, {"Return": self.display_resolution,
-                                          "KP_Enter": self.display_resolution,
+            self.keyed(self.screen_list, {"Return": self.display_change,
+                                          "KP_Enter": self.display_change,
                                           "m": self.display_main})
             page.on_show = self.refresh_display
             self.add_tab(page, "Display", [self.screen_list], "display")
+
+        def describe_screen(self, s, state):
+            if not s["on"] or not s["mode"]:
+                return f"{s['name']}, off"
+            parts = [s["name"]]
+            if s["primary"]:
+                parts.append("main screen")
+            parts.append(s["mode"].replace("x", " by "))
+            if s["rate"]:
+                parts.append(f"{s['rate']:g} Hz")
+            if s["rotation"] != "normal":
+                parts.append(dict(ROTATIONS)[s["rotation"]])
+            others = [o for o in state if o is not s and o["connected"] and o["on"]]
+            if others:
+                parts.append(self.screen_place(s, others))
+            return ", ".join(parts)
+
+        def screen_place(self, s, others):
+            for o in others:
+                if (o["x"], o["y"]) == (s["x"], s["y"]):
+                    return f"same picture as {o['name']}"
+            o = others[0]
+            if s["x"] >= o["x"] + self.screen_size(o)[0]:
+                return f"right of {o['name']}"
+            if s["x"] + self.screen_size(s)[0] <= o["x"]:
+                return f"left of {o['name']}"
+            if s["y"] >= o["y"] + self.screen_size(o)[1]:
+                return f"below {o['name']}"
+            return f"above {o['name']}"
+
+        @staticmethod
+        def screen_size(s):
+            w, h = (int(n) for n in (s["mode"] or "0x0").split("x"))
+            return (h, w) if s["rotation"] in ("left", "right") else (w, h)
 
         def refresh_display(self):
             def done(found, error):
                 if error:
                     self.say("Couldn't read the screens: " + str(found))
                     return
-                self.screen_info = {s[0]: s for s in found}
+                self.screen_state = found
                 keep = self.selected(self.screen_list)
-                self.fill(self.screen_list, [
-                    (name, f"{name}{', main screen' if primary else ''}, "
-                           f"{mode or 'off'}" + (f", {len(modes)} resolution"
-                                            f"{'' if len(modes) == 1 else 's'}" if modes else ""))
-                    for name, primary, mode, modes in found])
+                self.fill(self.screen_list, [(s["name"], self.describe_screen(s, found))
+                                             for s in found if s["connected"]])
                 if keep:
                     self.reselect(self.screen_list, keep)
             self.background(screens, done)
 
+        def display_try(self, new, what):
+            """Use the layout new; keep it only if the person says so in time."""
+            import copy
+            old = copy.deepcopy(self.screen_old)
+            r = subprocess.run(xrandr_layout(new), capture_output=True, text=True)
+            if r.returncode != 0:
+                subprocess.run(xrandr_layout(old))
+                self.say("That didn't work: " + (r.stderr.strip() or "the screen refused it")
+                         + ". Nothing changed.")
+                self.refresh_display()
+                return
+            if self.ask_timed(f"{what} Keep it? It goes back in 15 seconds.", 15):
+                try:
+                    save_screens(screens())
+                    self.say("Kept and saved.")
+                except OSError as e:
+                    self.say(f"Kept, but couldn't save it for next time: {e}")
+            else:
+                subprocess.run(xrandr_layout(old))
+                self.say("Went back to how it was.")
+            self.refresh_display()
+
+        def display_change(self):
+            import copy
+            name = self.selected(self.screen_list)
+            state = screens()
+            s = next((x for x in state if x["name"] == name), None)
+            if not s:
+                return
+            self.screen_old = copy.deepcopy(state)
+            others = [o for o in state if o is not s and o["connected"]]
+            others_on = [o for o in others if o["on"] and o["mode"]]
+            jobs = []
+            if s["on"] and s["mode"]:
+                jobs.append(("resolution", f"Resolution, now {s['mode'].replace('x', ' by ')}"))
+                rates = [m for m in s["modes"] if m[0] == s["mode"]]
+                if len(rates) > 1:
+                    jobs.append(("rate", f"Refresh rate, now {s['rate']:g} Hz"))
+                jobs.append(("rotate", f"Rotation, now {dict(ROTATIONS)[s['rotation']]}"))
+                if others_on:
+                    jobs.append(("place", "Position next to another screen, now "
+                                 + self.screen_place(s, others_on)))
+                    jobs.append(("mirror", "Show the same picture as another screen"))
+                if not s["primary"]:
+                    jobs.append(("main", "Make this the main screen"))
+                if others_on:
+                    jobs.append(("off", "Turn this screen off"))
+            elif s["modes"]:
+                jobs.append(("on", "Turn this screen on"))
+            if not jobs:
+                return
+            job = self.choose_from(f"Change {name}", [j for j, _ in jobs], dict(jobs))
+            if not job:
+                return
+            if job == "main":
+                return self.display_main()
+            if job == "resolution":
+                sizes = []
+                for size, _, _, pref in s["modes"]:
+                    if size not in sizes:
+                        sizes.append(size)
+                got = self.choose_from(f"Resolution for {name}", sizes, {
+                    m: m.replace("x", " by ") + (", now" if m == s["mode"] else "")
+                    for m in sizes})
+                if not got or got == s["mode"]:
+                    return
+                s["mode"] = got
+                s["rate"] = next(r for m, r, _, _ in s["modes"] if m == got)
+                self.screens_tidy(state, s)
+                return self.display_try(state, f"The resolution is now {got.replace('x', ' by ')}.")
+            if job == "rate":
+                rates = [str(r) for m, r, _, _ in s["modes"] if m == s["mode"]]
+                got = self.choose_from(f"Refresh rate for {name}", rates, {
+                    r: f"{float(r):g} Hz" + (", now" if float(r) == s["rate"] else "")
+                    for r in rates})
+                if not got or float(got) == s["rate"]:
+                    return
+                s["rate"] = float(got)
+                return self.display_try(state, f"The refresh rate is now {float(got):g} Hz.")
+            if job == "rotate":
+                got = self.choose_from(f"Rotation for {name}", [r for r, _ in ROTATIONS],
+                                       dict(ROTATIONS))
+                if not got or got == s["rotation"]:
+                    return
+                s["rotation"] = got
+                self.screens_tidy(state, s)
+                return self.display_try(state, f"The screen is now {dict(ROTATIONS)[got]}.")
+            if job in ("place", "mirror", "on"):
+                pick = others_on
+                target = None
+                if pick:
+                    target = pick[0]
+                    if len(pick) > 1:
+                        got = self.choose_from("Which screen?", [o["name"] for o in pick],
+                                               {o["name"]: o["name"] for o in pick})
+                        if not got:
+                            return
+                        target = next(o for o in pick if o["name"] == got)
+                if job == "on":
+                    pref = next((m for m in s["modes"] if m[3]), s["modes"][0])
+                    s["on"], s["mode"], s["rate"] = True, pref[0], pref[1]
+                    s["rotation"], s["reflect"] = "normal", ""
+                    side = "right"
+                elif job == "mirror":
+                    side = "same"
+                    if any(m[0] == target["mode"] for m in s["modes"]):
+                        s["mode"] = target["mode"]
+                        s["rate"] = next(r for m, r, _, _ in s["modes"] if m == target["mode"])
+                else:
+                    sides = [("right", f"Right of {target['name']}"),
+                             ("left", f"Left of {target['name']}"),
+                             ("above", f"Above {target['name']}"),
+                             ("below", f"Below {target['name']}")]
+                    side = self.choose_from(f"Where is {name}?", [a for a, _ in sides],
+                                            dict(sides))
+                    if not side:
+                        return
+                if target:
+                    self.screen_beside(s, target, side)
+                self.screens_tidy(state, s)
+                if job == "on":
+                    said = f"{name} is now on."
+                elif job == "mirror":
+                    said = f"{name} now shows the same picture as {target['name']}."
+                else:
+                    where = {"right": "right of", "left": "left of"}.get(side, side)
+                    said = f"{name} is now {where} {target['name']}."
+                return self.display_try(state, said)
+            if job == "off":
+                s["on"] = False
+                if s["primary"] and others_on:
+                    s["primary"] = False
+                    others_on[0]["primary"] = True
+                self.screens_tidy(state, s)
+                return self.display_try(state, f"{name} is now off.")
+
+        def screen_beside(self, s, o, side):
+            ow, oh = self.screen_size(o)
+            sw, sh = self.screen_size(s)
+            s["x"], s["y"] = {"same": (o["x"], o["y"]),
+                              "right": (o["x"] + ow, o["y"]),
+                              "left": (o["x"] - sw, o["y"]),
+                              "above": (o["x"], o["y"] - sh),
+                              "below": (o["x"], o["y"] + oh)}[side]
+
+        def screens_tidy(self, state, changed):
+            """Keep screens from overlapping by accident and the layout starting
+            at the top left corner, as X needs."""
+            on = [x for x in state if x["connected"] and x["on"] and x["mode"]]
+            if not on:
+                return
+            for o in on:
+                if o is changed:
+                    continue
+                same_spot = (o["x"], o["y"]) == (changed["x"], changed["y"])
+                ow, oh = self.screen_size(o)
+                cw, ch = self.screen_size(changed)
+                overlap = (o["x"] < changed["x"] + cw and changed["x"] < o["x"] + ow and
+                           o["y"] < changed["y"] + ch and changed["y"] < o["y"] + oh)
+                if overlap and not same_spot:
+                    # Something got bigger: put the other screen next to it again.
+                    if o["x"] >= changed["x"]:
+                        o["x"] = changed["x"] + cw
+                    else:
+                        changed["x"] = o["x"] + ow
+            dx = min(x["x"] for x in on)
+            dy = min(x["y"] for x in on)
+            for x in on:
+                x["x"] -= dx
+                x["y"] -= dy
+
         def display_main(self):
             name = self.selected(self.screen_list)
-            if name:
-                subprocess.run(["xrandr", "--output", name, "--primary"])
-                self.say(f"{name} is the main screen.")
-                self.refresh_display()
-
-        def display_resolution(self):
-            name = self.selected(self.screen_list)
-            info = getattr(self, "screen_info", {}).get(name)
-            if not info or not info[3]:
+            if not name:
                 return
-            old = info[2]
-            got = self.choose_from(f"Resolution for {name}", info[3],
-                                   {m: m.replace("x", " by ") + (", now" if m == old else "")
-                                    for m in info[3]})
-            if not got or got == old:
-                return
-            subprocess.run(["xrandr", "--output", name, "--mode", got])
-            if self.ask_timed(f"The resolution is now {got.replace('x', ' by ')}. Keep it? "
-                              "It goes back in 15 seconds.", 15):
-                self.say("Kept.")
-            else:
-                if old:
-                    subprocess.run(["xrandr", "--output", name, "--mode", old])
-                self.say("Went back to the resolution before.")
+            subprocess.run(["xrandr", "--output", name, "--primary"])
+            try:
+                save_screens(screens())
+            except OSError:
+                pass
+            self.say(f"{name} is the main screen.")
             self.refresh_display()
 
         def ask_timed(self, text, seconds):

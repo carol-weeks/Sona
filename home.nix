@@ -177,6 +177,9 @@ in
       "blueman-adapters"          # Bluetooth Adapters: the same tab
       "mate-power-preferences"    # Power Management: Sona's Power tab
       "mate-default-applications-properties" # Preferred Applications: Default Programs
+      "mate-display-properties"   # Displays: Sona's Display tab
+      "mate-keyboard"             # Keyboard: Keyboard and Mouse
+      "mate-settings-mouse"       # Mouse: Keyboard and Mouse
     ])
     (path: {
       text = ''

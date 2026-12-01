@@ -10,6 +10,22 @@ says.
 December 1, 2026
 ----------------
 
+- Sona Manager's Display category does much more: change the refresh
+  rate, rotate a screen, place a second screen left, right, above or below
+  the first, show the same picture on two screens, and turn a screen on or
+  off. Every change goes back by itself after 15 seconds unless you keep
+  it. Kept changes are now saved, so they come back after a restart.
+
+- Keyboard and Mouse has many more settings: sticky, slow and bounce keys,
+  mouse keys, the Caps Lock beep, a blinking text cursor, mouse
+  sensitivity, pointer size, Ctrl to find the pointer, middle click, and
+  touchpad speed, buttons, two and three finger taps and clicks, and edge
+  scrolling.
+
+- Because of that, MATE's own Displays, Keyboard and Mouse settings are
+  hidden from the menu, so there's only one of each. Keyboard Shortcuts
+  stays.
+
 - Fewer doubles in the settings menus. MATE's Bluetooth Manager, Bluetooth
   Adapters, Power Management and Preferred Applications are hidden, because
   Sona's Bluetooth, Power and Default Programs do the same jobs. They still
