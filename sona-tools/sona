@@ -1306,13 +1306,6 @@ def people():
     return out
 
 
-def set_password(name, password):
-    r = subprocess.run(["chpasswd"], input=f"{name}:{password}\n", text=True,
-                       capture_output=True)
-    if r.returncode != 0:
-        raise RuntimeError("Couldn't set the password: " + r.stderr.strip())
-
-
 def read_password():
     password = sys.stdin.readline().rstrip("\n")
     if not password:
@@ -5898,7 +5891,7 @@ def run_gui(update=False, tab=None):
                 ("Set up fingerprint", self.setup_fingerprint),
                 ("Set up face recognition", self.face_setup),
                 ("Turn face recognition off", self.face_off),
-                ("Change my password", self.change_password),
+                ("Change my password", self.change_my_password),
             ])
             page.on_show = self.refresh_security
             self.add_tab(page, "Sign-in and Security", [self.sec_list] + btns, "security")
@@ -5953,7 +5946,7 @@ def run_gui(update=False, tab=None):
                 self.work("Turning face recognition off.", self.as_root(["face", "off"]),
                           lambda r, e: (self.tell(r, e), self.refresh_security()))
 
-        def change_password(self):
+        def change_my_password(self):
             me = pwd.getpwuid(os.getuid()).pw_name
             got = self.form("Change my password", [
                 ("New password:", "password", ""),

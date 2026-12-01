@@ -10,6 +10,19 @@ says.
 December 1, 2026
 ----------------
 
+- Fixed: switching Printing off in Services didn't work on computers set
+  up with the installer; the change failed and nothing happened.
+
+- Fixed: the NVIDIA driver fix in the Hardware category failed on
+  computers whose only graphics card is NVIDIA (most desktops). It only
+  worked on laptops with two graphics chips.
+
+- Fixed: in Accounts, "Change password" for another person changed your
+  own password instead of theirs.
+
+- Fixed: changing your own password in Sign-in and Security said "None"
+  instead of "The password is changed."
+
 - Update everything and the update check always ask for the newest Sona,
   instead of sometimes using what they found up to an hour before.
 

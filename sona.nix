@@ -216,7 +216,10 @@ in
 
   # Printing, and finding printers on the network by themselves (most new
   # printers work without a driver this way).
-  services.printing.enable = on.printing;
+  # mkOverride 90: the installer's configuration.nix says
+  # services.printing.enable = true too, and without this, switching
+  # Printing off in Sona Manager made the two disagree and the change fail.
+  services.printing.enable = lib.mkOverride 90 on.printing;
   services.avahi = lib.mkIf on.printing {
     enable = true;
     nssmdns4 = true;

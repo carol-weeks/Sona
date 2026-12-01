@@ -48,12 +48,15 @@ in
         open = n.open;
         nvidiaSettings = true;
         package = kernel.nvidiaPackages.${n.package};
-        prime = lib.mkIf (n ? prime) ({
+        # Only laptops with two graphics chips have "prime". (n.prime or { })
+        # because NixOS looks inside this even when it's off, and a desktop
+        # with only an NVIDIA card has no "prime" at all.
+        prime = let p = n.prime or { }; in lib.mkIf (n ? prime) ({
           offload.enable = true;
           offload.enableOffloadCmd = true;
-          nvidiaBusId = n.prime.nvidia;
-        } // lib.optionalAttrs (n.prime ? intel) { intelBusId = n.prime.intel; }
-          // lib.optionalAttrs (n.prime ? amd) { amdgpuBusId = n.prime.amd; });
+          nvidiaBusId = p.nvidia or "";
+        } // lib.optionalAttrs (p ? intel) { intelBusId = p.intel; }
+          // lib.optionalAttrs (p ? amd) { amdgpuBusId = p.amd; });
         powerManagement = lib.mkIf ((n ? prime) && n.open) {
           enable = true;
           finegrained = true;
