@@ -31,7 +31,9 @@ OFF = Path.home() / ".config/sona/agent-speech-off"
 
 
 def speak(text):
-    if not text or OFF.exists():
+    # SONA_AGENT_SPEECH_OFF=1: a program running Claude in the background
+    # (for example to write a summary) doesn't want it read aloud.
+    if not text or OFF.exists() or os.environ.get("SONA_AGENT_SPEECH_OFF") == "1":
         return
     spd = shutil.which("spd-say") or "/run/current-system/sw/bin/spd-say"
     try:
