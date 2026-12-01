@@ -7,7 +7,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, ... }:
+{ config, lib, pkgs, linda, postroom, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -22,6 +22,8 @@ let
   rsgames = pkgs.callPackage ./rsgames.nix { };
   barnard = pkgs.callPackage ./barnard.nix { };
   fenrir = pkgs.callPackage ./fenrir.nix { };
+  # Postroom, the email program; its source is the flake's postroom input.
+  postroom-mail = pkgs.callPackage ./postroom.nix { src = postroom; };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
   # RHVoice with English only: its 8 English voices (Alan, BDL, CLB, Dasha,
@@ -206,7 +208,11 @@ in
   # Enter on a Windows program (.exe, .msi, .bat, shortcuts) in the file
   # manager runs it with Wine. People can still pick another program in
   # Default Programs or the file manager's Open With.
-  xdg.mime.defaultApplications = lib.genAttrs windows-program-types (t: "sona-wine.desktop");
+  xdg.mime.defaultApplications = lib.genAttrs windows-program-types (t: "sona-wine.desktop") // {
+    # Postroom is the email program: Control+Alt+E and mail links open it.
+    # People can pick Evolution or Thunderbird in Default Programs instead.
+    "x-scheme-handler/mailto" = "io.github.postroom.Postroom.desktop";
+  };
 
   # AppImages (single-file programs from websites) run when opened, like on
   # other Linux systems. Sona Manager's Advanced Software category has
@@ -310,10 +316,13 @@ in
     # Fenrir, the console screen reader (fenrir.nix); it runs as a service
     # set up further up.
     fenrir
+    # Postroom, the email program made for screen readers (postroom.nix).
+    postroom-mail
   ] ++ (with pkgs; [
     # Web browser.
     brave
-    # Thunderbird, a second email program (Evolution is the other one).
+    # Thunderbird, another email program (Postroom and Evolution are the
+    # others).
     thunderbird
     # Spotify.
     spotify

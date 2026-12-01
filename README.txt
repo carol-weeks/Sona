@@ -34,8 +34,9 @@ What you get
   screen reader on Sona.
 - Linda Remote, already set up for Sona support (see below).
 - Braille display support (BRLTTY).
-- Programs: Brave (web browser), Evolution (email,
-  contacts and calendar), Thunderbird (email), Spotify, TeamTalk 5,
+- Programs: Brave (web browser), Postroom (email, made for screen
+  readers), Evolution (email, contacts and calendar), Thunderbird
+  (email), Spotify, TeamTalk 5,
   RS Games (accessible online games, under Games in the menu),
   VLC, Wine with Wine Access (so Windows programs talk with Linda), Steam,
   VMware Workstation, Virtual Cables, Syncthing, the Onboard on-screen

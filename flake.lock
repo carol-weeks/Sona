@@ -139,11 +139,28 @@
         "type": "github"
       }
     },
+    "postroom": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796150556,
+        "narHash": "sha256-qbtVKyhDicVr/wySZ3OBHqQuZF98xg3K5V9S0Ak9Sa0=",
+        "owner": "chasecichorz",
+        "repo": "postroom",
+        "rev": "11cd7b7893cebfe7adef3e8975723936ec4e052b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "chasecichorz",
+        "repo": "postroom",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "home-manager": "home-manager",
         "linda": "linda",
-        "nixpkgs": "nixpkgs_2"
+        "nixpkgs": "nixpkgs_2",
+        "postroom": "postroom"
       }
     }
   },

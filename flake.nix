@@ -23,12 +23,16 @@
     # Linda, the screen reader, from its author's GitHub.
     linda.url = "github:Mudb0y/linda";
 
+    # Postroom, the email program, from its own GitHub (postroom.nix).
+    postroom.url = "github:chasecichorz/postroom";
+    postroom.flake = false;
+
     # Home Manager looks after the settings in each person's home folder.
     home-manager.url = "github:nix-community/home-manager";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -39,7 +43,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -61,7 +65,7 @@
         in
         lib.nixosSystem {
           system = "x86_64-linux";
-          specialArgs = { inherit linda; };
+          specialArgs = { inherit linda postroom; };
           modules = [
             ./sona.nix
             (import ./sona-extra.nix { inherit dir; })
@@ -91,7 +95,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda;
+          inherit linda postroom;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -135,6 +139,7 @@
           virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
           wine-access = pkgs.callPackage ./wine-access.nix { inherit wine; };
           xp-theme = pkgs.callPackage ./xp-theme.nix { };
+          postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
           # Linda and OpenEVV, so GitHub can check new versions build.
           linda = linda.packages.x86_64-linux.default;
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };

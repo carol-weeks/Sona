@@ -10,6 +10,14 @@ says.
 December 1, 2026
 ----------------
 
+- Postroom is now Sona's email program. It is made for screen readers:
+  accounts and folders on the left, messages and the message you are
+  reading on the right, and a key for everything. Control+Alt+E and
+  mail links in the web browser open it. Evolution and Thunderbird are
+  still installed; to go back to one of them, open Sona Manager, Default
+  Programs, Email. If you already picked an email program there, your
+  choice stays.
+
 - The installer now says what it is doing after you press Install:
   partitioning, formatting, then "Installing Sona" with the percentage
   every 10 percent, and "Sona is installed" at the end. Before, it was
