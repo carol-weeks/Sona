@@ -69,12 +69,20 @@ def load_apps(path=APPS_FILE):
         return []
 
 
-def save_apps(apps, path=APPS_FILE):
+def write_file(path, text):
+    """Write a file in one step. NixOS reads the files in /etc/nixos at every
+    rebuild, and a half-written one (the power going at the wrong moment)
+    would make every later change fail."""
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        json.dump(sorted(set(apps)), f, indent=2)
-        f.write("\n")
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+def save_apps(apps, path=APPS_FILE):
+    write_file(path, json.dumps(sorted(set(apps)), indent=2) + "\n")
 
 
 def search(words):
@@ -308,6 +316,8 @@ def do_update(log):
         if BEFORE is not None:
             put_back(BEFORE)
         raise RuntimeError("The update didn't work. Your system is unchanged.")
+    os.makedirs(os.path.dirname(LAST_UPDATE), exist_ok=True)
+    write_file(LAST_UPDATE, "")
     later = restart_needed()
     if later:
         return (f"Everything is up to date. Restart the computer to finish: {later} "
@@ -397,15 +407,11 @@ def do_service(key, value, log):
     new = dict(old)
     new[key] = value
     had_file = os.path.exists(SERVICES_FILE)
-    with open(SERVICES_FILE, "w") as f:
-        json.dump(new, f, indent=2, sort_keys=True)
-        f.write("\n")
+    write_file(SERVICES_FILE, json.dumps(new, indent=2, sort_keys=True) + "\n")
     if rebuild(log):
         return f"Turned {names[key]} {'on' if value else 'off'}."
     if had_file:
-        with open(SERVICES_FILE, "w") as f:
-            json.dump(old, f, indent=2, sort_keys=True)
-            f.write("\n")
+        write_file(SERVICES_FILE, json.dumps(old, indent=2, sort_keys=True) + "\n")
     else:
         os.remove(SERVICES_FILE)
     raise RuntimeError("That didn't work, so nothing was changed. The log "
@@ -487,15 +493,11 @@ def do_extra(name, value, log):
     old = load_extra()
     new = sorted(set(old) | {name}) if value else [n for n in old if n != name]
     had_file = os.path.exists(EXTRA_FILE)
-    with open(EXTRA_FILE, "w") as f:
-        json.dump(new, f, indent=2)
-        f.write("\n")
+    write_file(EXTRA_FILE, json.dumps(new, indent=2) + "\n")
     if rebuild(log):
         return f"Turned {name} {'on' if value else 'off'}."
     if had_file:
-        with open(EXTRA_FILE, "w") as f:
-            json.dump(old, f, indent=2)
-            f.write("\n")
+        write_file(EXTRA_FILE, json.dumps(old, indent=2) + "\n")
     else:
         os.remove(EXTRA_FILE)
     raise RuntimeError("That didn't work, so nothing was changed. Some services need "
@@ -1187,9 +1189,7 @@ def load_json(path, default):
 
 
 def save_json(path, data):
-    with open(path, "w") as f:
-        json.dump(data, f, indent=2, sort_keys=True)
-        f.write("\n")
+    write_file(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
 def json_change(path, new, log, done):
@@ -2038,7 +2038,9 @@ def scan_page(device):
     r = subprocess.run(["scanimage", "-d", device, "--format=pdf", "-o", path,
                         "--resolution", "300"], capture_output=True, text=True)
     if r.returncode != 0:
-        raise RuntimeError(f"Couldn't scan: {r.stderr.strip().splitlines()[-1:]}")
+        reason = r.stderr.strip().splitlines()
+        raise RuntimeError("Couldn't scan: " + (reason[-1] if reason else "the scanner "
+                                                "didn't answer"))
     return f"Scanned. The page is in your Documents folder: {os.path.basename(path)}."
 
 
@@ -2385,8 +2387,15 @@ def health_check():
     if not where:
         ok("This is the live system, so updates don't apply.")
     else:
-        lock = load_json(os.path.join(where.split("#")[0], "flake.lock"), {})
-        last = lock.get("nodes", {}).get("nixpkgs", {}).get("locked", {}).get("lastModified")
+        # The last time Update everything finished or the version list
+        # (flake.lock) changed, whichever is later. (The age of one part in
+        # the list says nothing: Linda keeps an old NixOS of its own in it.)
+        last = 0
+        for path in (LAST_UPDATE, os.path.join(where.split("#")[0], "flake.lock")):
+            try:
+                last = max(last, os.path.getmtime(path))
+            except OSError:
+                pass
         if last:
             days = int((time.time() - last) / 86400)
             if days > 45:
@@ -2672,6 +2681,8 @@ def speechd_say(text):
 # ---------- Recent changes ----------
 
 HISTORY = "/var/lib/sona/history.json"
+# Touched each time Update everything finishes, for the Health Check.
+LAST_UPDATE = "/var/lib/sona/last-update"
 BEFORE = None
 REBUILT = False
 
@@ -2679,7 +2690,7 @@ REBUILT = False
 def managed_files():
     directory = (flake() or "/etc/nixos#").split("#")[0]
     return [APPS_FILE, SERVICES_FILE, EXTRA_FILE, SETTINGS_FILE, USERS_FILE,
-            os.path.join(directory, "flake.lock")]
+            HARDWARE_FILE, os.path.join(directory, "flake.lock")]
 
 
 def snapshot():
@@ -2726,8 +2737,7 @@ def put_back(snap):
             if os.path.exists(path):
                 os.remove(path)
         else:
-            with open(path, "w") as f:
-                f.write(text)
+            write_file(path, text)
 
 
 def do_revert(change_id, log):
@@ -3072,16 +3082,14 @@ def restore_system(source, log):
         if path == SERVICES_FILE:
             data = {k: v for k, v in json.loads(text).items() if k in known}
             text = json.dumps(data, indent=2, sort_keys=True) + "\n"
-        with open(path, "w") as f:
-            f.write(text)
+        write_file(path, text)
     if rebuild(log):
         return "Your programs and services are restored."
     for path, text in backup.items():
         if text is None:
             os.remove(path)
         else:
-            with open(path, "w") as f:
-                f.write(text)
+            write_file(path, text)
     raise RuntimeError("Restoring the programs and services didn't work, so nothing "
                        "was changed.")
 
@@ -3729,7 +3737,10 @@ def cli(argv):
             if args and args[0] in ("stop", "off"):
                 print(sighted_help_stop(log))
             else:
-                result_out(sighted_help_start(log))
+                # Not result_out: the ID and password must not be kept in
+                # Recent Changes, which everyone on the computer can read.
+                print(sighted_help_start(log))
+                record("Set up TeamViewer for sighted help.")
         elif cmd in ("gethelp", "get-help"):
             print(get_help(True, log))
         elif cmd in ("stophelp", "stop-help"):

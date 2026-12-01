@@ -57,7 +57,7 @@ writeShellApplication {
       text=$(whisper-cli -m "$model" -f "$run/speech.wav" -nt -np -t "$(nproc)" 2>/dev/null \
         | tr '\n' ' ' \
         | sed -e 's/\[[^]]*\]//g' -e 's/([^)]*)//g' \
-              -e 's/  */ /g' -e 's/^ //' -e 's/ $//')
+              -e 's/  */ /g' -e 's/^ //' -e 's/ $//') || text=""
       rm -f "$run/speech.wav"
       if [ -z "$text" ]; then
         say dialog-warning

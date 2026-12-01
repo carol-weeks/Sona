@@ -10,6 +10,18 @@ says.
 December 1, 2026
 ----------------
 
+- Fixed: Undo and Recent Changes now also undo hardware fixes (such as
+  the NVIDIA driver) and face recognition. Before, Undo said it was done
+  but those stayed as they were.
+- Fixed: the Health Check could say Sona hadn't been updated for a long
+  time right after an update. It now goes by when you last updated.
+- Fixed: the TeamViewer ID and password for sighted help are no longer
+  kept in Recent Changes.
+- Safer: Sona Manager's own settings files can't be left half-written if
+  the power goes during a change.
+- Fixed: dictation now plays the error sound if it couldn't work out
+  what was said, where before it did nothing.
+
 - Fixed: when the computer started, setting up your account's sound
   settings could fail with an error, so some account settings were not
   applied until later. It now works at startup.
