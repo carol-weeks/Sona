@@ -318,6 +318,8 @@ shortcuts for those same buttons.
 - Update and Help (Alt+T): check for updates, update everything, undo
   the last change, get help from the developer or a sighted helper, and
   set up your fingerprint.
+  "Stable or testing version" chooses which Sona this computer gets:
+  see Stable and testing below.
 - Log (Alt+L): everything Sona Manager has said.
 - F1: keyboard help. F10: the menus.
 
@@ -422,6 +424,15 @@ Sona itself (the desktop, Sona Manager, Linda and the programs) comes
 from github.com/chasecichorz/Sona. That is how updates bring new Sona
 features as well as fixes: every Sona computer gets the new Sona the next
 time it updates.
+
+Stable and testing: Sona comes in two versions. The stable version is
+what every computer gets unless you choose otherwise. The testing
+version gets every change as soon as it is made; what works well there
+is moved to stable later. On testing you see new things first and help
+find problems, and now and then something may not work until it is
+fixed. Choose in Sona Manager, Update and Help, "Stable or testing
+version", or type "sona track testing" or "sona track stable" in a
+terminal. You can change back at any time.
 
 Your computer's own part is in /etc/nixos:
 
