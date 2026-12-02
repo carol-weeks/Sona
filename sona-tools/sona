@@ -22,6 +22,9 @@ Terminal:
                          ends it)
     sona gethelp         let a helper connect with Linda Remote (stophelp ends it)
     sona backup DIR      back up your files (restore-files DIR copies them back)
+    sona clean all       remove every older system version and keep only the
+                         one running, for a short boot menu (sona clean
+                         removes the ones older than two weeks)
     sona clean-schedule week on off
                          scheduled cleaning: how often (never, day, week or
                          month), old system versions on or off, old system
@@ -2586,6 +2589,51 @@ def clean_system(log):
     return f"Cleaned up. That freed {amount}."
 
 
+SYSTEM_PROFILE = "/nix/var/nix/profiles/system"
+
+
+def older_versions():
+    """How many system versions are kept besides the newest."""
+    import glob
+    return max(0, len(glob.glob(SYSTEM_PROFILE + "-*-link")) - 1)
+
+
+def clean_all_old(log):
+    """Remove every system version but the one running (root). For when
+    the computer works well and the boot menu should be short again: each
+    kept version is a line in the boot menu and takes room on the boot
+    partition."""
+    if os.path.realpath(SYSTEM_PROFILE) != os.path.realpath("/run/current-system"):
+        # Started from an older version in the boot menu, or a change is
+        # waiting for a restart. Removing "the older ones" now could remove
+        # the version that works and keep one nobody has tried.
+        raise RuntimeError(
+            "This computer isn't running its newest system version: it was "
+            "started from an older one in the boot menu, or a change is waiting "
+            "for a restart. Restart it first and check that everything works. "
+            "Nothing was removed.")
+    count = older_versions()
+    if not count:
+        return "There are no older system versions. Nothing was removed."
+    remember()
+    log(f"Removing {count} older system version{'s' if count != 1 else ''} "
+        "and files nothing uses.")
+    r = subprocess.run(["nix-env", "--profile", SYSTEM_PROFILE,
+                        "--delete-generations", "old"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("Couldn't remove the older versions. " + r.stderr.strip())
+    r = subprocess.run(["nix-collect-garbage"], capture_output=True, text=True)
+    freed = next((ln for ln in r.stdout.splitlines()[::-1] if "freed" in ln), "")
+    # Writes the boot menu again, with only the version that is left.
+    subprocess.run(["/run/current-system/bin/switch-to-configuration", "boot"],
+                   capture_output=True)
+    m = re.search(r"([\d.]+) (\w+) freed", freed)
+    amount = (f" That freed {m.group(1)} "
+              f"{m.group(2).replace('MiB', 'MB').replace('GiB', 'GB')}." if m else "")
+    return (f"Removed {count} older system version{'s' if count != 1 else ''}. The "
+            f"boot menu now has only the version this computer is running.{amount}")
+
+
 def empty_trash():
     trash = os.path.expanduser("~/.local/share/Trash")
     for part in ("files", "info", "expunged"):
@@ -4596,7 +4644,13 @@ def cli(argv):
             if cmd == "revert":
                 result_out(do_revert(int(args[0]), log))
             elif cmd == "clean":
-                print(clean_system(log))
+                if args[:1] == ["all"]:
+                    print(clean_all_old(log))
+                elif args:
+                    raise RuntimeError("Say sona clean, or sona clean all to remove "
+                                       "every older system version.")
+                else:
+                    print(clean_system(log))
             elif cmd == "printer-find":
                 found = find_printers()
                 for uri, desc in found:
@@ -8708,6 +8762,7 @@ def run_gui(update=False, tab=None):
             page.pack_start(self.titled("Disk space", self.disk), True, True, 0)
             btns = self.buttons(page, [
                 ("Clean up old system versions", self.disk_clean),
+                ("Remove all older system versions", self.disk_clean_all),
                 ("Empty the trash", lambda: self.disk_user(
                     "Empty the trash? The files in it are gone for good.", empty_trash)),
                 ("Clear the cache", lambda: self.disk_user(
@@ -8733,6 +8788,33 @@ def run_gui(update=False, tab=None):
                         "Changes can't go back further than that afterwards."):
                 self.work("Cleaning up. This can take a few minutes.",
                           self.as_root(["clean"]),
+                          lambda r, e: (self.refresh_disk(), self.tell(r, e)))
+
+        def disk_clean_all(self):
+            if not self.need_installed():
+                return
+            count = older_versions()
+            if not count:
+                self.tell("There are no older system versions. The boot menu has "
+                          "only the version this computer is running.", False)
+                return
+            if self.ask(
+                    f"Remove all {count} older system versions and keep only the one "
+                    "this computer is running now?\n\nDo this when the computer "
+                    "works well. It makes the boot menu short again and frees room "
+                    "on the boot partition. Afterwards the boot menu has no older "
+                    "version to start if something goes wrong before the next "
+                    "change, and Undo has to download and build an older version "
+                    "again. Your own files are not touched."
+                    if count != 1 else
+                    "Remove the 1 older system version and keep only the one this "
+                    "computer is running now?\n\nDo this when the computer works "
+                    "well. Afterwards the boot menu has no older version to start "
+                    "if something goes wrong before the next change, and Undo has "
+                    "to download and build the older version again. Your own files "
+                    "are not touched."):
+                self.work("Removing the older versions. This can take a few minutes.",
+                          self.as_root(["clean", "all"]),
                           lambda r, e: (self.refresh_disk(), self.tell(r, e)))
 
         def disk_schedule(self):
