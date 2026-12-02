@@ -96,6 +96,9 @@ in
       # speech went to a sound card you can't hear. (run-command-5 is
       # left for Sona Manager's Main Menu category, which gives it Alt+F1.)
       run-command-6 = "<Primary><Alt>s";
+      # Super+D (Windows+D): show the desktop, as on Windows. MATE's own
+      # key for it is Control+Alt+D.
+      show-desktop = "<Mod4>d";
     };
     "org/mate/marco/keybinding-commands" = {
       command-1 = "linda";
