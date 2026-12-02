@@ -16,6 +16,16 @@ December 2, 2026
   been typed, and two low beeps mean it heard nothing or something went
   wrong. The old sounds were quiet and easy to miss.
 
+- Administrators can choose not to type their password for system
+  changes. In Sona Manager's Accounts category, the new button
+  "Password for system changes" says how it is now and lets you switch.
+  With the password off, adding programs, updating and sudo in the
+  terminal no longer ask for it. That is quicker but less safe, because
+  anyone or any program using an administrator's account can then
+  change the whole system. Nothing changes unless you choose it: Sona
+  still asks for the password as before. In the terminal it is
+  "sona admin-password off", or "on" to bring the password back.
+
 - Speech settings have a Preview button. In Sona Manager's Speech
   category, the windows for Speech Dispatcher's engine, voice, speed,
   pitch and volume now have Preview next to the box: it says a sentence

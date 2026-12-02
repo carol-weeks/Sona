@@ -274,6 +274,9 @@ shortcuts for those same buttons.
 - Accounts (Alt+U): the people who can log in. Add a person, change a
   password, make someone an administrator or not, choose who logs in
   automatically, or remove a person you added (their files stay).
+  "Password for system changes" chooses whether administrators type
+  their password before changing the system; Sona asks for it unless
+  you turn that off.
 - Sound (Alt+S): speakers, headphones and microphones. Each list has
   buttons to use the selected one, make it louder or quieter, mute it
   and test it; in the list, Enter uses it, Plus and Minus change its
