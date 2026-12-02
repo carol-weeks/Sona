@@ -160,7 +160,24 @@
         "home-manager": "home-manager",
         "linda": "linda",
         "nixpkgs": "nixpkgs_2",
-        "postroom": "postroom"
+        "postroom": "postroom",
+        "station": "station"
+      }
+    },
+    "station": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796174434,
+        "narHash": "sha256-UwLF7sYpSH14+L5LWSbGtH7ijLU+2B7uMGeyVPJtwHo=",
+        "owner": "chasecichorz",
+        "repo": "station",
+        "rev": "ef9d6b6e95db0c966520cd9d6354e9cbdddbca85",
+        "type": "github"
+      },
+      "original": {
+        "owner": "chasecichorz",
+        "repo": "station",
+        "type": "github"
       }
     }
   },

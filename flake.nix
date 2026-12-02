@@ -27,12 +27,17 @@
     postroom.url = "github:chasecichorz/postroom";
     postroom.flake = false;
 
+    # Station, the optional radio broadcasting program, from its own
+    # GitHub (station.nix).
+    station.url = "github:chasecichorz/station";
+    station.flake = false;
+
     # Home Manager looks after the settings in each person's home folder.
     home-manager.url = "github:nix-community/home-manager";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -43,7 +48,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -65,7 +70,7 @@
         in
         lib.nixosSystem {
           system = "x86_64-linux";
-          specialArgs = { inherit linda postroom; };
+          specialArgs = { inherit linda postroom station; };
           modules = [
             ./sona.nix
             (import ./sona-extra.nix { inherit dir; })
@@ -95,7 +100,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom;
+          inherit linda postroom station;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };

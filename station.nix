@@ -1,5 +1,9 @@
 # station.nix: Station, radio broadcasting from the terminal, made for
-# screen reader users (Chase's own program; its source is in ./station).
+# screen reader users (github.com/chasecichorz/station). Its source is the
+# "station" input in flake.nix; to bring a new Station version into Sona,
+# run
+#     nix flake update station
+# in this folder, then commit flake.lock.
 #
 # Live shows with a playlist, a music library, carts (jingles on keys),
 # TeamTalk callers put on the air without echo, recording, and streaming
@@ -13,12 +17,12 @@
 # for spoken messages, so those are put on its PATH here.
 
 { lib, buildGoModule, makeWrapper, makeDesktopItem, copyDesktopItems,
-  ffmpeg, pulseaudio, speechd }:
+  ffmpeg, pulseaudio, speechd, src }:
 
 buildGoModule {
   pname = "station";
-  version = "2026.11.11";
-  src = ./station;
+  version = "0-unstable-${src.lastModifiedDate or "0"}";
+  inherit src;
   vendorHash = null;      # no Go modules besides Go's own library
 
   nativeBuildInputs = [ makeWrapper copyDesktopItems ];
@@ -47,7 +51,7 @@ buildGoModule {
 
   meta = {
     description = "Radio broadcasting from the terminal, made for screen reader users";
-    homepage = "https://github.com/chasecichorz/Sona";
+    homepage = "https://github.com/chasecichorz/station";
     mainProgram = "station";
     platforms = lib.platforms.linux;
   };
