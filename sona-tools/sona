@@ -198,22 +198,61 @@ def login_change_waiting():
     return wanted != running
 
 
+def how_long(seconds):
+    """30 seconds, 1 minute, 1 and a half minutes, 2 minutes..."""
+    if seconds < 60:
+        return f"{seconds} seconds"
+    minutes, half = divmod(seconds, 60)
+    words = f"{minutes} and a half minutes" if half >= 30 else f"{minutes} minute"
+    return words if half >= 30 or minutes == 1 else words + "s"
+
+
 def rebuild(log):
     global REBUILT
-    log("Building the new system. This can take a few minutes.")
-    log("Progress: Building the new system.")
+    import threading
     waiting = login_change_waiting()
-    code = run_logged(["nixos-rebuild", "boot" if waiting else "switch", "--flake", flake()],
-                      Progress(log), codes=True)
+    # The heartbeat below logs from its own thread; keep lines whole.
+    lock = threading.Lock()
+
+    def say(line):
+        with lock:
+            log(line)
+    say("Building the new system. This can take a few minutes.")
+    if waiting:
+        # A restart before the build is done leaves the computer logging
+        # in the old way, which looks as if the change was ignored.
+        say("Progress: Building the new system. This takes a few minutes. Don't "
+            "restart the computer until Sona Manager says it's done, or it "
+            "will still log in the old way.")
+    else:
+        say("Progress: Building the new system.")
+    # nixos-rebuild can be quiet for minutes (getting Sona, working out what
+    # to build), so say every half minute that it is still going.
+    stop = threading.Event()
+
+    def heartbeat():
+        seconds = 0
+        while not stop.wait(30):
+            seconds += 30
+            say(f"Progress: Still building, {how_long(seconds)} so far."
+                + (" Don't restart yet." if waiting else ""))
+    beat = threading.Thread(target=heartbeat, daemon=True)
+    beat.start()
+    try:
+        code = run_logged(["nixos-rebuild", "boot" if waiting else "switch",
+                           "--flake", flake()], Progress(say), codes=True)
+    finally:
+        stop.set()
+        beat.join()
     if waiting and code == 0:
-        log("How this computer logs in was changed, so this change takes effect "
-            "when the computer is restarted.")
+        say("Done building. How this computer logs in was changed, so it takes "
+            "effect when the computer is restarted. You can restart it now.")
     # 4 means the new system is in place and running, but some background
     # service did not start. That is not a failed update, so say which
     # service it was instead of saying nothing changed.
     if code == 4:
         names = failed_services()
-        log("The new system is in place, but "
+        say("The new system is in place, but "
             + (("these services didn't start: " + ", ".join(names)) if names
                else "a service didn't start")
             + ". Everything else works. Restarting the computer often fixes it.")
@@ -1316,6 +1355,10 @@ def bt_devices():
 SETTINGS_LIST = "/etc/sona/settings.json"
 SETTINGS_FILE = "/etc/nixos/sona-settings.json"
 SYSTEM_STATE = "/etc/sona/system.json"
+# The same, for the system the computer starts with next time. It differs
+# from SYSTEM_STATE after a change that waits for a restart (how the
+# computer logs in), and it doesn't change if the build was interrupted.
+NEXT_BOOT_STATE = "/nix/var/nix/profiles/system/etc/sona/system.json"
 PEOPLE_STATE = "/etc/sona/people.json"
 USERS_FILE = "/etc/nixos/sona-users.json"
 KEYBOARDS = "/etc/sona/keyboards.lst"
@@ -1595,19 +1638,41 @@ def do_autologin(name, log):
     if name is None:
         done = do_set({"services.displayManager.autoLogin.enable": False,
                        "sona.consoleLogin": True}, log)
-        if done == "Nothing to change.":
+        if not finish_login_change(done, log, lambda s: s.get("sona.consoleLogin") is True):
             return "Automatic login is already off. " + CONSOLE_LOGIN_HOW
         return ("Automatic login is off, from the next time the computer starts. "
+                "The new system is ready, so you can restart the computer now. "
                 + CONSOLE_LOGIN_HOW + (RESTART_SOON if login_change_waiting() else ""))
     if not any(n == name for n, *_ in people()):
         raise RuntimeError(f"There is nobody called {name}.")
     done = do_set({"services.displayManager.autoLogin.enable": True,
                    "services.displayManager.autoLogin.user": name,
                    "sona.consoleLogin": REMOVE}, log)
-    if done == "Nothing to change.":
+    if not finish_login_change(done, log, lambda s: (
+            s.get("sona.consoleLogin") is not True
+            and s.get("services.displayManager.autoLogin.enable") is True
+            and s.get("services.displayManager.autoLogin.user") == name)):
         return f"{name} is already logged in automatically."
     return (f"{name} is logged in automatically, from the next time the computer "
-            "starts." + (RESTART_SOON if login_change_waiting() else ""))
+            "starts. The new system is ready, so you can restart the computer now."
+            + (RESTART_SOON if login_change_waiting() else ""))
+
+
+def finish_login_change(done, log, ready):
+    """True if do_set's change (done is what it said) needed a new system.
+    When the setting was already saved, the build for it may never have
+    finished, for example because the computer was restarted while it was
+    building. Then the computer still starts the old way, so build it now
+    rather than saying it is already done. ready(state) says whether the
+    system the computer starts next logs in the way that is wanted."""
+    if done != "Nothing to change." or ready(load_json(NEXT_BOOT_STATE, {})):
+        return done != "Nothing to change."
+    log("Building the new system: the last change to how this computer logs in "
+        "wasn't finished, so Sona Manager is finishing it now.")
+    need_flake()
+    if not rebuild(log):
+        raise RuntimeError("That didn't work, so nothing was changed. The log says why.")
+    return True
 
 
 RESTART_SOON = (" Restart the computer soon: until then, other changes made in Sona "
@@ -5749,14 +5814,27 @@ def run_gui(update=False, tab=None):
 
         # ----- accounts -----
         def refresh_people(self):
-            auto = load_json(SYSTEM_STATE, {})
-            auto_user = (auto.get("services.displayManager.autoLogin.user")
-                         if auto.get("services.displayManager.autoLogin.enable") else None)
+            def auto_user(state):
+                return (state.get("services.displayManager.autoLogin.user")
+                        if state.get("services.displayManager.autoLogin.enable") else None)
+            now = auto_user(load_json(SYSTEM_STATE, {}))
+            # A change to automatic login waits for a restart; say so, so the
+            # list doesn't look as if the change didn't happen.
+            nxt = load_json(NEXT_BOOT_STATE, None)
+            nxt = now if nxt is None else auto_user(nxt)
+
+            def auto_words(name):
+                if name == nxt:
+                    return (", logs in automatically" if name == now else
+                            ", logs in automatically after the next restart")
+                if name == now:
+                    return ", stops logging in automatically after the next restart"
+                return ""
             keep = self.selected(self.people)
             self.fill(self.people, [
                 (name, f"{full} ({name})"
                        f"{', administrator' if admin else ''}"
-                       f"{', logs in automatically' if name == auto_user else ''}")
+                       f"{auto_words(name)}")
                 for name, full, admin, added in people()])
             self.reselect(self.people, keep)
 
@@ -5934,7 +6012,9 @@ def run_gui(update=False, tab=None):
             if not self.need_installed():
                 return
             name = self.selected(self.people)
-            state = load_json(SYSTEM_STATE, {})
+            # What the computer does the next time it starts, which is what
+            # a change here affects.
+            state = load_json(NEXT_BOOT_STATE, {}) or load_json(SYSTEM_STATE, {})
             on = state.get("services.displayManager.autoLogin.enable")
             current = state.get("services.displayManager.autoLogin.user")
             d = Gtk.MessageDialog(transient_for=self, modal=True,
@@ -5944,7 +6024,10 @@ def run_gui(update=False, tab=None):
                                         "Automatic login is off: everyone types their "
                                         "password when the computer starts."))
             d.format_secondary_text(
-                ("If you turn it off: " if on else "") + CONSOLE_LOGIN_HOW)
+                ("If you turn it off: " if on else "") + CONSOLE_LOGIN_HOW
+                + "\n\nChanging this builds a new system, which takes a few minutes. "
+                "Sona Manager says how far along it is. Don't restart the computer "
+                "until it says it's done, or it will still log in the old way.")
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
             if on:
                 d.add_button("Turn it _off", 2)

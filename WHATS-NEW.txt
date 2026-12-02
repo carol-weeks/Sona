@@ -10,6 +10,16 @@ says.
 December 2, 2026
 ----------------
 
+- Turning automatic login on or off tells you not to restart yet. The
+  change builds a new system, which takes a few minutes, and a restart
+  before it is done leaves the computer logging in the old way. Sona
+  Manager now says so before you choose. While it builds, it says every
+  half minute that it is still working and how long it has taken, and
+  when it is done it says you can restart. If an earlier change was cut
+  short by a restart, choosing it again finishes it; before, Sona
+  Manager said it was already done. The Accounts list says when a
+  change takes effect after the next restart.
+
 - Dictation has new sounds that are louder and plainer. Two beeps going
   up mean it is listening, two beeps going down mean it has stopped and
   is working out what you said, three beeps going up mean the text has
