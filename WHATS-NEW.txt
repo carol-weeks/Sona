@@ -7,6 +7,13 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 2, 2026
+----------------
+
+- Show the desktop is Super+D (Windows+D) now, as on Windows. It was
+  Control+Alt+D, which no longer does it.
+
+
 December 1, 2026
 ----------------
 
