@@ -432,7 +432,14 @@ is moved to stable later. On testing you see new things first and help
 find problems, and now and then something may not work until it is
 fixed. Choose in Sona Manager, Update and Help, "Stable or testing
 version", or type "sona track testing" or "sona track stable" in a
-terminal. You can change back at any time.
+terminal. You can change back at any time, and your own files are not
+touched either way. If the testing version ever leaves the computer
+unusable, restart it, pick an older version in the boot menu, and then
+change back to stable.
+
+For people who change Sona: the testing version must not save settings
+in /etc/nixos in a form the stable version can't read, or going back to
+stable would fail.
 
 Your computer's own part is in /etc/nixos:
 

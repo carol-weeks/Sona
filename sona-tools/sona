@@ -5713,8 +5713,11 @@ def run_gui(update=False, tab=None):
                 "and then something may not work until it is fixed. The stable "
                 "version gets the same changes later, after they have been tried "
                 "out in testing. You can change back at any time, and Undo last "
-                "change also puts it back.\n\nChanging updates the computer now, "
-                "which can take a while.")
+                "change also puts it back. Your own files are not touched either "
+                "way. If the testing version ever leaves the computer unusable, "
+                "restart it and pick an older version in the boot menu, then "
+                "change back to stable here.\n\nChanging updates the computer "
+                "now, which can take a while.")
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
             d.add_button(f"_Get the {other} version", 1)
             answer = d.run()
