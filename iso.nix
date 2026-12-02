@@ -47,5 +47,85 @@
   # Faster to build and still small enough.
   isoImage.squashfsCompression = "zstd -Xcompression-level 6";
 
+  # ===== Graphics: NVIDIA's driver or the usual one, chosen at startup =====
+  #
+  # One ISO for every computer. NVIDIA's driver is on it, and at startup
+  # sona-live-graphics (below) looks at the graphics card:
+  #   - an NVIDIA GTX 16, RTX or newer card: NVIDIA's driver. The free
+  #     nouveau driver faults on new cards (an RTX 5070, for one) soon
+  #     after the desktop starts, and the screen, and with it Linda, stops
+  #     responding;
+  #   - an older NVIDIA card: nouveau, as before. NVIDIA's current driver
+  #     doesn't know those cards;
+  #   - anything else: the usual drivers, which load by themselves.
+  # A laptop with built-in graphics and an NVIDIA card runs its desktop on
+  # the built-in graphics, with NVIDIA's driver loaded beside it.
+  #
+  # When NVIDIA's driver is the one running, the installer sets the new
+  # computer up with it too (installer/sona-hardware.py), from this ISO,
+  # with nothing to download.
+  services.xserver.videoDrivers = [ "nvidia" ];
+  hardware.nvidia = {
+    modesetting.enable = true;
+    open = true;
+    nvidiaSettings = true;
+    package = config.boot.kernelPackages.nvidiaPackages.stable;
+  };
+  # NixOS would load NVIDIA's kernel modules on every computer, and stop
+  # nouveau on every computer. Neither loads by itself here;
+  # sona-live-graphics loads the right one. (NixOS's NVIDIA settings
+  # already keep nouveau from loading by itself.)
+  boot.blacklistedKernelModules = [ "nvidia" "nvidia_modeset" "nvidia_drm" "nvidia_uvm" ];
+  systemd.services.sona-live-graphics = {
+    description = "Choose the graphics driver for this computer";
+    requiredBy = [ "display-manager.service" ];
+    before = [ "display-manager.service" ];
+    after = [ "systemd-modules-load.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    path = [ pkgs.kmod pkgs.coreutils ];
+    script = ''
+      for card in /sys/bus/pci/devices/*; do
+        case "$(cat "$card/class")" in
+          0x03*) ;;
+          *) continue ;;
+        esac
+        [ "$(cat "$card/vendor")" = 0x10de ] || continue
+        # The same rule as nvidia_driver in installer/sona-hardware.py:
+        # 0x1E00 and up are GTX 16, RTX and newer.
+        if [ "$(($(cat "$card/device")))" -ge "$((0x1E00))" ]; then
+          echo "NVIDIA card $(cat "$card/device"): NVIDIA's driver."
+          modprobe -a nvidia nvidia_modeset nvidia_uvm nvidia_drm \
+            || echo "NVIDIA's driver didn't load."
+        else
+          echo "NVIDIA card $(cat "$card/device"): the nouveau driver."
+          modprobe nouveau || echo "nouveau didn't load."
+        fi
+        exit 0
+      done
+      echo "No NVIDIA card: the usual drivers."
+    '';
+  };
+  # The display server gets no fixed driver. It picks one for each card
+  # itself: NVIDIA's for a card that NVIDIA's kernel driver runs (the
+  # OutputClass below, the same rule other distributions ship), and its
+  # usual choice for everything else.
+  services.xserver.drivers = lib.mkForce [ ];
+  services.xserver.externallyConfiguredDrivers = [ "nvidia" ];
+  services.xserver.modules = [
+    config.hardware.nvidia.package.bin
+    pkgs.xf86-video-fbdev
+  ];
+  services.xserver.config = lib.mkAfter ''
+    Section "OutputClass"
+      Identifier "nvidia"
+      MatchDriver "nvidia-drm"
+      Driver "nvidia"
+      Option "AllowEmptyInitialConfiguration"
+    EndSection
+  '';
+
   system.stateVersion = "26.11";
 }
