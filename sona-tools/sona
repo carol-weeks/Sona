@@ -971,7 +971,7 @@ def save_screens(state, path=None):
 # ---------- cloud storage (rclone) ----------
 
 # (rclone type, what people call it, how you sign in: "browser" or a list of
-# (setting, question, kind) to ask)
+# (setting, question, kind[, filled in to start with]) to ask)
 CLOUD_KINDS = [
     ("drive", "Google Drive", "browser"),
     ("onedrive", "Microsoft OneDrive", "browser"),
@@ -982,10 +982,31 @@ CLOUD_KINDS = [
      [("url", "Server address (for Nextcloud, ends in /remote.php/dav/files/your-name):",
        "text"), ("user", "User name:", "text"), ("pass", "Password:", "password")]),
     ("sftp", "Another computer, over SFTP (SSH)",
-     [("host", "Computer name or address:", "text"), ("user", "User name:", "text"),
-      ("pass", "Password:", "password")]),
+     [("host", "Computer name or address:", "text"),
+      ("port", "Port (leave it at 22 unless the other computer uses another one):",
+       "text", "22"),
+      ("user", "User name:", "text"), ("pass", "Password:", "password")]),
 ]
 CLOUD_DIR = os.path.expanduser("~/Cloud")
+
+
+def split_host_port(host, port):
+    """Allow "name:2222" or "[::1]:2222" in the address box: the port typed
+    there wins over the port box. A plain IPv6 address is left alone."""
+    host = host.strip()
+    m = re.fullmatch(r"\[([^\]]+)\](?::(\d*))?", host)
+    if m:
+        return m.group(1), (m.group(2) or port).strip()
+    if host.count(":") == 1:
+        name, _, p = host.partition(":")
+        return name.strip(), (p or port).strip()
+    return host, port.strip()
+
+
+def port_problem(port):
+    if not port.isdigit() or not 1 <= int(port) <= 65535:
+        return "The port must be a number from 1 to 65535. Most computers use 22."
+    return None
 
 
 def cloud_accounts():
@@ -7418,8 +7439,15 @@ def run_gui(update=False, tab=None):
             fields = [("Name for this account (a folder of this name appears in Cloud):",
                        "text", default)]
             if how != "browser":
-                fields += [(q, k, "") for _, q, k in how]
-            got = self.form(f"Add {label}", fields, ok="_Add")
+                fields += [(q, k, first[0] if first else "") for _, q, k, *first in how]
+            keys = [] if how == "browser" else [h[0] for h in how]
+
+            def check(values):
+                if "port" not in keys:
+                    return None
+                typed = dict(zip(keys, values[1:]))
+                return port_problem(split_host_port(typed.get("host", ""), typed["port"])[1])
+            got = self.form(f"Add {label}", fields, ok="_Add", check=check)
             if not got:
                 return
             name = re.sub(r"[^A-Za-z0-9_-]+", "-", got[0].strip()).strip("-")
@@ -7430,7 +7458,10 @@ def run_gui(update=False, tab=None):
                 self.say(f"There is already an account called {name}.")
                 return
             settings = {} if how == "browser" else {
-                key: value for (key, _, _), value in zip(how, got[1:])}
+                key: value for key, value in zip(keys, got[1:])}
+            if kind == "sftp":
+                settings["host"], settings["port"] = split_host_port(
+                    settings.get("host", ""), settings.get("port", "22"))
             if kind == "webdav":
                 settings["vendor"] = "nextcloud" if "remote.php" in settings.get("url", "") \
                     else "other"
