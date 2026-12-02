@@ -10,6 +10,14 @@ says.
 December 2, 2026
 ----------------
 
+- Sona now has a stable and a testing version. Nothing changes for
+  you: your computer gets the stable version, as before. If you want
+  every change as soon as it is made, and don't mind that something may
+  not work now and then, choose the testing version in Sona Manager's
+  Update and Help category, "Stable or testing version". The same
+  button brings you back to stable, and so does Undo last change. In
+  the terminal it is "sona track testing" or "sona track stable".
+
 - Turning automatic login on or off tells you not to restart yet. The
   change builds a new system, which takes a few minutes, and a restart
   before it is done leaves the computer logging in the old way. Sona
