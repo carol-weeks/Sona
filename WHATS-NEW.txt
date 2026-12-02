@@ -10,6 +10,15 @@ says.
 December 1, 2026
 ----------------
 
+- NVIDIA graphics are found now. A mistake made Sona treat every real
+  computer as a virtual machine, so the installer never set up NVIDIA's
+  driver and Sona Manager's Hardware category said nothing was wrong.
+  Such computers ran on the free nouveau driver, which can make the
+  screen freeze or the desktop stop responding on newer cards. If you
+  have an NVIDIA card: after updating, open Sona Manager, Hardware, and
+  choose the fix "Set up NVIDIA's driver", then restart. New installs
+  get the driver by themselves.
+
 - New in Sona Manager's Disk Space: Scheduled cleaning. Choose what
   Sona cleans by itself, and how often: every day, every week, every
   month or never. It can remove old system versions (it always keeps the
