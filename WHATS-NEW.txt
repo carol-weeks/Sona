@@ -7,6 +7,23 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 2, 2026
+----------------
+
+- Speech settings have a Preview button. In Sona Manager's Speech
+  category, the windows for Speech Dispatcher's engine, voice, speed,
+  pitch and volume now have Preview next to the box: it says a sentence
+  with what you picked, before you press OK. Before, you only heard the
+  change after confirming it.
+
+- Speech Dispatcher's voices are named the way each engine names them.
+  With OpenEVV the list says Adult Male 1, Adult Female 1, Child 1 and
+  so on; with RHVoice it gives the voices' names, such as Alan, Bdl and
+  Clb; eSpeak NG keeps Male 1 to Female 3 and the two child voices,
+  which is what it has. Before, every engine showed the same eight
+  names, some of which the engine didn't have.
+
+
 December 1, 2026
 ----------------
 
