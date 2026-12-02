@@ -167,6 +167,28 @@ in
     # Sona Manager adds each account with "systemctl --user add-wants".
   };
 
+  # ===== Scheduled cleaning of the trash and the cache =====
+
+  # Once a day this runs "sona clean-home-scheduled", which does nothing
+  # unless cleaning the trash or the cache was turned on in Sona Manager
+  # (Disk Space, Scheduled cleaning) and it is due.
+  systemd.user.services.sona-clean-home = {
+    Unit.Description = "Sona's scheduled cleaning of the trash and the cache";
+    Service = {
+      Type = "oneshot";
+      ExecStart = "/run/current-system/sw/bin/sona clean-home-scheduled";
+    };
+  };
+  systemd.user.timers.sona-clean-home = {
+    Unit.Description = "Sona's scheduled cleaning of the trash and the cache, checked once a day";
+    Timer = {
+      OnCalendar = "daily";
+      Persistent = true;
+      RandomizedDelaySec = "30m";
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
   # ===== The menu =====
 
   # Sona Manager's tabs have their own menu entries (sona-tools.nix). These

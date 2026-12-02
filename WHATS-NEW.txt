@@ -10,6 +10,17 @@ says.
 December 1, 2026
 ----------------
 
+- New in Sona Manager's Disk Space: Scheduled cleaning. Choose what
+  Sona cleans by itself, and how often: every day, every week, every
+  month or never. It can remove old system versions (it always keeps the
+  current one and the two before it, for Undo), system logs older than
+  30 days, files that have been in your trash more than 30 days, and
+  cache files nothing has used for 30 days. Sona already removed old
+  system versions once a week, and that stays as it was unless you
+  change it; the other three are off until you turn them on. The trash
+  and cache choices are your own; other people on the computer have
+  theirs.
+
 - Turning automatic login off works now. Before, Sona Manager's
   Accounts, Automatic login, Turn it off, gave an error and nothing
   changed. Because the graphical login screen doesn't talk, a computer
