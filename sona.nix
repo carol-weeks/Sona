@@ -22,6 +22,44 @@ let
   rsgames = pkgs.callPackage ./rsgames.nix { };
   barnard = pkgs.callPackage ./barnard.nix { };
   fenrir = pkgs.callPackage ./fenrir.nix { };
+
+  # start-sona: start the desktop after logging in at a text console. It
+  # runs the same session setup the login screen runs, then MATE.
+  sonaXinitrc = pkgs.writeShellScript "sona-xinitrc" ''
+    export XDG_SESSION_TYPE=x11
+    export XDG_CURRENT_DESKTOP=MATE
+    export XDG_SESSION_DESKTOP=mate
+    export DESKTOP_SESSION=mate
+    exec ${config.services.displayManager.sessionData.wrapper} ${pkgs.mate-session-manager}/bin/mate-session
+  '';
+  start-sona = pkgs.writeShellScriptBin "start-sona" ''
+    case "$(tty 2>/dev/null)" in
+      /dev/tty[0-9]*) ;;
+      *) echo "start-sona starts the desktop from a text console. This is not a text console."
+         exit 1 ;;
+    esac
+    if [ -n "$DISPLAY" ] || ${pkgs.procps}/bin/pgrep -u "$(id -u)" -f mate-session >/dev/null; then
+      echo "Your desktop is already running."
+      exit 1
+    fi
+    if ! command -v startx >/dev/null; then
+      echo "This computer starts the desktop by itself, so start-sona is not needed."
+      echo "To log in at this text screen every time, turn automatic login off"
+      echo "in Sona Manager, Accounts, Automatic login."
+      exit 1
+    fi
+    log="''${XDG_STATE_HOME:-$HOME/.local/state}/sona"
+    mkdir -p "$log"
+    echo "Starting the Sona desktop."
+    began=$(date +%s)
+    startx ${sonaXinitrc} -- -keeptty "vt$XDG_VTNR" > "$log/start-sona.log" 2>&1
+    if [ $(( $(date +%s) - began )) -lt 15 ]; then
+      echo "The desktop did not start. The reason is at the end of the file"
+      echo "$log/start-sona.log"
+    else
+      echo "The desktop has closed. Type start-sona to start it again, or exit to log out."
+    fi
+  '';
   # Postroom, the email program; its source is the flake's postroom input.
   postroom-mail = pkgs.callPackage ./postroom.nix { src = postroom; };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
@@ -87,7 +125,38 @@ in
   services.xserver.desktopManager.mate.enable = true;
   # LightDM is the login screen. Each computer turns on auto-login for its
   # own user, so you go straight to the desktop.
-  services.xserver.displayManager.lightdm.enable = true;
+  services.xserver.displayManager.lightdm.enable = !config.sona.consoleLogin;
+
+  # ===== Logging in at the text console (automatic login turned off) =====
+
+  # LightDM's login screen doesn't talk, so when automatic login is turned
+  # off in Sona Manager (Accounts, Automatic login), the computer starts at
+  # the text console instead, where Fenrir reads the login. After logging
+  # in, "start-sona" starts the desktop.
+  services.xserver.displayManager.startx.enable = config.sona.consoleLogin;
+  # Turning automatic login off or on in a running system would take the
+  # login screen away, or bring it back, under the desktop someone is
+  # working in and end it. So Sona Manager makes that change for the next
+  # start instead of right away ("rebuild" in sona-tools/sona). If you
+  # change sona.consoleLogin by hand, use "nixos-rebuild boot" and restart.
+  # Said by Fenrir above the place to type the user name.
+  services.getty.helpLine = lib.mkIf config.sona.consoleLogin ''
+    Welcome to Sona. Type your user name and press Enter, then type your
+    password and press Enter. The password is not read out.
+  '';
+  # Said after logging in at a text console.
+  environment.loginShellInit = lib.mkIf config.sona.consoleLogin ''
+    case "$(tty 2>/dev/null)" in
+      /dev/tty[0-9]*)
+        if [ -z "$DISPLAY" ]; then
+          echo "To start the Sona desktop, type start-sona and press Enter."
+        fi ;;
+    esac
+  '';
+  # Fenrir speaks through the first user's sound server (see Fenrir below).
+  # "linger" starts that sound server when the computer starts, so there is
+  # speech before anyone has logged in.
+  # (It is set next to the scanner groups further down: users.users.NAME.linger.)
   # US keyboard layout in the desktop.
   services.xserver.xkb.layout = lib.mkDefault "us";
 
@@ -160,11 +229,14 @@ in
   systemd.services.fenrir = lib.mkIf on.fenrir {
     description = "Fenrir, the console screen reader";
     wantedBy = [ "multi-user.target" ];
-    after = [ "systemd-udev-settle.service" "systemd-vconsole-setup.service" "sound.target" ];
+    after = [ "systemd-udev-settle.service" "systemd-vconsole-setup.service" "sound.target" ]
+      ++ lib.optional config.sona.consoleLogin "user@1000.service";
+    wants = lib.optional config.sona.consoleLogin "user@1000.service";
     # Fenrir runs as root, and so does the speech-dispatcher it starts for
     # its voice. Root has no sound server of its own, so both use the first
     # user's (uid 1000, the account the installer makes), which is running
-    # because Sona logs in by itself.
+    # because Sona logs in by itself, or, with automatic login off, because
+    # of "linger" above.
     environment.PULSE_SERVER = "unix:/run/user/1000/pulse/native";
     path = [ pkgs.speechd ];
     serviceConfig = {
@@ -254,8 +326,12 @@ in
     enable = true;
     extraBackends = [ pkgs.sane-airscan ];
   };
-  users.users.${config.services.displayManager.autoLogin.user}.extraGroups =
-    lib.mkIf on.scanning [ "scanner" "lp" ];
+  users.users.${config.services.displayManager.autoLogin.user} = {
+    extraGroups = lib.mkIf on.scanning [ "scanner" "lp" ];
+    # For speech at the text console login; see "Logging in at the text
+    # console" further up.
+    linger = lib.mkIf config.sona.consoleLogin true;
+  };
 
   # Evolution, for email, contacts and calendar. Turning it on this way
   # also starts the background services it needs.
@@ -322,6 +398,8 @@ in
     # Fenrir, the console screen reader (fenrir.nix); it runs as a service
     # set up further up.
     fenrir
+    # start-sona: starts the desktop from a text console.
+    start-sona
     # Postroom, the email program made for screen readers (postroom.nix).
     postroom-mail
   ] ++ (with pkgs; [

@@ -177,12 +177,33 @@ class Progress:
             self.log("Progress: Switching to the new version.")
 
 
+def login_change_waiting():
+    """True when the way of logging in (automatic, or at the text console)
+    that Sona Manager's files ask for is not the one this computer started
+    with. Changing it in a running system would take the login screen
+    away, or bring it back, under the desktop someone is working in and
+    end it. So until the computer is restarted, changes are made for the
+    next start."""
+    try:
+        with open("/etc/nixos/sona-settings.json") as f:
+            wanted = json.load(f).get("sona.consoleLogin", {}).get("value") is True
+    except (OSError, ValueError, AttributeError):
+        wanted = False
+    running = not os.path.exists(
+        "/run/current-system/etc/systemd/system/display-manager.service")
+    return wanted != running
+
+
 def rebuild(log):
     global REBUILT
     log("Building the new system. This can take a few minutes.")
     log("Progress: Building the new system.")
-    code = run_logged(["nixos-rebuild", "switch", "--flake", flake()], Progress(log),
-                      codes=True)
+    waiting = login_change_waiting()
+    code = run_logged(["nixos-rebuild", "boot" if waiting else "switch", "--flake", flake()],
+                      Progress(log), codes=True)
+    if waiting and code == 0:
+        log("How this computer logs in was changed, so this change takes effect "
+            "when the computer is restarted.")
     # 4 means the new system is in place and running, but some background
     # service did not start. That is not a failed update, so say which
     # service it was instead of saying nothing changed.
@@ -1564,12 +1585,32 @@ def do_user_admin(name, on, log):
 
 
 def do_autologin(name, log):
+    """Automatic login as name; or with None, off: the computer then starts
+    at the text console, where Fenrir reads the login (the graphical login
+    screen doesn't talk), and start-sona starts the desktop."""
     if name is None:
-        return do_set({"services.displayManager.autoLogin.enable": False}, log)
+        done = do_set({"services.displayManager.autoLogin.enable": False,
+                       "sona.consoleLogin": True}, log)
+        if done == "Nothing to change.":
+            return "Automatic login is already off. " + CONSOLE_LOGIN_HOW
+        return ("Automatic login is off, from the next time the computer starts. "
+                + CONSOLE_LOGIN_HOW + (RESTART_SOON if login_change_waiting() else ""))
     if not any(n == name for n, *_ in people()):
         raise RuntimeError(f"There is nobody called {name}.")
-    return do_set({"services.displayManager.autoLogin.enable": True,
-                   "services.displayManager.autoLogin.user": name}, log)
+    done = do_set({"services.displayManager.autoLogin.enable": True,
+                   "services.displayManager.autoLogin.user": name,
+                   "sona.consoleLogin": REMOVE}, log)
+    if done == "Nothing to change.":
+        return f"{name} is already logged in automatically."
+    return (f"{name} is logged in automatically, from the next time the computer "
+            "starts." + (RESTART_SOON if login_change_waiting() else ""))
+
+
+RESTART_SOON = (" Restart the computer soon: until then, other changes made in Sona "
+                "Manager, such as new programs and updates, also wait for the restart.")
+CONSOLE_LOGIN_HOW = ("The computer will start at a text screen that Fenrir reads. Type "
+                     "your user name and press Enter, type your password and press "
+                     "Enter, then type start-sona and press Enter to start the desktop.")
 
 
 def zones():
@@ -5571,6 +5612,8 @@ def run_gui(update=False, tab=None):
                                   text=(f"Automatic login is on, as {current}." if on else
                                         "Automatic login is off: everyone types their "
                                         "password when the computer starts."))
+            d.format_secondary_text(
+                ("If you turn it off: " if on else "") + CONSOLE_LOGIN_HOW)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
             if on:
                 d.add_button("Turn it _off", 2)

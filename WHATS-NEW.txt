@@ -10,6 +10,21 @@ says.
 December 1, 2026
 ----------------
 
+- Turning automatic login off works now. Before, Sona Manager's
+  Accounts, Automatic login, Turn it off, gave an error and nothing
+  changed. Because the graphical login screen doesn't talk, a computer
+  with automatic login off now starts at a text screen that Fenrir, the
+  console screen reader, reads. Type your user name and press Enter,
+  type your password and press Enter, then type start-sona and press
+  Enter to start the desktop. When you log out of the desktop you are
+  back at the text screen; type exit to log out there too. To go back to
+  starting straight into the desktop: Sona Manager, Accounts, select
+  yourself, Automatic login. Turning it off or on takes effect the next
+  time the computer starts, so the desktop you are working in is never
+  closed; restart soon after, because until then other changes made in
+  Sona Manager wait for the restart too. Nothing changes unless you turn
+  automatic login off.
+
 - Cloud Storage: an account on another computer over SFTP (SSH) can now
   sign in with an SSH key file instead of a password. In Sona Manager,
   Cloud Storage, Add a cloud account, type the path of the key file or
