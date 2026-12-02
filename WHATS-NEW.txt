@@ -10,6 +10,12 @@ says.
 December 2, 2026
 ----------------
 
+- Dictation has new sounds that are louder and plainer. Two beeps going
+  up mean it is listening, two beeps going down mean it has stopped and
+  is working out what you said, three beeps going up mean the text has
+  been typed, and two low beeps mean it heard nothing or something went
+  wrong. The old sounds were quiet and easy to miss.
+
 - Speech settings have a Preview button. In Sona Manager's Speech
   category, the windows for Speech Dispatcher's engine, voice, speed,
   pitch and volume now have Preview next to the box: it says a sentence

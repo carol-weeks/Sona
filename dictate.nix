@@ -21,10 +21,45 @@
   gnused,
   curl,
   libnotify,
-  sound-theme-freedesktop,
   speechd,
+  runCommand,
+  sox,
 }:
 
+let
+  # The dictation sounds: plain, steady beeps at full loudness, made here so
+  # they are easy to tell apart and easy to hear over speech.
+  #   start   two beeps going up     listening
+  #   stop    two beeps going down   stopped listening, working it out
+  #   typed   three beeps going up   the text has been typed
+  #   error   two low beeps          heard nothing, or something went wrong
+  #   notice  one long beep          downloading the speech model
+  # Each word after the file name is pitch:seconds; pitch 0 is a silence.
+  sounds = runCommand "sona-dictate-sounds" { nativeBuildInputs = [ sox ]; } ''
+    mkdir -p $out
+    tone() {
+      file=$1; shift; parts=""; i=0
+      for p in "$@"; do
+        f=''${p%%:*}; t=''${p##*:}
+        if [ "$f" = 0 ]; then
+          sox -n -r 48000 -c 2 p$i.wav trim 0 "$t"
+        else
+          sox -n -r 48000 -c 2 p$i.wav synth "$t" sine "$f" synth "$t" sine mix "$((f * 2))" \
+            fade q 0.005 "$t" 0.012
+        fi
+        parts="$parts p$i.wav"; i=$((i + 1))
+      done
+      # shellcheck disable=SC2086
+      sox $parts "$file" norm -1
+      rm -f p*.wav
+    }
+    tone $out/start.wav 880:0.09 0:0.03 1320:0.14
+    tone $out/stop.wav 1320:0.09 0:0.03 880:0.14
+    tone $out/typed.wav 1047:0.08 0:0.02 1319:0.08 0:0.02 1568:0.18
+    tone $out/error.wav 330:0.16 0:0.07 247:0.3
+    tone $out/notice.wav 660:0.3
+  '';
+in
 writeShellApplication {
   name = "sona-dictate";
   runtimeInputs = [ whisper-cpp pipewire pulseaudio xdotool xclip coreutils gnused curl libnotify speechd ];
@@ -33,16 +68,16 @@ writeShellApplication {
     dir="''${XDG_DATA_HOME:-$HOME/.local/share}/sona-dictate"
     model="$dir/ggml-$model_name.bin"
     run="''${XDG_RUNTIME_DIR:-/tmp}/sona-dictate"
-    sounds=${sound-theme-freedesktop}/share/sounds/freedesktop/stereo
-    say() { paplay "$sounds/$1.oga" 2>/dev/null & }
+    sounds=${sounds}
+    say() { paplay "$sounds/$1.wav" 2>/dev/null & }
 
     mkdir -p "$run"
     if [ ! -f "$model" ]; then
       notify-send "Dictation" "Downloading the speech model (about 190 MB). This happens once." || true
-      say message
+      say notice
       mkdir -p "$dir"
       (cd "$dir" && whisper-cpp-download-ggml-model "$model_name" . >/dev/null 2>&1) || {
-        say dialog-warning
+        say error
         notify-send "Dictation" "Couldn't download the speech model. Is the internet connected?" || true
         exit 1
       }
@@ -53,19 +88,19 @@ writeShellApplication {
       kill -INT "$(cat "$run/pid")" 2>/dev/null || true
       while kill -0 "$(cat "$run/pid")" 2>/dev/null; do sleep 0.05; done
       rm -f "$run/pid"
-      say service-logout
+      say stop
       text=$(whisper-cli -m "$model" -f "$run/speech.wav" -nt -np -t "$(nproc)" 2>/dev/null \
         | tr '\n' ' ' \
         | sed -e 's/\[[^]]*\]//g' -e 's/([^)]*)//g' \
               -e 's/  */ /g' -e 's/^ //' -e 's/ $//') || text=""
       rm -f "$run/speech.wav"
       if [ -z "$text" ]; then
-        say dialog-warning
+        say error
         exit 0
       fi
       printf '%s' "$text" | xclip -selection clipboard
       xdotool type --clearmodifiers --delay 6 -- "$text"
-      say complete
+      say typed
       # Read back what was typed, so you can check it. To switch this off,
       # create the file ~/.config/sona/dictate-quiet.
       if [ ! -e "$HOME/.config/sona/dictate-quiet" ]; then
@@ -77,7 +112,7 @@ writeShellApplication {
       rm -f "$run/speech.wav"
       pw-record --rate 16000 --channels 1 --format s16 "$run/speech.wav" &
       echo $! > "$run/pid"
-      say service-login
+      say start
     fi
   '';
 }
