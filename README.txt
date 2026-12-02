@@ -432,7 +432,16 @@ is moved to stable later. On testing you see new things first and help
 find problems, and now and then something may not work until it is
 fixed. Choose in Sona Manager, Update and Help, "Stable or testing
 version", or type "sona track testing" or "sona track stable" in a
-terminal. You can change back at any time.
+terminal. You can change back at any time, and your own files are not
+touched either way. If the testing version ever leaves the computer
+unusable, restart it, pick an older version in the boot menu (see below),
+and then change back to stable. Only the last three versions are kept, so
+if you updated several times on testing they may all be testing versions;
+start the newest one that works, then change back to stable.
+
+For people who change Sona: the testing version must not save settings
+in /etc/nixos in a form the stable version can't read, or going back to
+stable would fail.
 
 Your computer's own part is in /etc/nixos:
 
@@ -450,7 +459,10 @@ Your computer's own part is in /etc/nixos:
 
 Every change you make creates a new version of the system. The old
 versions stay in the boot menu, so if a change breaks something, restart
-and pick the previous version.
+and pick the previous version. The boot menu lists the newest version
+first. You don't need to see the screen: right after the boot menu beeps,
+press Down Arrow once and then Enter to start the version before. Press
+Down Arrow twice for the one before that.
 
 
 Changing your system
@@ -497,7 +509,8 @@ terminal, the same thing is:
     sona update
 
 If something is wrong after an update, restart and pick the previous
-version in the boot menu.
+version in the boot menu: right after it beeps, press Down Arrow once and
+then Enter.
 
 
 Good to know
@@ -507,5 +520,8 @@ Good to know
 - SSH is on, so you can log in to your computer from another computer on
   your network with your user name and password.
 - Syncthing runs for your user. Open it from the menu (Syncthing Web UI).
-- Old system versions are cleaned up once a week: versions older than 30
-  days are deleted, and the boot menu keeps the newest 10.
+- Old system versions are cleaned up once a week (you can change this in
+  Sona Manager, Disk Space, Scheduled cleaning): the current version and
+  the two before it are kept, so the boot menu has those three. Other old
+  versions, such as per-person installs and desktop settings, are deleted
+  after 30 days.
