@@ -19,6 +19,10 @@ Terminal:
                          ends it)
     sona gethelp         let a helper connect with Linda Remote (stophelp ends it)
     sona backup DIR      back up your files (restore-files DIR copies them back)
+    sona clean-schedule week on off
+                         scheduled cleaning: how often (never, day, week or
+                         month), old system versions on or off, old system
+                         logs on or off
     sona save-setup DIR  save your programs, services and Linda settings
                          (restore-setup DIR puts them back)
     sona fingerprint     set up your fingerprint (also: fingerprint test,
@@ -2399,6 +2403,7 @@ def disk_report():
         oldest = time.strftime("%d %B %Y", time.localtime(os.lstat(versions[0]).st_mtime))
         rows.append(("System versions kept", f"{len(versions)}, the oldest from {oldest}. "
                      "Old ones let Undo go back; cleaning up removes the old ones."))
+    rows.append(("Scheduled cleaning", clean_schedule_words()))
     home = os.path.expanduser("~")
     for name, path in (("Trash", os.path.join(home, ".local/share/Trash")),
                        ("Cache (temporary files programs keep)", os.path.join(home, ".cache"))):
@@ -2453,6 +2458,198 @@ def clear_cache():
             except OSError:
                 pass
     return "The cache is cleared. Programs make new cache files as they need them."
+
+
+# ---------- Scheduled cleaning ----------
+
+# A timer runs "sona clean-scheduled" (as root, for the system) and one in
+# each person's account runs "sona clean-home-scheduled" once a day; they
+# clean only when it is due. What to clean and how often is kept in two
+# small files, so changing it needs no rebuild.
+CLEAN_SYSTEM_FILE = "/var/lib/sona/cleaning.json"
+CLEAN_SYSTEM_STAMP = "/var/lib/sona/last-clean"
+CLEAN_HOME_FILE = os.path.expanduser("~/.config/sona/cleaning.json")
+CLEAN_HOME_STAMP = os.path.expanduser("~/.local/state/sona/last-clean")
+CLEAN_EVERY = [("never", "Never"), ("day", "Every day"), ("week", "Every week"),
+               ("month", "Every month")]
+CLEAN_DAYS = {"day": 1, "week": 7, "month": 30}
+# What Sona has always done: once a week, old system versions.
+CLEAN_SYSTEM_DEFAULT = {"every": "week", "system": True, "logs": False}
+CLEAN_HOME_DEFAULT = {"every": "week", "trash": False, "cache": False}
+CLEAN_OLDER_THAN = 30    # days: trash, cache and logs older than this go
+
+
+def clean_settings(path, default):
+    got = load_json(path, {})
+    if not isinstance(got, dict):
+        got = {}
+    out = {k: got.get(k, v) for k, v in default.items()}
+    if out["every"] not in dict(CLEAN_EVERY):
+        out["every"] = default["every"]
+    return out
+
+
+def clean_due(stamp, every):
+    import time
+    days = CLEAN_DAYS.get(every)
+    if not days:
+        return False
+    try:
+        last = os.path.getmtime(stamp)
+    except OSError:
+        return True
+    # An hour of slack, so a timer that fires a little early still counts.
+    return time.time() - last >= days * 86400 - 3600
+
+
+def clean_done(stamp):
+    os.makedirs(os.path.dirname(stamp), exist_ok=True)
+    with open(stamp, "w") as f:
+        f.write("")
+
+
+def clean_schedule_words():
+    """One sentence saying what is cleaned and how often, for Disk Space."""
+    system = clean_settings(CLEAN_SYSTEM_FILE, CLEAN_SYSTEM_DEFAULT)
+    home = clean_settings(CLEAN_HOME_FILE, CLEAN_HOME_DEFAULT)
+    out = []
+    for s, parts in ((system, (("system", "old system versions"), ("logs", "old system logs"))),
+                     (home, (("trash", "old files in the trash"),
+                             ("cache", "cache files not used lately")))):
+        what = [words for key, words in parts if s[key]]
+        if what and s["every"] != "never":
+            out.append(f"{dict(CLEAN_EVERY)[s['every']].lower()}: " + " and ".join(what))
+    return "; ".join(out) if out else "off"
+
+
+def do_clean_schedule(every, system, logs):
+    """Save the system part of the cleaning schedule (root)."""
+    if every not in dict(CLEAN_EVERY):
+        raise RuntimeError("How often has to be never, day, week or month.")
+    os.makedirs(os.path.dirname(CLEAN_SYSTEM_FILE), exist_ok=True)
+    save_json(CLEAN_SYSTEM_FILE, {"every": every, "system": bool(system), "logs": bool(logs)})
+    return "The cleaning schedule is saved."
+
+
+def save_home_clean_schedule(every, trash, cache):
+    os.makedirs(os.path.dirname(CLEAN_HOME_FILE), exist_ok=True)
+    with open(CLEAN_HOME_FILE, "w") as f:
+        json.dump({"every": every, "trash": bool(trash), "cache": bool(cache)}, f,
+                  indent=2, sort_keys=True)
+        f.write("\n")
+
+
+def clean_system_scheduled(log=print):
+    """Run by the daily timer as root: clean the system if it is due."""
+    s = clean_settings(CLEAN_SYSTEM_FILE, CLEAN_SYSTEM_DEFAULT)
+    if not flake():
+        return "This is the live system, so there is nothing to clean."
+    if not (s["system"] or s["logs"]) or not clean_due(CLEAN_SYSTEM_STAMP, s["every"]):
+        return "Nothing is due for cleaning."
+    done = []
+    if s["system"]:
+        # Keep the current system version and the two before it (for Undo
+        # and the boot menu), then delete what nothing uses any more. Other
+        # old versions (per-person installs, desktop settings) go after 30
+        # days.
+        log("Removing old system versions and files nothing uses.")
+        subprocess.run(["nix-env", "--profile", "/nix/var/nix/profiles/system",
+                        "--delete-generations", "+3"], capture_output=True)
+        r = subprocess.run(["nix-collect-garbage", "--delete-older-than",
+                            f"{CLEAN_OLDER_THAN}d"], capture_output=True, text=True)
+        freed = next((ln.strip() for ln in r.stdout.splitlines()[::-1] if "freed" in ln), "")
+        subprocess.run(["/run/current-system/bin/switch-to-configuration", "boot"],
+                       capture_output=True)
+        done.append("old system versions" + (f" ({freed})" if freed else ""))
+    if s["logs"]:
+        log(f"Removing system logs older than {CLEAN_OLDER_THAN} days.")
+        subprocess.run(["journalctl", f"--vacuum-time={CLEAN_OLDER_THAN}d"],
+                       capture_output=True)
+        done.append("old system logs")
+    clean_done(CLEAN_SYSTEM_STAMP)
+    return "Scheduled cleaning removed " + " and ".join(done) + "."
+
+
+def clean_old_trash(days=CLEAN_OLDER_THAN):
+    """Delete what has been in the trash more than days days. Returns how
+    many things went."""
+    import datetime
+    import urllib.parse
+    trash = os.path.expanduser("~/.local/share/Trash")
+    info = os.path.join(trash, "info")
+    limit = datetime.datetime.now() - datetime.timedelta(days=days)
+    gone = 0
+    for name in os.listdir(info) if os.path.isdir(info) else []:
+        if not name.endswith(".trashinfo"):
+            continue
+        when = None
+        try:
+            with open(os.path.join(info, name), errors="replace") as f:
+                for line in f:
+                    if line.startswith("DeletionDate="):
+                        when = datetime.datetime.fromisoformat(line.split("=", 1)[1].strip())
+        except (OSError, ValueError):
+            continue
+        if when is None or when.replace(tzinfo=None) > limit:
+            continue
+        target = os.path.join(trash, "files", name[:-len(".trashinfo")])
+        try:
+            if os.path.isdir(target) and not os.path.islink(target):
+                shutil.rmtree(target, ignore_errors=True)
+            elif os.path.lexists(target):
+                os.remove(target)
+            os.remove(os.path.join(info, name))
+            gone += 1
+        except OSError:
+            pass
+    return gone
+
+
+def clean_old_cache(days=CLEAN_OLDER_THAN):
+    """Delete cache files nothing has read or changed for days days, and
+    the folders that leaves empty. Returns how many bytes went."""
+    import time
+    cache = os.path.expanduser("~/.cache")
+    limit = time.time() - days * 86400
+    freed = 0
+    for d in os.listdir(cache) if os.path.isdir(cache) else []:
+        top = os.path.join(cache, d)
+        if d == "sona" or os.path.islink(top):
+            continue
+        if not os.path.isdir(top):
+            tops = [(cache, [], [d])]
+        else:
+            tops = os.walk(top, topdown=False, onerror=lambda e: None)
+        for root, dirs, files in tops:
+            for f in files:
+                path = os.path.join(root, f)
+                try:
+                    st = os.lstat(path)
+                    if max(st.st_atime, st.st_mtime) < limit:
+                        os.remove(path)
+                        freed += st.st_size
+                except OSError:
+                    pass
+            if root != cache:
+                try:
+                    os.rmdir(root)    # only works when it is empty
+                except OSError:
+                    pass
+    return freed
+
+
+def clean_home_scheduled():
+    """Run by the daily timer in each person's account."""
+    s = clean_settings(CLEAN_HOME_FILE, CLEAN_HOME_DEFAULT)
+    if not (s["trash"] or s["cache"]) or not clean_due(CLEAN_HOME_STAMP, s["every"]):
+        return "Nothing is due for cleaning."
+    done = []
+    if s["trash"]:
+        done.append(f"{clean_old_trash()} old things from the trash")
+    if s["cache"]:
+        done.append(f"{size_text(clean_old_cache())} of old cache files")
+    clean_done(CLEAN_HOME_STAMP)
+    return "Scheduled cleaning removed " + " and ".join(done) + "."
 
 
 # ---------- Health check ----------
@@ -3998,6 +4195,9 @@ def cli(argv):
         return run_gui(update="--update" in argv, tab=tab)
     if argv[0] == "notify":
         return notify_at_login()
+    if argv[0] == "clean-home-scheduled":
+        print(clean_home_scheduled())
+        return 0
     if argv[0] == "tour":
         return tour()
     if argv[0] == "welcome":
@@ -4120,6 +4320,19 @@ def cli(argv):
                 print("Say where to, for example: sona save-setup /run/media/$USER/MYDRIVE")
                 return 2
             print(save_setup(args[0], log))
+        elif cmd in ("clean-schedule", "clean-scheduled"):
+            code = as_root(argv)
+            if code is not None:
+                return code
+            if cmd == "clean-scheduled":
+                print(clean_system_scheduled(log))
+            elif len(args) != 3:
+                print("Say how often (never, day, week or month), then on or off for "
+                      "old system versions, then on or off for old system logs. "
+                      "For example: sona clean-schedule week on off")
+                return 2
+            else:
+                print(do_clean_schedule(args[0], args[1] == "on", args[2] == "on"))
         elif cmd in ("revert", "clean", "printer-find", "printer-add", "printer-remove"):
             code = as_root(argv)
             if code is not None:
@@ -4350,7 +4563,9 @@ a test page, choose the one things print to, and scan a page into your
 Documents folder.
 
 Disk Space: what is using the drive, and buttons to clean up old system
-versions, empty the trash and clear the cache.
+versions, empty the trash and clear the cache. Scheduled cleaning chooses
+what Sona cleans by itself and how often: old system versions, old system
+logs, old files in your trash and old cache files.
 
 Health Check: checks the internet, sound, Linda, disk space, background
 services, battery, clock and updates, and says what to do about
@@ -5469,8 +5684,10 @@ def run_gui(update=False, tab=None):
 
         def form(self, title, fields, ok="_OK", check=None):
             """A small dialog: fields are (label, kind, value) with kind
-            "text", "password", "check" or "file" (a text box with a Browse
-            button beside it). Returns the values, or None."""
+            "text", "password", "check", "file" (a text box with a Browse
+            button beside it) or "choice" (a list to pick one from; its value
+            is (choices, the one picked now) with choices a list of (id,
+            words)). Returns the values, or None."""
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
             d.add_button(ok, Gtk.ResponseType.OK)
@@ -5483,6 +5700,17 @@ def run_gui(update=False, tab=None):
                     w = Gtk.CheckButton.new_with_mnemonic(label)
                     w.set_active(bool(value))
                     grid.attach(w, 0, i, 2, 1)
+                elif kind == "choice":
+                    lab = Gtk.Label.new_with_mnemonic(label)
+                    lab.set_xalign(0)
+                    w = Gtk.ComboBoxText()
+                    for ident, words in value[0]:
+                        w.append(ident, words)
+                    w.set_active_id(value[1])
+                    lab.set_mnemonic_widget(w)
+                    w.get_accessible().set_name(label.replace("_", "").rstrip(":"))
+                    grid.attach(lab, 0, i, 1, 1)
+                    grid.attach(w, 1, i, 1, 1)
                 else:
                     lab = Gtk.Label.new_with_mnemonic(label)
                     lab.set_xalign(0)
@@ -5509,8 +5737,9 @@ def run_gui(update=False, tab=None):
                 if d.run() != Gtk.ResponseType.OK:
                     d.destroy()
                     return None
-                values = [w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_text()
-                          for w in widgets]
+                values = [w.get_active_id() if isinstance(w, Gtk.ComboBoxText)
+                          else w.get_active() if isinstance(w, Gtk.CheckButton)
+                          else w.get_text() for w in widgets]
                 problem = check(values) if check else None
                 if not problem:
                     d.destroy()
@@ -8107,6 +8336,7 @@ def run_gui(update=False, tab=None):
                 ("Clear the cache", lambda: self.disk_user(
                     "Clear the cache? Programs may be slower the first time after.",
                     clear_cache)),
+                ("Scheduled cleaning", self.disk_schedule),
                 ("Look again", self.refresh_disk),
             ])
             page.on_show = lambda: None if self.disk.get_row_at_index(0) else self.refresh_disk()
@@ -8127,6 +8357,42 @@ def run_gui(update=False, tab=None):
                 self.work("Cleaning up. This can take a few minutes.",
                           self.as_root(["clean"]),
                           lambda r, e: (self.refresh_disk(), self.tell(r, e)))
+
+        def disk_schedule(self):
+            """Choose what is cleaned by itself, and how often."""
+            system = clean_settings(CLEAN_SYSTEM_FILE, CLEAN_SYSTEM_DEFAULT)
+            home = clean_settings(CLEAN_HOME_FILE, CLEAN_HOME_DEFAULT)
+            # One "how often" for everything; show the system's.
+            every = system["every"] if (system["system"] or system["logs"]) else home["every"]
+            got = self.form("Scheduled cleaning", [
+                ("_How often Sona cleans up by itself:", "choice", (CLEAN_EVERY, every)),
+                ("Old system _versions and files nothing uses (keeps this version "
+                 "and the two before it, for Undo)", "check", system["system"]),
+                (f"System _logs older than {CLEAN_OLDER_THAN} days", "check", system["logs"]),
+                (f"Files that have been in my _trash more than {CLEAN_OLDER_THAN} days",
+                 "check", home["trash"]),
+                (f"Cache _files nothing has used for {CLEAN_OLDER_THAN} days", "check",
+                 home["cache"]),
+            ], ok="_Save")
+            if not got:
+                return
+            every, sys_on, logs_on, trash_on, cache_on = got
+            try:
+                save_home_clean_schedule(every, trash_on, cache_on)
+            except OSError as e:
+                self.tell(f"Couldn't save the schedule: {e}", True)
+                return
+            new_system = {"every": every, "system": sys_on, "logs": logs_on}
+            if new_system == system:
+                self.tell("The cleaning schedule is saved.")
+                self.refresh_disk()
+                return
+            if not self.need_installed():
+                return
+            self.work("Saving the cleaning schedule. You may be asked for your password.",
+                      self.as_root(["clean-schedule", every, "on" if sys_on else "off",
+                                    "on" if logs_on else "off"]),
+                      lambda r, e: (self.refresh_disk(), self.tell(r, e)))
 
         def disk_user(self, question, fn):
             if self.ask(question):

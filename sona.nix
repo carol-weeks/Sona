@@ -520,16 +520,29 @@ in
 
   # Stores identical files only once, which saves disk space.
   nix.settings.auto-optimise-store = true;
-  # Once a week: keep the current system version and the two before it
-  # (for Undo and the boot menu) and delete the older ones, then delete
-  # anything nothing uses any more. Other old versions (per-person installs,
-  # desktop settings) go after 30 days.
-  nix.gc = {
-    automatic = true;
-    dates = "weekly";
-    options = "--delete-older-than 30d";
+  # Scheduled cleaning. Once a day a timer runs "sona clean-scheduled",
+  # which cleans when it is due. Unless it was changed in Sona Manager
+  # (Disk Space, Scheduled cleaning) that is once a week: keep the current
+  # system version and the two before it (for Undo and the boot menu) and
+  # delete the older ones, then delete anything nothing uses any more. Other
+  # old versions (per-person installs, desktop settings) go after 30 days.
+  # Each person's trash and cache have their own timer (home.nix).
+  systemd.services.sona-clean = {
+    description = "Sona's scheduled cleaning";
+    path = [ config.nix.package config.systemd.package ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "/run/current-system/sw/bin/sona clean-scheduled";
+    };
   };
-  systemd.services.nix-gc.preStart = ''
-    ${config.nix.package}/bin/nix-env --profile /nix/var/nix/profiles/system --delete-generations +3
-  '';
+  systemd.timers.sona-clean = {
+    description = "Sona's scheduled cleaning, checked once a day";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "daily";
+      # If the computer was off at the time, do it after it starts.
+      Persistent = true;
+      RandomizedDelaySec = "1h";
+    };
+  };
 }
