@@ -9,6 +9,9 @@ Terminal:
     sona try NAME        run a program once without installing it
     sona check           see whether updates are available
     sona update          update everything
+    sona track           say whether this computer gets the stable or the
+                         testing version of Sona; sona track testing (or
+                         stable) changes it
     sona undo            go back to the system before the last change
     sona service         list services; sona service NAME on (or off)
     sona service --all [WORDS]
@@ -398,6 +401,67 @@ def do_update(log):
         return (f"Everything is up to date. Restart the computer to finish: {later} "
                 "changed, and the new version is used after a restart.")
     return "Everything is up to date. No restart is needed."
+
+
+# ---------- stable or testing ----------
+
+# Sona has two versions. Stable (the main branch) is what everyone gets
+# unless they choose otherwise. Testing (the testing branch) gets every
+# change as soon as it is made; what works well there is moved to stable.
+# Which one a computer follows is one line in its flake.nix.
+SONA_URL = "github:chasecichorz/Sona"
+TRACKS = {"stable": SONA_URL, "testing": SONA_URL + "/testing"}
+TRACK_LINE = re.compile(r'(inputs\.sona\.url\s*=\s*")([^"]*)(")')
+TRACK_WORDS = {
+    "stable": "the stable version of Sona: changes arrive after they have been "
+              "tried out in the testing version",
+    "testing": "the testing version of Sona: every change arrives as soon as it "
+               "is made, before it has been tried for long",
+}
+
+
+def flake_nix():
+    return os.path.join((flake() or "/etc/nixos#").split("#")[0], "flake.nix")
+
+
+def update_track():
+    """"stable" or "testing"; None if this computer's flake.nix gets Sona
+    from somewhere else (a copy on disk, someone's own version)."""
+    try:
+        with open(flake_nix()) as f:
+            m = TRACK_LINE.search(f.read())
+    except OSError:
+        return None
+    url = m.group(2) if m else None
+    if url in (SONA_URL, SONA_URL + "/main"):
+        return "stable"
+    return "testing" if url == TRACKS["testing"] else None
+
+
+def do_track(name, log):
+    """Follow the stable or the testing version, and update to it now."""
+    need_flake()
+    if name not in TRACKS:
+        raise RuntimeError("Say stable or testing: sona track testing")
+    now = update_track()
+    if now is None:
+        raise RuntimeError("This computer's flake.nix gets Sona from somewhere "
+                           "else, so that can't be changed here.")
+    if now == name:
+        return f"This computer already gets {TRACK_WORDS[name]}."
+    path = flake_nix()
+    with open(path) as f:
+        old = f.read()
+    write_file(path, TRACK_LINE.sub(
+        lambda m: m.group(1) + TRACKS[name] + m.group(3), old, count=1))
+    log(f"Changing to the {name} version of Sona.")
+    try:
+        result = do_update(log)
+    except RuntimeError:
+        # Stay on the version that works.
+        write_file(path, old)
+        raise
+    return f"This computer now gets {TRACK_WORDS[name]}. {result}"
 
 
 def do_undo(log):
@@ -1817,7 +1881,9 @@ def installed_versions():
             day = datetime.date.fromtimestamp(locked["lastModified"])
             rev = locked.get("rev", "")[:7]
             out.append((label, f"from {day.strftime('%B')} {day.day}, {day.year}"
-                               + (f" ({rev})" if rev else "")))
+                               + (f" ({rev})" if rev else "")
+                               + (", testing version" if key == "sona"
+                                  and update_track() == "testing" else "")))
     return out
 
 
@@ -3236,7 +3302,9 @@ REBUILT = False
 def managed_files():
     directory = (flake() or "/etc/nixos#").split("#")[0]
     return [APPS_FILE, SERVICES_FILE, EXTRA_FILE, SETTINGS_FILE, USERS_FILE,
-            HARDWARE_FILE, os.path.join(directory, "flake.lock")]
+            HARDWARE_FILE, os.path.join(directory, "flake.lock"),
+            # Stable or testing is a line in flake.nix, so Undo covers it.
+            os.path.join(directory, "flake.nix")]
 
 
 def snapshot():
@@ -4651,6 +4719,16 @@ def cli(argv):
             else:
                 result = do_undo(log)
             result_out(result)
+        elif cmd == "track":
+            if not args:
+                now = update_track()
+                print(f"This computer gets {TRACK_WORDS[now]}." if now else
+                      "This computer's flake.nix gets Sona from somewhere else.")
+            else:
+                code = as_root(argv)
+                if code is not None:
+                    return code
+                result_out(do_track(args[0], log))
         elif cmd in ("help", "-h", "--help"):
             print(__doc__.strip())
         else:
@@ -5152,6 +5230,7 @@ def run_gui(update=False, tab=None):
             for label, cb in (("_Check for updates", self.check),
                               ("Update every_thing", self.update),
                               ("Und_o last change", self.undo),
+                              ("Stable or testi_ng version...", self.track),
                               ("Get help from the de_veloper", lambda: self.get_help(True)),
                               ("_Done getting help", lambda: self.get_help(False)),
                               ("Get help from a sighted helper (TeamViewer)",
@@ -5614,6 +5693,36 @@ def run_gui(update=False, tab=None):
                 return "Everything is up to date."
             self.work("Checking for updates.", fn,
                       lambda r, e: self.tell(r, e))
+
+        def track(self):
+            if not self.need_installed():
+                return
+            now = update_track()
+            if now is None:
+                self.tell("This computer's flake.nix gets Sona from somewhere "
+                          "else, so that can't be changed here.", True)
+                return
+            other = "stable" if now == "testing" else "testing"
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.NONE,
+                                  text=f"This computer gets {TRACK_WORDS[now]}.")
+            d.format_secondary_text(
+                "The testing version gets every change to Sona as soon as it is "
+                "made. You see new things first and help find problems, and now "
+                "and then something may not work until it is fixed. The stable "
+                "version gets the same changes later, after they have been tried "
+                "out in testing. You can change back at any time, and Undo last "
+                "change also puts it back.\n\nChanging updates the computer now, "
+                "which can take a while.")
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button(f"_Get the {other} version", 1)
+            answer = d.run()
+            d.destroy()
+            if answer == 1:
+                self.work(f"Changing to the {other} version and updating. This can "
+                          "take a while. You may be asked for your password.",
+                          self.as_root(["track", other]))
 
         def undo(self):
             if not self.need_installed():
