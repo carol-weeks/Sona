@@ -10,6 +10,17 @@ says.
 December 1, 2026
 ----------------
 
+- Cloud Storage: an account on another computer over SFTP (SSH) can now
+  sign in with an SSH key file instead of a password. In Sona Manager,
+  Cloud Storage, Add a cloud account, type the path of the key file or
+  press Browse to pick it; Browse starts in your .ssh folder. If the key
+  has a passphrase, type it in the box below. Leave the key file empty
+  to sign in with a password as before.
+
+- Cloud Storage: an SFTP account can use a port other than 22. The form
+  has a Port box that starts at 22; leave it alone if you were not told
+  a port. Typing the port after the address, like name:2222, works too.
+
 - New optional program: Station, radio broadcasting from the terminal,
   made for screen readers. It runs live shows: a playlist, a music
   library, carts (jingles on the function keys), TeamTalk callers put on

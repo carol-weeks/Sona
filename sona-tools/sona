@@ -985,7 +985,10 @@ CLOUD_KINDS = [
      [("host", "Computer name or address:", "text"),
       ("port", "Port (leave it at 22 unless the other computer uses another one):",
        "text", "22"),
-      ("user", "User name:", "text"), ("pass", "Password:", "password")]),
+      ("user", "User name:", "text"),
+      ("pass", "Password (leave empty if you sign in with a key file):", "password"),
+      ("key_file", "SSH key file (leave empty if you sign in with a password):", "file"),
+      ("key_file_pass", "Passphrase of the key file, if it has one:", "password")]),
 ]
 CLOUD_DIR = os.path.expanduser("~/Cloud")
 
@@ -5425,7 +5428,8 @@ def run_gui(update=False, tab=None):
 
         def form(self, title, fields, ok="_OK", check=None):
             """A small dialog: fields are (label, kind, value) with kind
-            "text", "password" or "check". Returns the values, or None."""
+            "text", "password", "check" or "file" (a text box with a Browse
+            button beside it). Returns the values, or None."""
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
             d.add_button(ok, Gtk.ResponseType.OK)
@@ -5450,6 +5454,13 @@ def run_gui(update=False, tab=None):
                     w.get_accessible().set_name(label.replace("_", "").rstrip(":"))
                     grid.attach(lab, 0, i, 1, 1)
                     grid.attach(w, 1, i, 1, 1)
+                    if kind == "file":
+                        what = label.replace("_", "").split("(")[0].strip().rstrip(":")
+                        b = Gtk.Button.new_with_label("Browse")
+                        b.get_accessible().set_name("Browse for the " + what)
+                        b.connect("clicked", lambda _b, w=w, what=what, d=d:
+                                  self.browse_into(w, "Choose the " + what, d))
+                        grid.attach(b, 2, i, 1, 1)
                 widgets.append(w)
             d.get_content_area().pack_start(grid, True, True, 0)
             d.show_all()
@@ -5464,6 +5475,25 @@ def run_gui(update=False, tab=None):
                     d.destroy()
                     return values
                 self.tell(problem, True)
+
+        def browse_into(self, entry, title, parent):
+            """Pick a file and put its path in a text box. Starts in ~/.ssh,
+            which is where SSH keys live, with hidden files shown."""
+            d = Gtk.FileChooserDialog(title=title, transient_for=parent, modal=True,
+                                      action=Gtk.FileChooserAction.OPEN)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button("_Choose", Gtk.ResponseType.OK)
+            d.set_show_hidden(True)
+            now = os.path.expanduser(entry.get_text().strip())
+            ssh = os.path.expanduser("~/.ssh")
+            if now and os.path.exists(now):
+                d.set_filename(now)
+            else:
+                d.set_current_folder(ssh if os.path.isdir(ssh) else os.path.expanduser("~"))
+            if d.run() == Gtk.ResponseType.OK and d.get_filename():
+                entry.set_text(d.get_filename())
+            d.destroy()
+            entry.grab_focus()
 
         def add_person(self):
             if not self.need_installed():
@@ -7458,10 +7488,25 @@ def run_gui(update=False, tab=None):
                 self.say(f"There is already an account called {name}.")
                 return
             settings = {} if how == "browser" else {
-                key: value for key, value in zip(keys, got[1:])}
+                key: value for key, value in zip(keys, got[1:]) if value}
             if kind == "sftp":
                 settings["host"], settings["port"] = split_host_port(
                     settings.get("host", ""), settings.get("port", "22"))
+            if settings.get("key_file"):
+                key = os.path.expanduser(settings["key_file"].strip())
+                if key.endswith(".pub") and os.path.isfile(key[:-4]):
+                    key = key[:-4]    # they picked the public half; use the private one
+                try:
+                    with open(key, errors="replace") as f:
+                        private = "PRIVATE KEY" in f.read(4096)
+                except OSError:
+                    self.say(f"There is no key file at {key}.")
+                    return
+                if not private:
+                    self.say(f"{key} is not a private SSH key. Choose the key file "
+                             "whose name does not end in .pub.")
+                    return
+                settings["key_file"] = key
             if kind == "webdav":
                 settings["vendor"] = "nextcloud" if "remote.php" in settings.get("url", "") \
                     else "other"
