@@ -10,6 +10,22 @@ says.
 December 1, 2026
 ----------------
 
+- Check for updates repairs itself after a power cut. A forced
+  power-off could damage a small download cache, and then every check
+  asked "Is the internet connected?" although it was. Now the damaged
+  cache is cleared and the check tried again by itself, and if a check
+  still fails, the message gives the actual reason.
+
+- There are two Sona ISOs now. The regular one is for most computers.
+  The NVIDIA one, with "nvidia" in its file name, is for computers with
+  an NVIDIA GTX 16, RTX or newer graphics card: it runs NVIDIA's own
+  driver from the first start and installs it with Sona, and on a
+  laptop that also has built-in graphics it sets up PRIME, so the
+  built-in graphics run the desktop and the NVIDIA card is there for
+  games. Installing from the regular ISO on an NVIDIA computer still
+  works: it starts on the free driver, and Sona Manager's Hardware
+  category sets NVIDIA's driver up afterwards.
+
 - NVIDIA graphics are found now. A mistake made Sona treat every real
   computer as a virtual machine, so the installer never set up NVIDIA's
   driver and Sona Manager's Hardware category said nothing was wrong.

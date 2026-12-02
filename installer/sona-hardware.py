@@ -110,6 +110,16 @@ def sona_hardware(sysfs="/sys"):
             out.append(
                 "  # The NVIDIA card here is too old for NVIDIA's current drivers, so it\n"
                 "  # uses the free nouveau driver.\n\n")
+        elif not (module_loaded("nvidia", sysfs) and driver[0] == "stable"):
+            # NVIDIA's driver is only on the NVIDIA edition of the Sona ISO
+            # (iso-nvidia.nix), and only the current one. Installing from the
+            # regular ISO, or with a card that needs the older driver, it
+            # would have to be downloaded and built in the middle of the
+            # install, so that is left to Sona Manager afterwards.
+            out.append(
+                "  # This computer has NVIDIA graphics. NVIDIA's driver wasn't on the\n"
+                "  # ISO it was installed from, so it starts on the free nouveau\n"
+                "  # driver. To set NVIDIA's driver up: Sona Manager, Hardware.\n\n")
         else:
             package, open_modules = driver
             prime = is_laptop(sysfs) and builtin
