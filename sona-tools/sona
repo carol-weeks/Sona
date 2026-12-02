@@ -3043,14 +3043,99 @@ def set_speechd(values):
                    capture_output=True)
 
 
+SPEECHD_VOICE_TYPES = ["MALE1", "MALE2", "MALE3", "FEMALE1", "FEMALE2", "FEMALE3",
+                       "CHILD_MALE", "CHILD_FEMALE"]
+
+
+def rhvoice_voices():
+    """RHVoice's installed voices: (name, gender), in RHVoice's own order
+    (by name), read from the voice.info file each voice comes with."""
+    found = []
+    for line in read(SPEECHD_SYSTEM).splitlines():
+        m = re.match(r'\s*AddModule\s+"?rhvoice"?\s+"?([^"\s]+)', line)
+        if m:
+            base = os.path.join(m.group(1).split("/libexec/")[0], "share/RHVoice/voices")
+            try:
+                names = os.listdir(base)
+            except OSError:
+                names = []
+            for d in names:
+                info = dict(ln.split("=", 1) for ln in
+                            read(os.path.join(base, d, "voice.info")).splitlines() if "=" in ln)
+                if info.get("name"):
+                    found.append((info["name"], info.get("gender", "")))
+            break
+    return sorted(found)
+
+
+def speechd_voices(engine):
+    """The voices Speech Dispatcher's "voice" setting can choose with this
+    engine: [(voice type, what the engine really speaks with)]. Speech
+    Dispatcher only knows eight voice types (male 1 to 3, female 1 to 3,
+    child male and child female), and each engine turns them into its own
+    voices, so the names here come from the engines:
+      - OpenEVV (speechd/openevv.c in its source): Eloquence's presets. Both
+        child types are the same voice. Elderly Male 1 has no voice type.
+      - RHVoice (src/sd_module/config_tts.cpp): male 1 to 3 are its first
+        three male voices by name, female 1 to 3 its first three female
+        ones. It has no child voices.
+      - eSpeak NG and any other engine: the types as they are; eSpeak makes
+        each one from its own voice (a variant, or a younger age)."""
+    if engine == "openevv":
+        return [("MALE1", "Adult Male 1"), ("MALE2", "Adult Male 2"),
+                ("MALE3", "Adult Male 3"), ("FEMALE1", "Adult Female 1"),
+                ("FEMALE2", "Adult Female 2"), ("FEMALE3", "Elderly Female 1"),
+                ("CHILD_MALE", "Child 1")]
+    if engine == "rhvoice":
+        voices = rhvoice_voices()
+        out = []
+        for gender, kind in (("male", "MALE"), ("female", "FEMALE")):
+            names = [n for n, g in voices if g == gender][:3]
+            out += [(f"{kind}{i}", f"{name} ({gender} {i})")
+                    for i, name in enumerate(names, 1)]
+        if out:
+            return out
+    labels = {"MALE1": "Male 1", "MALE2": "Male 2", "MALE3": "Male 3",
+              "FEMALE1": "Female 1", "FEMALE2": "Female 2", "FEMALE3": "Female 3",
+              "CHILD_MALE": "Child, male", "CHILD_FEMALE": "Child, female"}
+    return [(v, labels[v]) for v in SPEECHD_VOICE_TYPES]
+
+
+def speechd_voice_label(engine, voice_type):
+    """What a voice type is called with this engine. A type the engine has
+    no voice of its own for (a child voice with RHVoice, say) is spoken
+    with the engine's first voice."""
+    choices = speechd_voices(engine)
+    if voice_type == "CHILD_FEMALE" and engine == "openevv":
+        voice_type = "CHILD_MALE"
+    return dict(choices).get(voice_type) or (
+        choices[0][1] + f" (this engine has no {voice_type.replace('_', ' ').lower()} voice)")
+
+
 def speechd_refresh():
     """After an update: rebuild the personal file from the new system one."""
     if os.path.exists(SPEECHD_USER) or os.path.exists(SPEECHD_CHOICES):
         write_speechd(speechd_choices())
 
 
-def speechd_say(text):
-    subprocess.Popen(["spd-say", text])
+def speechd_say(text, **trying):
+    """Say something through Speech Dispatcher. trying: settings to hear
+    before they are saved (DefaultModule, DefaultVoiceType, DefaultRate,
+    DefaultPitch, DefaultVolume); the saved ones are used for the rest."""
+    if not trying:
+        subprocess.Popen(["spd-say", text])
+        return
+    sd = dict(speechd_settings(), **{k: str(v) for k, v in trying.items()})
+    # Stop a preview that is still talking, so they don't pile up.
+    subprocess.run(["spd-say", "-C"], capture_output=True)
+    subprocess.Popen(["spd-say", "-o", sd["DefaultModule"],
+                      "-t", sd["DefaultVoiceType"].lower(),
+                      "-r", str(int(float(sd["DefaultRate"]))),
+                      "-p", str(int(float(sd["DefaultPitch"]))),
+                      # spd-say's volume runs from -100 to 100, the setting's
+                      # from 0 to 100.
+                      "-i", str(int(float(sd["DefaultVolume"])) * 2 - 100),
+                      text])
 
 
 # ---------- Recent changes ----------
@@ -6496,8 +6581,10 @@ def run_gui(update=False, tab=None):
                 return False
             lb.connect("key-press-event", on_key)
 
-        def pick_value(self, title, current, choices=None, low=0, high=100):
-            """Ask for a number (or one of choices: [(value, label)])."""
+        def pick_value(self, title, current, choices=None, low=0, high=100, preview=None):
+            """Ask for a number (or one of choices: [(value, label)]).
+            preview: called with the value in the box when Preview is
+            pressed, to hear or see it before OK; the window stays open."""
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
             d.add_button("_OK", Gtk.ResponseType.OK)
@@ -6521,11 +6608,21 @@ def run_gui(update=False, tab=None):
                 field.get_accessible().set_name(title)
             box.pack_start(lab, False, False, 0)
             box.pack_start(field, False, False, 4)
+
+            def value():
+                return field.get_active_id() if choices else int(field.get_value())
+
+            if preview:
+                # In the window itself, right after the box, so Tab goes
+                # box, Preview, Cancel, OK. It doesn't close the window.
+                button = Gtk.Button.new_with_mnemonic("_Preview")
+                button.connect("clicked", lambda *_: preview(value()))
+                box.pack_start(button, False, False, 4)
             d.show_all()
             field.grab_focus()
             got = None
             if d.run() == Gtk.ResponseType.OK:
-                got = field.get_active_id() if choices else int(field.get_value())
+                got = value()
             d.destroy()
             return got
 
@@ -8025,8 +8122,8 @@ def run_gui(update=False, tab=None):
                 ("DefaultRate", f"Speech Dispatcher speed: {sd['DefaultRate']}"),
                 ("DefaultPitch", f"Speech Dispatcher pitch: {sd['DefaultPitch']}"),
                 ("DefaultVolume", f"Speech Dispatcher volume: {sd['DefaultVolume']}"),
-                ("DefaultVoiceType", f"Speech Dispatcher voice: "
-                                     f"{sd['DefaultVoiceType'].replace('_', ' ').lower()}"),
+                ("DefaultVoiceType", "Speech Dispatcher voice: "
+                 + speechd_voice_label(sd["DefaultModule"], sd["DefaultVoiceType"])),
             ])
             self.reselect(self.speech, keep)
 
@@ -8061,21 +8158,32 @@ def run_gui(update=False, tab=None):
                           lambda log: set_linda_speech({key: value}, log),
                           lambda r, e: (self.refresh_speech(), self.tell(r, e)))
             else:
+                sample = "This is how Speech Dispatcher would sound."
+
+                def preview(value):
+                    speechd_say(sample, **{key: value})
+
                 if key == "DefaultModule":
                     got = self.pick_value("Speech Dispatcher engine", sd[key],
                                           [(e, SPEECHD_ENGINES.get(e, e))
-                                           for e in speechd_engines()])
+                                           for e in speechd_engines()], preview=preview)
                 elif key == "DefaultVoiceType":
-                    voices = ["MALE1", "MALE2", "MALE3", "FEMALE1", "FEMALE2", "FEMALE3",
-                              "CHILD_MALE", "CHILD_FEMALE"]
-                    got = self.pick_value("Speech Dispatcher voice", sd[key],
-                                          [(v, v.replace("_", " ").lower()) for v in voices])
+                    # Named the way the chosen engine names them.
+                    voices = speechd_voices(sd["DefaultModule"])
+                    current = sd[key]
+                    if current not in dict(voices):
+                        current = voices[0][0]
+                    got = self.pick_value("Speech Dispatcher voice", current, voices,
+                                          preview=preview)
+                    if got == sd[key]:
+                        return
                 else:
                     low = 0 if key == "DefaultVolume" else -100
                     got = self.pick_value({"DefaultRate": "Speech Dispatcher speed",
                                            "DefaultPitch": "Speech Dispatcher pitch",
                                            "DefaultVolume": "Speech Dispatcher volume"}[key],
-                                          int(float(sd[key])), None, low, 100)
+                                          int(float(sd[key])), None, low, 100,
+                                          preview=preview)
                 if got is None:
                     return
                 set_speechd({key: got})
