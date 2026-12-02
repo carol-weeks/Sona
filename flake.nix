@@ -12,8 +12,6 @@
 #
 # Build the live ISO with:
 #     nix build .#sona-iso
-# and its NVIDIA edition with:
-#     nix build .#sona-iso-nvidia
 
 {
   description = "Sona: an accessible desktop built on NixOS, with the Linda screen reader";
@@ -94,9 +92,12 @@
             }
           ] ++ modules;
         };
+    in
+    {
+      lib = { inherit sonaSystem; };
 
-      # A live ISO: iso.nix and the installer, plus an edition's own modules.
-      sonaIso = extra: lib.nixosSystem {
+      # The live ISO (iso.nix), with the installer (installer.nix).
+      nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
           inherit linda postroom station;
@@ -115,17 +116,8 @@
               imports = [ ./home.nix ./sona-home.nix ];
             };
           }
-        ] ++ extra;
+        ];
       };
-    in
-    {
-      lib = { inherit sonaSystem; };
-
-      # The live ISO (iso.nix), with the installer (installer.nix).
-      nixosConfigurations.sona-iso = sonaIso [ ];
-      # The NVIDIA edition of the ISO: the same, with NVIDIA's driver
-      # (iso-nvidia.nix), for computers with a GTX 16, RTX or newer card.
-      nixosConfigurations.sona-iso-nvidia = sonaIso [ ./iso-nvidia.nix ];
       # The live ISO, and Sona's own programs (the ones NixOS doesn't have),
       # so they can be built on their own: nix build .#sona-iso, .#teamtalk...
       packages.x86_64-linux =
@@ -144,7 +136,6 @@
         in
         {
           sona-iso = self.nixosConfigurations.sona-iso.config.system.build.isoImage;
-          sona-iso-nvidia = self.nixosConfigurations.sona-iso-nvidia.config.system.build.isoImage;
           teamtalk = pkgs.callPackage ./teamtalk.nix { };
           rsgames = pkgs.callPackage ./rsgames.nix { };
           barnard = pkgs.callPackage ./barnard.nix { };
