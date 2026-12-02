@@ -70,11 +70,15 @@ def is_laptop(sysfs="/sys"):
 
 
 def virtual_machine():
+    """The kind of virtual machine this is ("vmware", "kvm", ...), or "" on a
+    real computer. systemd-detect-virt prints "none" there, which must not
+    count as a virtual machine."""
     try:
-        return subprocess.run(["systemd-detect-virt", "--vm"], capture_output=True,
+        kind = subprocess.run(["systemd-detect-virt", "--vm"], capture_output=True,
                               text=True).stdout.strip()
     except OSError:
         return ""
+    return "" if kind == "none" else kind
 
 
 def nvidia_driver(device):
