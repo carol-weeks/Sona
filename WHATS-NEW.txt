@@ -15,8 +15,9 @@ December 1, 2026
   with a detailed log to see why it crashes, change which Windows
   version it sees, turn Windows' own voices (SAPI) on or off for it, and
   install parts of Windows it needs, such as the Visual Basic 6 runtime
-  or Visual C++. Every game has its own Windows folder, so a fix for one
-  game never changes another game or program.
+  or Visual C++. There is also a fix for games that wrongly say "Speed
+  Hack" and stop, as Ambush does. Every game has its own Windows folder,
+  so a fix for one game never changes another game or program.
 
 - The sound card chooser no longer asks at every log in. Once you have
   chosen (or pressed Escape to keep things as they were), it asks again

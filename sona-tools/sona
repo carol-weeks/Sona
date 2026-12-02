@@ -3706,6 +3706,8 @@ def game_run(slug, detailed=False):
     program = info["program"]
     log = open(os.path.join(GAMES_DIR, slug, "last-run.log"), "w")
     env = wine_env(info["prefix"])
+    if game_overrides(info):
+        env["WINEDLLOVERRIDES"] = game_overrides(info)
     if detailed:
         env["WINEDEBUG"] = "fixme-all"      # errors and warnings, not the noise
     subprocess.Popen(["wine", program], env=env,
@@ -3734,6 +3736,70 @@ GAME_COMPONENTS = [
     ("quartz", "DirectShow, for MP3 and video playback"),
 ]
 SAPI_KEYS = (r"HKEY_CLASSES_ROOT\SAPI.SpVoice", r"HKEY_CLASSES_ROOT\SAPI.SpVoice.1")
+# The stand-in winmm.dll for the speed hack fix (built in sona-tools.nix).
+WINMM_PROXY = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                           "share", "sona", "winmm-proxy.dll")
+
+
+def game_overrides(info):
+    """A game's own Wine DLL overrides, as WINEDLLOVERRIDES wants them."""
+    return ";".join(f"{dll}={how}" for dll, how in sorted((info.get("overrides") or {}).items()))
+
+
+def is_64_bit(program):
+    """Whether a Windows program is 64-bit (from its PE header)."""
+    try:
+        with open(program, "rb") as f:
+            head = f.read(4096)
+        at = int.from_bytes(head[0x3C:0x40], "little")
+        return head[at:at + 4] == b"PE\0\0" and head[at + 4:at + 6] == b"\x64\x86"
+    except (OSError, ValueError):
+        return False
+
+
+def game_speed_fix(slug):
+    """Whether the speed hack fix is on for a game."""
+    return (load_game(slug).get("overrides") or {}).get("winmm") == "n,b"
+
+
+def game_set_speed_fix(slug, on):
+    """Some games' anti-cheat (Ambush) says "Speed Hack" under Wine, about
+    half a minute in, because Wine's timing function starts with a jump.
+    The fix puts a stand-in winmm.dll next to the game, which does the
+    timing itself and passes the rest to Wine's own winmm (winmm_wine.dll),
+    and tells Wine to use it for this game."""
+    info = load_game(slug)
+    folder = os.path.dirname(info["program"])
+    ours, wines = os.path.join(folder, "winmm.dll"), os.path.join(folder, "winmm_wine.dll")
+    kept = os.path.join(folder, "winmm.dll.before-sona")
+    overrides = dict(info.get("overrides") or {})
+    if on:
+        if not os.path.exists(WINMM_PROXY):
+            raise RuntimeError("The fix isn't on this computer. Update Sona first.")
+        if not is_64_bit(info["program"]):
+            raise RuntimeError(f"{info['name']} is a 32-bit game, and this fix is for "
+                               "64-bit games.")
+        real = os.path.join(info["prefix"], "drive_c", "windows", "system32", "winmm.dll")
+        if not os.path.exists(real):
+            raise RuntimeError("Wine's own winmm.dll wasn't found in the game's Windows folder.")
+        if os.path.exists(ours) and not os.path.exists(kept) and not game_speed_fix(slug):
+            os.rename(ours, kept)       # the game came with its own: keep it
+        shutil.copyfile(WINMM_PROXY, ours)
+        if os.path.lexists(wines):
+            os.remove(wines)
+        os.symlink(real, wines)
+        overrides["winmm"] = "n,b"
+    else:
+        for path in (ours, wines):
+            if os.path.lexists(path):
+                os.remove(path)
+        if os.path.exists(kept):
+            os.rename(kept, ours)
+        overrides.pop("winmm", None)
+    info["overrides"] = overrides
+    save_game(slug, info)
+    return (f"The speed hack fix is on for {info['name']}." if on else
+            f"The speed hack fix is off for {info['name']}.")
 
 
 def game_windows(slug):
@@ -4059,6 +4125,8 @@ def cli(argv):
                 print(game_set_windows(args[1], args[2]))
             elif sub == "voices" and len(args) == 3 and args[2] in ("on", "off"):
                 print(game_set_sapi(args[1], args[2] == "on"))
+            elif sub == "speedfix" and len(args) == 3 and args[2] in ("on", "off"):
+                print(game_set_speed_fix(args[1], args[2] == "on"))
             elif sub == "component" and len(args) == 3 and args[2] in dict(GAME_COMPONENTS):
                 print(game_add_component(args[1], args[2], log))
             elif sub == "remove" and len(args) == 2:
@@ -4068,7 +4136,7 @@ def cli(argv):
                       "program NAME PATH")
                 print("Fixes for one game: sona game debug NAME | log NAME | "
                       "windows NAME " + "/".join(v for v, _ in GAME_WINDOWS) + " | "
-                      "voices NAME on/off | component NAME "
+                      "voices NAME on/off | speedfix NAME on/off | component NAME "
                       + "/".join(v for v, _ in GAME_COMPONENTS))
                 return 2
         elif cmd == "try":
@@ -6623,12 +6691,14 @@ def run_gui(update=False, tab=None):
                            + dict(GAME_WINDOWS).get(game_windows(slug), "Windows 10"),
                 "voices": "Windows' own voices (SAPI) for this game: "
                           + ("on" if game_sapi(slug) else "off, it talks through Linda"),
+                "speed": "Speed hack alert fix, for games like Ambush that wrongly say "
+                         "Speed Hack: " + ("on" if game_speed_fix(slug) else "off"),
                 "folder": "Open the game's folder",
             }
             for verb, what in GAME_COMPONENTS:
                 labels["add:" + verb] = ("Install " + what
                                          + (", already installed" if verb in have else ""))
-            order = (["log", "debug", "windows", "voices"]
+            order = (["log", "debug", "windows", "voices", "speed"]
                      + ["add:" + v for v, _ in GAME_COMPONENTS] + ["folder"])
             got = self.choose_from(f"Fixes for {name}", order, labels)
             if got is None:
@@ -6657,6 +6727,12 @@ def run_gui(update=False, tab=None):
                 self.work(f"Changing the voices for {name}.",
                           lambda log: game_set_sapi(slug, on),
                           lambda r, e: self.tell(r, e))
+            elif got == "speed":
+                on = not game_speed_fix(slug)
+                try:
+                    self.tell(game_set_speed_fix(slug, on))
+                except (RuntimeError, OSError) as e:
+                    self.tell(str(e), True)
             elif got == "folder":
                 subprocess.Popen(["xdg-open", os.path.join(GAMES_DIR, slug)],
                                  start_new_session=True)

@@ -203,6 +203,11 @@ Each fix changes that one game only:
   that talk to a screen reader, because Wine's own voices make some of
   those crash at the start, and Linda reads them anyway. Turn them on for
   a game that only talks with SAPI voices.
+- Speed hack alert fix: off or on. Some games (Ambush, by Altai Studio)
+  say "Security Alert, Speed Hack" about half a minute after starting,
+  and stop. They are wrong: their cheat check trips over how Wine keeps
+  time. The fix gives that one game its own timing file. It is for
+  64-bit games.
 - Install a part of Windows the game needs: the Visual C++ runtimes, the
   Visual Basic 6 runtime (many older audio games), .NET Framework 4.8,
   DirectX 9 extras, DirectMusic, XACT and XAudio, or DirectShow. These are

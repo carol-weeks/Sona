@@ -12,6 +12,22 @@
 let
   python = pkgs.python3.withPackages (ps: [ ps.pygobject3 ]);
 
+  # A stand-in winmm.dll for Windows games whose anti-cheat calls Wine a
+  # "speed hack" (Ambush does). The game checks whether the Windows timing
+  # function timeGetTime starts with a jump, which is how cheat tools hook
+  # it, and Wine's happens to. This one does the timing itself and passes
+  # every other call to Wine's own winmm. Sona Manager's Audio Games puts
+  # it in a game's folder when asked (Fixes for the selected game).
+  winmm-proxy = pkgs.pkgsCross.mingwW64.stdenv.mkDerivation {
+    pname = "sona-winmm-proxy";
+    version = "1";
+    src = ./sona-tools/winmm-proxy;
+    dontConfigure = true;
+    dontFixup = true;
+    buildPhase = "$CC -O2 -shared -nostartfiles -e DllMain -o winmm.dll winmm.c winmm.def -lkernel32";
+    installPhase = "install -Dm644 winmm.dll $out/winmm.dll";
+  };
+
   sona-manager = pkgs.stdenv.mkDerivation {
     pname = "sona-manager";
     version = "2026.11.29";
@@ -84,6 +100,7 @@ let
       NoDisplay=true
       EOF
       install -Dm644 popular.json $out/share/sona/popular.json
+      install -Dm644 ${winmm-proxy}/winmm.dll $out/share/sona/winmm-proxy.dll
       # The installer's hardware detection, for the Hardware category.
       install -Dm644 ${./installer/sona-hardware.py} $out/share/sona/sona_hardware.py
       install -Dm644 sona-manager.desktop $out/share/applications/sona-manager.desktop
