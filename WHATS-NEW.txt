@@ -23,9 +23,44 @@ December 2, 2026
   which is what it has. Before, every engine showed the same eight
   names, some of which the engine didn't have.
 
+- Show the desktop is Super+D (Windows+D) now, as on Windows. It was
+  Control+Alt+D, which no longer does it.
+
 
 December 1, 2026
 ----------------
+
+- Check for updates repairs itself after a power cut. A forced
+  power-off could damage a small download cache, and then every check
+  asked "Is the internet connected?" although it was. Now the damaged
+  cache is cleared and the check tried again by itself, and if a check
+  still fails, the message gives the actual reason.
+
+- The Sona ISO works with NVIDIA graphics now. On a computer with an
+  NVIDIA GTX 16, RTX or newer card it runs NVIDIA's own driver from the
+  first start, and installs it with Sona, with nothing to download. On
+  a laptop that also has built-in graphics the installer sets up PRIME:
+  the built-in graphics run the desktop and the NVIDIA card is there
+  for games. Before, such computers started on the free nouveau driver,
+  which on new cards could make the desktop, and speech with it, stop
+  responding. Other computers start as they always did. It is still
+  one ISO for everyone.
+
+- Check for updates repairs itself after a power cut. A forced
+  power-off could damage a small download cache, and then every check
+  asked "Is the internet connected?" although it was. Now the damaged
+  cache is cleared and the check tried again by itself, and if a check
+  still fails, the message gives the actual reason.
+
+- There are two Sona ISOs now. The regular one is for most computers.
+  The NVIDIA one, with "nvidia" in its file name, is for computers with
+  an NVIDIA GTX 16, RTX or newer graphics card: it runs NVIDIA's own
+  driver from the first start and installs it with Sona, and on a
+  laptop that also has built-in graphics it sets up PRIME, so the
+  built-in graphics run the desktop and the NVIDIA card is there for
+  games. Installing from the regular ISO on an NVIDIA computer still
+  works: it starts on the free driver, and Sona Manager's Hardware
+  category sets NVIDIA's driver up afterwards.
 
 - NVIDIA graphics are found now. A mistake made Sona treat every real
   computer as a virtual machine, so the installer never set up NVIDIA's

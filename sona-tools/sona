@@ -3685,10 +3685,27 @@ def check_updates():
     with tempfile.TemporaryDirectory() as tmp:
         for name in ("flake.nix", "flake.lock"):
             shutil.copy(os.path.join(directory, name), tmp)
-        out = subprocess.run(["nix", "flake", "update", "--refresh", "--flake", "path:" + tmp],
-                             capture_output=True, text=True)
+        command = ["nix", "flake", "update", "--refresh", "--flake", "path:" + tmp]
+        out = subprocess.run(command, capture_output=True, text=True)
+        if out.returncode != 0 and "is not a database" in out.stderr:
+            # Nix's download cache in the home folder was damaged, which a
+            # power cut or a forced power-off can do. It is only a cache:
+            # remove the damaged files and try once more.
+            cache = os.path.expanduser("~/.cache/nix")
+            for name in (os.listdir(cache) if os.path.isdir(cache) else []):
+                if ".sqlite" in name:
+                    try:
+                        os.remove(os.path.join(cache, name))
+                    except OSError:
+                        pass
+            out = subprocess.run(command, capture_output=True, text=True)
         if out.returncode != 0:
-            raise RuntimeError("Couldn't check for updates. Is the internet connected?")
+            # Say what Nix said, so the real reason isn't hidden.
+            errors = [l.strip() for l in out.stderr.splitlines() if "error:" in l]
+            reason = errors[-1].split("error:", 1)[1].strip() if errors else ""
+            raise RuntimeError("Couldn't check for updates. If the internet is "
+                               "connected, this may be why: " + reason if reason else
+                               "Couldn't check for updates. Is the internet connected?")
         with open(os.path.join(directory, "flake.lock")) as f:
             old = json.load(f)["nodes"]
         with open(os.path.join(tmp, "flake.lock")) as f:
