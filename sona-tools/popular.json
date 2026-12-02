@@ -25,6 +25,7 @@
   ["Music and video", "jellyfin-media-player", "Jellyfin", "watch your Jellyfin server"],
   ["Music and video", "freetube", "FreeTube", "YouTube without ads or tracking"],
   ["Music and video", "parabolic", "Parabolic", "download videos and music from YouTube and other sites"],
+  ["Music and video", "sona-station", "Station", "radio broadcasting from the terminal, made for screen readers: live shows, carts, TeamTalk callers and streaming to AzuraCast"],
   ["Making audio and video", "audacity", "Audacity", "record and edit audio"],
   ["Making audio and video", "tenacity", "Tenacity", "record and edit audio (based on Audacity)"],
   ["Making audio and video", "reaper", "REAPER", "a full recording studio"],

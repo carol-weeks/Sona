@@ -143,6 +143,12 @@ in
     (_: prev: {
       mbrola-voices = prev.mbrola-voices.override { languages = [ "*1" ]; };
     })
+    # Sona's own programs that are not installed by default. Sona Manager
+    # adds them by these names (Popular Software, or "sona add NAME"); the
+    # names are also in SONA_PROGRAMS in sona-tools/sona.
+    (final: _: {
+      sona-station = final.callPackage ./station.nix { };
+    })
   ];
 
   # ===== Fenrir, the screen reader for the text consoles =====

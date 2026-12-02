@@ -180,6 +180,23 @@ opens the Sona Main Menu too. Until you do that, Alt+F1 opens MATE's menu
 as before.
 
 
+Station: radio broadcasting
+---------------------------
+
+Station is an optional program for people who broadcast: live radio
+shows from the terminal, made for screen readers. It has a playlist, a
+music library, carts (jingles on the function keys), a link that puts
+TeamTalk callers on the air without them hearing themselves back,
+recording in several formats, and streaming to an AzuraCast or Icecast
+server with song titles.
+
+It is not installed by default. To add it: Sona Manager, Popular
+Software, Music and video, Station. Or in a terminal: sona add
+sona-station. It then appears in the menu under Sound and Video. Press h
+inside it for every key, one per line, and capital Q to quit. Its guide
+is /run/current-system/sw/share/doc/station/README.txt.
+
+
 Windows audio games
 -------------------
 

@@ -109,13 +109,24 @@ def search(words):
     return found
 
 
+# Sona's own programs that aren't installed by default: {name to add it
+# by: the command it runs}. They are not in NixOS's package list; sona.nix
+# adds them to this computer's (its overlay), so adding one works like
+# adding any other program.
+SONA_PROGRAMS = {"sona-station": "station"}
+
+
 def exists(name):
+    if name in SONA_PROGRAMS:
+        return True
     out = subprocess.run(["nix", "eval", "--raw", f"nixpkgs#{name}.name"],
                          capture_output=True, text=True)
     return out.returncode == 0
 
 
 def main_program(name):
+    if name in SONA_PROGRAMS:
+        return SONA_PROGRAMS[name]
     out = subprocess.run(["nix", "eval", "--raw", f"nixpkgs#{name}.meta.mainProgram"],
                          capture_output=True, text=True)
     if out.returncode == 0 and out.stdout.strip():
@@ -349,6 +360,9 @@ def do_undo(log):
 def do_try(name, log, wait=True):
     if not exists(name):
         raise RuntimeError(f"There is no program called {name}. Try sona find.")
+    if name in SONA_PROGRAMS:
+        raise RuntimeError(f"{name} is one of Sona's own programs and can't be tried "
+                           "without installing. Install it; it can be uninstalled again.")
     prog = main_program(name)
     log(f"Starting {name} for a trial. The first time it has to download, "
         "which can take a minute. When you close it, it is not installed.")

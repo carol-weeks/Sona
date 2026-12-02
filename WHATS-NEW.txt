@@ -10,6 +10,14 @@ says.
 December 1, 2026
 ----------------
 
+- New optional program: Station, radio broadcasting from the terminal,
+  made for screen readers. It runs live shows: a playlist, a music
+  library, carts (jingles on the function keys), TeamTalk callers put on
+  the air without hearing themselves back, recording, and streaming to
+  an AzuraCast or Icecast server. It is not installed unless you want
+  it: Sona Manager, Popular Software, Music and video, Station. Press h
+  inside it for every key.
+
 - New in Sona Manager's Audio Games: Fixes for the selected game, for
   when a Windows game doesn't work. You can read its log, run it once
   with a detailed log to see why it crashes, change which Windows
