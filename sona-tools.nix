@@ -275,6 +275,7 @@ let
     "services.displayManager.autoLogin.enable" = config.services.displayManager.autoLogin.enable;
     "services.displayManager.autoLogin.user" = config.services.displayManager.autoLogin.user;
     "sona.consoleLogin" = config.sona.consoleLogin;
+    "security.sudo.wheelNeedsPassword" = config.security.sudo.wheelNeedsPassword;
   };
 
   # Which programs in the Popular Software list are on this computer.

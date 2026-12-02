@@ -1631,6 +1631,27 @@ def do_user_admin(name, on, log):
                        f"Made {name} {'an administrator' if on else 'not an administrator'}.")
 
 
+ADMIN_PASSWORD = "security.sudo.wheelNeedsPassword"
+
+
+def do_admin_password(ask, log):
+    """Whether administrators type their password before changing the
+    system, with sudo and in Sona Manager. Not asking is quicker and less
+    safe, so Sona asks unless someone chooses otherwise."""
+    done = do_set({ADMIN_PASSWORD: REMOVE if ask else False}, log)
+    if (done == "Nothing to change." and ask
+            and load_json(SYSTEM_STATE, {}).get(ADMIN_PASSWORD, True) is False):
+        # configuration.nix turned the password off; say on here, which wins.
+        done = do_set({ADMIN_PASSWORD: True}, log)
+    if done == "Nothing to change.":
+        return ("Administrators are already asked for their password." if ask else
+                "Administrators are already not asked for their password.")
+    return ("Administrators are asked for their password again before changing "
+            "the system." if ask else
+            "Administrators are no longer asked for their password before changing "
+            "the system. The password is still needed to log in.")
+
+
 def do_autologin(name, log):
     """Automatic login as name; or with None, off: the computer then starts
     at the text console, where Fenrir reads the login (the graphical login
@@ -4518,7 +4539,7 @@ def cli(argv):
             else:
                 print(printer_remove(args[0]))
         elif cmd in ("set", "unset", "user-add", "user-remove", "user-admin",
-                     "passwd", "autologin"):
+                     "passwd", "autologin", "admin-password"):
             code = as_root(argv)
             if code is not None:
                 return code
@@ -4535,6 +4556,10 @@ def cli(argv):
             elif cmd == "passwd":
                 set_password(args[0], read_password())
                 print(f"Password changed for {args[0]}.")
+            elif cmd == "admin-password":
+                if args[0] not in ("on", "off"):
+                    raise RuntimeError("Say on or off: sona admin-password off")
+                result_out(do_admin_password(args[0] == "on", log))
             else:
                 result_out(do_autologin(None if args[0] == "off" else args[0], log))
         elif cmd == "restore-system":
@@ -5044,6 +5069,7 @@ def run_gui(update=False, tab=None):
                               ("Change pass_word...", self.change_password),
                               ("Ma_ke administrator, or not", self.toggle_admin),
                               ("Au_tomatic login...", self.autologin),
+                              ("Password for s_ystem changes...", self.admin_password),
                               ("Re_move person...", self.remove_person)):
                 b = Gtk.Button.new_with_label(nm(label))
                 b.connect("clicked", lambda w, f=cb: f())
@@ -6041,6 +6067,37 @@ def run_gui(update=False, tab=None):
             elif answer == 2:
                 self.work("Turning automatic login off.",
                           self.as_root(["autologin", "off"]), self.after_people)
+
+        def admin_password(self):
+            if not self.need_installed():
+                return
+            asks = load_json(SYSTEM_STATE, {}).get(ADMIN_PASSWORD, True)
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.NONE,
+                                  text=("Administrators type their password before "
+                                        "changing the system." if asks else
+                                        "Administrators change the system without "
+                                        "typing their password."))
+            d.format_secondary_text(
+                "If you turn the password off, administrators can add programs, "
+                "update and change settings without typing it, in Sona Manager and "
+                "with sudo in the terminal. That is quicker. It is also less safe: "
+                "anyone at the keyboard of an administrator's account, and any "
+                "program that account runs, can then change the whole system. "
+                "The password is still needed to log in." if asks else
+                "If you turn the password back on, administrators type it before "
+                "adding programs, updating or changing settings, in Sona Manager "
+                "and with sudo in the terminal. That is safer.")
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button("_Ask for the password again" if not asks else
+                         "_Stop asking for the password", 1)
+            answer = d.run()
+            d.destroy()
+            if answer == 1:
+                self.work("Changing it. You may be asked for your password.",
+                          self.as_root(["admin-password", "off" if asks else "on"]),
+                          self.after_people)
 
         def remove_person(self):
             name = self.person()
