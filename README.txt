@@ -180,6 +180,38 @@ opens the Sona Main Menu too. Until you do that, Alt+F1 opens MATE's menu
 as before.
 
 
+Windows audio games
+-------------------
+
+Sona Manager's Audio Games category sets up a Windows audio game so that
+Linda reads it. Give it the game's zip file, its installer or its folder.
+The game then appears in the menu under Games.
+
+Every game gets its own Windows folder (a Wine prefix), inside Games in
+your home folder. Nothing a game installs or changes can reach another
+game or program, and removing a game removes all of it.
+
+If a game doesn't work, select it and choose Fixes for the selected game.
+Each fix changes that one game only:
+
+- Read the log from the last time it ran.
+- Run it once with a detailed log, to see why it crashes. Read the log
+  afterwards; Copy all of it puts it on the clipboard to send to someone.
+- Windows version the game sees: Windows XP, 7, 8.1, 10 or 11. Some old
+  games only start when they think they are on an older Windows.
+- Windows' own voices (SAPI): off or on. Sona turns them off for games
+  that talk to a screen reader, because Wine's own voices make some of
+  those crash at the start, and Linda reads them anyway. Turn them on for
+  a game that only talks with SAPI voices.
+- Install a part of Windows the game needs: the Visual C++ runtimes, the
+  Visual Basic 6 runtime (many older audio games), .NET Framework 4.8,
+  DirectX 9 extras, DirectMusic, XACT and XAudio, or DirectShow. These are
+  downloaded from Microsoft.
+- Open the game's folder.
+
+In a terminal: sona game (it lists what it can do).
+
+
 Sona Manager: adding programs, updating, undoing
 ------------------------------------------------
 

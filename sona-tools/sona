@@ -3699,13 +3699,124 @@ def game_setup(source, log, name=None):
             "Audio Games.", slug, found)
 
 
-def game_run(slug):
+def game_run(slug, detailed=False):
+    """Start a game. detailed=True makes Wine write its errors to the
+    game's log (last-run.log), to see why a game crashes."""
     info = load_game(slug)
     program = info["program"]
     log = open(os.path.join(GAMES_DIR, slug, "last-run.log"), "w")
-    subprocess.Popen(["wine", program], env=wine_env(info["prefix"]),
+    env = wine_env(info["prefix"])
+    if detailed:
+        env["WINEDEBUG"] = "fixme-all"      # errors and warnings, not the noise
+    subprocess.Popen(["wine", program], env=env,
                      cwd=os.path.dirname(program), stdin=subprocess.DEVNULL,
                      stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+# ----- fixes for one game -----
+#
+# Every game has its own Windows folder (Wine prefix), so each of these
+# changes that one game and nothing else.
+
+# The Windows versions a game can be told it is running on.
+GAME_WINDOWS = [("winxp", "Windows XP"), ("win7", "Windows 7"), ("win81", "Windows 8.1"),
+                ("win10", "Windows 10"), ("win11", "Windows 11")]
+# Parts of Windows that games often need, installed by winetricks:
+# (winetricks name, what it is).
+GAME_COMPONENTS = [
+    ("vcrun2022", "Visual C++ runtime 2015 to 2022, which many newer games need"),
+    ("vcrun2010", "Visual C++ runtime 2010"),
+    ("vb6run", "Visual Basic 6 runtime, which many older audio games need"),
+    ("dotnet48", ".NET Framework 4.8 (this one takes a long time)"),
+    ("d3dx9", "DirectX 9 extras"),
+    ("directmusic", "DirectMusic, for music in older games"),
+    ("xact", "XACT and XAudio, for sound in some games"),
+    ("quartz", "DirectShow, for MP3 and video playback"),
+]
+SAPI_KEYS = (r"HKEY_CLASSES_ROOT\SAPI.SpVoice", r"HKEY_CLASSES_ROOT\SAPI.SpVoice.1")
+
+
+def game_windows(slug):
+    """The Windows version a game sees (a GAME_WINDOWS name)."""
+    return load_game(slug).get("windows", "win10")
+
+
+def game_set_windows(slug, version):
+    info = load_game(slug)
+    if not wine_run(["reg", "add", r"HKCU\Software\Wine", "/v", "Version", "/d", version, "/f"],
+                    info["prefix"]):
+        raise RuntimeError("Couldn't change the Windows version.")
+    subprocess.run(["wineserver", "-k"], env=wine_env(info["prefix"]))
+    info["windows"] = version
+    save_game(slug, info)
+    return f"{info['name']} now sees {dict(GAME_WINDOWS)[version]}."
+
+
+def game_sapi(slug):
+    """Whether Windows' own voices (SAPI) are there for the game. Sona
+    takes them away from games that talk to a screen reader (game_setup)."""
+    info = load_game(slug)
+    if "sapi" in info:
+        return info["sapi"]
+    return wine_run(["reg", "query", SAPI_KEYS[0]], info["prefix"])
+
+
+def game_set_sapi(slug, on):
+    info = load_game(slug)
+    prefix = info["prefix"]
+    if on:
+        # Put back the entries game_setup (or this, switched off) took
+        # away, as Wine makes them in a new Windows folder.
+        clsid = "{96749377-3391-11D2-9EE3-00C04F797396}"
+        for key, value in ((SAPI_KEYS[0], "Speech Voice"),
+                           (SAPI_KEYS[0] + r"\CLSID", clsid),
+                           (SAPI_KEYS[0] + r"\CurVer", "SAPI.SpVoice.1"),
+                           (SAPI_KEYS[1], "Speech Voice"),
+                           (SAPI_KEYS[1] + r"\CLSID", clsid)):
+            if not wine_run(["reg", "add", key, "/ve", "/d", value, "/f"], prefix):
+                raise RuntimeError("Couldn't turn Windows' own voices on.")
+    else:
+        for key in SAPI_KEYS:
+            wine_run(["reg", "delete", key, "/f"], prefix)
+    subprocess.run(["wineserver", "-k"], env=wine_env(prefix))
+    info["sapi"] = bool(on)
+    save_game(slug, info)
+    return (f"Windows' own voices are on for {info['name']}." if on else
+            f"Windows' own voices are off for {info['name']}, so it talks through Linda.")
+
+
+def game_add_component(slug, verb, log):
+    """Install one part of Windows (a GAME_COMPONENTS name) into a game's
+    Windows folder with winetricks."""
+    info = load_game(slug)
+    what = dict(GAME_COMPONENTS)[verb].split(",")[0]
+    if not shutil.which("winetricks"):
+        raise RuntimeError("winetricks isn't installed.")
+    log(f"Progress: Downloading and installing {what}.")
+    p = subprocess.Popen(["winetricks", "-q", verb], env=wine_env(info["prefix"]),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, bufsize=1)
+    for line in p.stdout:
+        log(line.rstrip())
+    code = p.wait()
+    subprocess.run(["wineserver", "-k"], env=wine_env(info["prefix"]))
+    if code != 0:
+        raise RuntimeError(f"{what} didn't install. The Log category has the details.")
+    info = load_game(slug)
+    info["components"] = sorted(set(info.get("components", [])) | {verb})
+    save_game(slug, info)
+    return f"{what} is installed for {info['name']}."
+
+
+def game_log(slug):
+    """What the game wrote the last time it ran."""
+    try:
+        with open(os.path.join(GAMES_DIR, slug, "last-run.log"), errors="replace") as f:
+            text = f.read()[-100000:]
+    except OSError:
+        text = ""
+    return text.strip() or ("The log is empty. Use Run it once with a detailed log, "
+                            "then read the log again.")
 
 
 def game_remove(slug):
@@ -3939,11 +4050,26 @@ def cli(argv):
                 print("Changed.")
             elif sub == "run" and len(args) == 2:
                 game_run(args[1])
+            elif sub == "debug" and len(args) == 2:
+                game_run(args[1], detailed=True)
+                print("Started with a detailed log. Afterwards: sona game log " + args[1])
+            elif sub == "log" and len(args) == 2:
+                print(game_log(args[1]))
+            elif sub == "windows" and len(args) == 3 and args[2] in dict(GAME_WINDOWS):
+                print(game_set_windows(args[1], args[2]))
+            elif sub == "voices" and len(args) == 3 and args[2] in ("on", "off"):
+                print(game_set_sapi(args[1], args[2] == "on"))
+            elif sub == "component" and len(args) == 3 and args[2] in dict(GAME_COMPONENTS):
+                print(game_add_component(args[1], args[2], log))
             elif sub == "remove" and len(args) == 2:
                 print(game_remove(args[1]))
             else:
                 print("sona game list | add FILE-OR-FOLDER [NAME] | run NAME | remove NAME | "
                       "program NAME PATH")
+                print("Fixes for one game: sona game debug NAME | log NAME | "
+                      "windows NAME " + "/".join(v for v, _ in GAME_WINDOWS) + " | "
+                      "voices NAME on/off | component NAME "
+                      + "/".join(v for v, _ in GAME_COMPONENTS))
                 return 2
         elif cmd == "try":
             if len(args) != 1:
@@ -6424,7 +6550,11 @@ def run_gui(update=False, tab=None):
                       "Linda reading them. Set one up from its zip file, its installer or "
                       "its folder; Sona finds the game's program and adds it to the menu "
                       "under Games. The buttons after the list play the selected game "
-                      "(Enter) and remove it (Delete).")
+                      "(Enter) and remove it (Delete). If a game doesn't work, Fixes for "
+                      "the selected game has things to try: its log, another Windows "
+                      "version, Windows' own voices, and parts of Windows it may need. "
+                      "Each game has its own Windows folder, so a fix for one game "
+                      "never changes another.")
             self.games_list = self.make_list("Audio games", None,
                                              "No games yet. Use Set up a game.")
             page.pack_start(self.titled("Audio games", self.games_list), True, True, 0)
@@ -6433,6 +6563,7 @@ def run_gui(update=False, tab=None):
                                          "KP_Delete": self.game_delete})
             btns = self.buttons(page, [
                 ("Play the selected game", self.game_play),
+                ("Fixes for the selected game", self.game_fixes),
                 ("Remove the selected game", self.game_delete),
                 ("Set up a game from a file (zip, installer or program)", self.game_from_file),
                 ("Set up a game from a folder", self.game_from_folder),
@@ -6452,6 +6583,92 @@ def run_gui(update=False, tab=None):
             if slug:
                 game_run(slug)
                 self.say("Starting the game.")
+
+        def show_text(self, title, text):
+            """A window with text to read, and a Copy button."""
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.add_button("C_opy all of it", 1)
+            d.add_button("_Close", Gtk.ResponseType.CLOSE)
+            d.set_default_size(640, 460)
+            tv = Gtk.TextView()
+            tv.set_editable(False)
+            tv.set_cursor_visible(True)
+            tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+            tv.get_buffer().set_text(text)
+            tv.get_accessible().set_name(title)
+            sc = Gtk.ScrolledWindow()
+            sc.add(tv)
+            d.get_content_area().pack_start(sc, True, True, 0)
+            d.show_all()
+            tv.grab_focus()
+            while d.run() == 1:
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
+                self.say("Copied.")
+            d.destroy()
+
+        def game_fixes(self):
+            """Things to try when a game doesn't work. Each changes only the
+            selected game: every game has its own Windows folder."""
+            slug = self.selected(self.games_list)
+            if not slug:
+                self.say("Pick a game first.")
+                return
+            info = load_game(slug)
+            name = info.get("name", slug)
+            have = set(info.get("components", []))
+            labels = {
+                "log": "Read the log from the last time it ran",
+                "debug": "Run it once with a detailed log, to see why it crashes",
+                "windows": "Windows version the game sees: "
+                           + dict(GAME_WINDOWS).get(game_windows(slug), "Windows 10"),
+                "voices": "Windows' own voices (SAPI) for this game: "
+                          + ("on" if game_sapi(slug) else "off, it talks through Linda"),
+                "folder": "Open the game's folder",
+            }
+            for verb, what in GAME_COMPONENTS:
+                labels["add:" + verb] = ("Install " + what
+                                         + (", already installed" if verb in have else ""))
+            order = (["log", "debug", "windows", "voices"]
+                     + ["add:" + v for v, _ in GAME_COMPONENTS] + ["folder"])
+            got = self.choose_from(f"Fixes for {name}", order, labels)
+            if got is None:
+                return
+            if got == "log":
+                self.show_text(f"Log for {name}", game_log(slug))
+            elif got == "debug":
+                game_run(slug, detailed=True)
+                self.say("Starting the game with a detailed log. When it has closed or "
+                         "crashed, come back here and read the log.")
+            elif got == "windows":
+                version = self.choose_from("Windows version the game sees",
+                                           [v for v, _ in GAME_WINDOWS], dict(GAME_WINDOWS))
+                if version:
+                    self.work(f"Changing the Windows version for {name}.",
+                              lambda log: game_set_windows(slug, version),
+                              lambda r, e: self.tell(r, e))
+            elif got == "voices":
+                on = not game_sapi(slug)
+                if on and not self.ask(
+                        f"Turn Windows' own voices on for {name}? Use this for a game that "
+                        "only talks with SAPI voices. Some games that talk to a screen "
+                        "reader crash at the start with them on; if this one does, turn "
+                        "them off again here."):
+                    return
+                self.work(f"Changing the voices for {name}.",
+                          lambda log: game_set_sapi(slug, on),
+                          lambda r, e: self.tell(r, e))
+            elif got == "folder":
+                subprocess.Popen(["xdg-open", os.path.join(GAMES_DIR, slug)],
+                                 start_new_session=True)
+            elif got.startswith("add:"):
+                verb = got.removeprefix("add:")
+                what = dict(GAME_COMPONENTS)[verb].split(",")[0]
+                if self.ask(f"Install {what} for {name}? It is downloaded from Microsoft "
+                            "and goes only into this game's Windows folder. It can take "
+                            "several minutes."):
+                    self.work(f"Installing {what} for {name}.",
+                              lambda log: game_add_component(slug, verb, log),
+                              lambda r, e: self.tell(r, e))
 
         def game_delete(self):
             slug = self.selected(self.games_list)
