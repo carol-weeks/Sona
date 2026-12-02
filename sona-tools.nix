@@ -239,7 +239,25 @@ let
             if builtins.isString d then d else d.text or "";
         });
     in lib.optional (r.success && r.value != null) r.value)
-    (lib.collect lib.isOption options);
+    (lib.collect lib.isOption options)
+    # Automatic login is two settings inside one, which the search above
+    # doesn't look into, so they are listed here by hand.
+    ++ [
+      {
+        name = "services.displayManager.autoLogin.enable";
+        loc = [ "services" "displayManager" "autoLogin" "enable" ];
+        kind = "bool";
+        choices = [ ];
+        description = "Log in automatically when the computer starts.";
+      }
+      {
+        name = "services.displayManager.autoLogin.user";
+        loc = [ "services" "displayManager" "autoLogin" "user" ];
+        kind = "null-text";
+        choices = [ ];
+        description = "Who is logged in automatically.";
+      }
+    ];
 
   # The people who can log in, for the Accounts tab.
   people = lib.mapAttrsToList (name: u: {
@@ -256,6 +274,7 @@ let
     "services.xserver.xkb.layout" = config.services.xserver.xkb.layout;
     "services.displayManager.autoLogin.enable" = config.services.displayManager.autoLogin.enable;
     "services.displayManager.autoLogin.user" = config.services.displayManager.autoLogin.user;
+    "sona.consoleLogin" = config.sona.consoleLogin;
   };
 
   # Which programs in the Popular Software list are on this computer.
@@ -281,6 +300,16 @@ in
       description = ''
         Where this computer's setup is, for example "/etc/nixos#sona".
         Sona Manager rebuilds the system from here. Empty on the live ISO.
+      '';
+    };
+    consoleLogin = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Start at the text console, where Fenrir reads the login, instead of
+        the graphical login screen, which doesn't talk. After logging in,
+        "start-sona" starts the desktop. Sona Manager turns this on when
+        automatic login is turned off (Accounts, Automatic login).
       '';
     };
     apps = lib.mkOption {
