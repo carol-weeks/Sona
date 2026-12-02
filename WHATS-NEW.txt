@@ -10,6 +10,16 @@ says.
 December 2, 2026
 ----------------
 
+- You can remove all older system versions at once. Sona keeps older
+  versions so you can go back, and each one is a line in the boot menu,
+  which makes the menu long to arrow through. When the computer works
+  well, Sona Manager's Disk Space category has a new button, "Remove
+  all older system versions": it keeps only the version you are
+  running, so the boot menu is short again and the boot partition has
+  room. It asks first, and it refuses if the computer was started from
+  an older version. In the terminal it is "sona clean all". Nothing is
+  removed unless you choose it.
+
 - Sona now has a stable and a testing version. Nothing changes for
   you: your computer gets the stable version, as before. If you want
   every change as soon as it is made, and don't mind that something may

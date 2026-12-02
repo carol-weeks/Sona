@@ -301,6 +301,10 @@ shortcuts for those same buttons.
   into a message to someone helping you.
 - Disk Space (Alt+D): what is using the drive, and buttons to clean
   up old system versions, empty the trash and clear the cache.
+  "Remove all older system versions" keeps only the version the
+  computer is running: use it when everything works and you want a
+  short boot menu. Until the next change there is then no older version
+  in the boot menu to fall back on.
 - Health Check (Alt+K): checks the internet, sound, Linda, disk space,
   background services, battery, clock and updates, and says what to do
   about anything wrong. Copy the report gives it to you to paste into a
