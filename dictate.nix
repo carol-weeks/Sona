@@ -26,6 +26,7 @@
   xset,
   runCommand,
   sox,
+  sound-theme-freedesktop,
 }:
 
 let
@@ -71,9 +72,34 @@ writeShellApplication {
     model="$dir/ggml-$model_name.bin"
     run="''${XDG_RUNTIME_DIR:-/tmp}/sona-dictate"
     sounds=${sounds}
+    soft=${sound-theme-freedesktop}/share/sounds/freedesktop/stereo
+    # Which sounds, and how loud. Chosen in Sona Manager's Speech category,
+    # and kept in two small files:
+    #   ~/.config/sona/dictate-sounds   beeps (the usual), soft or off
+    #   ~/.config/sona/dictate-volume   100 (the usual), 50 or 25
+    # "soft" is the gentler set dictation started with.
+    kind=$(cat "$HOME/.config/sona/dictate-sounds" 2>/dev/null || true)
+    loud=$(cat "$HOME/.config/sona/dictate-volume" 2>/dev/null || true)
+    [[ "$loud" =~ ^[0-9]+$ ]] && [ "$loud" -ge 1 ] && [ "$loud" -le 100 ] || loud=100
     # 9>&- : programs left running in the background must not keep the
     # lock below.
-    say() { paplay "$sounds/$1.wav" 2>/dev/null 9>&- & }
+    say() {
+      local file
+      case "$kind" in
+        off) return 0 ;;
+        soft)
+          case "$1" in
+            start) file=service-login ;;
+            stop) file=service-logout ;;
+            typed) file=complete ;;
+            error) file=dialog-warning ;;
+            *) file=message ;;
+          esac
+          file="$soft/$file.oga" ;;
+        *) file="$sounds/$1.wav" ;;
+      esac
+      paplay --volume=$((65536 * loud / 100)) "$file" 2>/dev/null 9>&- &
+    }
 
     mkdir -p "$run"
 
