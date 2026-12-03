@@ -3938,6 +3938,7 @@ def notify_at_login():
     any, ask in a normal window (MATE's panel notifications are hard to use
     with a screen reader)."""
     import time
+    note_session_system()
     if not flake():
         return 0
     time.sleep(60)
@@ -3997,6 +3998,77 @@ def restart_needed():
         if os.path.exists(booted) and os.path.exists(now) and booted != now:
             parts.append(what)
     return " and ".join(dict.fromkeys(parts))
+
+
+# Where "sona notify" notes, at each login, which system version the
+# desktop was started from. An update changes the system under a running
+# desktop, and some of it (the keyboard and screen setup, the desktop's
+# own programs) is only read when the desktop starts.
+SESSION_SYSTEM = os.path.join(os.path.expanduser("~/.local/state/sona"), "session-system")
+
+
+def note_session_system():
+    try:
+        os.makedirs(os.path.dirname(SESSION_SYSTEM), exist_ok=True)
+        write_file(SESSION_SYSTEM, os.path.realpath("/run/current-system") + "\n")
+    except OSError:
+        pass
+
+
+def changed_since_login(*paths):
+    """True if any of these paths inside the system differs between the
+    version the desktop started from and the one running now."""
+    old = read(SESSION_SYSTEM).strip()
+    if not old or not os.path.isdir(old):
+        return False
+    new = os.path.realpath("/run/current-system")
+    for path in paths:
+        a, b = os.path.realpath(f"{old}/{path}"), os.path.realpath(f"{new}/{path}")
+        if a != b and (os.path.exists(a) or os.path.exists(b)):
+            return True
+    return False
+
+
+def logout_needed():
+    """What changed that only takes effect when the desktop starts again
+    (logging out and back in), in plain words, or "" if nothing did."""
+    parts = []
+    # How the screen and keyboard are started: by the login screen, or by
+    # start-sona when the computer starts at the text console.
+    if changed_since_login("etc/systemd/system/display-manager.service",
+                           "sw/bin/start-sona"):
+        parts.append("the keyboard and screen setup")
+    if changed_since_login("etc/set-environment"):
+        parts.append("the desktop's start-up settings")
+    if changed_since_login("sw/bin/mate-session", "sw/bin/marco", "sw/bin/mate-panel"):
+        parts.append("the MATE desktop")
+    return ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1] if parts else ""
+
+
+def linda_changed():
+    """True if Linda was updated since the desktop started; the Linda that
+    is talking is still the old one until it is started again."""
+    return changed_since_login("sw/bin/linda")
+
+
+def finish_advice():
+    """After a change to the system: (kind, words). kind is "restart",
+    "logout" or "" and words say what is still to do, or "" if nothing."""
+    words = []
+    kind = ""
+    later = restart_needed()
+    out = logout_needed()
+    if later:
+        kind = "restart"
+        # The system's own words (do_update) already say to restart.
+    elif out:
+        kind = "logout"
+        words.append(f"To finish, log out and back in: {out} changed, and the "
+                     "new version is used when the desktop starts again.")
+    if not later and linda_changed():
+        words.append("Linda was updated too. The new Linda is used after you log "
+                     "out and back in, or press Control+Alt+N to start it now.")
+    return kind, " ".join(words)
 
 
 # ---------- fingerprint ----------
@@ -4763,6 +4835,8 @@ def cli(argv):
         elif cmd in ("add", "install", "remove", "uninstall", "update", "upgrade", "undo"):
             code = as_root(argv)
             if code is not None:
+                if code == 0 and cmd in ("update", "upgrade") and finish_advice()[1]:
+                    print(finish_advice()[1])
                 return code
             if cmd in ("add", "install"):
                 result = do_add(args, log)
@@ -4781,6 +4855,8 @@ def cli(argv):
             else:
                 code = as_root(argv)
                 if code is not None:
+                    if code == 0 and finish_advice()[1]:
+                        print(finish_advice()[1])
                     return code
                 result_out(do_track(args[0], log))
         elif cmd in ("help", "-h", "--help"):
@@ -5734,7 +5810,36 @@ def run_gui(update=False, tab=None):
 
         def start_update(self):
             self.work("Updating everything. This can take a while. You may be "
-                      "asked for your password.", self.as_root(["update"]))
+                      "asked for your password.", self.as_root(["update"]),
+                      self.after_update)
+
+        def after_update(self, result, error):
+            """Say how the update went. If part of it only takes effect after
+            a restart, or after logging out and back in, say so and offer to
+            do it now, so nobody waits for a change that can't show up yet."""
+            self.refresh_mine()
+            self.refresh_popular()
+            kind, words = ("", "") if error else finish_advice()
+            if not kind:
+                self.tell((result + " " + words).strip(), error)
+                return
+            text = (result.replace(" No restart is needed.", "") + " " + words).strip()
+            self.say(text)
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.NONE, text=text)
+            d.format_secondary_text(
+                "Save your work in other programs first. "
+                + ("Restarting closes everything." if kind == "restart" else
+                   "Logging out closes every program; you log in again and the "
+                   "desktop comes back with the new version."))
+            d.add_button("_Later", Gtk.ResponseType.CANCEL)
+            d.add_button("_Restart now" if kind == "restart" else "_Log out now", 1)
+            answer = d.run()
+            d.destroy()
+            if answer == 1:
+                subprocess.Popen(["systemctl", "reboot"] if kind == "restart" else
+                                 ["mate-session-save", "--logout"])
 
         def check(self):
             if not self.need_installed():
@@ -5780,7 +5885,7 @@ def run_gui(update=False, tab=None):
             if answer == 1:
                 self.work(f"Changing to the {other} version and updating. This can "
                           "take a while. You may be asked for your password.",
-                          self.as_root(["track", other]))
+                          self.as_root(["track", other]), self.after_update)
 
         def undo(self):
             if not self.need_installed():
