@@ -7922,8 +7922,12 @@ def run_gui(update=False, tab=None):
                     self.say(f"Sound pack: {dict(packs)[got]}. T plays its log in sound.")
             elif key == "ask-card":
                 ask = load_json(SOUND_CHOOSER, {}).get("ask") is not False
-                subprocess.run(["sona-sound", "ask", "off" if ask else "on"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    subprocess.run(["sona-sound", "ask", "off" if ask else "on"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=10)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
             elif key in ("event-sounds", "input-feedback-sounds"):
                 if st:
                     st.set_boolean(key, not st.get_boolean(key))
@@ -8105,9 +8109,14 @@ def run_gui(update=False, tab=None):
             mode = self.selected(self.power_modes)
             if not mode:
                 return
-            r = subprocess.run(["powerprofilesctl", "set", mode], capture_output=True, text=True)
-            if r.returncode != 0:
-                self.say("Couldn't change the power mode: " + (r.stderr.strip() or "unknown error"))
+            try:
+                r = subprocess.run(["powerprofilesctl", "set", mode], capture_output=True,
+                                   text=True, timeout=10)
+                problem = None if r.returncode == 0 else (r.stderr.strip() or "unknown error")
+            except (OSError, subprocess.TimeoutExpired):
+                problem = "it didn't answer"
+            if problem:
+                self.say("Couldn't change the power mode: " + problem)
                 return
             self.say(f"Using {POWER_MODE_NAMES.get(mode, mode).split(':')[0]} now.")
             self.refresh_power()
@@ -8658,14 +8667,24 @@ def run_gui(update=False, tab=None):
                     self.reselect(self.screen_list, keep)
             self.background(screens, done)
 
+        def xrandr(self, cmd):
+            """Run an xrandr command, with a time limit so that a screen
+            which doesn't answer can't freeze the window. None if it
+            couldn't be run or didn't finish."""
+            try:
+                return subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+
         def display_try(self, new, what):
             """Use the layout new; keep it only if the person says so in time."""
             import copy
             old = copy.deepcopy(self.screen_old)
-            r = subprocess.run(xrandr_layout(new), capture_output=True, text=True)
-            if r.returncode != 0:
-                subprocess.run(xrandr_layout(old))
-                self.say("That didn't work: " + (r.stderr.strip() or "the screen refused it")
+            r = self.xrandr(xrandr_layout(new))
+            if r is None or r.returncode != 0:
+                self.xrandr(xrandr_layout(old))
+                self.say("That didn't work: "
+                         + ((r.stderr.strip() if r else "") or "the screen refused it")
                          + ". Nothing changed.")
                 self.refresh_display()
                 return
@@ -8676,7 +8695,7 @@ def run_gui(update=False, tab=None):
                 except OSError as e:
                     self.say(f"Kept, but couldn't save it for next time: {e}")
             else:
-                subprocess.run(xrandr_layout(old))
+                self.xrandr(xrandr_layout(old))
                 self.say("Went back to how it was.")
             self.refresh_display()
 
@@ -8833,7 +8852,7 @@ def run_gui(update=False, tab=None):
             name = self.selected(self.screen_list)
             if not name:
                 return
-            subprocess.run(["xrandr", "--output", name, "--primary"])
+            self.xrandr(["xrandr", "--output", name, "--primary"])
             try:
                 save_screens(screens())
             except OSError:
@@ -9521,16 +9540,42 @@ def run_gui(update=False, tab=None):
                 ("Wi-Fi band...", self.wifi_band),
                 ("Test the internet speed", self.wifi_speed),
             ])
-            self.wifi_ask = Gtk.CheckButton.new_with_label(
-                "Offer a fix when Wi-Fi keeps dropping")
-            self.wifi_ask.set_active(load_json(WIFI_STATE, {}).get("ask") is not False)
-            self.wifi_ask.connect("toggled", lambda w: subprocess.run(
-                ["sona-wifi", "ask", "on" if w.get_active() else "off"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            self.wifi_ask = Gtk.CheckButton.new_with_mnemonic(
+                "Offer a _fix when Wi-Fi keeps dropping")
+            self.wifi_ask_setting = False
+            self.wifi_ask_show()
+            self.wifi_ask.connect("toggled", self.wifi_ask_toggled)
             page.pack_start(self.wifi_ask, False, False, 0)
             page.on_show = lambda: self.refresh_network(False)
             self.add_tab(page, "Net_work", [self.net_status, self.wifi] + wifi_btns
                          + [self.saved] + btns + [self.wifi_ask], "network")
+
+        def wifi_ask_show(self, on=None):
+            """Set the box from what sona-wifi remembers (or from on),
+            without that counting as the person ticking it."""
+            if on is None:
+                on = load_json(WIFI_STATE, {}).get("ask") is not False
+            self.wifi_ask_setting = True
+            self.wifi_ask.set_active(on)
+            self.wifi_ask_setting = False
+
+        def wifi_ask_toggled(self, w):
+            if self.wifi_ask_setting:
+                return
+            want = "on" if w.get_active() else "off"
+            try:
+                r = subprocess.run(["sona-wifi", "ask", want], capture_output=True,
+                                   text=True, timeout=10)
+                words = r.stdout.split()
+                now = words[-1] if r.returncode == 0 and words else None
+            except (OSError, subprocess.TimeoutExpired):
+                now = None
+            if now not in ("on", "off"):
+                # It wasn't saved: show what is really set.
+                self.wifi_ask_show()
+                self.say("That couldn't be changed.")
+                return
+            self.wifi_ask_show(now == "on")
 
         def refresh_network(self, rescan=False):
             def look():
@@ -9555,6 +9600,8 @@ def run_gui(update=False, tab=None):
                 self.reselect(self.wifi, keep)
                 self.fill(self.saved, [(n, f"{n}, {k}{', in use' if dev else ''}")
                                        for n, k, dev in saved])
+                # It may have been changed elsewhere (sona wifi ask off).
+                self.wifi_ask_show()
                 if rescan:
                     self.say(f"Found {len(nets)} Wi-Fi networks.")
             if rescan:
@@ -9606,15 +9653,44 @@ def run_gui(update=False, tab=None):
                                "and 5 GHz when 6 GHz is out of reach")
             labels["5"] = "5 GHz: fast, with less reach"
             labels["2.4"] = "2.4 GHz: slower, but reaches further, through walls"
-            got = self.choose_from(f"Wi-Fi band for {name}", list(labels), labels)
+            # What it is set to now, from sona-wifi's own words ("Band: 5 GHz
+            # only."), so the list opens on it and choosing it again
+            # doesn't take Wi-Fi down for nothing.
+            words = run_text(["sona-wifi"]).rpartition("Band: ")[2]
+            current = ("auto" if words.startswith("automatic") else
+                       next((b for b in ("6", "5", "2.4") if words.startswith(b + " GHz")),
+                            None))
+            got = self.choose_from(f"Wi-Fi band for {name}", list(labels), labels,
+                                   current=current if current in labels else None)
             if not got:
                 return
 
             def change(log):
-                r = subprocess.run(["sona-wifi", "band", got], capture_output=True,
-                                   text=True, timeout=180)
-                lines = [l for l in r.stdout.splitlines() if not l.startswith("Progress: ")]
-                if r.returncode != 0:
+                # sona-wifi looks for the network, connects, and goes back
+                # if that fails; each step can take a minute. It is only
+                # stopped when it has clearly hung, well after that.
+                p = subprocess.Popen(["sona-wifi", "band", got], stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True)
+                hung = []
+                watchdog = threading.Timer(420, lambda: (hung.append(True), p.kill()))
+                watchdog.start()
+                lines = []
+                try:
+                    for line in p.stdout:
+                        line = line.rstrip("\n")
+                        if line.startswith("Progress: "):
+                            log(line)
+                        elif line:
+                            lines.append(line)
+                    code = p.wait()
+                finally:
+                    watchdog.cancel()
+                if hung:
+                    raise RuntimeError(
+                        "Changing the band took too long and was stopped. Check that "
+                        "Wi-Fi is still connected; if it isn't, connect to the network "
+                        "again, then set the band to Automatic.")
+                if code != 0:
                     raise RuntimeError(" ".join(lines) or "Couldn't change the band.")
                 return " ".join(lines)
             self.work("Changing the Wi-Fi band. Wi-Fi goes off for a few seconds.", change,
@@ -9622,15 +9698,29 @@ def run_gui(update=False, tab=None):
 
         def wifi_speed(self):
             def test(log):
-                p = subprocess.Popen(["sona-wifi", "speed"], stdout=subprocess.PIPE, text=True)
+                p = subprocess.Popen(["sona-wifi", "speed"], stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True)
+                hung = []
+                watchdog = threading.Timer(180, lambda: (hung.append(True), p.kill()))
+                watchdog.start()
                 last = ""
-                for line in p.stdout:
-                    line = line.rstrip("\n")
-                    if line.startswith("Progress: "):
-                        log(line)
-                    elif line:
-                        last = line
-                if p.wait() != 0:
+                try:
+                    for line in p.stdout:
+                        line = line.rstrip("\n")
+                        if line.startswith("Progress: "):
+                            log(line)
+                        elif line:
+                            last = line
+                    code = p.wait()
+                finally:
+                    watchdog.cancel()
+                if hung:
+                    raise RuntimeError("The speed test took too long and was stopped.")
+                # Neither direction could be measured: that is a failed
+                # test, not a result.
+                failed = "download test didn't work" in last and \
+                    "upload test didn't work" in last
+                if code != 0 or failed:
                     raise RuntimeError(last or "The speed test didn't work.")
                 return last
             self.work("Testing the internet speed. This takes about 20 seconds.", test,
@@ -9668,10 +9758,18 @@ def run_gui(update=False, tab=None):
             self.printer_note.set_text(" ".join(notes) or
                                        "Most printers on your network or plugged in with "
                                        "USB can be added without a driver.")
-            keep = self.selected(self.printers)
-            self.fill(self.printers, [(n, f"{d}{', prints by default' if dflt else ''}, {st}")
-                                      for n, d, dflt, st in printers()])
-            self.reselect(self.printers, keep)
+
+            def done(found, error):
+                if error:
+                    self.say("Couldn't read the printers: " + str(found))
+                    return
+                keep = self.selected(self.printers)
+                self.fill(self.printers,
+                          [(n, f"{d}{', prints by default' if dflt else ''}, {st}")
+                           for n, d, dflt, st in found])
+                self.reselect(self.printers, keep)
+            # Asking CUPS can take a while; the window must not wait for it.
+            self.background(printers, done)
             if not getattr(self, "scanned_once", False):
                 self.scanned_once = True
                 self.refresh_scanners()
@@ -9999,8 +10097,16 @@ def run_gui(update=False, tab=None):
             got = {}
             start = self.as_root(["sighted-help"], keep_all=True)
 
+            def quiet(line):
+                # The Log stays on screen all session; the password is
+                # only shown in the window made for it.
+                if not line.startswith(("Sighted help is ready", "TeamViewer password")):
+                    log_line[0](line)
+            log_line = [None]
+
             def fn(log):
-                for line in start(log):
+                log_line[0] = log
+                for line in start(quiet):
                     if line.startswith("TeamViewer ID: "):
                         got["id"] = line.split(": ", 1)[1]
                     elif line.startswith("TeamViewer password: "):
@@ -10016,6 +10122,11 @@ def run_gui(update=False, tab=None):
             def done(result, error):
                 if error or "id" not in got:
                     self.tell(result if error else "TeamViewer didn't start.", True)
+                    return
+                if not got.get("password"):
+                    self.tell("TeamViewer started, but its password for this time "
+                              "wasn't given, so nobody can be let in yet. Choose "
+                              "Stop sighted help, then try again.", True)
                     return
                 self.show_sighted_help(got["id"], got["password"])
             self.work("Getting TeamViewer ready. You may be asked for your password.",
@@ -10044,7 +10155,7 @@ def run_gui(update=False, tab=None):
             d.get_content_area().pack_start(sc, True, True, 0)
             d.show_all()
             tv.grab_focus()
-            self.say(f"Sighted help: TeamViewer ID {spaced(tv_id)}, password {password}.")
+            self.say("Sighted help is ready.", speak=False)
             while True:
                 answer = d.run()
                 if answer == 1:
