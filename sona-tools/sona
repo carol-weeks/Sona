@@ -4493,6 +4493,13 @@ def result_out(text):
     record(text)
 
 
+# The window puts this first when it starts this program through the
+# password window, so the first thing heard after typing the password is
+# that it was accepted.
+PASSWORD_ACCEPTED_FLAG = "--password-accepted"
+PASSWORD_ACCEPTED_LINE = "Progress: Password accepted. Starting now."
+
+
 def cli(argv):
     if not argv or argv[0] in ("gui", "window"):
         tab = argv[argv.index("--tab") + 1] if "--tab" in argv[:-1] else None
@@ -5603,9 +5610,11 @@ def run_gui(update=False, tab=None):
                 prefix = ["sudo", "-n"]
             else:
                 prefix = ["pkexec"]
+            # Only the password window needs "Password accepted" said.
+            hello = [PASSWORD_ACCEPTED_FLAG] if prefix == ["pkexec"] else []
 
             def fn(log):
-                p = subprocess.Popen(prefix + [me, *args], stdout=subprocess.PIPE,
+                p = subprocess.Popen(prefix + [me, *hello, *args], stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, bufsize=1,
                                      stdin=subprocess.PIPE if stdin else subprocess.DEVNULL)
                 if stdin:
@@ -5615,6 +5624,10 @@ def run_gui(update=False, tab=None):
                 lines = []
                 for line in p.stdout:
                     line = line.rstrip()
+                    if line == PASSWORD_ACCEPTED_LINE:
+                        # Said and shown, but not part of the result.
+                        log(line)
+                        continue
                     lines.append(line)
                     if line:
                         last = line
@@ -9074,4 +9087,18 @@ if __name__ == "__main__":
     # pkexec and sudo start us with a bare PATH; NixOS keeps its programs
     # (nix, nixos-rebuild, sudo, pkexec) here.
     os.environ["PATH"] = "/run/wrappers/bin:/run/current-system/sw/bin:" + os.environ.get("PATH", "")
-    sys.exit(cli(sys.argv[1:]))
+    # Sona Manager's window reads what this program prints, line by line,
+    # to say and show progress. Python holds printed lines back when they
+    # go to another program instead of a terminal, so without this the
+    # window heard nothing until thousands of characters had piled up:
+    # silence after the password, then progress in late bursts.
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
+    arguments = sys.argv[1:]
+    if arguments[:1] == [PASSWORD_ACCEPTED_FLAG]:
+        # Started by the window after the password window: say so at once.
+        arguments = arguments[1:]
+        print(PASSWORD_ACCEPTED_LINE)
+    sys.exit(cli(arguments))
