@@ -10,6 +10,15 @@ says.
 December 2, 2026
 ----------------
 
+- VMware: "Install VMware Tools" now works. The guest tools give a
+  virtual machine its drivers, the right screen size, a shared
+  clipboard and shared folders. VMware normally downloads them when
+  first needed, which it can't do on Sona, so the menu item did nothing
+  useful. Sona now brings the tools discs itself: for Windows 10 and
+  11, 32-bit Windows, Vista, XP and 2000, Windows 95 to NT, Linux,
+  macOS, FreeBSD, Solaris and NetWare. The update that brings them is
+  about 560 megabytes larger, once.
+
 - Google Drive in the Cloud folder: Google answers slowly, so a folder
   could look empty for half a minute, and it went back to looking empty
   every five minutes. Sona now remembers what is in each folder for a
