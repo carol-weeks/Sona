@@ -169,11 +169,11 @@
     "sona-radio": {
       "flake": false,
       "locked": {
-        "lastModified": 1796292072,
-        "narHash": "sha256-YfvDSGJ7fNra3AH2rN9muj8SY3QjAGIOjs8GK+vO3XI=",
+        "lastModified": 1796292862,
+        "narHash": "sha256-43f/+iOd7MrPOMNItP6tgnVPdZPyZBVklYQ5tzEP/0c=",
         "owner": "jhdrummer3",
         "repo": "sona-radio",
-        "rev": "e53b18724f98af50848d75324efadc43267c0643",
+        "rev": "affb094922eeaee98502cee5a7db6667e1677957",
         "type": "github"
       },
       "original": {

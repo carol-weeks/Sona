@@ -32,7 +32,7 @@
     station.url = "github:chasecichorz/station";
     station.flake = false;
 
-    # Sona Radio, for iHeartRadio, TuneIn and Pandora, from its own
+    # Sona Radio, for iHeartRadio, TuneIn, Pandora and podcasts, from its own
     # GitHub. Its package.nix says how it is built.
     sona-radio.url = "github:jhdrummer3/sona-radio";
     sona-radio.flake = false;
