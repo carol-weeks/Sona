@@ -19,6 +19,7 @@ December 3, 2026
   Enter to end it; after that nobody can connect. Nothing is left
   behind: no account, no password, no setting. Nothing happens unless
   you start it. The idea comes from Storm Dragon's SAS.
+
 - Asking for help is easier. Get Help (Control+H in Sona Manager) now
   asks what you need help with and how to reach you. If email is set
   up in Postroom, it then opens a message to Sona's developer that is
