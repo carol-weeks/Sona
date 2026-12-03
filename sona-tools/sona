@@ -31,6 +31,7 @@ Terminal:
     sona sighted-help    let a sighted helper in with TeamViewer (sighted-help stop
                          ends it)
     sona gethelp         let a helper connect with Linda Remote (stophelp ends it)
+    sona support         open Sona Manager on Get Support (Control+Alt+H)
     sona backup DIR      back up your files (restore-files DIR copies them back)
     sona clean all       remove every older system version and keep only the
                          one running, for a short boot menu (sona clean
@@ -698,7 +699,7 @@ def do_track(name, log):
 # instead of the one Sona names, and every update then gets the newest.
 LINDA_URL = "github:getlinda/linda"
 LINDA_DIRECT_LINES = ('  # Linda straight from its developers, not the one Sona names\n'
-                      '  # (Sona Manager, Update and Help, Linda updates).\n'
+                      '  # (Sona Manager, Updates, Linda updates).\n'
                       f'  inputs.linda.url = "{LINDA_URL}";\n'
                       '  inputs.sona.inputs.linda.follows = "linda";\n')
 LINDA_DIRECT_RE = re.compile(
@@ -3556,7 +3557,7 @@ def health_check():
             days = int((time.time() - last) / 86400)
             if days > 45:
                 warn(f"Sona hasn't been updated for {days} days.",
-                     "Use Check for updates in the Update and Help category.")
+                     "Use Check for updates in the Updates category.")
             else:
                 ok(f"Sona is up to date enough (updated {days} days ago).")
     return out
@@ -4693,13 +4694,16 @@ TOUR = [
      "this computer only; nothing you say is sent anywhere. Its sounds, and "
      "how loud they are, can be changed in the Speech category."),
     ("Updates and help",
-     "Check for updates, in Sona Manager's Update and Help category, finds "
+     "Check for updates, in Sona Manager's Updates category, finds "
      "new versions of Sona, Linda and your programs and asks whether to "
      "install them. Sona also checks each time you log in. Undo goes back if an "
      "update causes trouble. What's new in Sona, on your desktop, lists every "
-     "change. For help, Get Help from the Developer lets Sona's developer "
-     "connect with Linda Remote, and "
-     "Get Help from a Sighted Helper sets up TeamViewer for someone like Aira."),
+     "change. For help from a person, press Control+Alt+H from anywhere: Sona "
+     "Manager opens on its Get Support category. There you can ask a Sona helper "
+     "to connect and fix this computer, let Sona's developer hear and work your "
+     "desktop with Linda Remote, or set up TeamViewer for a sighted helper like "
+     "Aira. If nothing is talking, press Control+Alt+H twice, and Sona Assist "
+     "opens speaking by itself."),
     ("If the desktop doesn't start",
      "Press Control+Alt+F2 for a text console, where the Fenrir screen reader "
      "talks. Log in there, and type sona help to see what Sona can do. "
@@ -5657,10 +5661,43 @@ PASSWORD_ACCEPTED_FLAG = "--password-accepted"
 PASSWORD_ACCEPTED_LINE = "Progress: Password accepted. Starting now."
 
 
+def support_key():
+    """Control+Alt+H. Opens Sona Manager on Get Support. If no screen reader
+    is running, or the key is pressed a second time within twenty seconds
+    (Sona Manager opened and nothing was heard), Sona Assist opens instead,
+    speaking by itself, so there is always a way to reach a helper."""
+    import time
+    stamp = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp",
+                         f"sona-support-key-{os.getuid()}")
+    try:
+        again = time.time() - os.lstat(stamp).st_mtime < 20
+    except OSError:
+        again = False
+    assist = shutil.which("sona-assist")
+    if assist and (again or not linda_running() and subprocess.run(
+            ["pgrep", "-u", str(os.getuid()), "-f", r"(^|/)(orca|\.orca-wrapped)( |$)"],
+            capture_output=True).returncode != 0):
+        try:
+            os.unlink(stamp)
+        except OSError:
+            pass
+        os.execv(assist, [assist, "--speak"])
+    try:
+        fd = os.open(stamp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        os.close(fd)
+    except OSError:
+        pass
+    return run_gui(tab="support")
+
+
 def cli(argv):
     if not argv or argv[0] in ("gui", "window"):
         tab = argv[argv.index("--tab") + 1] if "--tab" in argv[:-1] else None
         return run_gui(update="--update" in argv, tab=tab)
+    if argv[0] == "support":
+        return run_gui(tab="support")
+    if argv[0] == "support-key":
+        return support_key()
     if argv[0] == "notify":
         return notify_at_login()
     if argv[0] == "clean-home-scheduled":
@@ -6079,7 +6116,7 @@ Alt+D Disk Space
 Alt+K Health Check
 Alt+G Settings
 Alt+R Recent Changes
-Alt+T Update and Help
+Alt+T Updates
 Alt+L Log
 Tab moves around inside the category you are on. In a list, the arrow keys
 move and Tab leaves the list. Control+F goes to the search box of the category
@@ -6160,8 +6197,19 @@ send to someone helping you.
 Recent Changes: the changes made with Sona Manager, newest first. Enter
 on one goes back to how things were before it.
 
-Update and Help: check for updates and install them, undo the last
-change, get help from the developer, and set up your fingerprint.
+Updates: check for updates and install them, undo the last change,
+choose the stable or testing version, and choose how Linda updates.
+
+Get Support: every way of getting help from a person. Control+Alt+H, from
+anywhere on the computer, opens Sona Manager here. Ask a Sona helper to
+connect (Sona Assist) opens a window with a few fields: what you need,
+how to reach you, your name and your password. A trusted Sona helper is
+told you are waiting, and connects to fix the computer as its
+administrator. End the help session ends it. Get help from the developer
+lets Sona's developer hear and work your desktop with Linda Remote. Get
+help from a sighted helper sets up TeamViewer for someone like Aira.
+If nothing is talking at all, press Control+Alt+H twice: the Sona Assist
+window opens speaking by itself, and reads each field and key to you.
 
 Log: everything Sona Manager has said, to read again.
 
@@ -6176,7 +6224,7 @@ what you need and how to reach you, then reads you a key, new each time.
 If email is set up, it writes the message to the developer for you, key
 included, and you only send it. Give the key to nobody else. Stop Getting
 Help (Actions menu) ends it, and the key stops working.
-Get Help from a Sighted Helper (Actions menu, and the Update and Help
+Get Help from a Sighted Helper (Actions menu, and the Get Support
 category): for Aira, Be My Eyes or a sighted friend. Sona starts TeamViewer
 for you, with a new password each time, and shows the ID and password in
 a window Linda reads. Stop Sighted Help ends it.
@@ -6316,6 +6364,7 @@ def run_gui(update=False, tab=None):
                 ("Show _All Services (Advanced)...", self.show_all_services, "<Control>l", accel),
                 ("Set Up _Fingerprint", self.setup_fingerprint, None, None),
                 (None, None, None, None),
+                ("Ask a Sona Helper to _Connect (Sona Assist)...", self.sona_assist, None, None),
                 ("Get _Help from the Developer", lambda: self.get_help(True), "<Control>h", accel),
                 ("_Stop Getting Help", lambda: self.get_help(False), None, None),
                 ("Get Help from a _Sighted Helper (TeamViewer)...", self.sighted_help, None, None),
@@ -6562,7 +6611,7 @@ def run_gui(update=False, tab=None):
             self.build_health()
             self.build_changes()
 
-            # Update and Help category: the buttons.
+            # Updates category: the buttons.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             buttons = []
             # Install pending updates is only there when a check found
@@ -6574,12 +6623,7 @@ def run_gui(update=False, tab=None):
                               (None, self.pending_btn),
                               ("Und_o last change", self.undo),
                               ("Stable or testi_ng version...", self.track),
-                              ("_Linda updates...", self.linda_updates),
-                              ("Get help from the de_veloper", lambda: self.get_help(True)),
-                              ("_Done getting help", lambda: self.get_help(False)),
-                              ("Get help from a sighted helper (TeamViewer)",
-                               self.sighted_help),
-                              ("Done with sighted help", self.sighted_help_stop)):
+                              ("_Linda updates...", self.linda_updates)):
                 if label is None:
                     b = cb
                 else:
@@ -6595,7 +6639,27 @@ def run_gui(update=False, tab=None):
             self.speak_check.connect("toggled", self.on_speak_toggled)
             page.pack_start(self.speak_check, False, False, 0)
             buttons.append(self.speak_check)
-            self.add_tab(page, "Upda_te and Help", buttons, "update")
+            self.add_tab(page, "Upda_tes", buttons, "update")
+
+            # Get Support category: every way of getting help from a
+            # person. Control+Alt+H opens Sona Manager here.
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            buttons = []
+            for label, cb in (
+                    ("Ask a Sona helper to connect and fix this computer (Sona Assist)...",
+                     self.sona_assist),
+                    ("Get help from the developer, who hears and works your desktop "
+                     "(Linda Remote)...", lambda: self.get_help(True)),
+                    ("Done getting help from the developer", lambda: self.get_help(False)),
+                    ("Get help from a sighted helper, such as Aira (TeamViewer)...",
+                     self.sighted_help),
+                    ("Done with sighted help", self.sighted_help_stop),
+                    ("Read how to use Sona Manager", self.show_help)):
+                b = Gtk.Button.new_with_label(label)
+                b.connect("clicked", lambda w, f=cb: f())
+                page.pack_start(b, False, False, 0)
+                buttons.append(b)
+            self.add_tab(page, "Get Support", buttons, "support")
 
             # Log category: everything Sona Manager has said.
             self.messages = Gtk.TextView()
@@ -7484,6 +7548,18 @@ def run_gui(update=False, tab=None):
                 return True
             return False
 
+        def sona_assist(self):
+            """Sona Assist's own window: a few fields, then a trusted helper
+            is asked to connect. It is a program of its own, so that it
+            also works, speaking by itself, when Sona Manager can't be used."""
+            program = shutil.which("sona-assist")
+            if not program:
+                self.tell("Sona Assist isn't on this computer. Check for updates in the "
+                          "Updates category, then try again.", True)
+                return
+            subprocess.Popen([program], start_new_session=True)
+            self.say("Sona Assist is opening in a window of its own.", speak=False)
+
         def get_help(self, on):
             need = contact = ""
             if on:
@@ -8342,7 +8418,7 @@ def run_gui(update=False, tab=None):
                      "keyboard", "menu", "display", "defaults", "cloud", "vmware", "security",
                      "printers",
                      "hardware", "system", "disk", "health", "settings",
-                     "changes", "update", "advanced", "games", "log"]
+                     "changes", "update", "support", "advanced", "games", "log"]
         # Hidden until someone shows them in the Categories menu.
         HIDDEN_AT_FIRST = {"advanced"}
         PREFS = os.path.expanduser("~/.config/sona/manager.json")
@@ -8897,7 +8973,7 @@ def run_gui(update=False, tab=None):
         def build_advanced(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.note(page, "For power users. What you install here is only for your "
-                      "account and isn't part of the system, so Undo in Update and Help "
+                      "account and isn't part of the system, so Undo in Updates "
                       "doesn't cover it, and Sona can't check it works. Newer versions "
                       "come from nixpkgs-unstable, which is tested less. Installing from "
                       "a flake runs whatever that project says. Remove the selected "
@@ -9935,7 +10011,7 @@ def run_gui(update=False, tab=None):
                       "the main hardware with whether it works. Fix the selected "
                       "problem, or Enter on a problem, explains the fix and asks before "
                       "fixing it. Fixes can be undone "
-                      "in Update and Help.")
+                      "in Updates.")
             self.hw_problems = self.make_list("Problems found", None, "Checking...")
             page.pack_start(self.titled("Problems found", self.hw_problems), True, True, 0)
             self.hw_list = self.make_list("This computer's hardware", None, "Checking...")
@@ -9970,7 +10046,7 @@ def run_gui(update=False, tab=None):
             if not f or not self.need_installed():
                 return
             if self.ask(f"{f['title']}\n\n{f['fix']}\n\nFix it now? It takes a few "
-                        "minutes, and you can undo it in Update and Help."):
+                        "minutes, and you can undo it in Updates."):
                 self.work("Fixing. This can take a few minutes. You may be asked for "
                           "your password.", self.as_root(["hardware", "fix", fid]),
                           lambda r, e: (self.tell(r, e), self.refresh_hardware()))

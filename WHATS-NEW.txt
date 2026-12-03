@@ -10,6 +10,29 @@ says.
 December 3, 2026
 ----------------
 
+- Getting help from a person is now in one place, and no longer opens a
+  terminal.
+  - Sona Manager has a new category, Get Support, with every way of
+    getting help: ask a Sona helper to connect and fix this computer
+    (Sona Assist), get help from the developer with Linda Remote, and
+    get help from a sighted helper with TeamViewer.
+  - Control+Alt+H, from anywhere, opens Sona Manager on Get Support,
+    with the focus on the first button.
+  - Sona Assist is now a window with fields, like the rest of Sona:
+    what you need help with, how to reach you, your name, and your
+    password if the computer asks for one. Press Ask for help, and
+    Linda tells you when a helper has seen your request and when they
+    connect. End the help session ends it.
+  - If nothing is talking, press Control+Alt+H twice. The Sona Assist
+    window then opens straight away and speaks by itself: every field,
+    every key you type and every message. Your password is never
+    spoken. It also does this by itself when no screen reader is
+    running. F1 in the window switches the speaking on and off.
+  - The old Update and Help category is now called Updates (still
+    Alt+T) and holds only the update buttons.
+  - On the text console, with no desktop, sona-assist still asks its
+    questions in the terminal, as before.
+
 - Postroom, the email program, sets up iCloud email for you. In Add
   Account, type your address ending in icloud.com, me.com or mac.com,
   or choose iCloud as the account type. Apple's servers are filled in

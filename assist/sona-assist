@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Sona Assist: ask a trusted Sona helper to connect to this computer.
 
-    sona-assist            ask for help (answer a few questions, then wait)
+    sona-assist            ask for help: a window with a few fields to fill in
+    sona-assist --speak    the same, with the window speaking by itself
+    sona-assist --terminal the same, as questions in a terminal (this is what
+                           happens by itself where there is no desktop)
 
 It is for when something is wrong that you can't fix yourself, even when
 the screen reader is not talking: Sona Assist speaks by itself.
@@ -16,7 +19,13 @@ What happens:
      If it suits the problem better, they can also switch on Linda
      Remote for you, so that they hear and control your desktop the way
      you do. That too ends with the session.
-  5. Press Enter to end it. The tunnel closes and nobody can connect.
+  5. Press "End the help session" (Enter, in a terminal) to end it. The
+     tunnel closes and nobody can connect.
+
+The window speaks by itself when no screen reader is running, when it is
+started with --speak, and when you press F1 in it. Then every field, every
+key you type (but never your password) and every message is spoken through
+Speech Dispatcher, so it can be used with a screen reader that is silent.
 
 How the helper gets in: for the time of the session only, this program runs
 a small login service of its own that listens on this computer alone (not
@@ -557,8 +566,394 @@ WORDS = {
 }
 
 
+# ---------- the window ----------
+
+INTRO = ("Sona Assist lets a trusted Sona helper connect to this computer and work on it, "
+         "as the administrator, until you end it. They will be able to read and change "
+         "anything on this computer. Fill in the fields, then press Ask for help.")
+
+
+def screen_reader_running():
+    """Whether a screen reader is running at all. (One that runs but says
+    nothing can't be told from here: F1 in the window is for that.)"""
+    if shutil.which("linda") and subprocess.run(
+            ["linda", "-k"], capture_output=True).returncode == 0:
+        return True
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "(^|/)(orca|\\.orca-wrapped)( |$)"],
+                          capture_output=True).returncode == 0
+
+
+def system_name():
+    try:
+        with open("/etc/os-release") as f:
+            return dict(l.strip().split("=", 1) for l in f if "=" in l).get(
+                "PRETTY_NAME", "").strip('"')
+    except OSError:
+        return ""
+
+
+def needs_password():
+    return os.geteuid() != 0 and subprocess.run(["sudo", "-n", "true"],
+                                                capture_output=True).returncode != 0
+
+
+def session_command():
+    command = [sys.executable, os.path.realpath(__file__), "--session", os.path.realpath(SHARE)]
+    return command if os.geteuid() == 0 else ["sudo", "-n"] + command
+
+
+def window(speak_itself):
+    import threading
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib
+
+    class Assist(Gtk.Window):
+        def __init__(self):
+            super().__init__(title="Sona Assist")
+            self.set_border_width(12)
+            self.set_default_size(620, -1)
+            self.voice = speak_itself or not screen_reader_running()
+            self.child = None        # the administrator's part, while a session runs
+            self.waiting = False     # the request reached the helpers
+            self.busy = False
+            self.opening = True      # until the first words have been said
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            self.add(box)
+
+            # The explanation is the first stop, so it is the first thing read.
+            self.intro = self.words(INTRO)
+            box.pack_start(self.intro, False, False, 0)
+            grid = Gtk.Grid(row_spacing=6, column_spacing=8)
+            box.pack_start(grid, False, False, 0)
+            self.need = self.field(grid, 0, "What do you need help _with?")
+            self.contact = self.field(grid, 1, "How can the helper _reach you? A phone number, "
+                                               "an email address or a TeamTalk name:")
+            self.name = self.field(grid, 2, "Your _name:")
+            self.password = None
+            if needs_password():
+                self.password = self.field(grid, 3, "Your _password, because this needs an "
+                                                    "administrator:")
+                self.password.set_visibility(False)
+            self.fields = [f for f in (self.need, self.contact, self.name, self.password) if f]
+            for entry in self.fields:
+                entry.connect("activate", lambda *_: self.ask())
+
+            self.voice_check = Gtk.CheckButton.new_with_mnemonic(
+                "This window _speaks by itself, for when the screen reader is not talking (F1)")
+            self.voice_check.set_active(self.voice)
+            self.voice_check.connect("toggled", self.on_voice_toggled)
+            box.pack_start(self.voice_check, False, False, 0)
+
+            self.status = self.words("Nothing has been started.")
+            self.status.get_accessible().set_name("Status")
+            box.pack_start(self.status, False, False, 0)
+
+            buttons = Gtk.Box(spacing=8)
+            self.ask_button = Gtk.Button.new_with_mnemonic("_Ask for help")
+            self.ask_button.connect("clicked", lambda *_: self.ask())
+            self.end_button = Gtk.Button.new_with_mnemonic("_End the help session")
+            self.end_button.connect("clicked", lambda *_: self.end())
+            self.end_button.set_no_show_all(True)
+            close = Gtk.Button.new_with_mnemonic("_Close")
+            close.connect("clicked", lambda *_: self.close())
+            for b in (self.ask_button, self.end_button, close):
+                buttons.pack_start(b, False, False, 0)
+            box.pack_start(buttons, False, False, 0)
+
+            self.connect("set-focus", self.on_focus)
+            self.connect("key-press-event", self.on_key)
+            self.connect("delete-event", self.on_close)
+            self.connect("destroy", lambda *_: Gtk.main_quit())
+
+        # ----- building blocks -----
+
+        def words(self, text):
+            """Text the keyboard can land on, so that it is read."""
+            label = Gtk.Label(label=text, xalign=0)
+            label.set_line_wrap(True)
+            label.set_max_width_chars(70)
+            label.set_can_focus(True)
+            label.set_selectable(True)
+            return label
+
+        def field(self, grid, row, text):
+            label = Gtk.Label.new_with_mnemonic(text)
+            label.set_xalign(0)
+            label.set_line_wrap(True)
+            label.set_max_width_chars(40)
+            entry = Gtk.Entry()
+            entry.set_hexpand(True)
+            label.set_mnemonic_widget(entry)
+            entry.get_accessible().set_name(text.replace("_", "").rstrip(":"))
+            entry.plain_label = text.replace("_", "").rstrip(":")
+            entry.get_buffer().connect("inserted-text", self.on_typed, entry)
+            entry.connect("delete-text", self.on_deleted)
+            grid.attach(label, 0, row, 1, 1)
+            grid.attach(entry, 1, row, 1, 1)
+            return entry
+
+        # ----- speaking -----
+
+        def say(self, text):
+            """A message: shown as the status, announced by the screen
+            reader, and spoken when the window speaks by itself."""
+            self.status.set_text(text)
+            print(text, flush=True)
+            if self.voice:
+                self.spoken(text, queue=True)
+            else:
+                try:
+                    self.get_accessible().emit("announcement", text)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        def spoken(self, text, queue=False):
+            """Speak through Speech Dispatcher. Messages wait their turn;
+            keys and fields cut in, as a screen reader's would."""
+            if QUIET or not self.voice or not shutil.which("spd-say"):
+                return
+            try:
+                subprocess.Popen(["spd-say", "-N", "sona-assist", "-P",
+                                  "message" if queue else "text", "--", text],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
+
+        def describe(self, widget):
+            if isinstance(widget, Gtk.Entry):
+                if widget is self.password:
+                    return (widget.plain_label + ". Password field. Nothing is spoken while you "
+                            "type it. If someone could overhear your computer, mute your "
+                            "microphone first.")
+                return widget.plain_label + ". Edit. " + (widget.get_text() or "Blank.")
+            if isinstance(widget, Gtk.CheckButton):
+                return (widget.get_label().replace("_", "") + ". Check box, "
+                        + ("checked." if widget.get_active() else "not checked."))
+            if isinstance(widget, Gtk.Button):
+                return widget.get_label().replace("_", "") + ". Button."
+            if isinstance(widget, Gtk.Label):
+                return widget.get_text()
+            return ""
+
+        def on_focus(self, _window, widget):
+            if widget is not None and not self.opening:
+                self.spoken(self.describe(widget))
+
+        def on_typed(self, _buffer, _position, chars, _count, entry):
+            if entry is not self.password:
+                self.spoken(describe_character(chars) if len(chars) == 1 else chars)
+
+        def on_deleted(self, entry, start, end):
+            if entry is not self.password:
+                gone = entry.get_chars(start, end)
+                if gone:
+                    self.spoken("Deleted " + (describe_character(gone) if len(gone) == 1 else gone))
+
+        def on_voice_toggled(self, check):
+            was = self.voice
+            self.voice = check.get_active()
+            if self.voice and not was:
+                self.spoken("This window now speaks by itself. Tab moves between the fields.")
+            elif was:
+                self.voice = True
+                self.spoken("This window no longer speaks by itself.")
+                self.voice = False
+
+        def on_key(self, _window, event):
+            key = Gdk.keyval_name(event.keyval)
+            if key == "F1":
+                self.voice_check.set_active(not self.voice_check.get_active())
+                return True
+            if key == "Escape":
+                self.close()
+                return True
+            focus = self.get_focus()
+            if self.voice and isinstance(focus, Gtk.Entry) and focus is not self.password:
+                control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+                if key in ("Up", "Down") or (control and key in ("r", "R")):
+                    self.spoken(focus.get_text() or "Blank.")
+                    return True
+                if key in ("Left", "Right", "Home", "End", "KP_Left", "KP_Right",
+                           "KP_Home", "KP_End"):
+                    # After the cursor has moved.
+                    GLib.idle_add(self.speak_at_cursor, focus)
+            return False
+
+        def speak_at_cursor(self, entry):
+            text, at = entry.get_text(), entry.get_position()
+            if not text:
+                self.spoken("Blank.")
+            elif at >= len(text):
+                self.spoken("End of line.")
+            else:
+                self.spoken(describe_character(text[at]))
+            return False
+
+        # ----- asking for help -----
+
+        def ask(self):
+            if self.busy or self.child is not None:
+                return
+            if not self.need.get_text().strip():
+                self.say("First type what you need help with.")
+                self.need.grab_focus()
+                return
+            password = None
+            if self.password is not None:
+                password = self.password.get_text()
+                self.password.set_text("")
+                if not password:
+                    self.say("Type your password, then press Ask for help.")
+                    self.password.grab_focus()
+                    return
+            request = {"need": self.need.get_text().strip(),
+                       "contact": self.contact.get_text().strip(),
+                       "name": self.name.get_text().strip() or os.environ.get("USER", ""),
+                       "sona": system_name()}
+            self.busy = True
+            self.set_form(False)
+            self.say("Contacting help, please wait.")
+            threading.Thread(target=self.run_session, args=(request, password),
+                             daemon=True).start()
+
+        def set_form(self, usable):
+            for w in self.fields + [self.ask_button]:
+                w.set_sensitive(usable)
+
+        def run_session(self, request, password):
+            """Not on the window's thread: the password check and the whole
+            session, passing on what the administrator's part says."""
+            if password is not None:
+                try:
+                    accepted = subprocess.run(["sudo", "-S", "-p", "", "-v"],
+                                              input=password + "\n", text=True,
+                                              capture_output=True, timeout=60).returncode == 0
+                except (OSError, subprocess.TimeoutExpired):
+                    accepted = False
+                password = None
+                if not accepted:
+                    GLib.idle_add(self.finished, "The password wasn't accepted, so nothing "
+                                                 "was started.", True)
+                    return
+            try:
+                child = subprocess.Popen(session_command(), stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, text=True)
+                child.stdin.write(json.dumps(request) + "\n")
+                child.stdin.flush()
+            except OSError as e:
+                GLib.idle_add(self.finished, f"Sona Assist couldn't start: {e}", False)
+                return
+            self.child = child
+            failed = None
+            for line in child.stdout:
+                word, _, rest = line.strip().partition(" ")
+                if word == "FAILED":
+                    failed = rest
+                    GLib.idle_add(self.say, rest)
+                elif word == "WAITING":
+                    GLib.idle_add(self.now_waiting)
+                elif word == "ENDED":
+                    break
+                elif word in WORDS:
+                    text = WORDS[word].format(rest or "A helper")
+                    GLib.idle_add(self.say, text.replace(
+                        "Press Enter to end the session", "Press End the help session to end it"))
+                    if word in ("LOST", "TIMEUP"):
+                        break
+            try:
+                child.stdin.close()
+            except OSError:
+                pass
+            try:
+                child.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                child.terminate()
+            self.child = None
+            GLib.idle_add(self.finished, None if failed else
+                          ("The help session has ended. The tunnel is closed and nobody can "
+                           "connect." if self.waiting else "Nothing was started."), False)
+
+        def now_waiting(self):
+            self.waiting = True
+            self.end_button.show()
+            self.say("Your request is with the helpers. This computer is ready for one of them "
+                     "to connect. Stay here; you will be told when someone does. To end it at "
+                     "any time, press End the help session.")
+            self.end_button.grab_focus()
+            return False
+
+        def end(self):
+            child = self.child
+            if child is None:
+                return
+            self.end_button.set_sensitive(False)
+            self.say("Ending the help session.")
+            try:
+                child.stdin.close()
+            except OSError:
+                pass
+
+        def finished(self, text, to_password):
+            """Back to the form, with the last word on what happened."""
+            self.busy = False
+            self.waiting = False
+            self.end_button.hide()
+            self.end_button.set_sensitive(True)
+            self.set_form(True)
+            if text:
+                self.say(text)
+            if to_password and self.password is not None:
+                self.password.grab_focus()
+            else:
+                # On the status, so it can be read again; it was just spoken.
+                self.opening = True
+                self.status.grab_focus()
+                self.status.select_region(0, 0)
+                self.opening = False
+            if getattr(self, "closing", False):
+                self.destroy()
+            return False
+
+        def on_close(self, *_):
+            if self.child is None:
+                return False
+            if self.voice:
+                self.spoken("End the help session and close? Press Enter for yes, "
+                            "Escape for no.", queue=True)
+            q = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.YES_NO,
+                                  text="End the help session and close?")
+            q.set_default_response(Gtk.ResponseType.YES)
+            answer = q.run()
+            q.destroy()
+            if answer == Gtk.ResponseType.YES:
+                self.closing = True
+                self.end()
+            return True
+
+    win = Assist()
+    win.show_all()
+    try:
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import GdkX11
+        win.present_with_time(GdkX11.x11_get_server_time(win.get_window()))
+    except Exception:  # noqa: BLE001
+        win.present()
+    win.intro.grab_focus()
+    win.intro.select_region(0, 0)
+    win.opening = False
+    if win.voice:
+        win.spoken("Sona Assist. This window speaks by itself. Tab moves between the fields, "
+                   "and Enter asks for help. " + INTRO, queue=True)
+    Gtk.main()
+    return 0
+
+
 def main():
-    global SPEAK, SHARE
+    global SHARE
     if len(sys.argv) > 1 and sys.argv[1] == "--session":
         if len(sys.argv) > 2:
             SHARE = sys.argv[2]
@@ -568,10 +963,24 @@ def main():
         return desktop(True, sys.argv[2])
     if sys.argv[1:] == ["--desktop-off"] and os.geteuid() == 0:
         return desktop(False)
-    if len(sys.argv) > 1:
-        print(__doc__)
-        return 0 if sys.argv[1] in ("-h", "--help") else 2
+    if sys.argv[1:] == ["--terminal"]:
+        return terminal()
+    if sys.argv[1:] in ([], ["--speak"]):
+        # A window, where there is a desktop to show one on.
+        if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+            try:
+                return window("--speak" in sys.argv)
+            except (ImportError, ValueError, RuntimeError):
+                pass
+        return terminal()
+    print(__doc__)
+    return 0 if sys.argv[1] in ("-h", "--help") else 2
 
+
+def terminal():
+    """The same, asked and answered in a terminal: for the text console,
+    and for when a window can't be shown."""
+    global SPEAK
     speak("Sona Assist. Is your screen reader working? Press Y for yes or N for no, "
           "then Enter.")
     print("Sona Assist. Is your screen reader working? Press Y for yes or N for no, "

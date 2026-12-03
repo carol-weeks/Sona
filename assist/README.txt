@@ -28,8 +28,12 @@ helpers' own keys, which are not here, can do that, and only while that
 person has asked for help.
 
 How a session works
-1. The person runs sona-assist (or presses Control+Alt+H), says what is
-   wrong, and types their password.
+1. The person opens Sona Assist (the first button in Sona Manager's Get
+   Support category, which Control+Alt+H opens; or sona-assist in a
+   terminal), fills in what is wrong, and types their password. It is a
+   window with a few fields. With no screen reader running, or when
+   Control+Alt+H is pressed twice, the window speaks by itself. On the
+   text console, the same is asked as questions.
 2. Their computer starts a login service of its own that listens only on
    the computer itself, with the helpers' keys and no others, and opens a
    tunnel from the help server to it.
