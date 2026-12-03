@@ -1,0 +1,190 @@
+"""AI helper speech: Claude Code's and Codex's alerts and replies, spoken by
+the screen reader itself.
+
+Sona's sona-agent-speech, which those programs run when they need you or
+have finished, hands its text to this add-on over a socket only this user
+can reach. Before, it spoke through speech-dispatcher, a second voice the
+screen reader knew nothing about: a reply was read as it appeared in the
+terminal and then read again, and the Control key could not stop it.
+
+A reply that appeared in the window that has the focus has already been
+read there, so it is kept quiet here. Alerts ("Action required.") are
+always spoken. The last reply can be heard again, or opened in a window.
+
+What comes over the socket, one line of JSON, then the answer "ok":
+    {"kind": "alert" or "reply", "text": "...", "source": "Claude",
+     "pids": [the sender's parent processes]}
+"""
+
+import json
+import os
+import socket
+import struct
+import threading
+
+import api
+import config
+import globalPluginHandler
+import queueHandler
+import scriptHandler
+import speech
+import ui
+from logHandler import log
+from scriptHandler import script
+
+SOCKET_NAME = "sona-agent-speech.sock"
+MAX_REQUEST = 1 << 20
+CATEGORY = "AI helper speech"
+
+config.conf.spec["agentSpeech"] = {
+	"readFocusedReplies": "boolean(default=False)",
+}
+
+
+def socketPath():
+	folder = os.environ.get("XDG_RUNTIME_DIR")
+	if not folder or not os.path.isdir(folder):
+		return None
+	return os.path.join(folder, SOCKET_NAME)
+
+
+class GlobalPlugin(globalPluginHandler.GlobalPlugin):
+	scriptCategory = CATEGORY
+
+	def __init__(self):
+		super().__init__()
+		self.lastReply = None
+		self.lastSource = None
+		self.listener = None
+		self.path = socketPath()
+		if self.path is None:
+			log.warning("agentSpeech: no XDG_RUNTIME_DIR, so not listening")
+			return
+		try:
+			if os.path.lexists(self.path):
+				os.unlink(self.path)
+			self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+			old = os.umask(0o177)
+			try:
+				self.listener.bind(self.path)
+			finally:
+				os.umask(old)
+			self.listener.listen(8)
+			# The screen reader gives every socket a time limit; this one waits
+			# for as long as it takes for a helper to have something to say.
+			self.listener.settimeout(None)
+		except OSError:
+			log.error("agentSpeech: could not listen", exc_info=True)
+			self.listener = None
+			return
+		threading.Thread(target=self.serve, name="agentSpeech", daemon=True).start()
+
+	def terminate(self):
+		listener, self.listener = self.listener, None
+		if listener is not None:
+			try:
+				# Wakes the thread waiting in accept().
+				listener.shutdown(socket.SHUT_RDWR)
+			except OSError:
+				pass
+			listener.close()
+			try:
+				os.unlink(self.path)
+			except OSError:
+				pass
+		super().terminate()
+
+	def serve(self):
+		while True:
+			listener = self.listener
+			if listener is None:
+				return
+			try:
+				connection, _address = listener.accept()
+			except OSError:
+				return
+			try:
+				self.answer(connection)
+			except Exception:
+				log.debugWarning("agentSpeech: bad request", exc_info=True)
+			finally:
+				connection.close()
+
+	def answer(self, connection):
+		connection.settimeout(2.0)
+		credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+		_pid, uid, _gid = struct.unpack("iII", credentials)
+		if uid != os.getuid():
+			return
+		data = b""
+		while not data.endswith(b"\n") and len(data) <= MAX_REQUEST:
+			chunk = connection.recv(65536)
+			if not chunk:
+				break
+			data += chunk
+		if len(data) > MAX_REQUEST:
+			return
+		request = json.loads(data.decode("utf-8"))
+		kind = request.get("kind")
+		text = request.get("text")
+		if kind not in ("alert", "reply") or not isinstance(text, str) or not text.strip():
+			return
+		source = request.get("source")
+		pids = request.get("pids")
+		pids = {p for p in pids if isinstance(p, int)} if isinstance(pids, list) else set()
+		queueHandler.queueFunction(
+			queueHandler.eventQueue,
+			self.present,
+			kind,
+			text,
+			source if isinstance(source, str) else None,
+			pids,
+		)
+		connection.sendall(b"ok\n")
+
+	def present(self, kind, text, source, pids):
+		if kind == "alert":
+			# Cuts in on whatever is being read, which then carries on.
+			log.info(f"agentSpeech: {source or 'helper'}'s alert spoken")
+			ui.message(text, speechPriority=speech.Spri.NOW)
+			return
+		self.lastReply = text
+		self.lastSource = source
+		if self.focusIsIn(pids) and not config.conf["agentSpeech"]["readFocusedReplies"]:
+			# The words themselves are never logged.
+			log.info(f"agentSpeech: {source or 'helper'}'s reply kept quiet, it was read in the window with the focus")
+			return
+		log.info(f"agentSpeech: {source or 'helper'}'s reply spoken")
+		ui.message(text)
+
+	def focusIsIn(self, pids):
+		"""Whether the focus is in the program, a terminal as a rule, that the helper runs in."""
+		try:
+			return api.getFocusObject().processID in pids
+		except Exception:
+			return False
+
+	@script(
+		description="Repeats the AI helper's last reply. Pressed twice, opens it in a window to read with the arrow keys.",
+		gesture="kb:NVDA+alt+a",
+	)
+	def script_repeatReply(self, gesture):
+		if not self.lastReply:
+			ui.message("No reply yet")
+			return
+		if scriptHandler.getLastScriptRepeatCount() == 0:
+			ui.message(self.lastReply)
+		else:
+			title = f"{self.lastSource}'s last reply" if self.lastSource else "Last reply"
+			ui.browseableMessage(self.lastReply, title, closeButton=True, copyButton=True)
+
+	@script(
+		description="Switches whether an AI helper's reply is also read at the end when it appeared in the window you are in.",
+	)
+	def script_toggleFocusedReplies(self, gesture):
+		now = not config.conf["agentSpeech"]["readFocusedReplies"]
+		config.conf["agentSpeech"]["readFocusedReplies"] = now
+		if now:
+			ui.message("Replies in this window read again at the end")
+		else:
+			ui.message("Replies in this window not read again")

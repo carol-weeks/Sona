@@ -10,8 +10,10 @@ question." when it asks you something, and reads each finished reply.
 Codex runs it when a reply is finished (notify in /etc/codex/config.toml):
     sona-agent-speech --codex JSON
 
-Speech goes through speech-dispatcher (spd-say). New speech cuts off old
-speech; spd-say -C stops it. To switch it off for your account, create the
+The text is handed to the screen reader (Linda's agentSpeech add-on), which
+speaks it with its own voice and keeps quiet about a reply it has already
+read in the window you are in. Without Linda, speech goes through
+speech-dispatcher (spd-say); spd-say -C stops that. To switch it off for your account, create the
 file ~/.config/sona/agent-speech-off (delete it to switch back on).
 """
 
@@ -21,6 +23,7 @@ import math
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -30,10 +33,48 @@ from pathlib import Path
 OFF = Path.home() / ".config/sona/agent-speech-off"
 
 
-def speak(text):
+def parents():
+    """This program's parent processes: the helper, its shell, the terminal.
+    The screen reader uses them to tell whether the helper's window has the
+    focus."""
+    found, pid = [], os.getppid()
+    while pid > 1 and len(found) < 40:
+        found.append(pid)
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                # "pid (name) state ppid ...": the name may hold spaces.
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return found
+
+
+def to_reader(text, kind, source):
+    """Hands the text to the screen reader to speak with its own voice
+    (Linda's agentSpeech add-on). False if no screen reader took it."""
+    folder = os.environ.get("XDG_RUNTIME_DIR")
+    if not folder:
+        return False
+    request = json.dumps({"kind": kind, "text": text, "source": source,
+                          "pids": parents()}).encode() + b"\n"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1.0)
+            s.connect(os.path.join(folder, "sona-agent-speech.sock"))
+            s.sendall(request)
+            return s.recv(16) == b"ok\n"
+    except OSError:
+        return False
+
+
+def speak(text, kind="reply", source=None):
     # SONA_AGENT_SPEECH_OFF=1: a program running Claude in the background
     # (for example to write a summary) doesn't want it read aloud.
     if not text or OFF.exists() or os.environ.get("SONA_AGENT_SPEECH_OFF") == "1":
+        return
+    # The screen reader first: one voice, and its stop key works. It also
+    # knows a reply it has just read in the terminal needn't be said twice.
+    if to_reader(text, kind, source):
         return
     spd = shutil.which("spd-say") or "/run/current-system/sw/bin/spd-say"
     try:
@@ -77,10 +118,10 @@ def claude():
     payload = json.load(sys.stdin)
     event = payload.get("hook_event_name")
     if event == "PermissionRequest":
-        speak("Action required.")
+        speak("Action required.", "alert", "Claude")
         return
     if event == "PreToolUse" and payload.get("tool_name") == "AskUserQuestion":
-        speak("I have a question.")
+        speak("I have a question.", "alert", "Claude")
         return
     if event not in ("UserPromptSubmit", "Stop"):
         return
@@ -102,9 +143,9 @@ def claude():
             pass
     message = payload.get("last_assistant_message")
     if isinstance(message, str) and message.strip():
-        speak(clean(message))
+        speak(clean(message), "reply", "Claude")
     elif started is not None and math.isfinite(started) and started <= time.monotonic() - 30:
-        speak("Work finished.")
+        speak("Work finished.", "alert", "Claude")
 
 
 def codex(arg):
@@ -112,7 +153,7 @@ def codex(arg):
     if payload.get("type") == "agent-turn-complete":
         message = payload.get("last-assistant-message")
         if isinstance(message, str) and message.strip():
-            speak(clean(message))
+            speak(clean(message), "reply", "Codex")
 
 
 def main():
