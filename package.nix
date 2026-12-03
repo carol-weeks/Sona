@@ -8,7 +8,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "sona-radio";
-  version = "1.1";
+  version = "1.2";
   src = ./.;
 
   nativeBuildInputs = [ gobject-introspection wrapGAppsHook3 ];

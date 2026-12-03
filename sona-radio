@@ -140,6 +140,16 @@ def load_favorites():
 
 # ---------- the services ----------
 
+def plain_error(e):
+    """A problem, put so it can be read out: a network problem says what
+    went wrong; anything else means the service answered in a way this
+    program doesn't understand (it may have changed)."""
+    if isinstance(e, OSError):
+        return e
+    return RuntimeError("its answer wasn't what Sona Radio expected. Try again "
+                        "later; if it keeps happening, Sona Radio needs updating")
+
+
 def get_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": AGENT})
     with urllib.request.urlopen(req, timeout=20) as r:
@@ -306,7 +316,7 @@ def podcast_search_all(words):
                 if key not in seen:
                     seen.add(key)
                     found.append(r)
-        except (OSError, ValueError) as e:
+        except Exception as e:  # noqa: BLE001  (one directory's surprise skips it)
             errors.append(e)
     if not found and errors:
         raise errors[0]
@@ -464,6 +474,40 @@ def download_path(podcast_title, episode):
                         safe_name(episode["title"]) + ext)
 
 
+# ---------- players ----------
+
+def die_with_us(parent=os.getpid()):
+    """Run in each player just before it starts: the kernel ends the player
+    when Sona Radio ends, even if Sona Radio crashes or is killed, so music
+    never carries on with no window to stop it."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(1, signal.SIGTERM)   # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        pass
+    if os.getppid() != parent:
+        # Sona Radio ended before that was set up.
+        os._exit(0)
+
+
+def end_now(proc):
+    """End a player straight away: politely, then by force."""
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+    except OSError:
+        pass
+
+
 # ---------- mpv: iHeartRadio, TuneIn and podcasts ----------
 
 class Mpv:
@@ -474,8 +518,9 @@ class Mpv:
     message or None) when it stops any other way. start is where to begin,
     in seconds. While it plays, position and duration say where it is."""
 
-    def __init__(self, glib, url, title, on_event, start=0):
+    def __init__(self, glib, url, title, on_event, start=0, volume=80):
         self.glib = glib
+        self.parent = os.getpid()
         self.position = float(start or 0)
         self.duration = 0.0
         self.on_event = on_event
@@ -493,10 +538,11 @@ class Mpv:
         self.proc = subprocess.Popen(
             ["mpv", "--no-video", "--no-terminal", "--idle=no", "--really-quiet",
              f"--input-ipc-server={self.path}", f"--title={title}",
-             f"--user-agent={AGENT}", "--volume=80", f"--start={int(start or 0)}",
+             f"--user-agent={AGENT}", f"--volume={int(volume)}", f"--start={int(start or 0)}",
              *MPV_EXTRA, "--", url],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, start_new_session=True)
+            stderr=subprocess.DEVNULL, start_new_session=True,
+            preexec_fn=lambda: die_with_us(self.parent))
         self.tries = 0
         glib.timeout_add(100, self.connect)
         glib.child_watch_add(glib.PRIORITY_DEFAULT, self.proc.pid, self.exited)
@@ -629,9 +675,16 @@ class Mpv:
         self.send("seek", secs, "relative")
         self.position = max(0.0, self.position + secs)
 
-    def stop(self):
+    def stop(self, now=False):
+        """Stop playing. now: the window is closing, so end mpv before
+        returning instead of leaving it to a timer."""
         self.stopping = True
-        if self.proc.poll() is None:
+        if self.proc.poll() is not None:
+            return
+        if now or self.sock is None:
+            # Not connected yet, so "quit" couldn't be sent.
+            end_now(self.proc)
+        else:
             self.send("quit")
             self.glib.timeout_add(1500, self.kill)
 
@@ -719,9 +772,11 @@ class Pianobar:
         env = dict(os.environ, XDG_CONFIG_HOME=PIANOBAR_HOME,
                    SONA_RADIO_EVENTS=self.fifo)
         self.write_event_setting()
+        parent = os.getpid()
         self.proc = subprocess.Popen(
             ["pianobar"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, env=env, start_new_session=True)
+            stderr=subprocess.STDOUT, env=env, start_new_session=True,
+            preexec_fn=lambda: die_with_us(parent))
         os.set_blocking(self.proc.stdout.fileno(), False)
         self.watches = [
             glib.io_add_watch(self.events, glib.PRIORITY_DEFAULT,
@@ -847,9 +902,11 @@ class Pianobar:
             self.type(f"s{index}\n")
 
     def pause(self):
+        """Pause, or carry on. pianobar's own keys for each (S and P), not
+        its toggle, so it can't end up the opposite way round."""
         if self.playing:
-            self.type("p")
             self.paused = not self.paused
+            self.type("S" if self.paused else "P")
             self.on_event(self, "paused", self.paused)
 
     def next_song(self):
@@ -899,9 +956,13 @@ class Pianobar:
         else:
             self.on_event(self, "ended", "Pandora stopped.")
 
-    def stop(self):
+    def stop(self, now=False):
         self.stopping = True
-        if self.proc.poll() is None:
+        if self.proc.poll() is not None:
+            return
+        if now:
+            end_now(self.proc)
+        else:
             self.type("q")
             self.glib.timeout_add(2000, self.kill)
 
@@ -971,6 +1032,8 @@ def run_gui():
             self.cat_rows = {}
             self.cat_sync = False
             self.announce_ok = self.can_announce()
+            # Pages are shown while being built; their on_show waits for this.
+            self.ready = False
 
             accel = Gtk.AccelGroup()
             self.add_accel_group(accel)
@@ -1063,6 +1126,7 @@ def run_gui():
                          "Some stations won't play.", speak=False)
             self.say("Welcome to Sona Radio. F1 for keyboard help.", speak=False)
             first = "favorites" if self.favorites else "iheart"
+            self.ready = True
             self.go_to(first)
             GLib.idle_add(self.first_focus, first)
 
@@ -1301,7 +1365,7 @@ def run_gui():
 
         def on_page_shown(self, stack, param):
             page = stack.get_visible_child()
-            if page is not None and hasattr(page, "on_show"):
+            if self.ready and page is not None and hasattr(page, "on_show"):
                 page.on_show()
 
         def on_window_key(self, widget, event):
@@ -1396,14 +1460,15 @@ def run_gui():
             def work():
                 try:
                     found, error = find(words), None
-                except (OSError, ValueError) as e:
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    e = plain_error(e)
                     found, error = [], e
                 GLib.idle_add(done, found, error)
 
             def done(found, error):
                 if error is not None:
                     self.fill(lb, [], "Couldn't search.")
-                    self.say(f"Couldn't reach {name}: {error}")
+                    self.say(f"Problem with {name}: {error}")
                 elif not found:
                     self.fill(lb, [], "Nothing found. Try other words.")
                     self.say("Nothing found. Try other words.")
@@ -1429,14 +1494,15 @@ def run_gui():
             def work():
                 try:
                     items, error = tunein_items(with_json(url)), None
-                except (OSError, ValueError) as e:
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    e = plain_error(e)
                     items, error = [], e
                 GLib.idle_add(done, items, error)
 
             def done(items, error):
                 if error is not None:
-                    self.fill(self.br_list, [], "Couldn't reach TuneIn.")
-                    self.say(f"Couldn't reach TuneIn: {error}")
+                    self.fill(self.br_list, [], "Problem with TuneIn.")
+                    self.say(f"Problem with TuneIn: {error}")
                     return False
                 if not back:
                     self.browse_trail.append((url, title))
@@ -1579,7 +1645,8 @@ def run_gui():
             def work():
                 try:
                     url, error = SERVICES[station["service"]][1](station["id"]), None
-                except (OSError, ValueError) as e:
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    e = plain_error(e)
                     url, error = None, e
                 GLib.idle_add(start, url, error)
 
@@ -1588,9 +1655,9 @@ def run_gui():
                     return False
                 self.wanted = None
                 if error is not None:
-                    self.say(f"Couldn't reach {name}: {error}")
+                    self.say(f"Problem with {name}: {error}")
                     self.status.set_text("Nothing is playing.")
-                elif not url:
+                elif not url or not str(url).startswith(("http://", "https://")):
                     self.say(f"{station['name']} isn't streaming right now, "
                              "or not in this country.")
                     self.status.set_text("Nothing is playing.")
@@ -1599,7 +1666,8 @@ def run_gui():
                     self.playing = dict(station)
                     self.now = None
                     self.asked = None
-                    self.player = Mpv(GLib, url, station["name"], self.on_mpv)
+                    self.player = Mpv(GLib, url, station["name"], self.on_mpv,
+                                      volume=self.prefs.get("volume", 80))
                     self.status.set_text(f"Playing {station['name']} on {name}.")
                 return False
 
@@ -1639,6 +1707,9 @@ def run_gui():
             elif kind == "volume" and self.asked == "volume":
                 self.asked = None
                 self.say(f"Volume {data}.")
+                # Kept for next time.
+                self.prefs["volume"] = data
+                save_json(PREFS, self.prefs)
             elif kind == "speed" and self.asked == "speed":
                 self.asked = None
                 self.say("Normal speed." if data == 1 else f"Speed {data:g}.")
@@ -2194,7 +2265,8 @@ def run_gui():
                     found = (podcast_search_all(words) if where == "all"
                              else podcast_search(words, where))
                     error = None
-                except (OSError, ValueError) as e:
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    e = plain_error(e)
                     found, error = [], e
                 GLib.idle_add(done, found, error)
 
@@ -2337,6 +2409,9 @@ def run_gui():
             st = self.episode_state(feed, ep["id"])
             source = st.get("file") if st.get("file") and os.path.exists(st["file"]) \
                 else ep["url"]
+            if source == ep["url"] and not source.startswith(("http://", "https://")):
+                self.say("This episode's address isn't a web address, so it can't play.")
+                return
             start = 0 if st.get("played") else st.get("pos", 0)
             # Starting a few seconds early picks up the thread.
             start = max(0, start - 3)
@@ -2345,7 +2420,8 @@ def run_gui():
                             "id": ep["id"], "podcast": self.shown_title}
             self.now = None
             self.asked = None
-            self.player = Mpv(GLib, source, ep["title"], self.on_mpv, start=start)
+            self.player = Mpv(GLib, source, ep["title"], self.on_mpv, start=start,
+                              volume=self.prefs.get("volume", 80))
             if start:
                 self.say(f"Playing {ep['title']}, from {how_long(start)}.")
             else:
@@ -2414,7 +2490,7 @@ def run_gui():
                         shutil.copyfileobj(r, f, 1 << 20)
                     os.replace(part, path)
                     error = None
-                except OSError as e:
+                except Exception as e:  # noqa: BLE001  (a bad address, too, is said)
                     error = e
                     try:
                         os.remove(part)
@@ -2542,10 +2618,13 @@ def run_gui():
             d.destroy()
 
         def on_destroy(self, *args):
-            self.pandora_end(False)
-            self.stop(quiet=True)
-            # Give the players a moment to stop, then make sure.
-            GLib.timeout_add(500, Gtk.main_quit)
+            # The players are ended here and now, not by timers: the main
+            # loop ends next, and a timer would never run.
+            self.keep_position()
+            for player in {self.player, self.pandora} - {None}:
+                player.stop(now=True)
+            self.player = self.pandora = None
+            Gtk.main_quit()
 
     win = Window()
     win.show_all()
