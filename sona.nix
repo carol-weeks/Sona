@@ -509,7 +509,7 @@ in
     # files).
     pkgs.libimobiledevice
     pkgs.ifuse
-    # Dictation: Control+Shift+D, talk, Control+Shift+D again (dictate.nix).
+    # Dictation: Alt+Shift+D, talk, Alt+Shift+D again (dictate.nix).
     sona-dictate
     sona-reader
     pkgs.orca

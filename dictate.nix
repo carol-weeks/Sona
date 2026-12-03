@@ -1,6 +1,6 @@
 # dictate.nix: sona-dictate, talking instead of typing.
 #
-# Press Control+Shift+D, talk, and press Control+Shift+D again. What you said is
+# Press Alt+Shift+D, talk, and press Alt+Shift+D again. What you said is
 # typed into the window you are in, and also put on the clipboard, and
 # read back to you so you can check it. A short
 # sound plays when it starts listening, when it stops, and when the text has
@@ -103,7 +103,7 @@ writeShellApplication {
 
     mkdir -p "$run"
 
-    # Holding Control+Shift+D down repeats the key many times a second, and
+    # Holding Alt+Shift+D down repeats the key many times a second, and
     # every repeat starts this program again. The keyboard waits a moment
     # (the repeat delay, half a second unless changed in Keyboard
     # settings) before the first repeat, then repeats quickly. So a press

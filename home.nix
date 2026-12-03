@@ -85,9 +85,9 @@ in
     "org/mate/marco/global-keybindings" = {
       run-command-terminal = "<Primary><Alt>t";
       run-command-1 = "<Primary><Alt>n";
-      # Control+Shift+D: dictation. Press it, talk, and press it again; what
+      # Alt+Shift+D: dictation. Press it, talk, and press it again; what
       # you said is typed into the window you are in.
-      run-command-2 = "<Primary><Shift>d";
+      run-command-2 = "<Alt><Shift>d";
       # Control+Alt+K: the Talking Clock says the time and date.
       run-command-3 = "<Primary><Alt>k";
       # Super+Space: the Sona Main Menu. A tap of the Super (Windows) key
