@@ -162,7 +162,24 @@
         "linda": "linda",
         "nixpkgs": "nixpkgs_2",
         "postroom": "postroom",
+        "sona-radio": "sona-radio",
         "station": "station"
+      }
+    },
+    "sona-radio": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796292072,
+        "narHash": "sha256-YfvDSGJ7fNra3AH2rN9muj8SY3QjAGIOjs8GK+vO3XI=",
+        "owner": "jhdrummer3",
+        "repo": "sona-radio",
+        "rev": "e53b18724f98af50848d75324efadc43267c0643",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jhdrummer3",
+        "repo": "sona-radio",
+        "type": "github"
       }
     },
     "station": {

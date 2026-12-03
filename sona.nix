@@ -7,7 +7,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, postroom, station, ... }:
+{ config, lib, pkgs, linda, postroom, station, sona-radio, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -128,6 +128,10 @@ let
   '';
   # Postroom, the email program; its source is the flake's postroom input.
   postroom-mail = pkgs.callPackage ./postroom.nix { src = postroom; };
+  # Sona Radio: iHeartRadio, TuneIn and Pandora. Its source, and how it
+  # is built (package.nix), come from the flake's sona-radio input. To
+  # bring a new version into Sona: nix flake update sona-radio
+  sona-radio-app = pkgs.callPackage "${sona-radio}/package.nix" { };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
   # RHVoice with English only: its 8 English voices (Alan, BDL, CLB, Dasha,
@@ -516,6 +520,9 @@ in
     # Sona Assist: ask a trusted helper to connect and fix this computer,
     # even when the screen reader isn't talking (assist.nix).
     sona-assist
+    # Sona Radio: iHeartRadio, TuneIn and Pandora in one window, laid out
+    # like Sona Manager (github.com/jhdrummer3/sona-radio).
+    sona-radio-app
     # Opening a Windows program in the file manager runs it with Wine.
     wine-open
     # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's
