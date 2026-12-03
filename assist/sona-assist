@@ -13,6 +13,9 @@ What happens:
      helpers are told someone is waiting. Only they see what you wrote.
   4. A helper connects and gets a command line on this computer, with full
      administrator rights. They can read and change anything on it.
+     If it suits the problem better, they can also switch on Linda
+     Remote for you, so that they hear and control your desktop the way
+     you do. That too ends with the session.
   5. Press Enter to end it. The tunnel closes and nobody can connect.
 
 How the helper gets in: for the time of the session only, this program runs
@@ -31,6 +34,8 @@ this program as SAS-LICENSE.txt).
 import datetime
 import json
 import os
+import pwd
+import re
 import select
 import shutil
 import signal
@@ -283,6 +288,9 @@ def session():
     os.makedirs(RUN, mode=0o700)
     with open(os.path.join(RUN, "pid"), "w") as f:
         f.write(str(os.getpid()))
+    # Whose desktop this is, for a helper who asks for Linda Remote.
+    with open(os.path.join(RUN, "user"), "w") as f:
+        f.write(os.environ.get("SUDO_USER", ""))
     sshd = tunnel = None
     signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
@@ -418,6 +426,18 @@ def session():
     except KeyboardInterrupt:
         return 0
     finally:
+        # If the helper switched Linda Remote on, it goes off with the
+        # session.
+        if os.path.exists(os.path.join(RUN, "desktop")):
+            try:
+                with open(os.devnull, "w") as quiet:
+                    saved, sys.stdout = sys.stdout, quiet
+                    try:
+                        desktop(False)
+                    finally:
+                        sys.stdout = saved
+            except Exception:  # noqa: BLE001
+                pass
         stop(tunnel)
         stop(sshd)
         shutil.rmtree(RUN, ignore_errors=True)
@@ -439,6 +459,92 @@ def client_key_ready():
         return False
 
 
+# ---------- the desktop, for a helper who is connected ----------
+
+# A helper who would rather work on the desktop than at a command line asks
+# for this, from inside the session: it switches Linda Remote on for the
+# person who asked for help, with a key the helper chose. It is undone when
+# the session ends, so Linda Remote never stays on by accident.
+
+def desktop_env(user):
+    """What that person's desktop session has in its environment (the
+    display, the session bus and so on), taken from one of its programs, so
+    that a program started for them reaches their desktop and their Linda."""
+    uid = pwd.getpwnam(user).pw_uid
+    found = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != uid:
+                continue
+            with open(f"/proc/{pid}/comm") as f:
+                name = f.read().strip()
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                items = f.read().decode("utf-8", "replace").split("\0")
+        except OSError:
+            continue
+        env = dict(i.split("=", 1) for i in items if "=" in i)
+        if env.get("DISPLAY") and env.get("DBUS_SESSION_BUS_ADDRESS"):
+            # The session's own programs know best; any desktop program
+            # will do. (On Sona their names look like ".mate-session-w".)
+            first = any(word in name for word in ("mate-session", "marco", "mate-panel"))
+            found.append((0 if first else 1, int(pid), env))
+    return min(found, key=lambda f: f[:2])[2] if found else None
+
+
+def as_person(user, env, command, wait=True):
+    full = ["runuser", "-u", user, "--", "env", "-i"] + [f"{k}={v}" for k, v in env.items()]
+    if wait:
+        return subprocess.run(full + command, capture_output=True, text=True, timeout=180,
+                              stdin=subprocess.DEVNULL)
+    return subprocess.Popen(full + command, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+
+
+def desktop(on, key=None):
+    """Runs as root, inside a session. Prints one plain sentence."""
+    flag = os.path.join(RUN, "desktop")
+    try:
+        with open(os.path.join(RUN, "user")) as f:
+            user = f.read().strip()
+        pwd.getpwnam(user)
+    except (OSError, KeyError):
+        print("No help session is running on this computer, or it wasn't started from "
+              "someone's own account.")
+        return 1
+    if on and not re.fullmatch(r"sona-[0-9]{8}", key or ""):
+        print("That is not a Sona help key.")
+        return 1
+    env = desktop_env(user)
+    if env is None:
+        print(f"{user} isn't logged in to the desktop, so there is no desktop to share.")
+        return 1
+    if on:
+        got = as_person(user, env, ["sona", "gethelp", key])
+        if got.returncode != 0:
+            print("Linda Remote couldn't be switched on: "
+                  + (got.stdout.strip() or got.stderr.strip() or "no reason given")[-300:])
+            return 1
+        with open(flag, "w") as f:
+            f.write(user)
+        # Linda may not have been running at all (that may be the very
+        # problem). Start it, so there is something to connect to.
+        if as_person(user, env, ["linda", "-k"]).returncode != 0:
+            as_person(user, env, ["linda"], wait=False)
+        print("Linda Remote is on for " + user + ".")
+        return 0
+    got = as_person(user, env, ["sona", "stophelp"])
+    try:
+        os.remove(flag)
+    except OSError:
+        pass
+    print("Linda Remote is off again." if got.returncode == 0 else
+          "Linda Remote may still be on: " + (got.stdout.strip() or got.stderr.strip())[-300:])
+    return 0 if got.returncode == 0 else 1
+
+
 # ---------- the part the person sees ----------
 
 WORDS = {
@@ -457,6 +563,11 @@ def main():
         if len(sys.argv) > 2:
             SHARE = sys.argv[2]
         return session()
+    # For a helper who is connected (they are root on this computer).
+    if sys.argv[1:2] == ["--desktop-on"] and len(sys.argv) == 3 and os.geteuid() == 0:
+        return desktop(True, sys.argv[2])
+    if sys.argv[1:] == ["--desktop-off"] and os.geteuid() == 0:
+        return desktop(False)
     if len(sys.argv) > 1:
         print(__doc__)
         return 0 if sys.argv[1] in ("-h", "--help") else 2

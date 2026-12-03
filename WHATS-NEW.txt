@@ -10,6 +10,12 @@ says.
 December 3, 2026
 ----------------
 
+- Sona Assist helpers can work on your desktop, not only at a command
+  line. When you ask for help (Control+Alt+H), the helper can switch on
+  Linda Remote for you, and then hears and controls your desktop the
+  way you do. Your Linda restarts when that happens. It goes off again
+  when you end the session.
+
 - Sona Assist: help when you are stuck, even with no speech. Press
   Control+Alt+H, or type sona-assist in a terminal. It talks by itself,
   so it works when the screen reader doesn't. You say what is wrong,

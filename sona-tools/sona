@@ -4368,7 +4368,13 @@ def restart_linda(change, log):
     return was_running
 
 
-def get_help(on, log):
+def get_help(on, log, key=None):
+    """Switch help through Linda Remote on or off. key is only given by
+    Sona Assist, when a helper who is already connected sets the key they
+    will use; otherwise a new one is made."""
+    import re
+    if key is not None and not re.fullmatch(r"sona-[0-9]{8}", key):
+        raise RuntimeError("That is not a Sona help key.")
     if not os.path.exists(LINDA_INI):
         raise RuntimeError("Linda's settings weren't found. Start Linda once first.")
     # Checked before Linda is quit, so that this error is read out.
@@ -4377,7 +4383,7 @@ def get_help(on, log):
     # A new key each time. Switching off also changes it, so the key that
     # was given out stops working.
     global LAST_HELP_KEY
-    key = new_help_key()
+    key = key or new_help_key()
     was_running = restart_linda(lambda: set_autoconnect(on, key), log)
     LAST_HELP_KEY = key if on else None
     if on:
@@ -5687,7 +5693,7 @@ def cli(argv):
                 print(sighted_help_start(log))
                 record("Set up TeamViewer for sighted help.")
         elif cmd in ("gethelp", "get-help"):
-            print(get_help(True, log))
+            print(get_help(True, log, args[0] if args else None))
             print(f"To let the developer know, write to {HELP_EMAIL} and include your key.")
         elif cmd in ("stophelp", "stop-help"):
             print(get_help(False, log))

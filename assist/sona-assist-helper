@@ -3,9 +3,17 @@
 
     sona-assist-helper watch        (runs from login) keep listening. Each
                                     request is spoken, and shown in a window
-                                    with Accept and connect, and Not now
+                                    with Desktop, Command line and Not now
     sona-assist-helper list         say who is waiting now
-    sona-assist-helper connect ID   connect to one of them, in this terminal
+    sona-assist-helper desktop ID   hear and control their desktop with
+                                    Linda Remote, no command line needed
+    sona-assist-helper connect ID   a command line on their computer, in
+                                    this terminal
+
+Desktop is the easy way: it switches Linda Remote on at their end, asks
+your own Linda to connect, and you work on their computer as you would on
+yours. The command line is for when their desktop or their Linda is the
+thing that is broken.
 
 This only does anything on a helper's computer: one that has the file
 ~/.config/sona/assist-helper.json, for example
@@ -39,7 +47,9 @@ def config():
         with open(CONFIG) as f:
             got = json.load(f)
         return {"relay": got["relay"], "desk": got.get("desk", "~/sona-assist/desk"),
-                "key": os.path.expanduser(got["key"]), "name": got.get("name", "A helper")}
+                "key": os.path.expanduser(got["key"]), "name": got.get("name", "A helper"),
+                # The Linda Remote server both ends meet on.
+                "remote": got.get("remote", "95alive.net:6837")}
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -109,27 +119,130 @@ def waiting(conf, seconds=8):
     return found
 
 
-def connect(conf, request):
-    """Log in to the person's computer through the tunnel. Its identity is
-    checked against what it told the help desk, so this can only reach the
-    computer that made the request."""
+def through_tunnel(conf, request, command=None):
+    """Log in to the person's computer through the tunnel: a command line
+    in this terminal, or with command, run that one thing and return what
+    it said. Its identity is checked against what it told the help desk,
+    so this can only reach the computer that made the request."""
     subprocess.run(desk(conf, "accept", request["id"], conf["name"]), capture_output=True)
     with tempfile.NamedTemporaryFile("w", prefix="sona-assist-", suffix=".known",
                                      delete=False) as known:
         known.write(f"[127.0.0.1]:{request['port']} {request['hostkey']}\n")
+    ssh = ["ssh", "-i", conf["key"], "-o", "IdentitiesOnly=yes",
+           "-o", f"ProxyJump={conf['relay']}",
+           "-o", f"UserKnownHostsFile={known.name}", "-o", "StrictHostKeyChecking=yes",
+           "-o", "ServerAliveInterval=30", "-p", str(request["port"])]
     try:
-        return subprocess.run(
-            ["ssh", "-t", "-i", conf["key"], "-o", "IdentitiesOnly=yes",
-             "-o", f"ProxyJump={conf['relay']}",
-             "-o", f"UserKnownHostsFile={known.name}", "-o", "StrictHostKeyChecking=yes",
-             "-o", "ServerAliveInterval=30", "-p", str(request["port"]),
-             "root@127.0.0.1"]).returncode
+        if command is None:
+            return subprocess.run(ssh + ["-t", "root@127.0.0.1"]).returncode
+        try:
+            return subprocess.run(ssh + ["-o", "BatchMode=yes", "-o", "ConnectTimeout=30",
+                                         "root@127.0.0.1"] + command,
+                                  capture_output=True, text=True, timeout=240,
+                                  stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(command, 1, "It took too long.", "")
     finally:
         os.unlink(known.name)
 
 
+def connect(conf, request):
+    return through_tunnel(conf, request)
+
+
+def desktop_start(conf, request):
+    """Switch Linda Remote on at their end, and ask this computer's Linda
+    to connect to it. Returns (worked, words to say)."""
+    import secrets
+    key = "sona-" + "".join(secrets.choice("0123456789") for _ in range(8))
+    got = through_tunnel(conf, request, ["sona-assist", "--desktop-on", key])
+    said = (got.stdout.strip().splitlines() or [""])[-1]
+    if got.returncode != 0:
+        if "Sona Assist" in got.stdout or "not found" in got.stderr:
+            said = ("Their Sona is too old for desktop help. Use the command line "
+                    "instead, or ask them to update.")
+        return False, said or "Their computer couldn't be reached. They may have stopped."
+    if not shutil.which("linda"):
+        return False, ("Linda Remote is on at their end, but this computer has no Linda "
+                       f"to connect with. Server {conf['remote']}, key {key}.")
+    subprocess.Popen(["linda", f"nvdaremote://{conf['remote']}?key={key}&mode=master"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    return True, ("Linda will ask whether you wish to control the computer. Answer yes. "
+                  "When it says connected, press F11 to work on their computer, and F11 "
+                  "again to come back to yours.")
+
+
+def desktop_stop(conf, request):
+    got = through_tunnel(conf, request, ["sona-assist", "--desktop-off"])
+    return (got.stdout.strip().splitlines() or ["Their computer couldn't be reached; if "
+            "they ended the session, Linda Remote went off with it."])[-1]
+
+
+def desktop_window(conf, request, words_to_say):
+    """Stays open for the length of a desktop session. A window the screen
+    reader reads, with what to do and a way to end it."""
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    name = request.get("name") or "them"
+    while True:
+        d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO,
+                              buttons=Gtk.ButtonsType.NONE,
+                              text=f"Desktop help for {name}")
+        d.set_title(f"Sona Assist: desktop help for {name}")
+        d.format_secondary_text(
+            words_to_say + " Leave this window open while you help. When you are done, "
+            "come back to it and choose End the session.")
+        d.add_button("_End the session", 1)
+        d.add_button("_Command line too", 2)
+        d.set_default_response(2)
+        d.present()
+        answer = d.run()
+        d.destroy()
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        if answer == 2:
+            open_terminal(request["id"])
+            words_to_say = "A command line on their computer is open in another window."
+            continue
+        if answer == 1:
+            break
+        # Closed with Escape: ask again, so Linda Remote isn't left on by a slip.
+        words_to_say = "The desktop session is still going."
+    said = desktop_stop(conf, request)
+    speak(said + " To leave Linda Remote at your end, use Disconnect in Linda's "
+          "Tools menu, under Remote.")
+
+
+def desktop(conf, request):
+    speak("Setting up their computer. This takes a few seconds; their Linda restarts.")
+    worked, said = desktop_start(conf, request)
+    speak(said)
+    if not worked:
+        tell_window("Desktop help didn't start", said)
+        return 1
+    desktop_window(conf, request, said)
+    return 0
+
+
+def tell_window(title, text):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.OK,
+                          text=title)
+    d.set_title("Sona Assist: " + title)
+    d.format_secondary_text(text)
+    d.run()
+    d.destroy()
+    while Gtk.events_pending():
+        Gtk.main_iteration()
+
+
 def ask(request):
-    """A window the screen reader reads. True for Accept."""
+    """A window the screen reader reads. Returns "desktop", "terminal" or
+    None for not now."""
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk
@@ -138,8 +251,10 @@ def ask(request):
     d.set_title("Sona Assist: someone is asking for help")
     d.format_secondary_text(
         words(request) + f" Their computer: {request.get('sona') or 'not said'}. "
-        "Accepting opens a terminal on their computer, as its administrator.")
-    d.add_button("_Accept and connect", 1)
+        "Desktop lets you hear and control their computer through Linda Remote. "
+        "Command line opens a terminal on it, as its administrator.")
+    d.add_button("_Desktop", 1)
+    d.add_button("_Command line", 3)
     d.add_button("_Not now", 2)
     # Enter does nothing drastic if this appears while you are typing.
     d.set_default_response(2)
@@ -150,7 +265,7 @@ def ask(request):
     d.destroy()
     while Gtk.events_pending():
         Gtk.main_iteration()
-    return answer == 1
+    return {1: "desktop", 3: "terminal"}.get(answer)
 
 
 def open_terminal(ident):
@@ -181,10 +296,12 @@ def watch(conf):
                 remember(event)
                 speak("Sona Assist. " + words(event))
                 try:
-                    if ask(event):
-                        if not open_terminal(event["id"]):
-                            speak("No terminal program was found. In a terminal, run: "
-                                  f"sona-assist-helper connect {event['id']}")
+                    choice = ask(event)
+                    if choice == "desktop":
+                        desktop(conf, event)
+                    elif choice == "terminal" and not open_terminal(event["id"]):
+                        speak("No terminal program was found. In a terminal, run: "
+                              f"sona-assist-helper connect {event['id']}")
                 except Exception as err:  # noqa: BLE001
                     print(f"sona-assist-helper: {err}", file=sys.stderr)
             p.wait()
@@ -220,7 +337,7 @@ def main():
         print("Nobody is waiting." if not found else
               "To connect: sona-assist-helper connect ID")
         return 0
-    if len(args) == 2 and args[0] == "connect":
+    if len(args) == 2 and args[0] in ("connect", "desktop"):
         try:
             with open(os.path.join(CACHE, os.path.basename(args[1]) + ".json")) as f:
                 request = json.load(f)
@@ -230,6 +347,8 @@ def main():
             print("That request is no longer waiting.")
             return 1
         print(words(request))
+        if args[0] == "desktop":
+            return desktop(conf, request)
         print("Connecting. You will be the administrator on their computer. "
               "Type exit when you are done.", flush=True)
         code = connect(conf, request)
