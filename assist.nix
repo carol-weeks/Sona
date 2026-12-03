@@ -3,7 +3,8 @@
 # The files and how it works are in assist/README.txt.
 #
 #     sona-assist           ask for help (Control+Alt+H)
-#     sona-assist-helper    the helper's side; does nothing on other computers
+#
+# The helper's side is not part of Sona: only helpers' computers have it.
 
 {
   lib,
@@ -35,7 +36,6 @@ stdenv.mkDerivation {
   dontBuild = true;
   installPhase = ''
     install -Dm755 sona-assist $out/bin/sona-assist
-    install -Dm755 sona-assist-helper $out/bin/sona-assist-helper
     share=$out/share/sona-assist
     install -Dm644 -t $share relay.json relay_known_hosts helpers.pub \
       SAS-LICENSE.txt README.txt desk
@@ -43,16 +43,9 @@ stdenv.mkDerivation {
     # says why it is public). Without it, sona-assist says it is missing.
     if [ -f client_key ]; then install -Dm644 -t $share client_key; fi
     cp ${tools} $share/tools.json
-    sed -i "1s|.*|#!${python}/bin/python3|" $out/bin/sona-assist $out/bin/sona-assist-helper
-    # The helper's side listens from login. On a computer that isn't set
-    # up as a helper it ends at once.
-    mkdir -p $out/etc/xdg/autostart
-    printf '%s\n' "[Desktop Entry]" "Type=Application" "Name=Sona Assist helper" \
-      "Comment=On a helper's computer: say when someone asks for help" \
-      "Exec=sona-assist-helper watch" "NoDisplay=true" \
-      > $out/etc/xdg/autostart/sona-assist-helper.desktop
+    sed -i "1s|.*|#!${python}/bin/python3|" $out/bin/sona-assist
   '';
-  # ssh comes first on the PATH for both programs.
+  # ssh comes first on the PATH.
   preFixup = ''
     gappsWrapperArgs+=(--prefix PATH : ${lib.makeBinPath [ openssh ]})
   '';
