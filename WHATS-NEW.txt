@@ -10,6 +10,13 @@ says.
 December 2, 2026
 ----------------
 
+- Dictation no longer gets stuck when Control+Alt+V is held down or
+  pressed many times quickly. Before, each repeat of the key started
+  dictation again, the copies lost track of each other, and recordings
+  were left running with no sounds playing. Now a held key counts as
+  one press, and a press while dictation is still writing down what
+  you said is ignored.
+
 - You can get Linda's updates the day they are made. Linda's
   developers publish changes most days; Sona normally brings each new
   Linda about once a week, after building and trying it. In Sona
