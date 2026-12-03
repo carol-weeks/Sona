@@ -10,6 +10,27 @@ says.
 December 3, 2026
 ----------------
 
+- Claude Code and Codex, the AI coding helpers, now speak through Linda
+  itself, with a new Linda add-on called "AI helper speech". Before,
+  their replies were read by a second voice, so you often heard a
+  reply twice, and Control did not stop it.
+  - A reply that Linda already read to you in the window you are in is
+    not said again. If you are in another window when the helper
+    finishes, Linda reads the reply to you there.
+  - "Action required" and "I have a question" are always spoken.
+  - Linda+Alt+A repeats the last reply. Press it twice quickly and the
+    reply opens in a window you can read with the arrow keys.
+  - Control stops it, like any other speech.
+  - To have replies read again at the end even in the window you are
+    in, give a key to "Switches whether an AI helper's reply is also
+    read at the end" in Linda's Input gestures, under AI helper speech.
+  - It starts working after the update once Linda has been started
+    again, for example by logging out and in. Without Linda, with Orca
+    for example, replies are read the old way.
+  - To turn the add-on off, disable it in Linda's add-on store; replies
+    then go back to the old voice. To silence spoken replies entirely,
+    create the file .config/sona/agent-speech-off in your home folder.
+
 - Sona Radio is now Sona Media Center. Besides radio and podcasts it
   plays your music, audiobooks and CDs. It is in the menu under Sound
   and Video as Sona Media Center; the sona-radio command still starts

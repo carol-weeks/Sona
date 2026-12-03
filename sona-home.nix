@@ -25,4 +25,15 @@
       install -m 600 ${./linda/nvda.ini} "$HOME/.config/linda/nvda.ini"
     fi
   '';
+
+  # Linda's add-on that speaks AI coding helpers (Claude Code, Codex) with
+  # Linda's own voice (linda/addons/agentSpeech; sona-agent-speech hands it
+  # the text). Linda only looks for add-ons in the user's own folder, and
+  # wants to be able to write there, so it is copied in, fresh each time
+  # so it follows Sona's updates. Linda picks it up the next time it starts.
+  home.activation.lindaAgentSpeech = ''
+    mkdir -p "$HOME/.config/linda/addons"
+    rm -rf "$HOME/.config/linda/addons/agentSpeech"
+    cp -r --no-preserve=mode,ownership ${./linda/addons/agentSpeech} "$HOME/.config/linda/addons/agentSpeech"
+  '';
 }
