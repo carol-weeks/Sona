@@ -86,6 +86,11 @@ let
     grep -q 'SONA_SHIFT_F10_MENU' $out/types/pc
   '';
 
+  # VMware's guest tools discs (the list; see vmware-tools.nix), and every
+  # file name among them, including the signature kept beside a disc.
+  vmwareTools = import ./vmware-tools.nix;
+  vmwareToolsNames = lib.concatMap (d: [ d.name ] ++ map (e: e.name) (d.extra or [ ])) vmwareTools;
+
   sonaXinitrc = pkgs.writeShellScript "sona-xinitrc" ''
     export XDG_SESSION_TYPE=x11
     export XDG_CURRENT_DESKTOP=MATE
@@ -535,6 +540,27 @@ in
 
   # VMware Workstation, with its networking and USB pass-through services.
   virtualisation.vmware.host.enable = on.vmware;
+  # "Install VMware Tools" in a virtual machine's menu needs the guest tools
+  # discs in VMware's own folder, where VMware can't download them on NixOS.
+  # They are too big to ship (see vmware-tools.nix), so VMware's folder gets
+  # a link for each disc into /var/lib/sona/vmware-tools, and Sona Manager's
+  # "VMware Guest Tools" category downloads the ones someone asks for there.
+  # A disc that hasn't been downloaded is a link to nothing, which VMware
+  # takes as "not there", as before.
+  virtualisation.vmware.host.package = pkgs.vmware-workstation.overrideAttrs (old: {
+    postInstall = (old.postInstall or "") + lib.concatMapStrings (name: ''
+      ln -s /var/lib/sona/vmware-tools/${name} $out/lib/vmware/isoimages/${name}
+    '') vmwareToolsNames;
+  });
+  systemd.tmpfiles.rules = lib.mkIf on.vmware [ "d /var/lib/sona/vmware-tools 0755 root root -" ];
+  # The list of discs for Sona Manager, and the program that makes a disc
+  # out of the one that VMware publishes as an installer.
+  environment.etc."sona/vmware-tools.json" = lib.mkIf on.vmware {
+    text = builtins.toJSON {
+      discs = vmwareTools;
+      xorriso = "${pkgs.xorriso}/bin/xorriso";
+    };
+  };
   # VMware's USB pass-through can't work when Sona itself runs in a virtual
   # machine, and its failing to start made updates there look as if they had
   # failed. In a virtual machine it is skipped instead.

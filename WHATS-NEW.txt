@@ -31,6 +31,18 @@ December 2, 2026
   the note in your Cloud folder, and once in a window if you already
   use Google Drive.
 
+- VMware: Sona Manager has a new category, VMware Guest Tools. Guest
+  tools give a virtual machine its drivers, the right screen size, a
+  shared clipboard and shared folders. VMware needs a tools disc for
+  the kind of system in the virtual machine and can't download it by
+  itself on Sona, so "Install VMware Tools" had nothing to offer. In
+  the new category, download the usual discs (Windows 10 and 11, and
+  Linux, about 200 megabytes) with one button, or pick others: 32-bit
+  Windows, Vista, XP and 2000, Windows 95 to NT, macOS, FreeBSD,
+  Solaris and NetWare. Then, in VMware, start the virtual machine and
+  choose Install VMware Tools in the VM menu. Nothing is downloaded
+  unless you ask. In the terminal it is "sona vmware-tools".
+
 - Google Drive in the Cloud folder: Google answers slowly, so a folder
   could look empty for half a minute, and it went back to looking empty
   every five minutes. Sona now remembers what is in each folder for a
