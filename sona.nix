@@ -7,7 +7,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, postroom, station, sona-media-center, ... }:
+{ config, lib, pkgs, linda, postroom, station, sona-media-center, github-notifier, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -133,13 +133,29 @@ let
   # from the flake's sona-media-center input. To bring a new version into
   # Sona: nix flake update sona-media-center
   sona-media-center-app = pkgs.callPackage "${sona-media-center}/package.nix" { };
+
+  # GitHub Notifier (github.com/chasecichorz/github-notifier), a helper
+  # that runs in the background from login. For someone signed in to
+  # GitHub (gh auth login) it opens a window, which the screen reader
+  # reads, when anything happens in their repositories. For everyone else
+  # it does nothing. It has no menu entry: the github-notifier command
+  # opens its window. To bring a new version into Sona:
+  #     nix flake update github-notifier
+  github-notifier-app = (pkgs.callPackage "${github-notifier}/package.nix" { }).overrideAttrs (old: {
+    postFixup = (old.postFixup or "") + ''
+      rm -f $out/share/applications/github-notifier.desktop
+      # Listed in Sona Manager's Startup Programs, so it can be switched off.
+      sed -i -e '/^NoDisplay=/d' -e '$ a Comment=Tells you what happens in your GitHub repositories, once you are signed in with gh' \
+        $out/etc/xdg/autostart/github-notifier.desktop
+    '';
+  });
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
   # RHVoice with English only: its 8 English voices (Alan, BDL, CLB, Dasha,
   # Evgeniy, KSP, Lyubov, SLT) instead of every language, which is about
   # 1 GB. To add a language later, keep its folder here too.
   rhvoice-english = pkgs.rhvoice.overrideAttrs (old: {
-    postInstall = (old.postInstall or "") + ''
+    postFixup = (old.postFixup or "") + ''
       cd $out/share/RHVoice
       for d in languages/*; do
         [ "$(basename "$d")" = English ] || rm -rf "$d"
@@ -553,6 +569,8 @@ in
     # window, laid out like Sona Manager (github.com/jhdrummer3/sona-media-center).
     # Its sona-radio command still works.
     sona-media-center-app
+    # GitHub Notifier, in the background, for people who use GitHub.
+    github-notifier-app
     # Opening a Windows program in the file manager runs it with Wine.
     wine-open
     # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's

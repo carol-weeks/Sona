@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "github-notifier": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796333143,
+        "narHash": "sha256-dWhkB/pKoK0XfXolqy5QScefmfgvdl4KsY8BV+i52xw=",
+        "owner": "chasecichorz",
+        "repo": "github-notifier",
+        "rev": "4bdc3ff646bad757a10816fe63e9ecf52ca8e38b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "chasecichorz",
+        "repo": "github-notifier",
+        "type": "github"
+      }
+    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -158,6 +174,7 @@
     },
     "root": {
       "inputs": {
+        "github-notifier": "github-notifier",
         "home-manager": "home-manager",
         "linda": "linda",
         "nixpkgs": "nixpkgs_2",
