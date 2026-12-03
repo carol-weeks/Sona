@@ -324,6 +324,9 @@ shortcuts for those same buttons.
   set up your fingerprint.
   "Stable or testing version" chooses which Sona this computer gets:
   see Stable and testing below.
+  When an update changes something that only takes effect after a
+  restart, or after logging out and back in, the window at the end says
+  what changed and offers to restart or log out now.
 - Log (Alt+L): everything Sona Manager has said.
 - F1: keyboard help. F10: the menus.
 

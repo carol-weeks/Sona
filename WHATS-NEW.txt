@@ -10,6 +10,17 @@ says.
 December 2, 2026
 ----------------
 
+- After an update, Sona Manager says when something only takes effect
+  after you log out and back in, and offers to do it. Before, it only
+  knew about changes that need a full restart, so a change such as a
+  keyboard fix could seem not to have arrived. Now the window at the
+  end of Update everything names what changed and has a "Log out now"
+  or "Restart now" button next to "Later". Save your work first: both
+  close your programs. If Linda itself was updated, it says so, and
+  that Control+Alt+N starts the new Linda. In the terminal, "sona
+  update" says the same in words. This begins working from your next
+  login after this update.
+
 - Sona Manager no longer goes quiet after you type your password. As
   soon as the password is accepted it says "Password accepted.
   Starting now." Progress messages during updates and installs are
