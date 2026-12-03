@@ -23,6 +23,7 @@
   libnotify,
   speechd,
   util-linux,
+  xset,
   runCommand,
   sox,
 }:
@@ -63,7 +64,7 @@ let
 in
 writeShellApplication {
   name = "sona-dictate";
-  runtimeInputs = [ whisper-cpp pipewire pulseaudio xdotool xclip coreutils gnused curl libnotify speechd util-linux ];
+  runtimeInputs = [ whisper-cpp pipewire pulseaudio xdotool xclip coreutils gnused curl libnotify speechd util-linux xset ];
   text = ''
     model_name="small.en-q5_1"
     dir="''${XDG_DATA_HOME:-$HOME/.local/share}/sona-dictate"
@@ -77,17 +78,23 @@ writeShellApplication {
     mkdir -p "$run"
 
     # Holding Control+Alt+V down repeats the key many times a second, and
-    # every repeat starts this program again. A press that comes less than
-    # 0.4 seconds after the one before is a repeat, not a new press:
-    # ignore it. The presses take turns writing down their time (lock 8),
-    # so that of a burst of presses arriving together, the first counts.
+    # every repeat starts this program again. The keyboard waits a moment
+    # (the repeat delay, half a second unless changed in Keyboard
+    # settings) before the first repeat, then repeats quickly. So a press
+    # that comes sooner than the repeat delay plus a quarter second after
+    # the one before is a repeat, not a new press: ignore it. The presses
+    # take turns writing down their time (lock 8), so that of a burst of
+    # presses arriving together, the first counts.
+    delay=$(xset q 2>/dev/null | sed -n 's/.*auto repeat delay: *\([0-9][0-9]*\).*/\1/p' || true)
+    [[ "$delay" =~ ^[0-9]+$ ]] || delay=500
+    window=$(( (delay + 250) * 1000000 ))
     exec 8>"$run/press-lock"
     flock 8
     now=$(date +%s%N)
     last=$(cat "$run/last-press" 2>/dev/null || true)
     echo "$now" > "$run/last-press"
     exec 8>&-
-    if [[ "$last" =~ ^[0-9]+$ ]] && [ $((now - last)) -lt 400000000 ]; then
+    if [[ "$last" =~ ^[0-9]+$ ]] && [ $((now - last)) -lt "$window" ]; then
       exit 0
     fi
 
