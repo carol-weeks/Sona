@@ -129,26 +129,50 @@ writeShellApplication {
     # work (writing down what was said) is ignored.
     exec 9>"$run/lock"
     flock -n 9 || exit 0
+    # A model file much smaller than it should be is a download that was
+    # cut off (the whole model is about 190 MB). Remove it, so it is
+    # fetched again; otherwise dictation would fail on it for ever.
+    if [ -f "$model" ] && [ "$(stat -c %s "$model")" -lt 150000000 ]; then
+      rm -f "$model"
+    fi
     if [ ! -f "$model" ]; then
       notify-send "Dictation" "Downloading the speech model (about 190 MB). This happens once." || true
       say notice
-      mkdir -p "$dir"
-      (cd "$dir" && whisper-cpp-download-ggml-model "$model_name" . >/dev/null 2>&1) || {
+      # Download into a folder of its own and move the file into place
+      # only when it is whole, so a download that is cut off (no internet,
+      # logging out) leaves nothing behind that looks like the model.
+      rm -rf "$dir/.download"
+      mkdir -p "$dir/.download"
+      if (cd "$dir/.download" && whisper-cpp-download-ggml-model "$model_name" . >/dev/null 2>&1) \
+          && [ -s "$dir/.download/ggml-$model_name.bin" ]; then
+        mv "$dir/.download/ggml-$model_name.bin" "$model"
+        rm -rf "$dir/.download"
+      else
+        rm -rf "$dir/.download"
         say error
         notify-send "Dictation" "Couldn't download the speech model. Is the internet connected?" || true
         exit 1
-      }
+      fi
     fi
 
-    if [ -f "$run/pid" ] && kill -0 "$(cat "$run/pid")" 2>/dev/null; then
+    # True if this is a recording of ours that is still running. The
+    # number alone isn't enough: after a recording dies by itself, another
+    # program can get the same number, and must not be stopped.
+    recording() {
+      [ -n "$1" ] && [ "$(cat "/proc/$1/comm" 2>/dev/null || true)" = pw-record ]
+    }
+
+    pid=$(cat "$run/pid" 2>/dev/null || true)
+    if recording "$pid"; then
       # Second press: stop listening, write down what was said, type it.
-      pid=$(cat "$run/pid")
       kill -INT "$pid" 2>/dev/null || true
       # A recording stopped just as it starts can miss the request: after
-      # two seconds, stop it firmly.
-      for _ in $(seq 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
-      kill -TERM "$pid" 2>/dev/null || true
-      while kill -0 "$pid" 2>/dev/null; do sleep 0.05; done
+      # two seconds, stop it firmly, and after two more, by force. The
+      # wait always ends, so dictation can't get stuck here.
+      for _ in $(seq 40); do recording "$pid" || break; sleep 0.05; done
+      recording "$pid" && kill -TERM "$pid" 2>/dev/null || true
+      for _ in $(seq 40); do recording "$pid" || break; sleep 0.05; done
+      recording "$pid" && kill -KILL "$pid" 2>/dev/null || true
       rm -f "$run/pid"
       say stop
       text=$(whisper-cli -m "$model" -f "$run/speech.wav" -nt -np -t "$(nproc)" 2>/dev/null \
@@ -176,8 +200,21 @@ writeShellApplication {
       # First press: start listening.
       rm -f "$run/speech.wav"
       pw-record --rate 16000 --channels 1 --format s16 "$run/speech.wav" 9>&- &
-      echo $! > "$run/pid"
+      rec=$!
+      echo "$rec" > "$run/pid"
       say start
+      # Never listen for more than ten minutes. A press by accident would
+      # otherwise leave the microphone recording for hours. If this
+      # recording is still the one running then, stop it and say so.
+      (
+        sleep 600
+        if [ "$(cat "$run/pid" 2>/dev/null || true)" = "$rec" ] && recording "$rec"; then
+          kill -INT "$rec" 2>/dev/null || true
+          rm -f "$run/pid" "$run/speech.wav"
+          say error
+          spd-say -P important -- "Dictation stopped listening after ten minutes." >/dev/null 2>&1 || true
+        fi
+      ) 9>&- >/dev/null 2>&1 &
     fi
   '';
 }

@@ -14,7 +14,10 @@ always uses WPA3 security.
     sona-wifi band 5          use only 5 GHz on this network
     sona-wifi band 2.4        use only 2.4 GHz on this network
     sona-wifi bands           list the bands this computer can choose from
-    sona-wifi speed           test how fast the internet is
+    sona-wifi speed           test how fast the internet is. Uses up to
+                              about 140 megabytes of data, less on a slow
+                              connection, and about 7 on one marked as
+                              metered, such as a phone hotspot
     sona-wifi check           look for Wi-Fi drops in the last hour
     sona-wifi watch           (runs from login) every few minutes, look for
                               drops; when Wi-Fi keeps dropping while trying
@@ -28,7 +31,9 @@ The band is kept with each saved network, so each network can be different.
 2.4 and 5 GHz, under the same network name. So band 6 adds a second saved
 network, "NAME (6 GHz)", with WPA3 and the same password, which is tried
 first; the first one stays, on 5 GHz, for when 6 GHz is out of reach. Any
-other band removes the 6 GHz one again.
+other band removes the 6 GHz one again. Only that copy is ever removed or
+changed this way: a network of the router's own that happens to be called
+"NAME (6 GHz)" is a different network, and is treated like any other.
 
 What watch remembers is kept in ~/.config/sona/wifi.json.
 """
@@ -51,9 +56,17 @@ LOOK_EVERY = 300       # watch: seconds between looks
 DROPS_TO_OFFER = 2     # watch: 6 GHz drops in the last hour before offering
 
 
+# The programs asked here (nmcli, journalctl) answer in English whatever
+# language the computer is set to, because the answers are looked through
+# for words like "connected" and "yes". UTF-8, so network names with
+# accents or emoji come through whole.
+ENGLISH = {**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "C"}
+
+
 def run(*cmd, timeout=30):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+        return subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, env=ENGLISH).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
@@ -61,7 +74,7 @@ def run(*cmd, timeout=30):
 def nmcli_ok(*args, timeout=90):
     try:
         return subprocess.run(["nmcli", *args], capture_output=True,
-                              timeout=timeout).returncode == 0
+                              timeout=timeout, env=ENGLISH).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -101,22 +114,43 @@ def wifi_device():
 
 
 def setting(name, key):
-    return run("nmcli", "-g", key, "connection", "show", name).strip()
+    """One setting of a saved network, as it is: "-e no" stops nmcli putting
+    a backslash before each colon and backslash in it. "id" says that what
+    follows is a name, even one that starts with a dash."""
+    return run("nmcli", "-e", "no", "-g", key, "connection", "show", "id", name).strip()
 
 
 def ssid_of(name):
     return setting(name, "802-11-wireless.ssid") or name
 
 
-def base_of(name):
-    """The first saved network, for a 6 GHz one (or itself)."""
-    return name[:-len(SIX)] if name.endswith(SIX) else name
-
-
 def saved(name):
     names = [nm_fields(line)[0] for line in
              run("nmcli", "-t", "-f", "NAME", "connection", "show").splitlines()]
     return name in names
+
+
+def six_copy(base):
+    """The 6 GHz copy sona-wifi made of this saved network: its name, or
+    None. It is the saved network called "NAME (6 GHz)" that holds the same
+    network name (SSID) as NAME and is set to 6 GHz. Some routers have a
+    separate network that really is called "NAME (6 GHz)". That one holds
+    a different network name, so it is never taken for a copy, and is
+    never changed or removed as one."""
+    six = base + SIX
+    if (base and saved(six) and setting(six, "802-11-wireless.band") == "6GHz"
+            and setting(six, "802-11-wireless.ssid") == setting(base, "802-11-wireless.ssid")):
+        return six
+    return None
+
+
+def base_of(name):
+    """The first saved network, for its 6 GHz copy; any other saved network
+    is its own (also one that only happens to end in "(6 GHz)", and a copy
+    whose first network was forgotten)."""
+    if name.endswith(SIX) and six_copy(name[:-len(SIX)]) == name:
+        return name[:-len(SIX)]
+    return name
 
 
 def hardware_bands(device):
@@ -157,7 +191,7 @@ def link_rate(device):
 
 def band_words(base):
     """How the band is set for this network, in words."""
-    if saved(base + SIX):
+    if six_copy(base):
         backup = {"a": "5 GHz", "bg": "2.4 GHz"}.get(setting(base, "802-11-wireless.band"),
                                                      "another band")
         return f"6 GHz, or {backup} when 6 GHz is out of reach"
@@ -181,9 +215,27 @@ def status():
     return text + f". Band: {band_words(base_of(name))}."
 
 
+# What band 6 sets on the 6 GHz copy.
+SIX_SETTINGS = ("802-11-wireless.band", "802-11-wireless-security.key-mgmt",
+                "802-11-wireless-security.pmf", "connection.autoconnect-priority")
+
+
+def put_back(name, old):
+    """Give a saved network these settings again (as setting() read them)."""
+    pairs = []
+    for key, value in old.items():
+        if key.endswith((".pmf", ".autoconnect-priority")):
+            # nmcli may add words to a number, as in "3 (required)".
+            number = re.match(r"-?\d+", value)
+            value = number.group(0) if number else ""
+        if value or key.endswith(".band"):
+            pairs += [key, value]
+    return nmcli_ok("connection", "modify", "id", name, *pairs)
+
+
 def connect(name, device):
     """Connect to a saved network, and check it worked."""
-    return nmcli_ok("-w", "45", "connection", "up", name, "ifname", device, timeout=60)
+    return nmcli_ok("-w", "45", "connection", "up", "id", name, "ifname", device, timeout=60)
 
 
 def set_band(choice, name=None):
@@ -211,56 +263,104 @@ def set_band(choice, name=None):
         return 1
     was_on = using is not None and base_of(using) == base
     before = setting(base, "802-11-wireless.band")
-    had_six = saved(base + SIX)
+    six = six_copy(base)
 
-    if choice == "6":
-        security = setting(base, "802-11-wireless-security.key-mgmt")
+    def set_to(name, band):
+        return nmcli_ok("connection", "modify", "id", name, "802-11-wireless.band", band)
+
+    def gave_up(tried, restored, why=""):
+        """A band didn't connect, and the settings were put back (restored:
+        whether all of that worked). Go back to the network that was in
+        use, and say honestly how things stand now."""
+        online = connect(using, device) if using else True
+        text = f"Couldn't connect to {ssid} on {tried}"
+        if restored and online:
+            print(text + ", so nothing was changed." + why)
+            return 1
+        text += "."
+        if not restored:
+            text += (" The settings as they were could not all be put back; choose the "
+                     "band again to set it.")
+        if not online:
+            text += (f" Wi-Fi is off now: it did not connect to {ssid_of(using)} again. To "
+                     "connect, open Sona Manager, Network and Wi-Fi, choose the network "
+                     f'and press Connect, or type: nmcli connection up id "{using}"')
+        print(text)
+        return 1
+
+    security = setting(base, "802-11-wireless-security.key-mgmt")
+    # A network that is only on 6 GHz and saved with WPA3 already (a router's
+    # own 6 GHz network) needs no copy: there is no other band to fall back
+    # to. It is simply kept on 6 GHz, like any other single band below.
+    only_six = security == "sae" and heard == {"6"} and not six
+    if choice == "6" and not only_six:
         if security not in ("wpa-psk", "sae"):
             print(f"{ssid} isn't a network with a password, so Sona can't set it up for "
                   "6 GHz, which needs WPA3.")
             return 1
-        six = base + SIX
-        if not had_six:
+        made, old = six is None, {}
+        if made:
+            six = base + SIX
+            if saved(six):
+                print(f'There is already a different saved network called "{six}", so '
+                      f"Sona can't add a 6 GHz copy of {ssid} under that name. Nothing "
+                      "was changed.")
+                return 1
             # A copy keeps the password, without it passing through here.
-            if not nmcli_ok("connection", "clone", base, six):
+            if not nmcli_ok("connection", "clone", "id", base, six):
                 print(f"Couldn't set up {ssid} for 6 GHz.")
                 return 1
+        else:
+            # The copy was there already: remember it, to put it back.
+            old = {key: setting(six, key) for key in SIX_SETTINGS}
         priority = int(setting(base, "connection.autoconnect-priority") or 0)
-        nmcli_ok("connection", "modify", six, "802-11-wireless.band", "6GHz",
-                 "802-11-wireless-security.key-mgmt", "sae",
-                 "802-11-wireless-security.pmf", "3",
-                 "connection.autoconnect-priority", str(priority + 10))
+        ready = nmcli_ok("connection", "modify", "id", six, "802-11-wireless.band", "6GHz",
+                         "802-11-wireless-security.key-mgmt", "sae",
+                         "802-11-wireless-security.pmf", "3",
+                         "connection.autoconnect-priority", str(priority + 10))
         # The first one is for when 6 GHz is out of reach: keep it off 6 GHz,
         # which it can't use with WPA2, so it doesn't keep trying.
         backup = "a" if "5" in heard or not heard else "bg"
-        if before in ("", "6GHz"):
-            nmcli_ok("connection", "modify", base, "802-11-wireless.band", backup)
-        print("Progress: Connecting on 6 GHz.", flush=True)
-        if connect(six, device):
+        if ready and before in ("", "6GHz"):
+            ready = set_to(base, backup)
+        connected = False
+        if ready:
+            print("Progress: Connecting on 6 GHz.", flush=True)
+            connected = connect(six, device)
+        if connected:
             print(f"{ssid} now uses 6 GHz, and "
                   f"{'5' if setting(base, '802-11-wireless.band') == 'a' else '2.4'} GHz "
                   "when 6 GHz is out of reach.")
             return 0
         # Didn't work: put everything back.
-        if not had_six:
-            nmcli_ok("connection", "delete", six)
-        nmcli_ok("connection", "modify", base, "802-11-wireless.band", before)
-        connect(base, device)
-        print(f"Couldn't connect to {ssid} on 6 GHz, so nothing was changed. The router "
-              "may be too far away for 6 GHz, which has the least reach.")
-        return 1
+        if made:
+            restored = nmcli_ok("connection", "delete", "id", six)
+        else:
+            restored = put_back(six, old)
+        restored = set_to(base, before) and restored
+        if not ready:
+            # Wi-Fi was never taken down, so there is nothing to reconnect.
+            print(f"Couldn't set up {ssid} for 6 GHz" + (
+                ", so nothing was changed." if restored else
+                ". The settings as they were could not all be put back; choose the "
+                "band again to set it."))
+            return 1
+        return gave_up("6 GHz", restored, " The router may be too far away for 6 GHz, "
+                       "which has the least reach.")
 
-    # 2.4, 5 or automatic: one saved network, no 6 GHz one.
-    nmcli_ok("connection", "modify", base, "802-11-wireless.band", NM_BAND[choice])
+    # One band, or automatic: one saved network, no 6 GHz copy.
+    words = "any band" if choice == "auto" else f"{choice} GHz"
+    if not set_to(base, NM_BAND[choice]):
+        print(f"Couldn't change the band for {ssid}. Nothing was changed.")
+        return 1
     if was_on:
         print("Progress: Connecting again on the new band.", flush=True)
         if not connect(base, device):
-            nmcli_ok("connection", "modify", base, "802-11-wireless.band", before)
-            connect(base + SIX if had_six else base, device)
-            print(f"Couldn't connect to {ssid} on {choice} GHz, so nothing was changed.")
-            return 1
-    if had_six:
-        nmcli_ok("connection", "delete", base + SIX)
+            return gave_up(words, set_to(base, before))
+    if six and not nmcli_ok("connection", "delete", "id", six):
+        print(f"{ssid} is set to {words}, but its 6 GHz copy could not be removed, so "
+              "6 GHz may still be tried first. Choose the band again to remove it.")
+        return 1
     print(f"{ssid} now uses {'any band' if choice == 'auto' else choice + ' GHz only'}.")
     return 0
 
@@ -280,56 +380,102 @@ def bands():
 
 
 def curl_numbers(args, fields, stdin=None, timeout=20):
-    """Run curl, and return the -w fields as numbers (or None)."""
+    """Run curl, and return the -w fields as numbers (or None), and whether
+    curl stopped at its own time limit (--max-time) before it was done."""
     fmt = " ".join("%{" + f + "}" for f in fields)
     try:
         r = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", fmt, *args],
-                           input=stdin, capture_output=True, timeout=timeout)
-        return [float(x) for x in r.stdout.decode().split()]
+                           input=stdin, capture_output=True, timeout=timeout, env=ENGLISH)
+        return [float(x) for x in r.stdout.decode().split()], r.returncode == 28
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        return None
+        return None, False
 
 
-def transfer_rate(upload, seconds=6):
-    """Megabits a second, downloading (or uploading) one piece after another
-    for about this many seconds; None if the test server said no. Each
-    piece is under the server's limit (100 MB)."""
-    size = 10_000_000 if upload else 25_000_000
-    moved = spent = 0.0
-    while spent < seconds:
+# The speed test sends and fetches pieces, small at first and bigger while
+# they go quickly. Each piece gets at most PIECE_TIME seconds, and a piece
+# that isn't done by then still counts for what did arrive, so a slow
+# connection gets an answer too. For download and for upload: the first
+# piece, the biggest piece (the test server takes up to 100 MB) and the
+# most data in all, in bytes; and for about how many seconds to measure.
+# A metered connection (a phone hotspot, mostly) gets a much smaller test.
+PIECE_TIME = 8
+USUAL = {"down": (1_000_000, 25_000_000, 100_000_000),
+         "up": (500_000, 10_000_000, 40_000_000), "seconds": 5}
+SPARING = {"down": (500_000, 2_000_000, 5_000_000),
+           "up": (250_000, 1_000_000, 2_000_000), "seconds": 3}
+
+
+def transfer_rate(upload, first, biggest, most, seconds):
+    """(megabits a second, bytes used) for downloading (or uploading) one
+    piece after another; the speed is None if nothing got through."""
+    size, moved, spent, pieces = first, 0, 0.0, []
+    while spent < seconds and moved < most:
+        size = min(size, most - moved)
         if upload:
-            got = curl_numbers(["--data-binary", "@-", f"{SPEED_TEST}/__up"],
-                               ["http_code", "size_upload", "time_total", "time_pretransfer"],
-                               stdin=b"\0" * size)
+            got, cut = curl_numbers(
+                ["--max-time", str(PIECE_TIME), "--data-binary", "@-", f"{SPEED_TEST}/__up"],
+                ["http_code", "size_upload", "time_total", "time_pretransfer"],
+                stdin=b"\0" * size, timeout=PIECE_TIME + 10)
         else:
-            got = curl_numbers([f"{SPEED_TEST}/__down?bytes={size}"],
-                               ["http_code", "size_download", "time_total",
-                                "time_pretransfer"])
-        if not got or got[0] != 200 or got[1] < size or got[2] <= got[3]:
+            got, cut = curl_numbers(
+                ["--max-time", str(PIECE_TIME), f"{SPEED_TEST}/__down?bytes={size}"],
+                ["http_code", "size_download", "time_total", "time_starttransfer"],
+                timeout=PIECE_TIME + 10)
+        if not got or len(got) < 4:
             break
-        moved += got[1]
-        spent += got[2] - got[3]
-    return moved * 8 / 1_000_000 / spent if moved else None
+        code, count, total, begun = got
+        took = total - begun
+        # A whole piece needs the server's yes (200) and all of its bytes. A
+        # piece cut off at the time limit counts for what got through.
+        if count <= 0 or took <= 0 or not (cut or (code == 200 and count >= size)):
+            break
+        moved += count
+        spent += took
+        pieces.append((count, took))
+        if cut:
+            break
+        if took < 1.5:
+            size = min(size * 4, biggest)
+    # The first small pieces are over before the connection is up to speed:
+    # leave them out when there are longer ones to go by.
+    longer = [p for p in pieces if p[1] >= 0.4] or pieces
+    if not longer:
+        return None, moved
+    return sum(c for c, _ in longer) * 8 / 1_000_000 / sum(t for _, t in longer), moved
+
+
+def metered():
+    """True if the connection in use counts its data: NetworkManager marks
+    it as metered (a phone hotspot, or one you marked yourself)."""
+    return run("nmcli", "-t", "-f", "METERED", "general", "status").strip().startswith("yes")
+
+
+def megabits(rate):
+    return f"{rate:.1f}" if rate < 10 else f"{rate:.0f}"
 
 
 def speed():
-    print("Progress: Testing the internet speed. This takes about 20 seconds.", flush=True)
+    sparing = metered()
+    plan = SPARING if sparing else USUAL
+    print("Progress: Testing the internet speed. "
+          + ("This connection is marked as metered, so this is a short test that uses "
+             "little data. " if sparing else "") + "This takes about 20 seconds.", flush=True)
     waits = []
     for _ in range(5):
-        got = curl_numbers([f"{SPEED_TEST}/__down?bytes=0"],
-                           ["time_pretransfer", "time_starttransfer"], timeout=10)
-        if got and got[1] > got[0]:
+        got, _cut = curl_numbers([f"{SPEED_TEST}/__down?bytes=0"],
+                                 ["time_pretransfer", "time_starttransfer"], timeout=10)
+        if got and len(got) == 2 and got[1] > got[0]:
             waits.append((got[1] - got[0]) * 1000)
     if not waits:
         print("The speed test couldn't reach the internet. Is it connected?")
         return 1
     print("Progress: Download.", flush=True)
-    down = transfer_rate(False)
+    down, used_down = transfer_rate(False, *plan["down"], plan["seconds"])
     print("Progress: Upload.", flush=True)
-    up = transfer_rate(True)
-    words = [f"Download {down:.0f} megabits a second" if down else
+    up, used_up = transfer_rate(True, *plan["up"], plan["seconds"])
+    words = [f"Download {megabits(down)} megabits a second" if down else
              "The download test didn't work",
-             f"upload {up:.0f}" if up else "the upload test didn't work",
+             f"upload {megabits(up)}" if up else "the upload test didn't work",
              f"response time {min(waits):.0f} milliseconds"]
     text = ", ".join(words) + "."
     if down:
@@ -339,8 +485,35 @@ def speed():
             "That is good for video calls and streaming." if down >= 25 else
             "That is enough for speech, email and music; video may pause." if down >= 5
             else "That is slow. Moving closer to the router may help.")
+    used = (used_down + used_up) / 1_000_000
+    text += (" The test used less than 1 megabyte of data." if used < 1 else
+             f" The test used about {used:.0f} megabytes of data.")
+    if sparing:
+        text += (" It was kept short because this connection is marked as metered, such "
+                 "as a phone hotspot, so the numbers are rougher.")
     print(text)
-    return 0
+    return 0 if down or up else 1
+
+
+def wpa_text(text):
+    """A network name as wpa_supplicant writes it in its messages, made
+    plain again. It writes anything but simple letters in a code: each
+    byte of an accent, an emoji or a curly apostrophe as \\xNN, and a
+    backslash or a double quote with a backslash in front."""
+    simple = {"n": 10, "r": 13, "t": 9, "e": 27, "\\": 92, '"': 34}
+    out, i = bytearray(), 0
+    while i < len(text):
+        nxt = text[i + 1:i + 2]
+        if text[i] == "\\" and nxt == "x" and re.fullmatch("[0-9a-fA-F]{2}", text[i + 2:i + 4]):
+            out.append(int(text[i + 2:i + 4], 16))
+            i += 4
+        elif text[i] == "\\" and nxt in simple:
+            out.append(simple[nxt])
+            i += 2
+        else:
+            out += text[i].encode("utf-8")
+            i += 1
+    return out.decode("utf-8", errors="replace")
 
 
 def drops(minutes=60):
@@ -361,7 +534,7 @@ def drops(minutes=60):
             continue
         m = trying.search(line)
         if m:
-            attempt = (m.group(1), int(m.group(2)))
+            attempt = (wpa_text(m.group(1)), int(m.group(2)))
         elif failed.search(line) and attempt and band_of(attempt[1]) == "6":
             if down is None:
                 down = {"ssid": attempt[0], "at": at, "seconds": None}
@@ -429,6 +602,16 @@ def save_state(data):
     os.replace(STATE + ".new", STATE)
 
 
+def say(text):
+    """Say it aloud. The watcher has no window of its own to put it in.
+    "--": a text that starts with a dash is still text."""
+    try:
+        subprocess.run(["spd-say", "-P", "important", "--", text],
+                       capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def offer(ssid, found, options):
     """Ask what to do. Returns a band from options, "later" or "never"."""
     import gi
@@ -458,10 +641,15 @@ def offer(ssid, found, options):
     d.add_button(f"_Stay on {stay} GHz", 1)
     d.add_button("_Not now", 2)
     d.add_button("_Don't ask again for this network", 3)
-    d.set_default_response(6 if "6" in options else 1)
+    # This window comes up by itself, perhaps while you are typing. So
+    # Enter and Space land on "Not now", never on a button that takes
+    # Wi-Fi down, and it is announced, so you know what has opened.
+    d.set_default_response(2)
     d.set_keep_above(True)
     d.set_position(Gtk.WindowPosition.CENTER)
     d.present()
+    say("Your Wi-Fi keeps dropping. A window has opened with what Sona can do about it. "
+        "Nothing changes unless you choose.")
     answer = d.run()
     d.destroy()
     while Gtk.events_pending():
@@ -469,33 +657,45 @@ def offer(ssid, found, options):
     return {6: "6", 1: stay, 3: "never"}.get(answer, "later")
 
 
+def look(asked):
+    """One look for drops; asked is the networks asked about since login."""
+    state = load_state()
+    device, name = wifi_device()
+    base = base_of(name or "")
+    if not (state.get("ask") is not False and name and not six_copy(base)
+            and setting(base, "802-11-wireless.band") == ""):
+        return
+    ssid = ssid_of(base)
+    found = [d for d in drops(60) if d["ssid"] == ssid]
+    if (len(found) < DROPS_TO_OFFER or ssid in asked
+            or ssid in (state.get("never") or [])):
+        return
+    asked.add(ssid)
+    answer = offer(ssid, found, choices_for(device, base))
+    if answer in NM_BAND:
+        say("Changing the Wi-Fi band. Wi-Fi goes off for a moment. This can take a minute.")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            set_band(answer, base)
+        said = [line for line in out.getvalue().splitlines()
+                if not line.startswith("Progress: ")]
+        # Spoken: the answer has no window, and Wi-Fi was just off and on.
+        say(" ".join(said) or "The Wi-Fi band was not changed.")
+    elif answer == "never":
+        state = load_state()
+        state["never"] = sorted(set(state.get("never") or []) | {ssid})
+        save_state(state)
+
+
 def watch():
     time.sleep(FIRST_LOOK)
-    asked = set()   # networks asked about since login
+    asked = set()
     while True:
-        state = load_state()
-        device, name = wifi_device()
-        base = base_of(name or "")
-        if (state.get("ask") is not False and name and not saved(base + SIX)
-                and setting(base, "802-11-wireless.band") == ""):
-            ssid = ssid_of(base)
-            found = [d for d in drops(60) if d["ssid"] == ssid]
-            if (len(found) >= DROPS_TO_OFFER and ssid not in asked
-                    and ssid not in (state.get("never") or [])):
-                asked.add(ssid)
-                answer = offer(ssid, found, choices_for(device, base))
-                if answer in NM_BAND:
-                    out = io.StringIO()
-                    with contextlib.redirect_stdout(out):
-                        set_band(answer, base)
-                    said = [line for line in out.getvalue().splitlines()
-                            if not line.startswith("Progress: ")]
-                    subprocess.run(["notify-send", "Wi-Fi", " ".join(said)],
-                                   capture_output=True)
-                elif answer == "never":
-                    state = load_state()
-                    state["never"] = sorted(set(state.get("never") or []) | {ssid})
-                    save_state(state)
+        # Whatever goes wrong in one look, the next one still happens.
+        try:
+            look(asked)
+        except Exception as e:  # noqa: BLE001
+            print(f"sona-wifi watch: {e}", file=sys.stderr)
         time.sleep(LOOK_EVERY)
 
 
@@ -515,15 +715,25 @@ def main():
     if args == ["watch"]:
         watch()
         return 0
-    if args[:1] == ["ask"]:
-        data = load_state()
+    if args[:1] == ["ask"] and len(args) <= 2:
+        # Prints on or off and nothing else: Sona Manager's checkbox reads
+        # it. Anything that went wrong goes to the error output, with a
+        # code that says so.
+        data, code = load_state(), 0
         if args[1:2] in (["on"], ["off"]):
             data["ask"] = args[1] == "on"
             if data["ask"]:
                 data.pop("never", None)   # on again: ask about every network
-            save_state(data)
+            try:
+                save_state(data)
+            except OSError as e:
+                print(f"Couldn't save that: {e}", file=sys.stderr)
+                data, code = load_state(), 1
+        elif len(args) == 2:
+            print("Say on or off: sona-wifi ask off", file=sys.stderr)
+            code = 2
         print("on" if data.get("ask") is not False else "off")
-        return 0
+        return code
     print(__doc__)
     return 0 if args[:1] in (["-h"], ["--help"]) else 1
 

@@ -15,7 +15,12 @@ jobs:
   website:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      # Outside actions are named by their exact fingerprint, so a moved
+      # version label can't swap in different code. This one is v5.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          # Don't leave GitHub's access token in the copied folder.
+          persist-credentials: false
       - name: Copy to SourceForge
         env:
           SF_SSH_KEY: ${{ secrets.SF_SSH_KEY }}
