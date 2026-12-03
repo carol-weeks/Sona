@@ -10,6 +10,18 @@ says.
 December 2, 2026
 ----------------
 
+- Updating is one step now. Sona Manager's Update and Help category
+  has a single Check for updates button, in place of Check for updates
+  and Update everything. It looks for updates and, if there are any,
+  says what they are and asks whether to install them now. Yes installs
+  them, after your password. Not now keeps them for later: an "Install
+  pending updates" button appears in the same place, and stays until
+  they are installed. Control+U does the same check. Sona also checks
+  every time you log in, about a minute after, and a notification says
+  whether there are updates; if there are, a window asks whether to
+  install them, and if you say not now it tells you where to find them
+  later.
+
 - Google Drive in the Cloud folder may stop working one day, and Sona
   now says so. Google is closing the way in that programs like Sona
   use to reach Google Drive, and has set no date. If it happens,
