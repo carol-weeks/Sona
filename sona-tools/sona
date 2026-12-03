@@ -1273,6 +1273,15 @@ GOOGLE_SLOW = ("Google Drive works, but Google answers slowly. The first time yo
                "open a folder it can look empty for up to a minute before its files "
                "appear. It is not broken: wait a little, then press F5 in the file "
                "manager. After that the folder opens quickly for the rest of the day.")
+# Google is also closing the way in that programs like this one share
+# (rclone's shared sign-in with Google is to be switched off, with no date
+# set yet), so people are told before they come to depend on it.
+GOOGLE_MAY_STOP = ("Google Drive in the Cloud folder may also stop working one day: "
+                   "Google is closing the way in that programs like this one use, "
+                   "and has set no date. If that happens, nothing is lost. Your "
+                   "files stay in your Google account, and you can always reach "
+                   "them in the web browser at drive.google.com. For files you "
+                   "rely on, think about another cloud account as well.")
 GOOGLE_NOTE = os.path.join(CLOUD_DIR, "Read me - Google Drive is slow at first.txt")
 
 
@@ -1281,13 +1290,15 @@ def google_note_sync(accounts):
     Cloud folder, for as long as there is a Google Drive account."""
     try:
         if any(kind == GOOGLE_DRIVE for _, kind, _ in accounts):
-            if not os.path.exists(GOOGLE_NOTE):
+            # Written again if what Sona has to say has changed.
+            if GOOGLE_MAY_STOP not in read(GOOGLE_NOTE):
                 os.makedirs(CLOUD_DIR, exist_ok=True)
                 with open(GOOGLE_NOTE, "w") as f:
                     f.write("About Google Drive in this folder\n\n" + GOOGLE_SLOW + "\n\n"
                             "Changes you make on another device show up here within "
-                            "about a minute.\n\nThis note is kept by Sona Manager and "
-                            "goes away if you remove your Google Drive accounts.\n")
+                            "about a minute.\n\n" + GOOGLE_MAY_STOP + "\n\nThis note "
+                            "is kept by Sona Manager and goes away if you remove your "
+                            "Google Drive accounts.\n")
         elif os.path.exists(GOOGLE_NOTE):
             os.remove(GOOGLE_NOTE)
     except OSError:
@@ -4123,7 +4134,7 @@ def google_notice_once(accounts):
     window, that the wait is Google's and not a fault. Sent to every
     computer with the update that brought it, since people who added Google
     Drive earlier never saw the warning that is now shown when adding one."""
-    told = os.path.join(STATE_DIR, "told-google-drive-slow")
+    told = os.path.join(STATE_DIR, "told-google-drive-slow-and-may-stop")
     if os.path.exists(told) or not any(kind == GOOGLE_DRIVE for _, kind, _ in accounts):
         return
     import gi
@@ -4134,8 +4145,8 @@ def google_notice_once(accounts):
                           text="About your Google Drive in the Cloud folder")
     d.set_title("Sona: Google Drive")
     d.format_secondary_text(
-        GOOGLE_SLOW + "\n\nThere is a note saying the same in your Cloud folder. "
-        "This message is shown once.")
+        GOOGLE_SLOW + "\n\n" + GOOGLE_MAY_STOP + "\n\nThere is a note saying the "
+        "same in your Cloud folder. This message is shown once.")
     d.set_keep_above(True)
     d.run()
     d.destroy()
@@ -8492,8 +8503,8 @@ def run_gui(update=False, tab=None):
                 self.fill(self.cloud_list, [
                     (n, f"{n}, {kind}, " + ("in the Cloud folder" if shown
                                             else "not showing as a folder yet")
-                        + (", slow to show its files at first" if kind == GOOGLE_DRIVE
-                           else ""))
+                        + (", slow to show its files at first, and may stop "
+                           "working one day" if kind == GOOGLE_DRIVE else ""))
                     for n, kind, shown in found])
                 if keep:
                     self.reselect(self.cloud_list, keep)
@@ -8526,11 +8537,14 @@ def run_gui(update=False, tab=None):
         def cloud_new(self):
             kinds = [k for k, _, _ in CLOUD_KINDS]
             kind = self.choose_from("Add a cloud account", kinds,
-                                    {k: label for k, label, _ in CLOUD_KINDS})
+                                    {k: label + (" (slow, and may stop working one day)"
+                                                 if k == "drive" else "")
+                                     for k, label, _ in CLOUD_KINDS})
             if not kind:
                 return
             label, how = next((l, h) for k, l, h in CLOUD_KINDS if k == kind)
-            if kind == "drive" and not self.ask(GOOGLE_SLOW + "\n\nAdd Google Drive?"):
+            if kind == "drive" and not self.ask(GOOGLE_SLOW + "\n\n" + GOOGLE_MAY_STOP
+                                                + "\n\nAdd Google Drive?"):
                 return
             default = re.sub(r"[^A-Za-z0-9]+", "-", label.split(",")[0]).strip("-")
             fields = [("Name for this account (a folder of this name appears in Cloud):",
