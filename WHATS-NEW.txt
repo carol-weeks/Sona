@@ -10,6 +10,15 @@ says.
 December 2, 2026
 ----------------
 
+- Google Drive in the Cloud folder may stop working one day, and Sona
+  now says so. Google is closing the way in that programs like Sona
+  use to reach Google Drive, and has set no date. If it happens,
+  nothing is lost: your files stay in your Google account, and you can
+  always reach them in the web browser at drive.google.com. Sona says
+  this where you add Google Drive, in the list of cloud accounts, in
+  the note in your Cloud folder, and once in a window if you already
+  use Google Drive.
+
 - VMware: "Install VMware Tools" now works. The guest tools give a
   virtual machine its drivers, the right screen size, a shared
   clipboard and shared folders. VMware normally downloads them when
