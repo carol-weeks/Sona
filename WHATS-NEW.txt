@@ -20,6 +20,13 @@ December 3, 2026
   behind: no account, no password, no setting. Nothing happens unless
   you start it. The idea comes from Storm Dragon's SAS.
 
+- Asking for help is easier. Get Help (Control+H in Sona Manager) now
+  asks what you need help with and how to reach you. If email is set
+  up in Postroom, it then opens a message to Sona's developer that is
+  already written: what you said, your key for this time, and a few
+  facts about your computer. You read it over and send it. Nothing is
+  sent unless you send it.
+
 - A fix for "Couldn't check for updates". Sona's scheduled cache
   cleaning could take an empty folder out of the place where updates are
   downloaded, and then checking for updates failed every time. Cleaning

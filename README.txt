@@ -69,10 +69,14 @@ Sona can let its developer connect to your computer and control it with
 you, the same as NVDA Remote. It only happens when you ask:
 
 1. Open Sona Manager and press Control+H (or the "Get help from the
-   developer" button in the Update and Help category). Linda restarts and
-   connects to the server 95alive.net. Sona Manager reads you a key: the
-   word sona, a dash, and eight digits. It is a new key every time.
-2. Give that key to the developer, and to nobody else. Whoever has it
+   developer" button in the Update and Help category). Sona Manager asks
+   what you need help with and how to reach you. Then Linda restarts and
+   connects to the server 95alive.net, and Sona Manager reads you a key:
+   the word sona, a dash, and eight digits. It is a new key every time.
+2. If email is set up in Postroom, a message to the developer opens,
+   already written, with what you said, your key and a few facts about
+   your computer. Read it over and send it. Without email, give the key
+   to the developer another way. Give it to nobody else: whoever has it
    can control your computer until you stop. The developer connects with
    the same server and your key.
 3. When you're done, choose Stop Getting Help in Sona Manager's Actions

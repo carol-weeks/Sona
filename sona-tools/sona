@@ -4213,6 +4213,51 @@ def flatpak_remove(app_id, log):
 
 LINDA_INI = os.path.expanduser("~/.config/linda/nvda.ini")
 HELP_SERVER = "95alive.net"
+# Where a request for help goes. It is the address on Sona's website.
+HELP_EMAIL = "chasecichorz@gmail.com"
+# The key made the last time help was switched on in this run of the
+# program, for the email that asks for help.
+LAST_HELP_KEY = None
+
+
+def mail_is_set_up():
+    """True if Postroom, Sona's email program, has an account to send from."""
+    try:
+        with open(os.path.expanduser("~/.config/postroom/config.json")) as f:
+            accounts = json.load(f).get("accounts")
+        return isinstance(accounts, list) and len(accounts) > 0
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def help_request_text(key, need, contact):
+    """What the developer needs to know to help: what is wrong, how to
+    reach the person, how to connect, and what computer it is."""
+    lines = ["I am asking for help with Sona.", "",
+             "What I need help with: " + (need.strip() or "(not said)"),
+             "How to reach me: " + (contact.strip() or "(not said)"), "",
+             "To connect to my computer with Linda Remote:",
+             f"Server: {HELP_SERVER}",
+             f"Key: {key}",
+             "The key works until I choose Stop Getting Help.", ""]
+    try:
+        wanted = ("Operating system", "Maker", "Model", "Processor", "Memory", "Graphics")
+        rows = [(k, v) for k, v in hardware_summary() if k.startswith(wanted)]
+        if rows:
+            lines.append("My computer:")
+            lines += [f"{k}: {v}" for k, v in rows[:8]]
+    except Exception:  # noqa: BLE001
+        pass
+    return "\n".join(lines)
+
+
+def help_request_mailto(key, need, contact):
+    """A link that opens the email program on a message to the developer,
+    already written, for the person to read and send."""
+    import urllib.parse
+    quote = lambda t: urllib.parse.quote(t, safe="")  # noqa: E731
+    return (f"mailto:{HELP_EMAIL}?subject={quote('Sona help request')}"
+            f"&body={quote(help_request_text(key, need, contact))}")
 
 
 def new_help_key():
@@ -4331,8 +4376,10 @@ def get_help(on, log):
         remote_settings(f.read())
     # A new key each time. Switching off also changes it, so the key that
     # was given out stops working.
+    global LAST_HELP_KEY
     key = new_help_key()
     was_running = restart_linda(lambda: set_autoconnect(on, key), log)
+    LAST_HELP_KEY = key if on else None
     if on:
         digits = " ".join(key.removeprefix("sona-"))
         return ((f"Linda is connecting to {HELP_SERVER}. " if was_running else
@@ -5641,6 +5688,7 @@ def cli(argv):
                 record("Set up TeamViewer for sighted help.")
         elif cmd in ("gethelp", "get-help"):
             print(get_help(True, log))
+            print(f"To let the developer know, write to {HELP_EMAIL} and include your key.")
         elif cmd in ("stophelp", "stop-help"):
             print(get_help(False, log))
         elif cmd == "backup":
@@ -6016,9 +6064,11 @@ Control+U: check for updates. If there are any, you choose whether to
 install them now.
 Control+Z: undo the last change.
 Control+H: get help from the developer. Linda connects to Linda Remote
-so Sona's developer can control your computer with you. Sona Manager reads
-you a key, new each time: give it to the developer and nobody else. Stop
-Getting Help (Actions menu) ends it, and the key stops working.
+so Sona's developer can control your computer with you. Sona Manager asks
+what you need and how to reach you, then reads you a key, new each time.
+If email is set up, it writes the message to the developer for you, key
+included, and you only send it. Give the key to nobody else. Stop Getting
+Help (Actions menu) ends it, and the key stops working.
 Get Help from a Sighted Helper (Actions menu, and the Update and Help
 category): for Aira, Be My Eyes or a sighted friend. Sona starts TeamViewer
 for you, with a new password each time, and shows the ID and password in
@@ -7237,9 +7287,39 @@ def run_gui(update=False, tab=None):
             return False
 
         def get_help(self, on):
+            need = contact = ""
+            if on:
+                # Two questions first, so the developer hears what is wrong
+                # and how to answer, without the person having to find a
+                # way to say so afterwards.
+                got = self.form("Get help from the developer", [
+                    ("What do you need help _with?", "text", ""),
+                    ("How should the developer _reach you? A phone number, "
+                     "an email address or a TeamTalk name:", "text", ""),
+                ], ok="_Get help")
+                if got is None:
+                    return
+                need, contact = got
+
+            def done(r, e):
+                if e or not on or not LAST_HELP_KEY:
+                    self.tell(r, e)
+                    return
+                if mail_is_set_up():
+                    self.tell(r + " When you close this message, your email program "
+                              "opens on a message to the developer, with what you wrote "
+                              "and your key already in it. Read it over and send it.")
+                    link = help_request_mailto(LAST_HELP_KEY, need, contact)
+                    try:
+                        Gio.AppInfo.launch_default_for_uri(link, None)
+                    except GLib.Error:
+                        subprocess.Popen(["xdg-open", link], start_new_session=True)
+                else:
+                    self.tell(r + f" To let the developer know, write to {HELP_EMAIL} "
+                              "and include your key. Once email is set up in Postroom, "
+                              "Sona writes that message for you.")
             self.work("Setting up Linda Remote." if on else "Stopping Linda Remote.",
-                      lambda log: get_help(on, log),
-                      lambda r, e: self.tell(r, e))
+                      lambda log: get_help(on, log), done)
 
         def choose_folder(self, title):
             d = Gtk.FileChooserDialog(title=title, transient_for=self,
