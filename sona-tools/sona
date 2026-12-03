@@ -392,6 +392,7 @@ def change(old, new, log, done):
 PART_NAMES = {"sona": "Sona", "nixpkgs": "NixOS and programs",
               "nixpkgs_2": "NixOS and programs", "linda": "Linda",
               "openevv": "Linda's openevv voice",
+              "postroom": "Postroom (email)", "station": "Station (radio)",
               "home-manager": "desktop settings (Home Manager)"}
 
 
@@ -407,7 +408,10 @@ def parts_changed(old, new):
         a = old[key].get("locked", {})
         b = new.get(key, {}).get("locked", {})
         if a.get("narHash") != b.get("narHash"):
-            label = PART_NAMES.get(key, key)
+            # Linda and others bring NixOS versions of their own along
+            # (nixpkgs-25_11 and so on); they all count as "NixOS and programs".
+            label = PART_NAMES.get(key, "NixOS and programs" if key.startswith("nixpkgs")
+                                   else key)
             if label not in changed:
                 changed.append(label)
     return changed
