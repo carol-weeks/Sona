@@ -79,3 +79,8 @@ iHeartRadio and TuneIn stations are found through their public station
 lists and played with mpv. Pandora is played with pianobar. Sona Radio
 types pianobar's keys for you, and pianobar tells Sona Radio about each
 new song through the small `sona-radio-pandora-event` program.
+
+## License
+
+Sona Radio is free software under the GNU General Public License,
+version 3 or any later version. See the LICENSE file.

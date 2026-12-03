@@ -37,6 +37,7 @@ stdenv.mkDerivation {
     description = "Listen to iHeartRadio, TuneIn and Pandora in one accessible window";
     homepage = "https://github.com/jhdrummer3/sona-radio";
     mainProgram = "sona-radio";
+    license = lib.licenses.gpl3Plus;
     platforms = lib.platforms.linux;
   };
 }

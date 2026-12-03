@@ -14,6 +14,10 @@ only you can read.
 
     sona-radio            the window
     sona-radio --help     this text
+
+Sona Radio is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License, version 3 or (at your
+option) any later version. See the LICENSE file.
 """
 
 import json
