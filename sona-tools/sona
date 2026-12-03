@@ -1330,7 +1330,15 @@ def cloud_add(name, kind, settings, log=print):
         reason = next((l.strip() for l in r.stderr.splitlines() if "rror" in l),
                       "signing in didn't finish")
         raise RuntimeError(f"Couldn't add it: {reason}")
-    return cloud_show(name, log)
+    done = cloud_show(name, log)
+    if kind == "drive":
+        # Google limits how fast programs like this one may ask it things,
+        # so the first look into a folder is slow, and it looks empty until
+        # the answer comes.
+        done += (" Google Drive is slow to answer: the first time you open a "
+                 "folder it can look empty for up to a minute before its files "
+                 "appear. Wait, then press F5 in the file manager.")
+    return done
 
 
 def cloud_remove(name):

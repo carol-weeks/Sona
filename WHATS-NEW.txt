@@ -10,6 +10,14 @@ says.
 December 2, 2026
 ----------------
 
+- Google Drive in the Cloud folder: Google answers slowly, so a folder
+  could look empty for half a minute, and it went back to looking empty
+  every five minutes. Sona now remembers what is in each folder for a
+  day, so only the first look into a folder is slow. Changes made on
+  another device still show up within about a minute. When you add a
+  Google Drive account, Sona Manager says to expect the first wait. If
+  a folder looks empty, wait a little and press F5 in the file manager.
+
 - Postroom, the email program: Enter on an account opens that
   account's Inbox. Before, Enter did nothing there, and only moving
   onto the account with the arrow keys switched to it. And
