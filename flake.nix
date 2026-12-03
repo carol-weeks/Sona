@@ -144,6 +144,7 @@
           barnard = pkgs.callPackage ./barnard.nix { };
           fenrir = pkgs.callPackage ./fenrir.nix { };
           sona-dictate = pkgs.callPackage ./dictate.nix { };
+          sona-reader = pkgs.callPackage ./reader.nix { };
           sona-assist = pkgs.callPackage ./assist.nix { };
           virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
           wine-access = pkgs.callPackage ./wine-access.nix { inherit wine; };
