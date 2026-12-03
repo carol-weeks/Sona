@@ -2,7 +2,10 @@
 # computer from a command line, even when the screen reader is not talking.
 # The files and how it works are in assist/README.txt.
 #
-#     sona-assist           ask for help (Control+Alt+H)
+#     sona-assist           ask for help, in a window with a few fields
+#                           (Sona Manager's Get Support category, which
+#                           Control+Alt+H opens; pressed twice, this window
+#                           opens speaking by itself)
 #
 # The helper's side is not part of Sona: only helpers' computers have it.
 

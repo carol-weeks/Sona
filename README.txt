@@ -69,7 +69,7 @@ Sona can let its developer connect to your computer and control it with
 you, the same as NVDA Remote. It only happens when you ask:
 
 1. Open Sona Manager and press Control+H (or the "Get help from the
-   developer" button in the Update and Help category). Sona Manager asks
+   developer" button in the Get Support category). Sona Manager asks
    what you need help with and how to reach you. Then Linda restarts and
    connects to the server 95alive.net, and Sona Manager reads you a key:
    the word sona, a dash, and eight digits. It is a new key every time.
@@ -92,18 +92,25 @@ Getting help when you are stuck: Sona Assist
 Sona Assist is for when something is wrong that you can't fix, even when
 the screen reader is not talking. It speaks by itself.
 
-1. Press Control+Alt+H, or type sona-assist in a terminal.
-2. It asks whether your screen reader is working. If you answer no, it
-   speaks everything, and each key as you type it.
-3. Say what is wrong and how to reach you, then type yes.
-4. Type your password. This step needs an administrator.
+1. Press Control+Alt+H. Sona Manager opens on its Get Support category.
+   Press the first button, Ask a Sona helper to connect. (Or type
+   sona-assist in a terminal.)
+   If nothing is talking, press Control+Alt+H twice. Then the Sona Assist
+   window opens straight away and speaks by itself: every field, every
+   key you type and every message. It does the same when no screen
+   reader is running. F1 in the window switches that on and off.
+2. A window opens with a few fields: what you need help with, how to
+   reach you, and your name. Tab moves between them.
+3. Type your password in the last field. This step needs an
+   administrator. Your password is never spoken.
+4. Press Ask for help.
 5. Wait. A trusted Sona helper is told that you are waiting. When one
    connects, you are told. The helper works on your computer from a
    command line, as the administrator, so they can read and change
    anything on it. If it suits the problem better, the helper can also
    switch on Linda Remote for you, and then hears and controls your
    desktop the way you do. Linda restarts when that happens.
-6. Press Enter to end it. After that nobody can connect.
+6. Press End the help session to end it. After that nobody can connect.
 
 Nothing is left behind afterwards: no account, no password, no setting.
 It also ends by itself after four hours, or when you restart. How it works
@@ -118,7 +125,7 @@ NVDA Remote. TeamViewer's own window doesn't work with screen readers, so
 Sona Manager does it for you:
 
 1. In Sona Manager, choose Get Help from a Sighted Helper (in the Actions
-   menu, or the button in the Update and Help category). The first time, it
+   menu, or the button in the Get Support category). The first time, it
    installs TeamViewer, which takes a few minutes.
 2. A window shows the TeamViewer ID and a new password, spelled out.
    Copy the ID and password puts them on the clipboard, to paste in a
@@ -359,9 +366,12 @@ shortcuts for those same buttons.
 - Recent Changes (Alt+R): the changes made with Sona Manager, newest
   first. Undo the selected change (or Enter on one) goes back to how
   things were before it.
-- Update and Help (Alt+T): check for updates, undo the last change, get
-  help from the developer or a sighted helper, and set up your
-  fingerprint. Check for updates looks for new versions and, if there
+- Get Support: every way of getting help from a person: a Sona helper
+  who connects and fixes the computer (Sona Assist), the developer with
+  Linda Remote, or a sighted helper with TeamViewer. Control+Alt+H opens
+  Sona Manager here from anywhere.
+- Updates (Alt+T): check for updates, undo the last change, and choose
+  how Sona and Linda update. Check for updates looks for new versions and, if there
   are any, asks whether to install them now. If you say not now, an
   "Install pending updates" button appears here for later. Sona also
   checks each time you log in, and a notification says whether there
@@ -484,7 +494,7 @@ what every computer gets unless you choose otherwise. The testing
 version gets every change as soon as it is made; what works well there
 is moved to stable later. On testing you see new things first and help
 find problems, and now and then something may not work until it is
-fixed. Choose in Sona Manager, Update and Help, "Stable or testing
+fixed. Choose in Sona Manager, Updates, "Stable or testing
 version", or type "sona track testing" or "sona track stable" in a
 terminal. You can change back at any time, and your own files are not
 touched either way. If the testing version ever leaves the computer
