@@ -10,6 +10,15 @@ says.
 December 3, 2026
 ----------------
 
+- Sona Assist: help when you are stuck, even with no speech. Press
+  Control+Alt+H, or type sona-assist in a terminal. It talks by itself,
+  so it works when the screen reader doesn't. You say what is wrong,
+  type your password, and wait. A trusted Sona helper is told, connects
+  to your computer and fixes it from a command line, as the
+  administrator, so they can read and change anything on it. Press
+  Enter to end it; after that nobody can connect. Nothing is left
+  behind: no account, no password, no setting. Nothing happens unless
+  you start it. The idea comes from Storm Dragon's SAS.
 - Asking for help is easier. Get Help (Control+H in Sona Manager) now
   asks what you need help with and how to reach you. If email is set
   up in Postroom, it then opens a message to Sona's developer that is

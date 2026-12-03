@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Sona Assist, the helper's side: hear when someone asks for help, and connect.
+
+    sona-assist-helper watch        (runs from login) keep listening. Each
+                                    request is spoken, and shown in a window
+                                    with Accept and connect, and Not now
+    sona-assist-helper list         say who is waiting now
+    sona-assist-helper connect ID   connect to one of them, in this terminal
+
+This only does anything on a helper's computer: one that has the file
+~/.config/sona/assist-helper.json, for example
+
+    {"relay": "paralleledition", "desk": "~/sona-assist/desk",
+     "key": "~/.ssh/sona-help", "name": "Chase"}
+
+relay is how this computer reaches the help server with ssh, desk is the
+help desk program there, key is this helper's own key (its public half
+comes with Sona, which is what lets it in), and name is what the person
+asking is told.
+
+When you connect you are the administrator on someone else's computer, at
+their invitation. Be careful, say what you are doing, and leave when done.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+CONFIG = os.path.expanduser("~/.config/sona/assist-helper.json")
+CACHE = os.path.expanduser("~/.cache/sona-assist")
+
+
+def config():
+    try:
+        with open(CONFIG) as f:
+            got = json.load(f)
+        return {"relay": got["relay"], "desk": got.get("desk", "~/sona-assist/desk"),
+                "key": os.path.expanduser(got["key"]), "name": got.get("name", "A helper")}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def desk(conf, *args, **kw):
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30",
+            "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=20",
+            conf["relay"], conf["desk"], *args]
+
+
+def speak(text):
+    if shutil.which("spd-say"):
+        try:
+            subprocess.Popen(["spd-say", "-N", "sona-assist", "-P", "important", "--", text],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+
+def words(request):
+    """One request, as a sentence or two. The text came from a stranger's
+    computer by way of the help desk, which keeps it short and plain."""
+    name = request.get("name") or "Someone"
+    text = f"{name} is asking for help with Sona. They wrote: {request.get('need') or 'nothing'}."
+    if request.get("contact"):
+        text += f" To reach them: {request['contact']}."
+    return text
+
+
+def remember(request):
+    os.makedirs(CACHE, mode=0o700, exist_ok=True)
+    with open(os.path.join(CACHE, request["id"] + ".json"), "w") as f:
+        json.dump(request, f)
+
+
+def forget(ident):
+    try:
+        os.remove(os.path.join(CACHE, ident + ".json"))
+    except OSError:
+        pass
+
+
+def waiting(conf, seconds=8):
+    """The requests waiting now."""
+    found = []
+    try:
+        p = subprocess.Popen(desk(conf, "watch"), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return found
+    import select
+    end = time.time() + seconds
+    while time.time() < end:
+        if not select.select([p.stdout], [], [], 2.5)[0]:
+            break        # a quiet moment: everything waiting has been listed
+        line = p.stdout.readline()
+        if not line:
+            break
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("event") == "new":
+            found.append(event)
+    p.kill()
+    return found
+
+
+def connect(conf, request):
+    """Log in to the person's computer through the tunnel. Its identity is
+    checked against what it told the help desk, so this can only reach the
+    computer that made the request."""
+    subprocess.run(desk(conf, "accept", request["id"], conf["name"]), capture_output=True)
+    with tempfile.NamedTemporaryFile("w", prefix="sona-assist-", suffix=".known",
+                                     delete=False) as known:
+        known.write(f"[127.0.0.1]:{request['port']} {request['hostkey']}\n")
+    try:
+        return subprocess.run(
+            ["ssh", "-t", "-i", conf["key"], "-o", "IdentitiesOnly=yes",
+             "-o", f"ProxyJump={conf['relay']}",
+             "-o", f"UserKnownHostsFile={known.name}", "-o", "StrictHostKeyChecking=yes",
+             "-o", "ServerAliveInterval=30", "-p", str(request["port"]),
+             "root@127.0.0.1"]).returncode
+    finally:
+        os.unlink(known.name)
+
+
+def ask(request):
+    """A window the screen reader reads. True for Accept."""
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    d = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION,
+                          buttons=Gtk.ButtonsType.NONE, text="Someone is asking for help")
+    d.set_title("Sona Assist: someone is asking for help")
+    d.format_secondary_text(
+        words(request) + f" Their computer: {request.get('sona') or 'not said'}. "
+        "Accepting opens a terminal on their computer, as its administrator.")
+    d.add_button("_Accept and connect", 1)
+    d.add_button("_Not now", 2)
+    # Enter does nothing drastic if this appears while you are typing.
+    d.set_default_response(2)
+    d.set_keep_above(True)
+    d.set_position(Gtk.WindowPosition.CENTER)
+    d.present()
+    answer = d.run()
+    d.destroy()
+    while Gtk.events_pending():
+        Gtk.main_iteration()
+    return answer == 1
+
+
+def open_terminal(ident):
+    me = os.path.realpath(sys.argv[0])
+    for name, flag in (("mate-terminal", "-e"), ("xterm", "-e")):
+        if shutil.which(name):
+            subprocess.Popen([name, flag, f"{me} connect {ident}"], start_new_session=True)
+            return True
+    return False
+
+
+def watch(conf):
+    wait = 5
+    while True:
+        started = time.time()
+        try:
+            p = subprocess.Popen(desk(conf, "watch"), stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True)
+            for line in p.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("event") == "gone":
+                    forget(str(event.get("id", "")))
+                if event.get("event") != "new":
+                    continue
+                remember(event)
+                speak("Sona Assist. " + words(event))
+                try:
+                    if ask(event):
+                        if not open_terminal(event["id"]):
+                            speak("No terminal program was found. In a terminal, run: "
+                                  f"sona-assist-helper connect {event['id']}")
+                except Exception as err:  # noqa: BLE001
+                    print(f"sona-assist-helper: {err}", file=sys.stderr)
+            p.wait()
+        except OSError as err:
+            print(f"sona-assist-helper: {err}", file=sys.stderr)
+        # The connection ended (the network, or the server restarting):
+        # try again, more slowly each time, quickly again after a good spell.
+        wait = 5 if time.time() - started > 300 else min(wait * 2, 120)
+        time.sleep(wait)
+
+
+def main():
+    args = sys.argv[1:]
+    conf = config()
+    if args[:1] in (["-h"], ["--help"]) or not args:
+        print(__doc__)
+        return 0
+    if conf is None:
+        print("This computer isn't set up as a Sona helper (there is no "
+              f"{CONFIG}). To ask for help yourself, run sona-assist.")
+        # Started at login on every Sona computer; on all but helpers'
+        # computers it has nothing to do, and that is not an error.
+        return 0 if args == ["watch"] else 1
+    if args == ["watch"]:
+        time.sleep(20 if os.environ.get("DESKTOP_AUTOSTART_ID") else 0)
+        watch(conf)
+        return 0
+    if args == ["list"]:
+        found = waiting(conf)
+        for r in found:
+            remember(r)
+            print(f"{r['id']}: {words(r)}")
+        print("Nobody is waiting." if not found else
+              "To connect: sona-assist-helper connect ID")
+        return 0
+    if len(args) == 2 and args[0] == "connect":
+        try:
+            with open(os.path.join(CACHE, os.path.basename(args[1]) + ".json")) as f:
+                request = json.load(f)
+        except (OSError, ValueError):
+            request = next((r for r in waiting(conf) if r["id"] == args[1]), None)
+        if not request:
+            print("That request is no longer waiting.")
+            return 1
+        print(words(request))
+        print("Connecting. You will be the administrator on their computer. "
+              "Type exit when you are done.", flush=True)
+        code = connect(conf, request)
+        if code != 0:
+            print("The connection ended or couldn't be made. They may have stopped "
+                  "asking. Press Enter to close.")
+            try:
+                input()
+            except EOFError:
+                pass
+        return code
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
