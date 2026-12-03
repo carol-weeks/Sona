@@ -161,7 +161,13 @@ in
       Type = "notify";
       Environment = "PATH=/run/wrappers/bin";
       ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p %h/Cloud/%i";
-      ExecStart = "${pkgs.rclone}/bin/rclone mount %i: %h/Cloud/%i --vfs-cache-mode full";
+      # A folder's list of files is remembered for a day instead of five
+      # minutes. Asking the service again is slow (Google Drive can take
+      # half a minute), and meanwhile the folder looks empty. Changes made
+      # elsewhere still show up: rclone asks the service what changed once
+      # a minute, for the services that can say (Google Drive, OneDrive,
+      # Dropbox, Box, pCloud).
+      ExecStart = "${pkgs.rclone}/bin/rclone mount %i: %h/Cloud/%i --vfs-cache-mode full --dir-cache-time 24h --poll-interval 1m";
       ExecStop = "/run/wrappers/bin/fusermount3 -u %h/Cloud/%i";
       Restart = "on-failure";
       RestartSec = 15;
