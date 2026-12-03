@@ -10,6 +10,16 @@ says.
 December 3, 2026
 ----------------
 
+- Sona Assist: help when you are stuck, even with no speech. Press
+  Control+Alt+H, or type sona-assist in a terminal. It talks by itself,
+  so it works when the screen reader doesn't. You say what is wrong,
+  type your password, and wait. A trusted Sona helper is told, connects
+  to your computer and fixes it from a command line, as the
+  administrator, so they can read and change anything on it. Press
+  Enter to end it; after that nobody can connect. Nothing is left
+  behind: no account, no password, no setting. Nothing happens unless
+  you start it. The idea comes from Storm Dragon's SAS.
+
 - A fix for "Couldn't check for updates". Sona's scheduled cache
   cleaning could take an empty folder out of the place where updates are
   downloaded, and then checking for updates failed every time. Cleaning

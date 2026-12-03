@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""The help desk for Sona Assist. It runs on the relay server.
+
+Sona Assist lets a Sona user ask a trusted helper for help. The user's
+computer opens a private tunnel to this server and tells this program what
+is wrong. A helper's computer asks this program what is waiting.
+
+    desk client          started by sshd for a Sona computer asking for help
+                         (it is the only thing that computer's key may run):
+                         reads one request line, keeps it while the
+                         connection lasts, and removes it afterwards
+    desk watch           for a helper: print what is waiting, then each
+                         change as it happens, one JSON line each
+    desk accept ID NAME  for a helper: tell the person NAME is coming
+
+Everything a Sona computer sends is treated as untrusted: one short line,
+checked field by field, never run, and only ever written out as JSON.
+
+The idea comes from Storm Dragon's SAS (git.stormux.org/storm/sas).
+"""
+
+import json
+import os
+import re
+import secrets
+import select
+import socket
+import sys
+import time
+
+HOME = os.path.expanduser("~/sona-assist")
+REQUESTS = os.path.join(HOME, "requests")
+PORTS = range(42200, 42220)     # the tunnel ports a Sona computer may use
+MAX_WAITING = 8                 # requests at once; more are turned away
+MAX_SECONDS = 4 * 3600          # no request or session lasts longer
+LIMITS = {"need": 500, "contact": 200, "name": 60, "sona": 80}
+HOSTKEY = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]{60,100}={0,2}$")
+ID = re.compile(r"^[0-9a-f]{8}$")
+
+
+def clean(value, limit):
+    """Plain text of a sane length: no control characters, one line."""
+    if not isinstance(value, str):
+        return ""
+    value = "".join(ch if ch.isprintable() else " " for ch in value)
+    return " ".join(value.split())[:limit]
+
+
+def say(line):
+    try:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+    except OSError:
+        raise SystemExit(0)
+
+
+def tunnel_is_up(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=5):
+            return True
+    except OSError:
+        return False
+
+
+def waiting():
+    try:
+        return sorted(n[:-5] for n in os.listdir(REQUESTS) if n.endswith(".json"))
+    except OSError:
+        return []
+
+
+def client():
+    os.makedirs(REQUESTS, mode=0o700, exist_ok=True)
+    ready, _, _ = select.select([sys.stdin], [], [], 60)
+    if not ready:
+        say("error took too long")
+        return 1
+    raw = sys.stdin.buffer.readline(4097)
+    if len(raw) > 4096:
+        say("error too long")
+        return 1
+    try:
+        got = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        say("error not understood")
+        return 1
+    if not isinstance(got, dict):
+        say("error not understood")
+        return 1
+    port = got.get("port")
+    hostkey = got.get("hostkey")
+    if not isinstance(port, int) or isinstance(port, bool) or port not in PORTS:
+        say("error bad port")
+        return 1
+    if not isinstance(hostkey, str) or not HOSTKEY.match(hostkey):
+        say("error bad key")
+        return 1
+    if len(waiting()) >= MAX_WAITING:
+        say("error busy")
+        return 1
+    if not tunnel_is_up(port):
+        say("error no tunnel")
+        return 1
+    request = {k: clean(got.get(k), n) for k, n in LIMITS.items()}
+    ident = secrets.token_hex(4)
+    request.update(id=ident, port=port, hostkey=hostkey, time=int(time.time()))
+    path = os.path.join(REQUESTS, ident + ".json")
+    accepted = os.path.join(REQUESTS, ident + ".accepted")
+    try:
+        fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(request, f)
+        os.replace(path + ".new", path)
+        say("queued " + ident)
+        told = False
+        end = time.time() + MAX_SECONDS
+        while time.time() < end:
+            # The person's computer keeps this connection open. When it
+            # closes (they stopped, or the network went), the request goes.
+            ready, _, _ = select.select([sys.stdin], [], [], 2)
+            if ready and not sys.stdin.buffer.read1(4096):
+                break
+            if not told and os.path.exists(accepted):
+                try:
+                    with open(accepted) as f:
+                        who = clean(f.read(), 40) or "a helper"
+                except OSError:
+                    who = "a helper"
+                say("accepted " + who)
+                told = True
+    finally:
+        for p in (path, path + ".new", accepted):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    return 0
+
+
+def watch():
+    os.makedirs(REQUESTS, mode=0o700, exist_ok=True)
+    known = set()
+    while True:
+        now = set(waiting())
+        for ident in sorted(now - known):
+            try:
+                with open(os.path.join(REQUESTS, ident + ".json")) as f:
+                    request = json.load(f)
+            except (OSError, ValueError):
+                continue
+            request["event"] = "new"
+            say(json.dumps(request))
+            known.add(ident)
+        for ident in sorted(known - now):
+            say(json.dumps({"event": "gone", "id": ident}))
+            known.discard(ident)
+        # A line now and then, so a dead connection is noticed at both ends.
+        if int(time.time()) % 60 < 2:
+            say(json.dumps({"event": "alive"}))
+        time.sleep(2)
+
+
+def accept(ident, name):
+    if not ID.match(ident) or ident not in waiting():
+        print("That request is no longer waiting.")
+        return 1
+    with open(os.path.join(REQUESTS, ident + ".accepted"), "w") as f:
+        f.write(clean(name, 40))
+    print("ok")
+    return 0
+
+
+def main():
+    # A Sona computer's key is tied to "desk client" in authorized_keys, so
+    # whatever it asked for is ignored. Helpers log in normally and name
+    # what they want.
+    args = sys.argv[1:]
+    if args == ["client"]:
+        return client()
+    if args == ["watch"]:
+        return watch()
+    if len(args) == 3 and args[0] == "accept":
+        return accept(args[1], args[2])
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (KeyboardInterrupt, BrokenPipeError):
+        sys.exit(0)

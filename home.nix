@@ -96,6 +96,10 @@ in
       # speech went to a sound card you can't hear. (run-command-5 is
       # left for Sona Manager's Main Menu category, which gives it Alt+F1.)
       run-command-6 = "<Primary><Alt>s";
+      # Control+Alt+H: Sona Assist. Ask a trusted helper to connect and
+      # fix this computer. It talks by itself, so it works when the
+      # screen reader doesn't.
+      run-command-7 = "<Primary><Alt>h";
       # Super+D (Windows+D): show the desktop, as on Windows. MATE's own
       # key for it is Control+Alt+D.
       show-desktop = "<Mod4>d";
@@ -106,6 +110,7 @@ in
       command-3 = "sona-clock now";
       command-4 = "sona-menu";
       command-6 = "sona-sound next";
+      command-7 = "mate-terminal --title=\"Sona Assist\" -e sona-assist";
     };
     # Control+Alt+E opens email, Control+Alt+W the web browser and
     # Control+Shift+Alt+H your home folder.
