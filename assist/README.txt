@@ -8,7 +8,8 @@ Storm Dragon (git.stormux.org/storm/sas). SAS-LICENSE.txt is its licence.
 
 The files here
 - sona-assist         what the person asking for help runs
-- sona-assist-helper  what a helper's computer runs
+                      (what a helper's computer runs is not part of Sona;
+                      only helpers have it)
 - desk                the help desk, which runs on the help server
 - relay.json          where the help server is
 - relay_known_hosts   the help server's identity, so nothing can pose as it
@@ -52,7 +53,7 @@ line, starting with these options (the ports must match relay.json):
   command="/home/NAME/sona-assist/desk client" ssh-ed25519 AAAA...
 
 Becoming a helper
-Make a key (ssh-keygen -t ed25519 -f ~/.ssh/sona-help), add its public half
-to helpers.pub by a pull request, and once that Sona is out, write
-~/.config/sona/assist-helper.json as sona-assist-helper --help shows. A
-helper also needs a login on the help server.
+Helpers are people Sona's developer trusts with other people's computers,
+so it is by invitation. A helper makes a key of their own, whose public
+half is added to helpers.pub here, and gets the helper's program and a
+login on the help server from the developer.

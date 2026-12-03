@@ -659,11 +659,6 @@ in
   # (The account itself is with the other accounts, further up.)
   users.groups.sshd = lib.mkIf (!on.ssh) { };
 
-  # On a helper's computer, Sona Assist says aloud when someone asks for
-  # help. Everywhere else this startup entry ends at once.
-  environment.etc."xdg/autostart/sona-assist-helper.desktop".source =
-    "${sona-assist}/etc/xdg/autostart/sona-assist-helper.desktop";
-
   # Lets headsetcontrol talk to your headset without root.
   services.udev.packages = [ pkgs.headsetcontrol ];
 
