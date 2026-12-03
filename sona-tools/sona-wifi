@@ -51,9 +51,17 @@ LOOK_EVERY = 300       # watch: seconds between looks
 DROPS_TO_OFFER = 2     # watch: 6 GHz drops in the last hour before offering
 
 
+# The programs asked here (nmcli, journalctl) answer in English whatever
+# language the computer is set to, because the answers are looked through
+# for words like "connected" and "yes". UTF-8, so network names with
+# accents or emoji come through whole.
+ENGLISH = {**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "C"}
+
+
 def run(*cmd, timeout=30):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+        return subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, env=ENGLISH).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
@@ -61,7 +69,7 @@ def run(*cmd, timeout=30):
 def nmcli_ok(*args, timeout=90):
     try:
         return subprocess.run(["nmcli", *args], capture_output=True,
-                              timeout=timeout).returncode == 0
+                              timeout=timeout, env=ENGLISH).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -101,7 +109,10 @@ def wifi_device():
 
 
 def setting(name, key):
-    return run("nmcli", "-g", key, "connection", "show", name).strip()
+    """One setting of a saved network, as it is: "-e no" stops nmcli putting
+    a backslash before each colon and backslash in it. "id" says that what
+    follows is a name, even one that starts with a dash."""
+    return run("nmcli", "-e", "no", "-g", key, "connection", "show", "id", name).strip()
 
 
 def ssid_of(name):
@@ -183,7 +194,7 @@ def status():
 
 def connect(name, device):
     """Connect to a saved network, and check it worked."""
-    return nmcli_ok("-w", "45", "connection", "up", name, "ifname", device, timeout=60)
+    return nmcli_ok("-w", "45", "connection", "up", "id", name, "ifname", device, timeout=60)
 
 
 def set_band(choice, name=None):
@@ -222,11 +233,11 @@ def set_band(choice, name=None):
         six = base + SIX
         if not had_six:
             # A copy keeps the password, without it passing through here.
-            if not nmcli_ok("connection", "clone", base, six):
+            if not nmcli_ok("connection", "clone", "id", base, six):
                 print(f"Couldn't set up {ssid} for 6 GHz.")
                 return 1
         priority = int(setting(base, "connection.autoconnect-priority") or 0)
-        nmcli_ok("connection", "modify", six, "802-11-wireless.band", "6GHz",
+        nmcli_ok("connection", "modify", "id", six, "802-11-wireless.band", "6GHz",
                  "802-11-wireless-security.key-mgmt", "sae",
                  "802-11-wireless-security.pmf", "3",
                  "connection.autoconnect-priority", str(priority + 10))
@@ -234,7 +245,7 @@ def set_band(choice, name=None):
         # which it can't use with WPA2, so it doesn't keep trying.
         backup = "a" if "5" in heard or not heard else "bg"
         if before in ("", "6GHz"):
-            nmcli_ok("connection", "modify", base, "802-11-wireless.band", backup)
+            nmcli_ok("connection", "modify", "id", base, "802-11-wireless.band", backup)
         print("Progress: Connecting on 6 GHz.", flush=True)
         if connect(six, device):
             print(f"{ssid} now uses 6 GHz, and "
@@ -243,24 +254,24 @@ def set_band(choice, name=None):
             return 0
         # Didn't work: put everything back.
         if not had_six:
-            nmcli_ok("connection", "delete", six)
-        nmcli_ok("connection", "modify", base, "802-11-wireless.band", before)
+            nmcli_ok("connection", "delete", "id", six)
+        nmcli_ok("connection", "modify", "id", base, "802-11-wireless.band", before)
         connect(base, device)
         print(f"Couldn't connect to {ssid} on 6 GHz, so nothing was changed. The router "
               "may be too far away for 6 GHz, which has the least reach.")
         return 1
 
     # 2.4, 5 or automatic: one saved network, no 6 GHz one.
-    nmcli_ok("connection", "modify", base, "802-11-wireless.band", NM_BAND[choice])
+    nmcli_ok("connection", "modify", "id", base, "802-11-wireless.band", NM_BAND[choice])
     if was_on:
         print("Progress: Connecting again on the new band.", flush=True)
         if not connect(base, device):
-            nmcli_ok("connection", "modify", base, "802-11-wireless.band", before)
+            nmcli_ok("connection", "modify", "id", base, "802-11-wireless.band", before)
             connect(base + SIX if had_six else base, device)
             print(f"Couldn't connect to {ssid} on {choice} GHz, so nothing was changed.")
             return 1
     if had_six:
-        nmcli_ok("connection", "delete", base + SIX)
+        nmcli_ok("connection", "delete", "id", base + SIX)
     print(f"{ssid} now uses {'any band' if choice == 'auto' else choice + ' GHz only'}.")
     return 0
 
@@ -343,6 +354,27 @@ def speed():
     return 0
 
 
+def wpa_text(text):
+    """A network name as wpa_supplicant writes it in its messages, made
+    plain again. It writes anything but simple letters in a code: each
+    byte of an accent, an emoji or a curly apostrophe as \\xNN, and a
+    backslash or a double quote with a backslash in front."""
+    simple = {"n": 10, "r": 13, "t": 9, "e": 27, "\\": 92, '"': 34}
+    out, i = bytearray(), 0
+    while i < len(text):
+        nxt = text[i + 1:i + 2]
+        if text[i] == "\\" and nxt == "x" and re.fullmatch("[0-9a-fA-F]{2}", text[i + 2:i + 4]):
+            out.append(int(text[i + 2:i + 4], 16))
+            i += 4
+        elif text[i] == "\\" and nxt in simple:
+            out.append(simple[nxt])
+            i += 2
+        else:
+            out += text[i].encode("utf-8")
+            i += 1
+    return out.decode("utf-8", errors="replace")
+
+
 def drops(minutes=60):
     """The times Wi-Fi went down while trying 6 GHz, in the last minutes:
     a list of {"ssid", "at", "seconds"} (seconds is None if not back yet).
@@ -361,7 +393,7 @@ def drops(minutes=60):
             continue
         m = trying.search(line)
         if m:
-            attempt = (m.group(1), int(m.group(2)))
+            attempt = (wpa_text(m.group(1)), int(m.group(2)))
         elif failed.search(line) and attempt and band_of(attempt[1]) == "6":
             if down is None:
                 down = {"ssid": attempt[0], "at": at, "seconds": None}
