@@ -7,7 +7,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, postroom, station, sona-media-center, github-notifier, ... }:
+{ config, lib, pkgs, linda, postroom, station, sona-media-center, github-notifier, talking-maps, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -133,6 +133,10 @@ let
   # from the flake's sona-media-center input. To bring a new version into
   # Sona: nix flake update sona-media-center
   sona-media-center-app = pkgs.callPackage "${sona-media-center}/package.nix" { };
+  # Talking Maps: weather, maps, places nearby, directions and alerts. It
+  # comes from the flake's talking-maps input. To bring a new version into
+  # Sona: nix flake update talking-maps
+  talking-maps-app = pkgs.callPackage "${talking-maps}/package.nix" { };
 
   # GitHub Notifier (github.com/chasecichorz/github-notifier), a helper
   # that runs in the background from login. For someone signed in to
@@ -569,6 +573,10 @@ in
     # window, laid out like Sona Manager (github.com/jhdrummer3/sona-media-center).
     # Its sona-radio command still works.
     sona-media-center-app
+    # Talking Maps: weather, maps, nearby places, directions, and alerts for
+    # rain, sunny days, severe weather and traffic
+    # (github.com/jhdrummer3/talking-maps).
+    talking-maps-app
     # GitHub Notifier, in the background, for people who use GitHub.
     github-notifier-app
     # Opening a Windows program in the file manager runs it with Wine.

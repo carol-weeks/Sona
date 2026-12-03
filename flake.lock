@@ -180,7 +180,8 @@
         "nixpkgs": "nixpkgs_2",
         "postroom": "postroom",
         "sona-media-center": "sona-media-center",
-        "station": "station"
+        "station": "station",
+        "talking-maps": "talking-maps"
       }
     },
     "sona-media-center": {
@@ -212,6 +213,22 @@
       "original": {
         "owner": "chasecichorz",
         "repo": "station",
+        "type": "github"
+      }
+    },
+    "talking-maps": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796341341,
+        "narHash": "sha256-yZQ7moY3LUmQZvsdQqnMEZErGJpK7Q/kP4+Q6YgcHck=",
+        "owner": "jhdrummer3",
+        "repo": "talking-maps",
+        "rev": "033db1b9ec6b2ca9bb41a7509f650bf1fcd96d91",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jhdrummer3",
+        "repo": "talking-maps",
         "type": "github"
       }
     }
