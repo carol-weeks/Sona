@@ -32,6 +32,11 @@
     station.url = "github:chasecichorz/station";
     station.flake = false;
 
+    # Sona Radio, for iHeartRadio, TuneIn, Pandora and podcasts, from its own
+    # GitHub. Its package.nix says how it is built.
+    sona-radio.url = "github:jhdrummer3/sona-radio";
+    sona-radio.flake = false;
+
     # Home Manager looks after the settings in each person's home folder.
     # The release that goes with the NixOS release above. Home Manager's
     # main branch moves on to the next release and then warns that its
@@ -40,7 +45,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, sona-radio, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -51,7 +56,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station sona-radio home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -73,7 +78,7 @@
         in
         lib.nixosSystem {
           system = "x86_64-linux";
-          specialArgs = { inherit linda postroom station; };
+          specialArgs = { inherit linda postroom station sona-radio; };
           modules = [
             ./sona.nix
             (import ./sona-extra.nix { inherit dir; })
@@ -103,7 +108,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station;
+          inherit linda postroom station sona-radio;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -151,6 +156,7 @@
           xp-theme = pkgs.callPackage ./xp-theme.nix { };
           postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
           station = pkgs.sona-station;
+          sona-radio = pkgs.callPackage "${sona-radio}/package.nix" { };
           # Linda and OpenEVV, so GitHub can check new versions build.
           linda = linda.packages.x86_64-linux.default;
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };

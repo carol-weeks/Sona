@@ -30,6 +30,24 @@ December 3, 2026
   Preferences, Settings, Object Presentation, and tick "Report background
   progress bars". New Sona installs start with that ticked.
 
+- Sona Radio, a new program for listening to iHeartRadio, TuneIn,
+  Pandora and podcasts. Open it from the menu under Sound and Video. It
+  is laid out like Sona Manager: a list on the left (Favorites,
+  iHeartRadio, TuneIn Search, Browse TuneIn, Pandora, Podcasts,
+  Episodes, Podcast Search, Log), and a page for each. Search for
+  a station and press Enter to play it. Control+D saves it to
+  Favorites. Control+P pauses, Control+S stops, and Control+I says what
+  is playing. Each new song is read out as it starts; switch that off
+  in the Now Playing menu. Pandora needs a Pandora account and only
+  works in the United States.
+  Podcasts work like a Victor Reader Stream's. Search Apple Podcasts,
+  gpodder.net and fyyd, and subscribe. Import OPML brings in your
+  podcast list from another podcast program or a Stream, and Export
+  OPML saves yours. Each episode carries on from where you stopped.
+  Alt+Right and Alt+Left skip ahead and back, and Control+Shift+Up
+  and Down change the speed. Downloaded episodes go in the Podcasts
+  folder in your home folder. F1 lists every key.
+
 - Choose your screen reader. Sona starts Linda, as before, and nothing
   changes unless you choose. In Sona Manager's Speech category, "Screen
   reader" now lets you pick Orca instead. Each person on the computer
