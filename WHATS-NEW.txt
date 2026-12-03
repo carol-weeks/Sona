@@ -10,6 +10,17 @@ says.
 December 3, 2026
 ----------------
 
+- Postroom, the email program, sets up iCloud email for you. In Add
+  Account, type your address ending in icloud.com, me.com or mac.com,
+  or choose iCloud as the account type. Apple's servers are filled in
+  by themselves.
+  - Apple wants an app-specific password, not your normal Apple
+    password. Make one at account.apple.com, under Sign-In and
+    Security, App-Specific Passwords. Two-factor authentication has to
+    be on. Paste it as Apple shows it, dashes included.
+  - The help on the password field says this as soon as you type an
+    iCloud address.
+
 - Claude Code and Codex, the AI coding helpers, now speak through Linda
   itself, with a new Linda add-on called "AI helper speech". Before,
   their replies were read by a second voice, so you often heard a
