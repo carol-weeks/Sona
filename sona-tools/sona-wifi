@@ -14,7 +14,10 @@ always uses WPA3 security.
     sona-wifi band 5          use only 5 GHz on this network
     sona-wifi band 2.4        use only 2.4 GHz on this network
     sona-wifi bands           list the bands this computer can choose from
-    sona-wifi speed           test how fast the internet is
+    sona-wifi speed           test how fast the internet is. Uses up to
+                              about 140 megabytes of data, less on a slow
+                              connection, and about 7 on one marked as
+                              metered, such as a phone hotspot
     sona-wifi check           look for Wi-Fi drops in the last hour
     sona-wifi watch           (runs from login) every few minutes, look for
                               drops; when Wi-Fi keeps dropping while trying
@@ -377,56 +380,102 @@ def bands():
 
 
 def curl_numbers(args, fields, stdin=None, timeout=20):
-    """Run curl, and return the -w fields as numbers (or None)."""
+    """Run curl, and return the -w fields as numbers (or None), and whether
+    curl stopped at its own time limit (--max-time) before it was done."""
     fmt = " ".join("%{" + f + "}" for f in fields)
     try:
         r = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", fmt, *args],
-                           input=stdin, capture_output=True, timeout=timeout)
-        return [float(x) for x in r.stdout.decode().split()]
+                           input=stdin, capture_output=True, timeout=timeout, env=ENGLISH)
+        return [float(x) for x in r.stdout.decode().split()], r.returncode == 28
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        return None
+        return None, False
 
 
-def transfer_rate(upload, seconds=6):
-    """Megabits a second, downloading (or uploading) one piece after another
-    for about this many seconds; None if the test server said no. Each
-    piece is under the server's limit (100 MB)."""
-    size = 10_000_000 if upload else 25_000_000
-    moved = spent = 0.0
-    while spent < seconds:
+# The speed test sends and fetches pieces, small at first and bigger while
+# they go quickly. Each piece gets at most PIECE_TIME seconds, and a piece
+# that isn't done by then still counts for what did arrive, so a slow
+# connection gets an answer too. For download and for upload: the first
+# piece, the biggest piece (the test server takes up to 100 MB) and the
+# most data in all, in bytes; and for about how many seconds to measure.
+# A metered connection (a phone hotspot, mostly) gets a much smaller test.
+PIECE_TIME = 8
+USUAL = {"down": (1_000_000, 25_000_000, 100_000_000),
+         "up": (500_000, 10_000_000, 40_000_000), "seconds": 5}
+SPARING = {"down": (500_000, 2_000_000, 5_000_000),
+           "up": (250_000, 1_000_000, 2_000_000), "seconds": 3}
+
+
+def transfer_rate(upload, first, biggest, most, seconds):
+    """(megabits a second, bytes used) for downloading (or uploading) one
+    piece after another; the speed is None if nothing got through."""
+    size, moved, spent, pieces = first, 0, 0.0, []
+    while spent < seconds and moved < most:
+        size = min(size, most - moved)
         if upload:
-            got = curl_numbers(["--data-binary", "@-", f"{SPEED_TEST}/__up"],
-                               ["http_code", "size_upload", "time_total", "time_pretransfer"],
-                               stdin=b"\0" * size)
+            got, cut = curl_numbers(
+                ["--max-time", str(PIECE_TIME), "--data-binary", "@-", f"{SPEED_TEST}/__up"],
+                ["http_code", "size_upload", "time_total", "time_pretransfer"],
+                stdin=b"\0" * size, timeout=PIECE_TIME + 10)
         else:
-            got = curl_numbers([f"{SPEED_TEST}/__down?bytes={size}"],
-                               ["http_code", "size_download", "time_total",
-                                "time_pretransfer"])
-        if not got or got[0] != 200 or got[1] < size or got[2] <= got[3]:
+            got, cut = curl_numbers(
+                ["--max-time", str(PIECE_TIME), f"{SPEED_TEST}/__down?bytes={size}"],
+                ["http_code", "size_download", "time_total", "time_starttransfer"],
+                timeout=PIECE_TIME + 10)
+        if not got or len(got) < 4:
             break
-        moved += got[1]
-        spent += got[2] - got[3]
-    return moved * 8 / 1_000_000 / spent if moved else None
+        code, count, total, begun = got
+        took = total - begun
+        # A whole piece needs the server's yes (200) and all of its bytes. A
+        # piece cut off at the time limit counts for what got through.
+        if count <= 0 or took <= 0 or not (cut or (code == 200 and count >= size)):
+            break
+        moved += count
+        spent += took
+        pieces.append((count, took))
+        if cut:
+            break
+        if took < 1.5:
+            size = min(size * 4, biggest)
+    # The first small pieces are over before the connection is up to speed:
+    # leave them out when there are longer ones to go by.
+    longer = [p for p in pieces if p[1] >= 0.4] or pieces
+    if not longer:
+        return None, moved
+    return sum(c for c, _ in longer) * 8 / 1_000_000 / sum(t for _, t in longer), moved
+
+
+def metered():
+    """True if the connection in use counts its data: NetworkManager marks
+    it as metered (a phone hotspot, or one you marked yourself)."""
+    return run("nmcli", "-t", "-f", "METERED", "general", "status").strip().startswith("yes")
+
+
+def megabits(rate):
+    return f"{rate:.1f}" if rate < 10 else f"{rate:.0f}"
 
 
 def speed():
-    print("Progress: Testing the internet speed. This takes about 20 seconds.", flush=True)
+    sparing = metered()
+    plan = SPARING if sparing else USUAL
+    print("Progress: Testing the internet speed. "
+          + ("This connection is marked as metered, so this is a short test that uses "
+             "little data. " if sparing else "") + "This takes about 20 seconds.", flush=True)
     waits = []
     for _ in range(5):
-        got = curl_numbers([f"{SPEED_TEST}/__down?bytes=0"],
-                           ["time_pretransfer", "time_starttransfer"], timeout=10)
-        if got and got[1] > got[0]:
+        got, _cut = curl_numbers([f"{SPEED_TEST}/__down?bytes=0"],
+                                 ["time_pretransfer", "time_starttransfer"], timeout=10)
+        if got and len(got) == 2 and got[1] > got[0]:
             waits.append((got[1] - got[0]) * 1000)
     if not waits:
         print("The speed test couldn't reach the internet. Is it connected?")
         return 1
     print("Progress: Download.", flush=True)
-    down = transfer_rate(False)
+    down, used_down = transfer_rate(False, *plan["down"], plan["seconds"])
     print("Progress: Upload.", flush=True)
-    up = transfer_rate(True)
-    words = [f"Download {down:.0f} megabits a second" if down else
+    up, used_up = transfer_rate(True, *plan["up"], plan["seconds"])
+    words = [f"Download {megabits(down)} megabits a second" if down else
              "The download test didn't work",
-             f"upload {up:.0f}" if up else "the upload test didn't work",
+             f"upload {megabits(up)}" if up else "the upload test didn't work",
              f"response time {min(waits):.0f} milliseconds"]
     text = ", ".join(words) + "."
     if down:
@@ -436,8 +485,14 @@ def speed():
             "That is good for video calls and streaming." if down >= 25 else
             "That is enough for speech, email and music; video may pause." if down >= 5
             else "That is slow. Moving closer to the router may help.")
+    used = (used_down + used_up) / 1_000_000
+    text += (" The test used less than 1 megabyte of data." if used < 1 else
+             f" The test used about {used:.0f} megabytes of data.")
+    if sparing:
+        text += (" It was kept short because this connection is marked as metered, such "
+                 "as a phone hotspot, so the numbers are rougher.")
     print(text)
-    return 0
+    return 0 if down or up else 1
 
 
 def wpa_text(text):
