@@ -151,6 +151,12 @@ Installing Sona
    After) have no labels; tab past them to reach the buttons.
 4. Install, then restart and take out the USB stick.
 
+If the computer won't start from the USB stick, or says "Secure Boot
+violation", switch Secure Boot off in the computer's setup screen first.
+Sona can't start while it is on. On a Lenovo, press F2 or F1 right after
+turning on (or the small Novo button on some models), then look under
+Security. F12 picks the USB stick to start from.
+
 The installer finds your hardware by itself: disks, Wi-Fi, sound,
 graphics and so on.
 - AMD and Intel graphics work as they are.
