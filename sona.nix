@@ -25,6 +25,67 @@ let
 
   # start-sona: start the desktop after logging in at a text console. It
   # runs the same session setup the login screen runs, then MATE.
+  # The keyboard descriptions the desktop uses (xkeyboard-config), with one
+  # change: Shift+F10 gives the Menu key (the applications key). GTK
+  # programs open the context menu on Shift+F10 themselves, but Qt programs
+  # such as TeamTalk only do it for the Menu key, which many laptop
+  # keyboards don't have. Plain F10, and Shift+F10 with Control or Alt, are
+  # as before.
+  sonaXkb = pkgs.runCommand "sona-xkb" { } ''
+    cp -rL ${pkgs.xkeyboard-config}/share/X11/xkb $out
+    chmod -R u+w $out
+
+    # A key type like CTRL+ALT (which F10 has, for Control+Alt+F10), but
+    # with Shift alone picking the second symbol and being used up by it,
+    # so programs see Menu and not Shift+Menu.
+    cat > type <<'EOF'
+        type "SONA_SHIFT_F10_MENU" {
+    	modifiers = Shift + LevelThree + Control + Alt;
+    	map[None] = Level1;
+    	map[Shift] = Level2;
+    	map[LevelThree] = Level3;
+    	map[LevelThree+Shift] = Level4;
+    	preserve[LevelThree+Shift] = Shift;
+    	map[Control] = Level1;
+    	preserve[Control] = Control;
+    	map[Control+Shift] = Level1;
+    	preserve[Control+Shift] = Control+Shift;
+    	map[Control+LevelThree] = Level3;
+    	preserve[Control+LevelThree] = Control;
+    	map[Control+LevelThree+Shift] = Level4;
+    	preserve[Control+LevelThree+Shift] = Control+Shift;
+    	map[Alt] = Level1;
+    	map[Alt+Shift] = Level1;
+    	preserve[Alt+Shift] = Shift;
+    	map[Alt+LevelThree] = Level3;
+    	map[Alt+LevelThree+Shift] = Level4;
+    	preserve[Alt+LevelThree+Shift] = Shift;
+    	map[Control+Alt] = Level5;
+    	map[Control+Alt+Shift] = Level1;
+    	preserve[Control+Alt+Shift] = Control+Shift;
+    	map[Control+Alt+LevelThree] = Level3;
+    	preserve[Control+Alt+LevelThree] = Control;
+    	map[Control+Alt+LevelThree+Shift] = Level4;
+    	preserve[Control+Alt+LevelThree+Shift] = Control+Shift;
+    	level_name[Level1] = "Base";
+    	level_name[Level2] = "Shift";
+    	level_name[Level3] = "AltGr";
+    	level_name[Level4] = "Shift AltGr";
+    	level_name[Level5] = "Ctrl+Alt";
+        };
+
+    EOF
+    grep -q '^    type "CTRL+ALT" {' $out/types/pc
+    sed -i '/^    type "CTRL+ALT" {/{
+      e cat type
+    }' $out/types/pc
+
+    grep -q 'key <FK10>.*XF86_Switch_VT_10' $out/symbols/srvr_ctrl
+    sed -i 's|^\( *\)key <FK10>.*XF86_Switch_VT_10.*$|\1key <FK10>	{ type[group1] = "SONA_SHIFT_F10_MENU", [ F10, Menu, F10, F10, XF86_Switch_VT_10 ] };|' $out/symbols/srvr_ctrl
+    grep -q 'SONA_SHIFT_F10_MENU' $out/symbols/srvr_ctrl
+    grep -q 'SONA_SHIFT_F10_MENU' $out/types/pc
+  '';
+
   sonaXinitrc = pkgs.writeShellScript "sona-xinitrc" ''
     export XDG_SESSION_TYPE=x11
     export XDG_CURRENT_DESKTOP=MATE
@@ -52,7 +113,7 @@ let
     mkdir -p "$log"
     echo "Starting the Sona desktop."
     began=$(date +%s)
-    startx ${sonaXinitrc} -- -keeptty "vt$XDG_VTNR" > "$log/start-sona.log" 2>&1
+    startx ${sonaXinitrc} -- -keeptty "vt$XDG_VTNR" -xkbdir ${sonaXkb} > "$log/start-sona.log" 2>&1
     if [ $(( $(date +%s) - began )) -lt 15 ]; then
       echo "The desktop did not start. The reason is at the end of the file"
       echo "$log/start-sona.log"
@@ -159,6 +220,9 @@ in
   # (It is set next to the scanner groups further down: users.users.NAME.linger.)
   # US keyboard layout in the desktop.
   services.xserver.xkb.layout = lib.mkDefault "us";
+  # Shift+F10 opens the context menu in every program (see sonaXkb above).
+  services.xserver.xkb.dir = lib.mkDefault "${sonaXkb}";
+  environment.sessionVariables.XKB_CONFIG_ROOT = lib.mkDefault "${sonaXkb}";
 
   # ===== Screen reader and speech =====
 
