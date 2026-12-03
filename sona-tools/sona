@@ -6009,9 +6009,11 @@ def run_gui(update=False, tab=None):
             self.refresh_popular()
             if not flake():
                 self.say("This is the live system: you can find and try programs. "
-                         "Install Sona to add programs and update.")
+                         "Install Sona to add programs and update.", speak=False)
+            # Not said: the screen reader is reading the new window just now.
             self.say("Type in the search box and press Enter. Control+Page Down "
-                     "changes category. F1 for keyboard help, F10 for the menus.")
+                     "changes category. F1 for keyboard help, F10 for the menus.",
+                     speak=False)
             self.find.grab_focus()
             if update:
                 GLib.idle_add(lambda: self.start_update() and False)
@@ -6193,6 +6195,10 @@ def run_gui(update=False, tab=None):
                 self.cat_sync = False
 
         def fill(self, lb, items):
+            # Taking the rows out takes the keyboard focus away with them.
+            # If the focus was in this list, it is put back below, on the
+            # row that ends up selected.
+            had_focus = lb.get_focus_child() is not None or lb.is_focus()
             for child in lb.get_children():
                 lb.remove(child)
             for name, text in items:
@@ -6213,6 +6219,21 @@ def run_gui(update=False, tab=None):
             first = lb.get_row_at_index(0)
             if first:
                 lb.select_row(first)
+            if had_focus:
+                # A moment later, so that a reselect() right after this
+                # has chosen its row first and the focus moves only once.
+                GLib.idle_add(self.refocus, lb)
+
+        def refocus(self, lb):
+            """Put the keyboard focus back in a list that had it before it
+            was filled again, unless the focus has gone somewhere else."""
+            top = lb.get_toplevel()
+            now = top.get_focus() if isinstance(top, Gtk.Window) else None
+            row = lb.get_selected_row() or lb.get_row_at_index(0)
+            if row and lb.get_focus_child() is None and (
+                    now is None or now is lb or now.is_ancestor(lb)):
+                row.grab_focus()
+            return False
 
         def selected(self, lb):
             row = lb.get_selected_row()
@@ -6240,17 +6261,40 @@ def run_gui(update=False, tab=None):
                 GLib.idle_add(lambda: self.get_accessible().emit("announcement", text) and False)
             ANNOUNCE = announce
 
-        def say(self, text):
+        def say(self, text, speak=True):
+            """Add a line to the Log, and have the screen reader say it:
+            most of these lines are the only answer to a key press.
+            speak=False is for lines that are said another way (a dialog,
+            a progress message) or need not be said."""
             buf = self.messages.get_buffer()
             if buf.get_char_count():
                 buf.insert(buf.get_end_iter(), "\n")
             buf.insert(buf.get_end_iter(), text)
             buf.place_cursor(buf.get_end_iter())
             self.messages.scroll_to_mark(buf.get_insert(), 0, False, 0, 0)
+            if speak:
+                self.speak(text)
+
+        def speak(self, text):
+            """Hand a line to the screen reader as an announcement, which
+            it says in its own voice. Where this computer's ATK can't do
+            that, Speech Dispatcher says it, while Linda is running."""
+            if ANNOUNCE is not None:
+                try:
+                    self.get_accessible().emit("announcement", text)
+                    return
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                if linda_running():
+                    subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
 
         def tell(self, text, error=False):
             """A dialog, so the screen reader reads the result right away."""
-            self.say(("Error: " if error else "") + text)
+            self.say(("Error: " if error else "") + text, speak=False)
             d = Gtk.MessageDialog(transient_for=self, modal=True,
                                   message_type=Gtk.MessageType.ERROR if error
                                   else Gtk.MessageType.INFO,
@@ -6264,15 +6308,18 @@ def run_gui(update=False, tab=None):
                 self.say("Please wait, Sona Manager is still working.")
                 return
             self.busy = True
-            self.say(start_text)
+            # Said like a progress message, so that something is heard
+            # while the work starts.
+            self.say(start_text, speak=False)
+            say_aloud(start_text)
 
             def log(line):
                 if line.startswith("Progress: "):
                     said = line.removeprefix("Progress: ")
                     say_aloud(said)
-                    GLib.idle_add(lambda: self.say(said) and False)
+                    GLib.idle_add(lambda: self.say(said, speak=False) and False)
                 elif line.strip():
-                    GLib.idle_add(lambda: self.say(line) and False)
+                    GLib.idle_add(lambda: self.say(line, speak=False) and False)
 
             def run():
                 try:
@@ -6471,7 +6518,7 @@ def run_gui(update=False, tab=None):
                 self.tell((result + " " + words).strip(), error)
                 return
             text = (result.replace(" No restart is needed.", "") + " " + words).strip()
-            self.say(text)
+            self.say(text, speak=False)
             d = Gtk.MessageDialog(transient_for=self, modal=True,
                                   message_type=Gtk.MessageType.QUESTION,
                                   buttons=Gtk.ButtonsType.NONE, text=text)
@@ -6505,7 +6552,7 @@ def run_gui(update=False, tab=None):
                 text = "Updates are available."
                 detail = ("New versions of: " + ", ".join(changed) + ". Install them "
                           "now? It can take a while, and asks for your password.")
-                self.say(text + " " + detail)
+                self.say(text + " " + detail, speak=False)
                 d = Gtk.MessageDialog(transient_for=self, modal=True,
                                       message_type=Gtk.MessageType.QUESTION,
                                       buttons=Gtk.ButtonsType.NONE, text=text)
@@ -7428,6 +7475,16 @@ def run_gui(update=False, tab=None):
             sc.add(about)
             box.pack_start(sc, True, True, 0)
 
+            # Looking up what the setting is now can take seconds. If the
+            # person has typed or picked something by then, that is kept.
+            touched = []
+
+            def touch(*_):
+                touched.append(True)
+            field.connect("changed", touch)
+            if unset is not None:
+                unset.connect("toggled", touch)
+
             def put(value):
                 if unset is not None:
                     unset.set_active(value is None)
@@ -7443,12 +7500,19 @@ def run_gui(update=False, tab=None):
                 if ok:
                     shown = labels.get(value, value) if isinstance(value, str) else value
                     now.set_text(f"{label}. Now: {show_value(shown)}.")
-                    put(value)
+                    if not touched:
+                        put(value)
                 else:
                     now.set_text(f"{label}. Now: {value}.")
                 return False
-            threading.Thread(target=lambda: GLib.idle_add(looked_up, *setting_value(item)),
-                             daemon=True).start()
+
+            def look_up():
+                try:
+                    found = setting_value(item)
+                except Exception:  # noqa: BLE001
+                    found = (False, "couldn't be worked out")
+                GLib.idle_add(looked_up, *found)
+            threading.Thread(target=look_up, daemon=True).start()
             d.connect("key-press-event", lambda w, e: cycle_focus(
                 d, [w for w in (unset, field) if w] +
                 ([pick] if choices and len(choices) > 30 else []) + [about] +
@@ -7495,8 +7559,11 @@ def run_gui(update=False, tab=None):
             self.refresh_services()
             self.tell(result, error)
 
-        def choose_from(self, title, choices, labels):
-            """A list to pick from, with a search box. Returns the choice."""
+        def choose_from(self, title, choices, labels, current=None):
+            """A list to pick from, with a search box. Returns the choice.
+            With current, the list opens on that choice, which is marked
+            ", now"; choosing it again returns None, as there is nothing
+            to change."""
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
             d.set_default_size(480, 460)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
@@ -7508,8 +7575,11 @@ def run_gui(update=False, tab=None):
 
             def refill():
                 words = entry.get_text().lower().split()
-                self.fill(lb, [(c, labels.get(c, c)) for c in choices
+                self.fill(lb, [(c, labels.get(c, c) + (", now" if c == current else ""))
+                               for c in choices
                                if all(w in labels.get(c, c).lower() for w in words)])
+                if current is not None:
+                    self.reselect(lb, current)
 
             def on_key(w, e):
                 if self.plain(e) and Gdk.keyval_name(e.keyval) in ("Return", "KP_Enter"):
@@ -7524,7 +7594,7 @@ def run_gui(update=False, tab=None):
             entry.grab_focus()
             got = self.selected(lb) if d.run() == Gtk.ResponseType.OK else None
             d.destroy()
-            return got
+            return None if current is not None and got == current else got
 
         def on_system_key(self, widget, event):
             if self.plain(event) and Gdk.keyval_name(event.keyval) in ("Return", "KP_Enter"):
@@ -7844,7 +7914,8 @@ def run_gui(update=False, tab=None):
                 if not packs or not st:
                     self.say("No sound packs found.")
                     return
-                got = self.choose_from("Sound pack", [p for p, _ in packs], dict(packs))
+                got = self.choose_from("Sound pack", [p for p, _ in packs], dict(packs),
+                                       current=st.get_string("theme-name"))
                 if got:
                     st.set_string("theme-name", got)
                     Gio.Settings.sync()
@@ -8073,12 +8144,14 @@ def run_gui(update=False, tab=None):
                 choices = [a for a, _ in POWER_ACTIONS]
                 if key == "button-power":
                     choices = [a for a in choices if a != "blank"]
-                got = self.choose_from(what, choices, dict(POWER_ACTIONS))
+                got = self.choose_from(what, choices, dict(POWER_ACTIONS),
+                                       current=st.get_string(key))
                 if got:
                     st.set_string(key, got)
             else:
                 choices = [str(t) for t, _ in POWER_TIMES]
-                got = self.choose_from(what, choices, {str(t): w for t, w in POWER_TIMES})
+                got = self.choose_from(what, choices, {str(t): w for t, w in POWER_TIMES},
+                                       current=str(st.get_int(key)))
                 if got:
                     st.set_int(key, int(got))
             if got:
@@ -8506,7 +8579,8 @@ def run_gui(update=False, tab=None):
             elif sel in ("style", "programs"):
                 choices = MENU_STYLES if sel == "style" else MENU_VIEWS
                 title = "Menu style" if sel == "style" else "Programs in the classic menu"
-                got = self.choose_from(title, [v for v, _ in choices], dict(choices))
+                got = self.choose_from(title, [v for v, _ in choices], dict(choices),
+                                       current=menu_settings().get(sel))
                 if got is None:
                     return
                 menu_save(sel, got)
@@ -9036,7 +9110,7 @@ def run_gui(update=False, tab=None):
                 slow = (f"Opening {name}. Google Drive is slow to answer: the folder "
                         "may look empty for up to a minute. It is not broken. Wait, "
                         "then press F5.")
-                self.say(slow)
+                self.say(slow, speak=False)
                 say_aloud(slow)
             subprocess.Popen(["xdg-open", path], start_new_session=True)
 
@@ -9356,11 +9430,13 @@ def run_gui(update=False, tab=None):
                         self.say(row.plain_text)
                 return
             if key in ("dictate-sounds", "dictate-volume"):
-                path, labels, title = (
-                    (DICTATE_SOUNDS, DICTATE_SOUND_SETS, "Dictation sounds")
+                path, labels, title, usual = (
+                    (DICTATE_SOUNDS, DICTATE_SOUND_SETS, "Dictation sounds", "beeps")
                     if key == "dictate-sounds" else
-                    (DICTATE_VOLUME, DICTATE_VOLUMES, "How loud dictation's sounds are"))
-                got = self.choose_from(title, list(labels), labels)
+                    (DICTATE_VOLUME, DICTATE_VOLUMES, "How loud dictation's sounds are",
+                     "100"))
+                got = self.choose_from(title, list(labels), labels,
+                                       current=read_word(path, labels, usual))
                 if not got:
                     return
                 os.makedirs(os.path.dirname(path), exist_ok=True)
