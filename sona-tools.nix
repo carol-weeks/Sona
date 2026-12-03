@@ -138,7 +138,7 @@ let
       tab system "System Information" "This computer's hardware and the Sona version" computer "Settings;System;"
       tab disk "Disk Space" "See what is using space, and free some" drive-harddisk "Settings;System;"
       tab health "Health Check" "Check the internet, sound, Linda and disk space" utilities-system-monitor "Settings;System;"
-      tab update "Update and Help" "Update everything, undo an update, and get help" system-software-update "Settings;System;"
+      tab update "Update and Help" "Check for updates, undo an update, and get help" system-software-update "Settings;System;"
       tab games "Set Up an Audio Game" "Windows audio games, each set up so Linda reads them" applications-games "Game;"
       tab installed "Installed Programs" "Programs you have added, and removing them" system-software-install "Settings;System;"
       install -Dm644 sona-update-check.desktop $out/etc/xdg/autostart/sona-update-check.desktop
