@@ -15,7 +15,7 @@ December 2, 2026
   dictation again, the copies lost track of each other, and recordings
   were left running with no sounds playing. Now a held key counts as
   one press, and a press while dictation is still writing down what
-  you said is ignored.
+  you said is ignored. Thanks to Josh for finding and fixing this.
 
 - You can get Linda's updates the day they are made. Linda's
   developers publish changes most days; Sona normally brings each new
