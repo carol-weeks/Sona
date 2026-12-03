@@ -28,7 +28,9 @@ The band is kept with each saved network, so each network can be different.
 2.4 and 5 GHz, under the same network name. So band 6 adds a second saved
 network, "NAME (6 GHz)", with WPA3 and the same password, which is tried
 first; the first one stays, on 5 GHz, for when 6 GHz is out of reach. Any
-other band removes the 6 GHz one again.
+other band removes the 6 GHz one again. Only that copy is ever removed or
+changed this way: a network of the router's own that happens to be called
+"NAME (6 GHz)" is a different network, and is treated like any other.
 
 What watch remembers is kept in ~/.config/sona/wifi.json.
 """
@@ -119,15 +121,33 @@ def ssid_of(name):
     return setting(name, "802-11-wireless.ssid") or name
 
 
-def base_of(name):
-    """The first saved network, for a 6 GHz one (or itself)."""
-    return name[:-len(SIX)] if name.endswith(SIX) else name
-
-
 def saved(name):
     names = [nm_fields(line)[0] for line in
              run("nmcli", "-t", "-f", "NAME", "connection", "show").splitlines()]
     return name in names
+
+
+def six_copy(base):
+    """The 6 GHz copy sona-wifi made of this saved network: its name, or
+    None. It is the saved network called "NAME (6 GHz)" that holds the same
+    network name (SSID) as NAME and is set to 6 GHz. Some routers have a
+    separate network that really is called "NAME (6 GHz)". That one holds
+    a different network name, so it is never taken for a copy, and is
+    never changed or removed as one."""
+    six = base + SIX
+    if (base and saved(six) and setting(six, "802-11-wireless.band") == "6GHz"
+            and setting(six, "802-11-wireless.ssid") == setting(base, "802-11-wireless.ssid")):
+        return six
+    return None
+
+
+def base_of(name):
+    """The first saved network, for its 6 GHz copy; any other saved network
+    is its own (also one that only happens to end in "(6 GHz)", and a copy
+    whose first network was forgotten)."""
+    if name.endswith(SIX) and six_copy(name[:-len(SIX)]) == name:
+        return name[:-len(SIX)]
+    return name
 
 
 def hardware_bands(device):
@@ -168,7 +188,7 @@ def link_rate(device):
 
 def band_words(base):
     """How the band is set for this network, in words."""
-    if saved(base + SIX):
+    if six_copy(base):
         backup = {"a": "5 GHz", "bg": "2.4 GHz"}.get(setting(base, "802-11-wireless.band"),
                                                      "another band")
         return f"6 GHz, or {backup} when 6 GHz is out of reach"
@@ -190,6 +210,24 @@ def status():
         if rate:
             text += f", link speed {rate} megabits a second"
     return text + f". Band: {band_words(base_of(name))}."
+
+
+# What band 6 sets on the 6 GHz copy.
+SIX_SETTINGS = ("802-11-wireless.band", "802-11-wireless-security.key-mgmt",
+                "802-11-wireless-security.pmf", "connection.autoconnect-priority")
+
+
+def put_back(name, old):
+    """Give a saved network these settings again (as setting() read them)."""
+    pairs = []
+    for key, value in old.items():
+        if key.endswith((".pmf", ".autoconnect-priority")):
+            # nmcli may add words to a number, as in "3 (required)".
+            number = re.match(r"-?\d+", value)
+            value = number.group(0) if number else ""
+        if value or key.endswith(".band"):
+            pairs += [key, value]
+    return nmcli_ok("connection", "modify", "id", name, *pairs)
 
 
 def connect(name, device):
@@ -222,56 +260,104 @@ def set_band(choice, name=None):
         return 1
     was_on = using is not None and base_of(using) == base
     before = setting(base, "802-11-wireless.band")
-    had_six = saved(base + SIX)
+    six = six_copy(base)
 
-    if choice == "6":
-        security = setting(base, "802-11-wireless-security.key-mgmt")
+    def set_to(name, band):
+        return nmcli_ok("connection", "modify", "id", name, "802-11-wireless.band", band)
+
+    def gave_up(tried, restored, why=""):
+        """A band didn't connect, and the settings were put back (restored:
+        whether all of that worked). Go back to the network that was in
+        use, and say honestly how things stand now."""
+        online = connect(using, device) if using else True
+        text = f"Couldn't connect to {ssid} on {tried}"
+        if restored and online:
+            print(text + ", so nothing was changed." + why)
+            return 1
+        text += "."
+        if not restored:
+            text += (" The settings as they were could not all be put back; choose the "
+                     "band again to set it.")
+        if not online:
+            text += (f" Wi-Fi is off now: it did not connect to {ssid_of(using)} again. To "
+                     "connect, open Sona Manager, Network and Wi-Fi, choose the network "
+                     f'and press Connect, or type: nmcli connection up id "{using}"')
+        print(text)
+        return 1
+
+    security = setting(base, "802-11-wireless-security.key-mgmt")
+    # A network that is only on 6 GHz and saved with WPA3 already (a router's
+    # own 6 GHz network) needs no copy: there is no other band to fall back
+    # to. It is simply kept on 6 GHz, like any other single band below.
+    only_six = security == "sae" and heard == {"6"} and not six
+    if choice == "6" and not only_six:
         if security not in ("wpa-psk", "sae"):
             print(f"{ssid} isn't a network with a password, so Sona can't set it up for "
                   "6 GHz, which needs WPA3.")
             return 1
-        six = base + SIX
-        if not had_six:
+        made, old = six is None, {}
+        if made:
+            six = base + SIX
+            if saved(six):
+                print(f'There is already a different saved network called "{six}", so '
+                      f"Sona can't add a 6 GHz copy of {ssid} under that name. Nothing "
+                      "was changed.")
+                return 1
             # A copy keeps the password, without it passing through here.
             if not nmcli_ok("connection", "clone", "id", base, six):
                 print(f"Couldn't set up {ssid} for 6 GHz.")
                 return 1
+        else:
+            # The copy was there already: remember it, to put it back.
+            old = {key: setting(six, key) for key in SIX_SETTINGS}
         priority = int(setting(base, "connection.autoconnect-priority") or 0)
-        nmcli_ok("connection", "modify", "id", six, "802-11-wireless.band", "6GHz",
-                 "802-11-wireless-security.key-mgmt", "sae",
-                 "802-11-wireless-security.pmf", "3",
-                 "connection.autoconnect-priority", str(priority + 10))
+        ready = nmcli_ok("connection", "modify", "id", six, "802-11-wireless.band", "6GHz",
+                         "802-11-wireless-security.key-mgmt", "sae",
+                         "802-11-wireless-security.pmf", "3",
+                         "connection.autoconnect-priority", str(priority + 10))
         # The first one is for when 6 GHz is out of reach: keep it off 6 GHz,
         # which it can't use with WPA2, so it doesn't keep trying.
         backup = "a" if "5" in heard or not heard else "bg"
-        if before in ("", "6GHz"):
-            nmcli_ok("connection", "modify", "id", base, "802-11-wireless.band", backup)
-        print("Progress: Connecting on 6 GHz.", flush=True)
-        if connect(six, device):
+        if ready and before in ("", "6GHz"):
+            ready = set_to(base, backup)
+        connected = False
+        if ready:
+            print("Progress: Connecting on 6 GHz.", flush=True)
+            connected = connect(six, device)
+        if connected:
             print(f"{ssid} now uses 6 GHz, and "
                   f"{'5' if setting(base, '802-11-wireless.band') == 'a' else '2.4'} GHz "
                   "when 6 GHz is out of reach.")
             return 0
         # Didn't work: put everything back.
-        if not had_six:
-            nmcli_ok("connection", "delete", "id", six)
-        nmcli_ok("connection", "modify", "id", base, "802-11-wireless.band", before)
-        connect(base, device)
-        print(f"Couldn't connect to {ssid} on 6 GHz, so nothing was changed. The router "
-              "may be too far away for 6 GHz, which has the least reach.")
-        return 1
+        if made:
+            restored = nmcli_ok("connection", "delete", "id", six)
+        else:
+            restored = put_back(six, old)
+        restored = set_to(base, before) and restored
+        if not ready:
+            # Wi-Fi was never taken down, so there is nothing to reconnect.
+            print(f"Couldn't set up {ssid} for 6 GHz" + (
+                ", so nothing was changed." if restored else
+                ". The settings as they were could not all be put back; choose the "
+                "band again to set it."))
+            return 1
+        return gave_up("6 GHz", restored, " The router may be too far away for 6 GHz, "
+                       "which has the least reach.")
 
-    # 2.4, 5 or automatic: one saved network, no 6 GHz one.
-    nmcli_ok("connection", "modify", "id", base, "802-11-wireless.band", NM_BAND[choice])
+    # One band, or automatic: one saved network, no 6 GHz copy.
+    words = "any band" if choice == "auto" else f"{choice} GHz"
+    if not set_to(base, NM_BAND[choice]):
+        print(f"Couldn't change the band for {ssid}. Nothing was changed.")
+        return 1
     if was_on:
         print("Progress: Connecting again on the new band.", flush=True)
         if not connect(base, device):
-            nmcli_ok("connection", "modify", "id", base, "802-11-wireless.band", before)
-            connect(base + SIX if had_six else base, device)
-            print(f"Couldn't connect to {ssid} on {choice} GHz, so nothing was changed.")
-            return 1
-    if had_six:
-        nmcli_ok("connection", "delete", "id", base + SIX)
+            return gave_up(words, set_to(base, before))
+    if six and not nmcli_ok("connection", "delete", "id", six):
+        print(f"{ssid} is set to {words}, but its 6 GHz copy could not be removed, so "
+              "6 GHz may still be tried first. Choose the band again to remove it.")
+        return 1
     print(f"{ssid} now uses {'any band' if choice == 'auto' else choice + ' GHz only'}.")
     return 0
 
@@ -508,7 +594,7 @@ def watch():
         state = load_state()
         device, name = wifi_device()
         base = base_of(name or "")
-        if (state.get("ask") is not False and name and not saved(base + SIX)
+        if (state.get("ask") is not False and name and not six_copy(base)
                 and setting(base, "802-11-wireless.band") == ""):
             ssid = ssid_of(base)
             found = [d for d in drops(60) if d["ssid"] == ssid]
