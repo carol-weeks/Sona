@@ -7,15 +7,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1795827905,
-        "narHash": "sha256-Udjs2j0EkvK+qGXKHRIQwXWRgzNBIl4oXSUktuOzbmQ=",
+        "lastModified": 1796067365,
+        "narHash": "sha256-GMsuhRbsixRg99kZt8tELXirgzTHQw5YYjYPiJDjjvE=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "5f5abf5eb8de62d954232f3797b5bf4505656b91",
+        "rev": "475da2fb56cd614867ca5609822d0423463df245",
         "type": "github"
       },
       "original": {
         "owner": "nix-community",
+        "ref": "release-26.11",
         "repo": "home-manager",
         "type": "github"
       }
@@ -29,15 +30,15 @@
         "openevv": "openevv"
       },
       "locked": {
-        "lastModified": 1796049989,
-        "narHash": "sha256-GEBx0gClr3TV6McvVqPZiKWuK2ldY25WPco0PQGigO8=",
-        "owner": "Mudb0y",
+        "lastModified": 1796201020,
+        "narHash": "sha256-MdXSXqOR4hSb/MpsAvT/zVaaNbR/mOE4KiztESBngdg=",
+        "owner": "getlinda",
         "repo": "linda",
-        "rev": "8a95bbc503bba0470ceb0fba4ccdba5b2ec4d70a",
+        "rev": "77dd73a4acc7de4e1b19ea275a347542cb0af52e",
         "type": "github"
       },
       "original": {
-        "owner": "Mudb0y",
+        "owner": "getlinda",
         "repo": "linda",
         "type": "github"
       }
@@ -108,11 +109,11 @@
     },
     "nixpkgs_2": {
       "locked": {
-        "lastModified": 1795925868,
-        "narHash": "sha256-goWatB2okBx/aT52TMG8Q/0k4Jjer+90eTsmaKylD9s=",
+        "lastModified": 1796208495,
+        "narHash": "sha256-G8xrdE/SekvMGFcFUBT6yRhWtfuewfq9tCb70HiSy3k=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "113c61690ba6e41a3ad5d24e97c0e34f87667543",
+        "rev": "ddb397fda8b255035d717e1d2b9170f57a8edfc7",
         "type": "github"
       },
       "original": {

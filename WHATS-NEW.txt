@@ -10,6 +10,11 @@ says.
 December 2, 2026
 ----------------
 
+- Newer programs and a newer Linda. The versions Sona is built from
+  were refreshed: NixOS and its programs, which had not been refreshed
+  for three weeks and include the web browsers' security fixes, and
+  Linda. From now on Sona looks for newer versions every week.
+
 - Updating is one step now. Sona Manager's Update and Help category
   has a single Check for updates button, in place of Check for updates
   and Update everything. It looks for updates and, if there are any,
