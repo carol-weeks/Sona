@@ -10,6 +10,11 @@ says.
 December 3, 2026
 ----------------
 
+- The dictation key is now Alt+Shift+D. It was Control+Alt+V, which was
+  a hard stretch for the hand. Everything else about dictation is the
+  same: press it, talk, and press it again. Control+Alt+V no longer does
+  anything.
+
 - Progress bars in Sona Manager. Everything Sona Manager does that takes
   time, such as installing a program, updating or cleaning up, now has a
   progress bar that goes from 1 to 100 percent. Linda beeps for it, low

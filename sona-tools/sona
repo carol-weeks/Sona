@@ -4688,8 +4688,8 @@ TOUR = [
      "Software or Popular Software, pick each one with the Pick button or "
      "Space, then Install picked programs installs them, after asking."),
     ("Dictation",
-     "To type with your voice, press Control+Alt+V, talk, then press "
-     "Control+Alt+V again. What you said is typed where you are. It works on "
+     "To type with your voice, press Alt+Shift+D, talk, then press "
+     "Alt+Shift+D again. What you said is typed where you are. It works on "
      "this computer only; nothing you say is sent anywhere. Its sounds, and "
      "how loud they are, can be changed in the Speech category."),
     ("Updates and help",
