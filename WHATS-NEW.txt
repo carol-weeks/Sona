@@ -10,6 +10,14 @@ says.
 December 3, 2026
 ----------------
 
+- Postroom, the email program, is safer and loses less. "Open in Web
+  Browser" can no longer be used by a sender to lead your browser to
+  their website. An attachment's name can't choose where the file is
+  saved. A delete that fails puts the message back instead of hiding
+  it, and deletes are sent before Postroom closes. When you add an
+  account and Postroom had to guess the mail servers, it reads them to
+  you and waits for Save a second time before sending your password.
+
 - Get Help is safer. Each time you ask Sona's developer for help
   (Control+H in Sona Manager), Sona Manager now makes a new key, the
   word sona, a dash and eight digits, and reads it to you. Give it to
