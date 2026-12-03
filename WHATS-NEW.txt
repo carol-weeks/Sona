@@ -10,6 +10,49 @@ says.
 December 3, 2026
 ----------------
 
+- Get Help is safer. Each time you ask Sona's developer for help
+  (Control+H in Sona Manager), Sona Manager now makes a new key, the
+  word sona, a dash and eight digits, and reads it to you. Give it to
+  the developer and nobody else. Before, every Sona computer used the
+  same key, which was written in Sona's public files, so a stranger
+  could have connected to someone waiting for help. The key stops
+  working when you choose Stop Getting Help.
+
+- Backing up to a USB stick works. Before, it stopped at the Desktop
+  folder on most sticks and copied nothing else. Now files that can't
+  be copied are skipped, the rest are copied, and you are told.
+
+- Sona Manager says more. Results that were only written to the Log,
+  such as whether a Bluetooth device paired, are now spoken. Lists keep
+  the keyboard focus when they refresh. In lists of choices, the
+  current choice is marked "now", and choosing it again changes nothing.
+
+- Fixes to the Wi-Fi tools. The speed test works on slow connections,
+  uses much less data (very little on a phone hotspot) and says how
+  much it used. Choosing a band can no longer remove a different saved
+  network with a similar name, network names with accents or
+  apostrophes work, and when a change fails you are told plainly
+  whether Wi-Fi is still connected. The "Wi-Fi keeps dropping" window
+  now speaks, and Enter chooses "Not now".
+
+- Dictation: a download of the speech model that was cut off no longer
+  breaks dictation; it is fetched again. Dictation stops listening by
+  itself after ten minutes, in case it was started by accident.
+
+- Talking Clock: a timer or alarm no longer rings twice after a
+  settings box was open, a long chime no longer makes an alarm late,
+  and alarms behave on the nights the clocks change.
+
+- AI helpers' replies that begin with a dash are read aloud again.
+
+- Smaller fixes: Linda always starts again if changing its settings
+  fails; stopping an update with Control+C leaves nothing half
+  changed; cleaning no longer undoes a change that is waiting for a
+  restart; passwords for cloud accounts are no longer visible to other
+  people on the same computer; switching automatic login off no longer
+  stops updates; and a desktop with a wireless mouse is no longer
+  taken for a laptop when Sona sets up its graphics card.
+
 - Choose dictation's sounds. In Sona Manager's Speech category,
   "Dictation sounds" chooses the beeps (the usual), the soft sounds
   dictation started with, or no sounds. "Dictation sounds, how loud"

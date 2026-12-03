@@ -70,11 +70,14 @@ you, the same as NVDA Remote. It only happens when you ask:
 
 1. Open Sona Manager and press Control+H (or the "Get help from the
    developer" button in the Update and Help category). Linda restarts and
-   connects to the server 95alive.net with the key sona-support.
-2. Let the developer know you are ready. The developer connects with the
-   same server and key.
+   connects to the server 95alive.net. Sona Manager reads you a key: the
+   word sona, a dash, and eight digits. It is a new key every time.
+2. Give that key to the developer, and to nobody else. Whoever has it
+   can control your computer until you stop. The developer connects with
+   the same server and your key.
 3. When you're done, choose Stop Getting Help in Sona Manager's Actions
-   menu. After that, nobody can connect until you ask for help again.
+   menu. The key stops working then, and nobody can connect until you ask
+   for help again.
 
 In a terminal: sona gethelp, and sona stophelp.
 

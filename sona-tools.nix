@@ -343,8 +343,13 @@ in
       # the Sound tab.
       environment.systemPackages = [ sona-manager pkgs.pciutils pkgs.usbutils
         pkgs.pulseaudio ]
-        ++ map (name: lib.attrByPath (lib.splitString "." name)
-          (throw "Sona Manager: there is no program called ${name}") pkgs) config.sona.apps;
+        ++ lib.concatMap (name:
+          let found = lib.attrByPath (lib.splitString "." name) null pkgs; in
+          # A program that has left NixOS, or been renamed there, is left
+          # out with a warning. Stopping here would stop every update.
+          if found == null
+          then lib.warn "Sona Manager: there is no program called ${name} any more, so it was left out. Remove it in Installed Programs." [ ]
+          else [ found ]) config.sona.apps;
 
       # AI coding helpers in the terminal read their replies aloud
       # (sona-agent-speech), because scrolling back doesn't work well with a
@@ -442,7 +447,9 @@ in
     # it without sudo.
     (lib.mkIf on.docker {
       virtualisation.docker.enable = true;
-      users.users.${user}.extraGroups = [ "docker" ];
+      users.users = lib.optionalAttrs (user != null) {
+        ${user}.extraGroups = [ "docker" ];
+      };
     })
 
     # File sharing: the folder Shared in your home folder (really
@@ -470,10 +477,13 @@ in
         enable = true;
         openFirewall = true;
       };
-      systemd.tmpfiles.rules = [
-        "d /srv/shared 0755 ${user} users -"
-        "L+ /home/${user}/Shared - - - - /srv/shared"
-      ];
+      # With nobody logging in automatically, the folder belongs to root
+      # and no shortcut is made in a home folder.
+      systemd.tmpfiles.rules =
+        if user == null then [ "d /srv/shared 0755 root users -" ] else [
+          "d /srv/shared 0755 ${user} users -"
+          "L+ /home/${user}/Shared - - - - /srv/shared"
+        ];
     })
 
     # Update every night at 3:30 by itself ("sona update"). If the computer
