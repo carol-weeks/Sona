@@ -12,6 +12,9 @@ Terminal:
     sona vmware-tools    list VMware's guest tools discs; sona vmware-tools
                          get usual (or all, or a disc's name) downloads them,
                          so Install VMware Tools works in a virtual machine
+    sona linda-updates   say whether Linda is updated with Sona or comes
+                         straight from its developers; sona linda-updates
+                         direct (or with-sona) changes it
     sona track           say whether this computer gets the stable or the
                          testing version of Sona; sona track testing (or
                          stable) changes it
@@ -613,6 +616,79 @@ def do_track(name, log):
         write_file(path, old)
         raise
     return f"This computer now gets {TRACK_WORDS[name]}. {result}"
+
+
+# ---------- Linda's updates: with Sona, or straight from Linda ----------
+
+# Sona names the Linda it has built and tried, and refreshes that about once
+# a week. Linda's developers publish changes most days. Someone who wants
+# those at once can have this computer take Linda straight from them: two
+# lines in its flake.nix make Sona use this computer's own "linda" input
+# instead of the one Sona names, and every update then gets the newest.
+LINDA_URL = "github:getlinda/linda"
+LINDA_DIRECT_LINES = ('  # Linda straight from its developers, not the one Sona names\n'
+                      '  # (Sona Manager, Update and Help, Linda updates).\n'
+                      f'  inputs.linda.url = "{LINDA_URL}";\n'
+                      '  inputs.sona.inputs.linda.follows = "linda";\n')
+LINDA_DIRECT_RE = re.compile(
+    r'(?:[ \t]*#[^\n]*\n)*[ \t]*inputs\.linda\.url\s*=\s*"[^"]*";\n'
+    r'[ \t]*inputs\.sona\.inputs\.linda\.follows\s*=\s*"linda";\n')
+LINDA_WORDS = {
+    False: "Linda is updated together with Sona: you get each new Linda after "
+           "Sona has built and tried it, about once a week",
+    True: "Linda comes straight from its developers: every update brings their "
+          "newest Linda, which changes most days and which nobody at Sona has "
+          "tried yet",
+}
+
+
+def linda_direct():
+    """True if this computer takes Linda straight from its developers, False
+    if it takes the Linda Sona names, None if its flake.nix can't be changed
+    here (it gets Sona from somewhere else, or was written by hand)."""
+    try:
+        with open(flake_nix()) as f:
+            text = f.read()
+    except OSError:
+        return None
+    if LINDA_DIRECT_RE.search(text):
+        return True
+    if "inputs.linda" in text or "linda.follows" in text or not TRACK_LINE.search(text):
+        return None
+    return False
+
+
+def do_linda_direct(on, log):
+    """Take Linda straight from its developers, or with Sona again, and
+    update to it now."""
+    need_flake()
+    now = linda_direct()
+    if now is None:
+        raise RuntimeError("This computer's flake.nix was changed by hand, so where "
+                           "Linda comes from can't be changed here.")
+    if now == on:
+        return "Nothing to change: " + LINDA_WORDS[on] + "."
+    path = flake_nix()
+    with open(path) as f:
+        old = f.read()
+    if on:
+        m = re.search(r"[ \t]*inputs\.sona\.url\s*=\s*\"[^\"]*\";\n", old)
+        if not m:
+            raise RuntimeError("This computer's flake.nix was changed by hand, so "
+                               "where Linda comes from can't be changed here.")
+        new = old[:m.end()] + LINDA_DIRECT_LINES + old[m.end():]
+    else:
+        new = LINDA_DIRECT_RE.sub("", old, count=1)
+    write_file(path, new)
+    log("Linda will come straight from its developers." if on else
+        "Linda will come with Sona again.")
+    try:
+        result = do_update(log)
+    except RuntimeError:
+        # Stay with the Linda that works.
+        write_file(path, old)
+        raise
+    return LINDA_WORDS[on] + ". " + result
 
 
 def do_undo(log):
@@ -5310,6 +5386,23 @@ def cli(argv):
             else:
                 raise RuntimeError("Say sona vmware-tools, sona vmware-tools get usual "
                                    "(or all, or a name), or sona vmware-tools remove.")
+        elif cmd == "linda-updates":
+            if not args:
+                now = linda_direct()
+                print(LINDA_WORDS[now] + "." if now is not None else
+                      "This computer's flake.nix was changed by hand.")
+                print("Change it with: sona linda-updates direct, or sona "
+                      "linda-updates with-sona")
+            elif args[0] in ("direct", "with-sona"):
+                code = as_root(argv)
+                if code is not None:
+                    if code == 0 and finish_advice()[1]:
+                        print(finish_advice()[1])
+                    return code
+                result_out(do_linda_direct(args[0] == "direct", log))
+            else:
+                raise RuntimeError("Say sona linda-updates direct, or sona "
+                                   "linda-updates with-sona.")
         elif cmd == "track":
             if not args:
                 now = update_track()
@@ -5583,6 +5676,7 @@ def run_gui(update=False, tab=None):
                 ("Install _Pending Updates", self.install_pending, None, None),
                 ("U_ndo Last Change", self.undo, "<Control>z", accel),
                 ("Stable or Testing _Version...", self.track, None, None),
+                ("_Linda Updates...", self.linda_updates, None, None),
                 (None, None, None, None),
                 ("Show _All Services (Advanced)...", self.show_all_services, "<Control>l", accel),
                 ("Set Up _Fingerprint", self.setup_fingerprint, None, None),
@@ -5832,6 +5926,7 @@ def run_gui(update=False, tab=None):
                               (None, self.pending_btn),
                               ("Und_o last change", self.undo),
                               ("Stable or testi_ng version...", self.track),
+                              ("_Linda updates...", self.linda_updates),
                               ("Get help from the de_veloper", lambda: self.get_help(True)),
                               ("_Done getting help", lambda: self.get_help(False)),
                               ("Get help from a sighted helper (TeamViewer)",
@@ -6401,6 +6496,43 @@ def run_gui(update=False, tab=None):
                           + " The button is in this window now, after Check for "
                           "updates.", False)
             self.work("Checking for updates.", lambda log: check_updates(), found)
+
+        def linda_updates(self):
+            if not self.need_installed():
+                return
+            now = linda_direct()
+            if now is None:
+                self.tell("This computer's flake.nix was changed by hand, so where "
+                          "Linda comes from can't be changed here.", True)
+                return
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.NONE,
+                                  text=LINDA_WORDS[now] + ".")
+            d.format_secondary_text(
+                "Straight from Linda's developers, you get fixes and new features "
+                "the day they are made, each time this computer updates. The risk "
+                "is that a new Linda has a fault nobody has found yet, and Linda is "
+                "how this computer talks. If Linda ever stops talking after an "
+                "update: press Control+Alt+N to start it again; if that doesn't "
+                "help, restart the computer and pick an older version in the boot "
+                "menu, which beeps when it appears, by pressing Down once and then "
+                "Enter. Then come back here and choose Linda with Sona.\n\n"
+                "Changing this updates the computer now, which can take a while."
+                if not now else
+                "With Sona, you get each new Linda after Sona has built and tried "
+                "it, about once a week. That is the safer choice.\n\nChanging this "
+                "updates the computer now, which can take a while.")
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button("_Get Linda with Sona" if now else
+                         "_Get Linda straight from its developers", 1)
+            answer = d.run()
+            d.destroy()
+            if answer == 1:
+                self.work("Changing where Linda comes from, and updating. This can "
+                          "take a while. You may be asked for your password.",
+                          self.as_root(["linda-updates", "with-sona" if now else "direct"]),
+                          self.after_update)
 
         def track(self):
             if not self.need_installed():

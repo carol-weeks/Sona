@@ -10,6 +10,17 @@ says.
 December 2, 2026
 ----------------
 
+- You can get Linda's updates the day they are made. Linda's
+  developers publish changes most days; Sona normally brings each new
+  Linda about once a week, after building and trying it. In Sona
+  Manager's Update and Help category, the new "Linda updates" button
+  lets this computer take Linda straight from its developers instead:
+  every update then brings their newest. The risk is a new Linda with a
+  fault nobody has found yet, so the window says how to get speech
+  back: Control+Alt+N, or an older version in the boot menu. The same
+  button puts Linda back with Sona. Nothing changes unless you choose
+  it. In the terminal it is "sona linda-updates".
+
 - Newer programs and a newer Linda. The versions Sona is built from
   were refreshed: NixOS and its programs, which had not been refreshed
   for three weeks and include the web browsers' security fixes, and
