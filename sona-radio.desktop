@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sona Radio
+GenericName=Internet Radio
+Comment=Listen to iHeartRadio, TuneIn and Pandora
+Exec=sona-radio
+Icon=multimedia-audio-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=radio;iheart;iheartradio;tunein;pandora;music;stations;

@@ -1,0 +1,1632 @@
+#!/usr/bin/env python3
+"""Sona Radio: iHeartRadio, TuneIn and Pandora in one window.
+
+The window is laid out like Sona Manager: a list of categories down the
+left, and one page for each. Tab moves around the page you are on,
+Control+Page Down and Control+Page Up change category, F10 opens the
+menus and F1 is the keyboard help.
+
+iHeartRadio and TuneIn stations play with mpv. Pandora plays with
+pianobar, and needs a Pandora account (Pandora only works in the United
+States). Favorites are kept in ~/.config/sona-radio/favorites.json. The
+Pandora sign in is kept in ~/.config/sona-radio/pianobar/config, which
+only you can read.
+
+    sona-radio            the window
+    sona-radio --help     this text
+"""
+
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.parse
+import urllib.request
+
+NAME = "Sona Radio"
+CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                          "sona-radio")
+FAVORITES = os.path.join(CONFIG_DIR, "favorites.json")
+PREFS = os.path.join(CONFIG_DIR, "settings.json")
+# pianobar reads $XDG_CONFIG_HOME/pianobar/config. Sona Radio gives it a
+# folder of its own, so a pianobar you set up yourself is left alone.
+PIANOBAR_HOME = CONFIG_DIR
+PIANOBAR_CONFIG = os.path.join(PIANOBAR_HOME, "pianobar", "config")
+# The small program pianobar runs on each event (a song starts, the
+# stations arrive). It passes them on to this window. The Nix package
+# puts it next to this program.
+EVENT_HELPER = os.environ.get("SONA_RADIO_EVENT_HELPER") or os.path.join(
+    os.path.dirname(os.path.realpath(__file__)), "sona-radio-pandora-event")
+FORMATS = "mp3,aac,ogg,hls"
+AGENT = "Sona Radio"
+# For testing: extra words for mpv, such as --ao=null to play to nowhere.
+MPV_EXTRA = os.environ.get("SONA_RADIO_MPV_ARGS", "").split()
+END = "@@sona-radio-end@@"
+
+HELP = """Sona Radio keyboard help
+
+The window has a list of categories on the left and a page for each.
+Tab and Shift+Tab move around the page you are on.
+Control+Page Down and Control+Page Up: the next and previous category.
+Alt and a category's underlined letter goes straight to it:
+  Alt+F Favorites, Alt+I iHeartRadio, Alt+T TuneIn search,
+  Alt+B Browse TuneIn, Alt+P Pandora, Alt+L Log.
+F10: the menus.
+
+In a list of stations:
+  Enter plays the selected station.
+  Control+D adds it to Favorites.
+In Browse TuneIn, Enter opens a folder and Backspace goes back up.
+In Favorites, Delete removes the selected station, and Alt+Up and
+Alt+Down move it up and down the list.
+
+While something plays, from anywhere in the window:
+  Control+P pauses and resumes.
+  Control+S stops.
+  Control+I says what is playing.
+  Control+Up and Control+Down change the volume.
+  Control+N skips to the next song (Pandora only).
+  Control+L likes the song, and Control+K dislikes it (Pandora only).
+The name of each new song is said as it starts. Switch that off in the
+Now Playing menu: Say Each New Song.
+
+Pandora needs a Pandora account and only works in the United States.
+Type your email address and password on the Pandora page and press Sign
+in. Your stations are then listed; press Enter on one to play it. Make
+new stations on pandora.com or in the Pandora phone app.
+
+Control+Q quits. The radio stops when the window closes."""
+
+
+# ---------- settings and favorites ----------
+
+def load_json(path, default):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return data if isinstance(data, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+def load_favorites():
+    favs = load_json(FAVORITES, [])
+    return [f for f in favs if isinstance(f, dict)
+            and f.get("service") in SERVICES and f.get("id") and f.get("name")]
+
+
+# ---------- the services ----------
+
+def get_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)
+
+
+def iheart_search(words):
+    q = urllib.parse.urlencode({
+        "keywords": words, "maxRows": 50, "bundle": "false", "station": "true",
+        "artist": "false", "track": "false", "playlist": "false",
+        "podcast": "false"})
+    data = get_json(f"https://api.iheart.com/api/v3/search/all?{q}")
+    out = []
+    for s in data.get("results", {}).get("stations", []):
+        about = ", ".join(x for x in (s.get("description"), s.get("genre")) if x)
+        out.append({"service": "iheart", "id": str(s["id"]),
+                    "name": s.get("name") or "Unnamed station", "about": about})
+    return out
+
+
+def iheart_url(station_id):
+    data = get_json("https://api.iheart.com/api/v2/content/liveStations/"
+                    + urllib.parse.quote(station_id))
+    hits = data.get("hits") or []
+    streams = hits[0].get("streams", {}) if hits else {}
+    # One continuous stream first: it carries the song titles.
+    for kind in ("secure_shoutcast_stream", "shoutcast_stream",
+                 "secure_hls_stream", "hls_stream", "secure_pls_stream",
+                 "pls_stream"):
+        if streams.get(kind):
+            return streams[kind]
+    return None
+
+
+def tunein_items(url):
+    """A TuneIn list: its stations, and its folders (links to more lists)."""
+    data = get_json(url)
+    out = []
+
+    def walk(items):
+        for b in items:
+            kind = b.get("type")
+            if kind == "audio" and b.get("item") == "station" and b.get("guide_id"):
+                about = ", ".join(x for x in (
+                    b.get("subtext"), b.get("bitrate") and f"{b['bitrate']} kbps") if x)
+                out.append({"service": "tunein", "id": b["guide_id"],
+                            "name": b.get("text") or "Unnamed station", "about": about})
+            elif (kind == "link" and b.get("URL") and b.get("item") not in ("show", "topic")
+                  and b.get("key") != "podcast"):
+                out.append({"folder": True, "name": b.get("text") or "More",
+                            "url": b["URL"]})
+            walk(b.get("children", []))
+
+    walk(data.get("body", []))
+    return out
+
+
+def with_json(url):
+    """A TuneIn address, asking for the answer as JSON and only for
+    formats that play here."""
+    parts = urllib.parse.urlsplit(url)
+    q = dict(urllib.parse.parse_qsl(parts.query))
+    q["render"] = "json"
+    q["formats"] = FORMATS
+    return urllib.parse.urlunsplit(("https", parts.netloc, parts.path,
+                                    urllib.parse.urlencode(q), ""))
+
+
+def tunein_search(words):
+    q = urllib.parse.urlencode({"query": words, "types": "station"})
+    return [i for i in tunein_items(with_json(f"https://opml.radiotime.com/Search.ashx?{q}"))
+            if not i.get("folder")]
+
+
+def tunein_url(station_id):
+    q = urllib.parse.urlencode({"id": station_id})
+    data = get_json(with_json(f"https://opml.radiotime.com/Tune.ashx?{q}"))
+    for b in data.get("body", []):
+        if b.get("url"):
+            return b["url"]
+    return None
+
+
+SERVICES = {
+    "iheart": ("iHeartRadio", iheart_url),
+    "tunein": ("TuneIn", tunein_url),
+}
+
+
+def tidy_title(t):
+    """What mpv says is playing, made fit to read out. iHeartRadio sends
+    'Artist - text="Title" song_spot=...'; only the artist and title are
+    kept."""
+    if not t:
+        return None
+    m = re.match(r'^(.*?) - text="(.*?)"', t)
+    if m:
+        artist, title = m.group(1).strip(), m.group(2).strip()
+        return ", ".join(x for x in (artist, title) if x) or None
+    t = t.strip()
+    # A web address or a file name is not a song.
+    if re.match(r"^(https?://|[\w.-]+\.(m3u8|mp3|aac|pls|m3u)\b)", t) or not t:
+        return None
+    return t
+
+
+# ---------- mpv: iHeartRadio and TuneIn ----------
+
+class Mpv:
+    """mpv playing one stream, driven through its control socket. on_event
+    is called (in the main thread, by GLib) with ("title", text) when the
+    song changes, ("paused", bool), ("volume", number) and ("ended",
+    message or None)."""
+
+    def __init__(self, glib, url, title, on_event):
+        self.glib = glib
+        self.on_event = on_event
+        self.folder = tempfile.mkdtemp(prefix="sona-radio-")
+        self.path = os.path.join(self.folder, "mpv.sock")
+        self.sock = None
+        self.watch = None
+        self.buf = b""
+        self.stopping = False
+        self.title = None
+        # mpv names a stream by its file name until the station says the
+        # song: that isn't worth reading out.
+        last = url.rstrip("/").rsplit("/", 1)[-1]
+        self.file_names = {last, last.split("?", 1)[0], last.split("?", 1)[0].rsplit(".", 1)[0]}
+        self.proc = subprocess.Popen(
+            ["mpv", "--no-video", "--no-terminal", "--idle=no", "--really-quiet",
+             f"--input-ipc-server={self.path}", f"--title={title}",
+             f"--user-agent={AGENT}", "--volume=80", *MPV_EXTRA, "--", url],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True)
+        self.tries = 0
+        glib.timeout_add(100, self.connect)
+        glib.child_watch_add(glib.PRIORITY_DEFAULT, self.proc.pid, self.exited)
+
+    def connect(self):
+        if self.proc.poll() is not None or self.stopping:
+            return False
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.connect(self.path)
+        except OSError:
+            self.tries += 1
+            return self.tries < 100  # ten seconds
+        s.setblocking(False)
+        self.sock = s
+        self.watch = self.glib.io_add_watch(s.fileno(), self.glib.PRIORITY_DEFAULT,
+                               self.glib.IOCondition.IN | self.glib.IOCondition.HUP,
+                               self.readable)
+        self.send("observe_property", 1, "metadata")
+        self.send("observe_property", 2, "media-title")
+        self.send("observe_property", 3, "pause")
+        self.send("observe_property", 4, "volume")
+        return False
+
+    def send(self, *command):
+        if self.sock is None:
+            return
+        try:
+            self.sock.send((json.dumps({"command": list(command)}) + "\n").encode())
+        except OSError:
+            pass
+
+    def readable(self, fd, cond):
+        try:
+            chunk = self.sock.recv(65536)
+        except BlockingIOError:
+            return True
+        except OSError:
+            chunk = b""
+        if not chunk:
+            self.watch = None
+            return False
+        self.buf += chunk
+        *lines, self.buf = self.buf.split(b"\n")
+        for line in lines:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("event") == "property-change":
+                self.changed(msg.get("name"), msg.get("data"))
+        return True
+
+    def changed(self, name, data):
+        if name in ("metadata", "media-title"):
+            meta = data if isinstance(data, dict) else {}
+            lower = {k.lower(): v for k, v in meta.items()}
+            text = None
+            if name == "metadata":
+                text = tidy_title(lower.get("icy-title")) or tidy_title(
+                    ", ".join(x for x in (lower.get("artist"), lower.get("title")) if x))
+            else:
+                text = tidy_title(data if isinstance(data, str) else None)
+                if text in self.file_names:
+                    text = None
+            if text and text != self.title:
+                self.title = text
+                self.on_event(self, "title", text)
+        elif name == "pause" and isinstance(data, bool):
+            self.on_event(self, "paused", data)
+        elif name == "volume" and isinstance(data, (int, float)):
+            self.on_event(self, "volume", round(data))
+
+    def exited(self, pid, status):
+        self.proc.wait()
+        self.cleanup()
+        self.on_event(self, "ended", None if self.stopping else
+                      "The station stopped playing. It may be off the air.")
+
+    def cleanup(self):
+        # A file number is used again once closed: a watch left on it
+        # would read another connection's messages.
+        if self.watch is not None and self.glib.MainContext.default().find_source_by_id(self.watch):
+            self.glib.source_remove(self.watch)
+            self.watch = None
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def pause(self):
+        self.send("cycle", "pause")
+
+    def volume(self, step):
+        self.send("add", "volume", step)
+
+    def stop(self):
+        self.stopping = True
+        if self.proc.poll() is None:
+            self.send("quit")
+            self.glib.timeout_add(1500, self.kill)
+
+    def kill(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+        return False
+
+
+# ---------- pianobar: Pandora ----------
+
+def pandora_account():
+    """The email address saved for Pandora, or None."""
+    try:
+        with open(PIANOBAR_CONFIG) as f:
+            for line in f:
+                key, _, value = line.partition("=")
+                if key.strip() == "user" and value.strip():
+                    return value.strip()
+    except OSError:
+        pass
+    return None
+
+
+def pandora_save(user, password):
+    """Keep the Pandora sign in for pianobar, readable only by you."""
+    for ch in "\n\r":
+        if ch in user or ch in password:
+            raise ValueError("The email address or password has a line break in it.")
+    os.makedirs(os.path.dirname(PIANOBAR_CONFIG), mode=0o700, exist_ok=True)
+    fd = os.open(PIANOBAR_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("# Written by Sona Radio. Sign out in Sona Radio, or delete this\n"
+                "# file, to sign in as someone else.\n"
+                f"user = {user}\n"
+                f"password = {password}\n"
+                "audio_quality = high\n"
+                # Stations are listed by name, as Sona Radio's list is.
+                "sort = name_az\n"
+                # The window shows all this itself; pianobar's own messages
+                # would only be noise in the Log.
+                "format_msg_time = \n"
+                "format_msg_list = \n"
+                "format_msg_question = \n"
+                "format_msg_playing = \n"
+                "format_msg_info = \n"
+                "format_msg_none = \n"
+                "format_msg_err = Pandora: \n"
+                "format_nowplaying_song = \n"
+                "format_nowplaying_station = \n")
+    os.chmod(PIANOBAR_CONFIG, 0o600)
+
+
+def pandora_forget():
+    try:
+        os.remove(PIANOBAR_CONFIG)
+    except FileNotFoundError:
+        pass
+
+
+class Pianobar:
+    """pianobar running Pandora, with its keys typed into it by this
+    window and its events read back through a pipe. on_event is called with
+    ("stations", [names]), ("login", error or None), ("song", dict),
+    ("paused", bool), ("message", text), ("rated", text) and ("ended",
+    message or None)."""
+
+    def __init__(self, glib, on_event):
+        self.glib = glib
+        self.on_event = on_event
+        self.stations = None      # None until Pandora sends them
+        self.stopping = False
+        self.playing = False
+        self.paused = False
+        self.chosen = False       # a station has been picked once
+        self.pending = None       # a station picked before the list came
+        self.folder = tempfile.mkdtemp(prefix="sona-radio-pandora-")
+        self.fifo = os.path.join(self.folder, "events")
+        os.mkfifo(self.fifo, 0o600)
+        # Opened for reading and writing, so it never reads as finished
+        # between one event and the next.
+        self.events = os.open(self.fifo, os.O_RDWR | os.O_NONBLOCK)
+        self.ebuf = ""
+        self.obuf = b""
+        env = dict(os.environ, XDG_CONFIG_HOME=PIANOBAR_HOME,
+                   SONA_RADIO_EVENTS=self.fifo)
+        self.write_event_setting()
+        self.proc = subprocess.Popen(
+            ["pianobar"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        os.set_blocking(self.proc.stdout.fileno(), False)
+        self.watches = [
+            glib.io_add_watch(self.events, glib.PRIORITY_DEFAULT,
+                              glib.IOCondition.IN, self.read_events),
+            glib.io_add_watch(self.proc.stdout.fileno(), glib.PRIORITY_DEFAULT,
+                              glib.IOCondition.IN | glib.IOCondition.HUP, self.read_output)]
+        glib.child_watch_add(glib.PRIORITY_DEFAULT, self.proc.pid, self.exited)
+        self.login_seen = False
+
+    def write_event_setting(self):
+        """Point pianobar's eventcmd at the helper, keeping the rest."""
+        with open(PIANOBAR_CONFIG) as f:
+            lines = [ln for ln in f.read().splitlines()
+                     if ln.partition("=")[0].strip() != "event_command"]
+        lines.append(f"event_command = {EVENT_HELPER}")
+        fd = os.open(PIANOBAR_CONFIG, os.O_WRONLY | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(lines) + "\n")
+
+    def type(self, text):
+        if self.proc.poll() is not None:
+            return
+        try:
+            self.proc.stdin.write(text.encode())
+            self.proc.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+    def read_output(self, fd, cond):
+        try:
+            chunk = os.read(fd, 65536)
+        except BlockingIOError:
+            return True
+        except OSError:
+            chunk = b""
+        if not chunk:
+            return False
+        self.obuf += chunk
+        # pianobar draws over its own line with \r and escape codes.
+        text = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", self.obuf).replace(b"\r", b"\n")
+        *lines, rest = text.split(b"\n")
+        self.obuf = rest
+        for line in lines:
+            line = line.decode(errors="replace").strip()
+            if line.startswith("Pandora:"):
+                self.on_event(self, "message", line)
+        return True
+
+    def read_events(self, fd, cond):
+        try:
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                self.ebuf += chunk.decode(errors="replace")
+        except BlockingIOError:
+            pass
+        except OSError:
+            return False
+        while END in self.ebuf:
+            record, self.ebuf = self.ebuf.split(END, 1)
+            self.event(record)
+        return True
+
+    def event(self, record):
+        lines = record.strip("\n").split("\n")
+        if not lines or not lines[0]:
+            return
+        kind = lines[0].strip()
+        info = {}
+        for line in lines[1:]:
+            key, sep, value = line.partition("=")
+            if sep:
+                info[key] = value
+        ok = info.get("pRet") == "1" and info.get("wRet") == "0"
+        problem = None if ok else (
+            info.get("wRetStr") if info.get("wRet") not in (None, "0") else info.get("pRetStr"))
+        if kind == "userlogin":
+            self.login_seen = True
+            self.on_event(self, "login", problem)
+        elif kind == "usergetstations":
+            try:
+                count = int(info.get("stationCount", "0"))
+            except ValueError:
+                count = 0
+            self.stations = [info.get(f"station{i}", "") for i in range(count)]
+            self.on_event(self, "stations", list(self.stations))
+            # pianobar now asks which station to play. A station already
+            # chosen in the window is the answer.
+            if self.pending is not None:
+                index, self.pending = self.pending, None
+                self.choose(index)
+        elif kind == "songstart":
+            self.playing = True
+            self.paused = False
+            self.on_event(self, "song", {
+                "artist": info.get("artist", ""), "title": info.get("title", ""),
+                "album": info.get("album", ""), "station": info.get("stationName", ""),
+                "liked": info.get("rating") == "1"})
+        elif kind in ("songlove", "songban", "songshelf"):
+            if ok:
+                self.on_event(self, "rated", {"songlove": "Liked.",
+                                        "songban": "Disliked. Skipping this song.",
+                                        "songshelf": "Won't play this song for a month."}[kind])
+            else:
+                self.on_event(self, "message", f"Pandora didn't take that: {problem}")
+        elif kind == "stationfetchplaylist" and not ok:
+            self.on_event(self, "message", f"Pandora couldn't get songs for this station: {problem}")
+        elif kind == "songfinish":
+            pass
+
+    def choose(self, index):
+        """Play the station at this place in the list (counted from 0, as
+        pianobar does)."""
+        if self.stations is None:
+            self.pending = index
+        elif not self.chosen:
+            # The answer to pianobar's first question, "Select station".
+            self.chosen = True
+            self.type(f"{index}\n")
+        else:
+            # s asks for the station again, from the list pianobar has.
+            self.type(f"s{index}\n")
+
+    def pause(self):
+        if self.playing:
+            self.type("p")
+            self.paused = not self.paused
+            self.on_event(self, "paused", self.paused)
+
+    def next_song(self):
+        if self.playing:
+            self.type("n")
+
+    def like(self):
+        if self.playing:
+            self.type("+")
+
+    def dislike(self):
+        if self.playing:
+            self.type("-")
+
+    def tired(self):
+        if self.playing:
+            self.type("t")
+
+    def volume(self, step):
+        if self.playing:
+            self.type(")" if step > 0 else "(")
+
+    def exited(self, pid, status):
+        # Read what is left, then stop watching before the file numbers
+        # are closed and used again.
+        self.read_events(self.events, None)
+        for w in self.watches:
+            if self.glib.MainContext.default().find_source_by_id(w):
+                self.glib.source_remove(w)
+        self.watches = []
+        self.proc.wait()
+        for f in (self.proc.stdout, self.proc.stdin):
+            try:
+                f.close()
+            except OSError:
+                pass
+        try:
+            os.close(self.events)
+        except OSError:
+            pass
+        shutil.rmtree(self.folder, ignore_errors=True)
+        if self.stopping:
+            self.on_event(self, "ended", None)
+        elif not self.login_seen:
+            self.on_event(self, "ended", "Pandora stopped before signing in. Is the "
+                          "internet connected?")
+        else:
+            self.on_event(self, "ended", "Pandora stopped.")
+
+    def stop(self):
+        self.stopping = True
+        if self.proc.poll() is None:
+            self.type("q")
+            self.glib.timeout_add(2000, self.kill)
+
+    def kill(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+        return False
+
+
+# ---------- the window ----------
+
+def nm(text):
+    return text.replace("_", "")
+
+
+def run_gui():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib
+
+    def plain(event):
+        return not event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK)
+
+    def cycle_focus(win, stops, event):
+        """Tab and Shift+Tab move between the stops; a list is one stop, so
+        Tab leaves it instead of going through every row."""
+        key = Gdk.keyval_name(event.keyval)
+        back = key == "ISO_Left_Tab" or bool(event.state & Gdk.ModifierType.SHIFT_MASK)
+        stops = [w for w in stops if w.get_visible() and w.get_sensitive()
+                 and w.get_mapped()
+                 and not (isinstance(w, Gtk.ListBox) and w.get_row_at_index(0) is None)]
+        if not stops:
+            return False
+        focus, here = win.get_focus(), None
+        while focus is not None and here is None:
+            if focus in stops:
+                here = stops.index(focus)
+            focus = focus.get_parent()
+        if here is None:
+            here = len(stops) - 1 if not back else 0
+        stop = stops[(here + (-1 if back else 1)) % len(stops)]
+        if isinstance(stop, Gtk.ListBox):
+            row = stop.get_selected_row() or stop.get_row_at_index(0)
+            (row or stop).grab_focus()
+        else:
+            stop.grab_focus()
+        return True
+
+    class Window(Gtk.Window):
+        def __init__(self):
+            super().__init__(title=NAME)
+            self.set_default_size(820, 600)
+            self.prefs = load_json(PREFS, {})
+            self.player = None        # Mpv or Pianobar
+            self.playing = None       # the station dict, or Pandora's
+            self.now = None           # what is playing, said with Control+I
+            self.pandora = None       # Pianobar while signed in
+            self.pandora_stations = []
+            self.browse_trail = []    # TuneIn folders opened, for Backspace
+            self.wanted = None        # a station being connected to
+            self.asked = None         # "pause" or "volume": say mpv's answer
+            self.page_of = {}
+            self.cat_rows = {}
+            self.cat_sync = False
+            self.announce_ok = self.can_announce()
+
+            accel = Gtk.AccelGroup()
+            self.add_accel_group(accel)
+            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.add(vbox)
+
+            menubar = Gtk.MenuBar()
+            vbox.pack_start(menubar, False, False, 0)
+            menubar.append(self.make_menu("_Radio", accel, [
+                ("_Play Selected Station", self.play_selected, None),
+                ("_Add Selected Station to Favorites", self.favorite_selected, "<Control>d"),
+                (None, None, None),
+                ("_Quit", self.destroy, "<Control>q"),
+            ]))
+            self.say_songs_item = Gtk.CheckMenuItem.new_with_mnemonic("_Say Each New Song")
+            self.say_songs_item.set_active(self.prefs.get("say_songs", True))
+            self.say_songs_item.connect("toggled", self.on_say_songs)
+            menubar.append(self.make_menu("_Now Playing", accel, [
+                ("_Pause or Resume", self.pause, "<Control>p"),
+                ("_Stop", self.stop, "<Control>s"),
+                ("_What's Playing", self.whats_playing, "<Control>i"),
+                ("Volume _Up", lambda: self.volume(5), "<Control>Up"),
+                ("Volume _Down", lambda: self.volume(-5), "<Control>Down"),
+                (None, None, None),
+                ("_Next Song (Pandora)", self.next_song, "<Control>n"),
+                ("_Like This Song (Pandora)", self.like, "<Control>l"),
+                ("Dis_like This Song (Pandora)", self.dislike, "<Control>k"),
+                ("_Tired of This Song (Pandora)", self.tired, None),
+                (None, None, None),
+                (self.say_songs_item, None, None),
+            ]))
+            menubar.append(self.make_menu("_Help", accel, [
+                ("_Keyboard Help", self.show_help, "F1"),
+                ("_About Sona Radio", self.about, None),
+            ]))
+
+            self.tabs = Gtk.Stack()
+            self.tabs.connect("notify::visible-child", self.on_page_shown)
+            self.cats = Gtk.ListBox()
+            self.cats.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            self.cats.get_accessible().set_name("Categories")
+            self.cats.connect("row-selected", self.on_category_selected)
+            hbox = Gtk.Box(spacing=6)
+            hbox.pack_start(self.scrolled(self.cats), False, False, 0)
+            hbox.pack_start(self.tabs, True, True, 0)
+            vbox.pack_start(hbox, True, True, 0)
+
+            self.build_favorites()
+            self.build_iheart()
+            self.build_tunein()
+            self.build_browse()
+            self.build_pandora()
+            self.build_log()
+
+            # What's playing, always on show at the bottom.
+            self.status = Gtk.Label(xalign=0, label="Nothing is playing.")
+            self.status.set_line_wrap(True)
+            self.status.set_margin_start(6)
+            self.status.set_margin_bottom(4)
+            vbox.pack_start(self.status, False, False, 0)
+
+            for page in self.tabs.get_children():
+                row = Gtk.ListBoxRow()
+                lab = Gtk.Label(xalign=0)
+                lab.set_markup(page.tab_markup)
+                lab.set_margin_start(6)
+                lab.set_margin_end(12)
+                lab.set_margin_top(3)
+                lab.set_margin_bottom(3)
+                row.add(lab)
+                row.get_accessible().set_name(page.tab_title)
+                row.tab_id = page.tab_id
+                self.cats.add(row)
+                self.cat_rows[page.tab_id] = row
+
+            self.connect("key-press-event", self.on_window_key)
+            self.connect("destroy", self.on_destroy)
+            self.refresh_favorites()
+            missing = [p for p in ("mpv", "pianobar") if not shutil.which(p)]
+            if missing:
+                self.say(f"Not installed: {', '.join(missing)}. "
+                         "Some stations won't play.", speak=False)
+            self.say("Welcome to Sona Radio. F1 for keyboard help.", speak=False)
+            first = "favorites" if self.favorites else "iheart"
+            self.go_to(first)
+            GLib.idle_add(self.first_focus, first)
+
+        def first_focus(self, tab_id):
+            page = self.page_of[tab_id]
+            for w in page.tab_stops:
+                if w.get_visible() and w.get_sensitive() and not (
+                        isinstance(w, Gtk.ListBox) and w.get_row_at_index(0) is None):
+                    if isinstance(w, Gtk.ListBox):
+                        (w.get_selected_row() or w.get_row_at_index(0)).grab_focus()
+                    else:
+                        w.grab_focus()
+                    break
+            return False
+
+        # ----- building -----
+        def make_menu(self, title, accel, items):
+            top = Gtk.MenuItem.new_with_mnemonic(title)
+            menu = Gtk.Menu()
+            for label, cb, key in items:
+                if label is None:
+                    menu.append(Gtk.SeparatorMenuItem())
+                    continue
+                if isinstance(label, Gtk.MenuItem):
+                    menu.append(label)
+                    continue
+                mi = Gtk.MenuItem.new_with_mnemonic(label)
+                mi.connect("activate", lambda w, f=cb: GLib.idle_add(lambda: f() and False))
+                if key:
+                    k, mods = Gtk.accelerator_parse(key)
+                    mi.add_accelerator("activate", accel, k, mods, Gtk.AccelFlags.VISIBLE)
+                menu.append(mi)
+            top.set_submenu(menu)
+            return top
+
+        def scrolled(self, child):
+            sc = Gtk.ScrolledWindow()
+            sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            sc.add(child)
+            return sc
+
+        def note(self, page, text):
+            lab = Gtk.Label(xalign=0, label=text)
+            lab.set_line_wrap(True)
+            page.pack_start(lab, False, False, 4)
+            return lab
+
+        def make_list(self, name, placeholder, on_key=None):
+            lb = Gtk.ListBox()
+            lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            lb.get_accessible().set_name(name)
+            lb.connect("row-activated", lambda w, row: self.activate_row(w, row))
+            if on_key:
+                lb.connect("key-press-event", on_key)
+            ph = Gtk.Label(label=placeholder)
+            ph.show()
+            lb.set_placeholder(ph)
+            lb.placeholder_label = ph
+            return lb
+
+        def titled(self, title, child):
+            frame = Gtk.Frame(label=title)
+            frame.add(self.scrolled(child))
+            return frame
+
+        def search_box(self, page, label, name, on_enter):
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label=nm(label))
+            entry = Gtk.Entry()
+            entry.connect("activate", lambda w: on_enter())
+            entry.get_accessible().set_name(name)
+            lab.set_mnemonic_widget(entry)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(entry, True, True, 0)
+            page.pack_start(box, False, False, 0)
+            return entry
+
+        def buttons(self, page, items):
+            box = Gtk.Box(spacing=6)
+            out = []
+            for label, cb in items:
+                b = Gtk.Button.new_with_label(label)
+                b.connect("clicked", lambda w, f=cb: f())
+                box.pack_start(b, False, False, 0)
+                out.append(b)
+            page.pack_start(box, False, False, 0)
+            return out
+
+        def add_tab(self, page, title, stops, tab_id):
+            page.set_border_width(6)
+            page.tab_stops = stops
+            page.tab_id = tab_id
+            page.tab_title = nm(title)
+            i = title.index("_")
+            page.tab_letter = title[i + 1].lower()
+            page.tab_markup = (GLib.markup_escape_text(title[:i]) + "<u>"
+                               + GLib.markup_escape_text(title[i + 1]) + "</u>"
+                               + GLib.markup_escape_text(title[i + 2:]))
+            self.page_of[tab_id] = page
+            self.tabs.add_named(page, tab_id)
+
+        def build_favorites(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Your saved stations. Enter plays the selected one, Delete "
+                      "removes it, and Alt+Up and Alt+Down move it. To add a station, "
+                      "select it in any list and press Control+D.")
+            self.fav_list = self.make_list(
+                "Favorites", "No favorites yet. Find a station, then press Control+D.",
+                self.on_favorites_key)
+            page.pack_start(self.titled("Favorites", self.fav_list), True, True, 0)
+            btns = self.buttons(page, [("Play", self.play_selected),
+                                       ("Remove", self.favorite_remove),
+                                       ("Move up", lambda: self.favorite_move(-1)),
+                                       ("Move down", lambda: self.favorite_move(1))])
+            self.add_tab(page, "_Favorites", [self.fav_list] + btns, "favorites")
+
+        def build_iheart(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Type a station name, city, call letters or kind of music, "
+                      "and press Enter. Then Enter on a station plays it.")
+            self.ih_find = self.search_box(page, "_Search iHeartRadio:", "Search iHeartRadio",
+                                           lambda: self.search("iheart"))
+            self.ih_list = self.make_list("iHeartRadio stations",
+                                          "Type in the search box and press Enter.")
+            page.pack_start(self.titled("iHeartRadio stations", self.ih_list), True, True, 0)
+            btns = self.buttons(page, [("Play", self.play_selected),
+                                       ("Add to favorites", self.favorite_selected)])
+            self.add_tab(page, "_iHeartRadio", [self.ih_find, self.ih_list] + btns, "iheart")
+            page.search_widget = self.ih_find
+
+        def build_tunein(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Type a station name, city, call letters or kind of music, "
+                      "and press Enter. Then Enter on a station plays it. TuneIn has "
+                      "stations from all over the world.")
+            self.ti_find = self.search_box(page, "_Search TuneIn:", "Search TuneIn",
+                                           lambda: self.search("tunein"))
+            self.ti_list = self.make_list("TuneIn stations",
+                                          "Type in the search box and press Enter.")
+            page.pack_start(self.titled("TuneIn stations", self.ti_list), True, True, 0)
+            btns = self.buttons(page, [("Play", self.play_selected),
+                                       ("Add to favorites", self.favorite_selected)])
+            self.add_tab(page, "_TuneIn Search", [self.ti_find, self.ti_list] + btns, "tunein")
+            page.search_widget = self.ti_find
+
+        def build_browse(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "TuneIn's own lists: local radio, music, talk, sports, by "
+                      "location and by language. Enter opens a folder or plays a "
+                      "station. Backspace goes back up.")
+            self.br_list = self.make_list("Browse TuneIn", "Loading.", self.on_browse_key)
+            self.br_frame = self.titled("Browse TuneIn", self.br_list)
+            page.pack_start(self.br_frame, True, True, 0)
+            btns = self.buttons(page, [("Open or play", self.play_selected),
+                                       ("Back up", self.browse_back),
+                                       ("Add to favorites", self.favorite_selected)])
+            self.add_tab(page, "_Browse TuneIn", [self.br_list] + btns, "browse")
+            page.on_show = self.browse_start
+
+        def build_pandora(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.pd_note = self.note(page, "")
+            # Signing in: shown when no account is saved.
+            self.pd_signin = Gtk.Grid(column_spacing=6, row_spacing=4)
+            lab = Gtk.Label(label="Email address:", xalign=0)
+            self.pd_user = Gtk.Entry()
+            self.pd_user.get_accessible().set_name("Pandora email address")
+            lab.set_mnemonic_widget(self.pd_user)
+            self.pd_signin.attach(lab, 0, 0, 1, 1)
+            self.pd_signin.attach(self.pd_user, 1, 0, 1, 1)
+            lab = Gtk.Label(label="Password:", xalign=0)
+            self.pd_pass = Gtk.Entry()
+            self.pd_pass.set_visibility(False)
+            self.pd_pass.get_accessible().set_name("Pandora password")
+            self.pd_pass.connect("activate", lambda w: self.pandora_sign_in())
+            lab.set_mnemonic_widget(self.pd_pass)
+            self.pd_signin.attach(lab, 0, 1, 1, 1)
+            self.pd_signin.attach(self.pd_pass, 1, 1, 1, 1)
+            self.pd_user.set_hexpand(True)
+            page.pack_start(self.pd_signin, False, False, 0)
+            self.pd_signin_btn = Gtk.Button.new_with_label("Sign in")
+            self.pd_signin_btn.connect("clicked", lambda w: self.pandora_sign_in())
+            page.pack_start(self.pd_signin_btn, False, False, 0)
+            # Signed in: the stations and the song buttons.
+            self.pd_list = self.make_list("Pandora stations", "Signing in to Pandora.")
+            self.pd_frame = self.titled("Your Pandora stations", self.pd_list)
+            page.pack_start(self.pd_frame, True, True, 0)
+            self.pd_btns = self.buttons(page, [("Play station", self.play_selected),
+                                               ("Next song", self.next_song),
+                                               ("Like", self.like),
+                                               ("Dislike", self.dislike),
+                                               ("Tired of this song", self.tired)])
+            self.pd_out = Gtk.Button.new_with_label("Sign out of Pandora")
+            self.pd_out.connect("clicked", lambda w: self.pandora_sign_out())
+            page.pack_start(self.pd_out, False, False, 0)
+            self.add_tab(page, "_Pandora", [self.pd_user, self.pd_pass, self.pd_signin_btn,
+                                            self.pd_list] + self.pd_btns + [self.pd_out],
+                         "pandora")
+            page.on_show = self.pandora_shown
+            page.show_all()
+            self.pandora_layout()
+
+        def build_log(self):
+            self.log = Gtk.TextView()
+            self.log.set_editable(False)
+            self.log.set_cursor_visible(True)
+            self.log.set_wrap_mode(Gtk.WrapMode.WORD)
+            self.log.get_accessible().set_name("Log")
+            sc = Gtk.ScrolledWindow()
+            sc.add(self.log)
+            self.add_tab(sc, "_Log", [self.log], "log")
+
+        # ----- moving around -----
+        def current_id(self):
+            page = self.tabs.get_visible_child()
+            return getattr(page, "tab_id", None)
+
+        def go_to(self, tab_id):
+            row = self.cat_rows.get(tab_id)
+            if row and self.cats.get_selected_row() is not row:
+                self.cat_sync = True
+                self.cats.select_row(row)
+                self.cat_sync = False
+            self.tabs.set_visible_child_name(tab_id)
+
+        def go_to_category(self, tab_id):
+            """With the focus on the category's name, so it is read."""
+            row = self.cat_rows.get(tab_id)
+            if row:
+                row.grab_focus()
+            self.go_to(tab_id)
+
+        def on_category_selected(self, lb, row):
+            if row is not None and not self.cat_sync:
+                self.tabs.set_visible_child_name(row.tab_id)
+
+        def on_page_shown(self, stack, param):
+            page = stack.get_visible_child()
+            if page is not None and hasattr(page, "on_show"):
+                page.on_show()
+
+        def on_window_key(self, widget, event):
+            key = Gdk.keyval_name(event.keyval)
+            control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+            alt = bool(event.state & Gdk.ModifierType.MOD1_MASK)
+            if control and not alt and key in ("Page_Down", "Page_Up", "KP_Page_Down",
+                                               "KP_Page_Up", "Next", "Prior"):
+                ids = [p.tab_id for p in self.tabs.get_children()]
+                here = ids.index(self.current_id())
+                step = 1 if key in ("Page_Down", "KP_Page_Down", "Next") else -1
+                self.go_to_category(ids[(here + step) % len(ids)])
+                return True
+            if alt and not control and key and len(key) == 1:
+                for tab_id, page in self.page_of.items():
+                    if page.tab_letter == key.lower():
+                        self.go_to_category(tab_id)
+                        return True
+                return False
+            if key in ("Tab", "ISO_Left_Tab", "KP_Tab") and not control and not alt:
+                page = self.tabs.get_visible_child()
+                return cycle_focus(self, [self.cats] + page.tab_stops, event)
+            return False
+
+        # ----- lists of stations -----
+        def fill(self, lb, items, placeholder=None):
+            had_focus = lb.get_focus_child() is not None or lb.is_focus()
+            for child in lb.get_children():
+                lb.remove(child)
+            if placeholder:
+                lb.placeholder_label.set_text(placeholder)
+            for item in items:
+                row = Gtk.ListBoxRow()
+                row.item = item
+                text = item["name"]
+                if item.get("folder"):
+                    text += ", folder"
+                elif item.get("about"):
+                    text += ", " + item["about"]
+                if item.get("service") and lb is self.fav_list:
+                    text += ", " + SERVICES[item["service"]][0]
+                lab = Gtk.Label(label=text, xalign=0)
+                lab.set_line_wrap(True)
+                lab.set_margin_start(6)
+                lab.set_margin_top(2)
+                lab.set_margin_bottom(2)
+                row.add(lab)
+                row.get_accessible().set_name(text)
+                lb.add(row)
+            lb.show_all()
+            first = lb.get_row_at_index(0)
+            if first:
+                lb.select_row(first)
+            if had_focus or (items and getattr(lb, "want_focus", False)):
+                lb.want_focus = False
+                GLib.idle_add(self.focus_list, lb)
+
+        def focus_list(self, lb):
+            row = lb.get_selected_row() or lb.get_row_at_index(0)
+            if row:
+                row.grab_focus()
+            return False
+
+        def page_list(self):
+            return {"favorites": self.fav_list, "iheart": self.ih_list,
+                    "tunein": self.ti_list, "browse": self.br_list,
+                    "pandora": self.pd_list}.get(self.current_id())
+
+        def selected_item(self):
+            lb = self.page_list()
+            row = lb.get_selected_row() if lb else None
+            return getattr(row, "item", None) if row else None
+
+        def activate_row(self, lb, row):
+            lb.select_row(row)
+            self.play_selected()
+
+        # ----- searching -----
+        def search(self, service):
+            entry, lb, name, find = {
+                "iheart": (self.ih_find, self.ih_list, "iHeartRadio", iheart_search),
+                "tunein": (self.ti_find, self.ti_list, "TuneIn", tunein_search),
+            }[service]
+            words = entry.get_text().strip()
+            if not words:
+                self.say("Type something to search for first.")
+                return
+            self.say(f"Searching {name} for {words}.")
+            self.fill(lb, [], "Searching.")
+
+            def work():
+                try:
+                    found, error = find(words), None
+                except (OSError, ValueError) as e:
+                    found, error = [], e
+                GLib.idle_add(done, found, error)
+
+            def done(found, error):
+                if error is not None:
+                    self.fill(lb, [], "Couldn't search.")
+                    self.say(f"Couldn't reach {name}: {error}")
+                elif not found:
+                    self.fill(lb, [], "Nothing found. Try other words.")
+                    self.say("Nothing found. Try other words.")
+                else:
+                    lb.want_focus = True
+                    self.fill(lb, found)
+                    self.say(f"{len(found)} stations found.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        # ----- browsing TuneIn -----
+        def browse_start(self):
+            if not self.browse_trail:
+                self.browse_open("https://opml.radiotime.com/Browse.ashx", "Browse TuneIn",
+                                 speak=False)
+
+        def browse_open(self, url, title, speak=True, back=False):
+            if speak:
+                self.say(f"Opening {title}.")
+            self.fill(self.br_list, [], "Loading.")
+
+            def work():
+                try:
+                    items, error = tunein_items(with_json(url)), None
+                except (OSError, ValueError) as e:
+                    items, error = [], e
+                GLib.idle_add(done, items, error)
+
+            def done(items, error):
+                if error is not None:
+                    self.fill(self.br_list, [], "Couldn't reach TuneIn.")
+                    self.say(f"Couldn't reach TuneIn: {error}")
+                    return False
+                if not back:
+                    self.browse_trail.append((url, title))
+                self.br_frame.set_label(title)
+                self.br_list.get_accessible().set_name(title)
+                self.br_list.want_focus = speak
+                self.fill(self.br_list, items, "Nothing in here.")
+                if speak:
+                    self.say(f"{title}, {len(items)} items.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def browse_back(self):
+            if len(self.browse_trail) <= 1:
+                self.say("This is the top of TuneIn's lists.")
+                return
+            self.browse_trail.pop()
+            url, title = self.browse_trail[-1]
+            self.browse_open(url, title, back=True)
+
+        def on_browse_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) == "BackSpace" and plain(event):
+                self.browse_back()
+                return True
+            return False
+
+        # ----- favorites -----
+        @property
+        def favorites(self):
+            return load_favorites()
+
+        def refresh_favorites(self, select=None):
+            favs = self.favorites
+            self.fill(self.fav_list, favs)
+            if select is not None and 0 <= select < len(favs):
+                row = self.fav_list.get_row_at_index(select)
+                self.fav_list.select_row(row)
+                if self.fav_list.get_focus_child() is not None:
+                    row.grab_focus()
+
+        def favorite_selected(self):
+            item = self.selected_item()
+            if item is None or item.get("folder") or item.get("service") not in SERVICES:
+                if self.current_id() == "pandora":
+                    self.say("Pandora stations are kept on Pandora, not in Favorites.")
+                else:
+                    self.say("Select a station first.")
+                return
+            favs = self.favorites
+            if any(f["service"] == item["service"] and f["id"] == item["id"] for f in favs):
+                self.say(f"{item['name']} is already a favorite.")
+                return
+            favs.append({k: item[k] for k in ("service", "id", "name")})
+            save_json(FAVORITES, favs)
+            self.refresh_favorites()
+            self.say(f"Added {item['name']} to favorites.")
+
+        def favorite_remove(self):
+            row = self.fav_list.get_selected_row()
+            if row is None:
+                self.say("Select a favorite first.")
+                return
+            i = row.get_index()
+            favs = self.favorites
+            gone = favs.pop(i)
+            save_json(FAVORITES, favs)
+            self.refresh_favorites(min(i, len(favs) - 1))
+            self.say(f"Removed {gone['name']}.")
+
+        def favorite_move(self, step):
+            row = self.fav_list.get_selected_row()
+            if row is None:
+                return
+            i = row.get_index()
+            favs = self.favorites
+            j = i + step
+            if not 0 <= j < len(favs):
+                self.say("It's already at the " + ("top." if step < 0 else "bottom."))
+                return
+            favs[i], favs[j] = favs[j], favs[i]
+            save_json(FAVORITES, favs)
+            self.refresh_favorites(j)
+            self.say(f"{favs[j]['name']}, moved to number {j + 1}.")
+
+        def on_favorites_key(self, widget, event):
+            key = Gdk.keyval_name(event.keyval)
+            alt = bool(event.state & Gdk.ModifierType.MOD1_MASK)
+            if key in ("Delete", "KP_Delete") and plain(event):
+                self.favorite_remove()
+                return True
+            if alt and key in ("Up", "Down"):
+                self.favorite_move(-1 if key == "Up" else 1)
+                return True
+            return False
+
+        # ----- playing -----
+        def play_selected(self):
+            if self.current_id() == "pandora":
+                row = self.pd_list.get_selected_row()
+                if row is None:
+                    self.say("Select a Pandora station first.")
+                else:
+                    self.pandora_play(row.get_index())
+                return
+            item = self.selected_item()
+            if item is None:
+                self.say("Select a station first.")
+                return
+            if item.get("folder"):
+                self.browse_open(item["url"], item["name"])
+                return
+            self.play(item)
+
+        def play(self, station):
+            name = SERVICES[station["service"]][0]
+            if not shutil.which("mpv"):
+                self.say("mpv isn't installed, so this station can't play.")
+                return
+            self.stop(quiet=True)
+            self.say(f"Connecting to {station['name']}.")
+            self.status.set_text(f"Connecting to {station['name']} on {name}.")
+            # Only the last station asked for starts, however quickly
+            # several are picked.
+            self.wanted = station
+
+            def work():
+                try:
+                    url, error = SERVICES[station["service"]][1](station["id"]), None
+                except (OSError, ValueError) as e:
+                    url, error = None, e
+                GLib.idle_add(start, url, error)
+
+            def start(url, error):
+                if self.wanted is not station:
+                    return False
+                self.wanted = None
+                if error is not None:
+                    self.say(f"Couldn't reach {name}: {error}")
+                    self.status.set_text("Nothing is playing.")
+                elif not url:
+                    self.say(f"{station['name']} isn't streaming right now, "
+                             "or not in this country.")
+                    self.status.set_text("Nothing is playing.")
+                else:
+                    self.stop(quiet=True)
+                    self.playing = dict(station)
+                    self.now = None
+                    self.asked = None
+                    self.player = Mpv(GLib, url, station["name"], self.on_mpv)
+                    self.status.set_text(f"Playing {station['name']} on {name}.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_mpv(self, player, kind, data):
+            if kind == "ended":
+                if player is self.player:
+                    if data:
+                        self.say(data)
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                return
+            if player is not self.player:
+                return
+            if kind == "title":
+                self.now = data
+                self.status.set_text(f"{self.playing['name']}: {data}")
+                self.say(f"Now playing: {data}", speak=self.say_songs_item.get_active())
+            elif kind == "paused" and self.asked == "pause":
+                self.asked = None
+                self.say("Paused." if data else "Playing.")
+            elif kind == "volume" and self.asked == "volume":
+                self.asked = None
+                self.say(f"Volume {data}.")
+
+        def stop(self, quiet=False):
+            self.wanted = None
+            if self.player is None:
+                if not quiet:
+                    self.say("Nothing is playing.")
+                return
+            player, self.player = self.player, None
+            name = self.playing["name"] if self.playing else ""
+            self.playing = None
+            self.now = None
+            if isinstance(player, Pianobar):
+                # pianobar can't stop without quitting. The station list
+                # stays, and picking a station starts it again.
+                self.pandora = None
+            player.stop()
+            self.status.set_text("Nothing is playing.")
+            if not quiet:
+                self.say(f"Stopped {name}." if name else "Stopped.")
+
+        def pause(self):
+            if self.player is None:
+                self.say("Nothing is playing.")
+                return
+            self.asked = "pause"
+            self.player.pause()
+
+        def volume(self, step):
+            if self.player is None:
+                self.say("Nothing is playing.")
+                return
+            if isinstance(self.player, Mpv):
+                self.asked = "volume"
+            else:
+                self.say("Louder." if step > 0 else "Quieter.")
+            self.player.volume(step)
+
+        def whats_playing(self):
+            if self.player is None:
+                self.say("Nothing is playing.")
+            elif self.now:
+                self.say(f"{self.now}, on {self.playing['name']}.")
+            else:
+                self.say(f"{self.playing['name']}. It hasn't said the song yet.")
+
+        def pandora_only(self):
+            if not isinstance(self.player, Pianobar):
+                self.say("That's for Pandora, and Pandora isn't playing.")
+                return None
+            return self.player
+
+        def next_song(self):
+            p = self.pandora_only()
+            if p:
+                self.say("Next song.")
+                p.next_song()
+
+        def like(self):
+            p = self.pandora_only()
+            if p:
+                p.like()
+
+        def dislike(self):
+            p = self.pandora_only()
+            if p:
+                p.dislike()
+
+        def tired(self):
+            p = self.pandora_only()
+            if p:
+                p.tired()
+
+        # ----- Pandora -----
+        def pandora_layout(self):
+            """Show the sign in, or the stations, as fits."""
+            account = pandora_account()
+            signed = account is not None
+            for w in (self.pd_signin, self.pd_signin_btn):
+                w.set_visible(not signed)
+            for w in [self.pd_frame, self.pd_out] + self.pd_btns:
+                w.set_visible(signed)
+            if not shutil.which("pianobar"):
+                self.pd_note.set_text("pianobar isn't installed, so Pandora can't play.")
+            elif signed:
+                self.pd_note.set_text(
+                    f"Signed in as {account}. Enter on a station plays it. Make new "
+                    "stations on pandora.com or in the Pandora phone app.")
+            else:
+                self.pd_note.set_text(
+                    "Pandora needs a Pandora account, and only works in the United "
+                    "States. Sign up at pandora.com if you don't have one. Type your "
+                    "email address and password, then press Sign in. The password is "
+                    "kept on this computer, readable only by you.")
+
+        def pandora_shown(self):
+            self.pandora_layout()
+            if pandora_account() and self.pandora is None and not self.pandora_stations:
+                self.pandora_connect()
+
+        def pandora_sign_in(self):
+            user = self.pd_user.get_text().strip()
+            password = self.pd_pass.get_text()
+            if not user or not password:
+                self.say("Type both your email address and your password.")
+                return
+            try:
+                pandora_save(user, password)
+            except (OSError, ValueError) as e:
+                self.say(f"Couldn't save the sign in: {e}")
+                return
+            self.pd_pass.set_text("")
+            self.pandora_layout()
+            self.pd_list.want_focus = True
+            self.pandora_connect()
+
+        def pandora_end(self, clear_list):
+            """Quit pianobar, if it's running; with clear_list, forget the
+            stations too (signing out, or a failed sign in)."""
+            if isinstance(self.player, Pianobar):
+                self.stop(quiet=True)
+            if self.pandora is not None:
+                bar, self.pandora = self.pandora, None
+                bar.stop()
+            if clear_list:
+                self.pandora_stations = []
+                self.fill(self.pd_list, [], "Signing in to Pandora.")
+
+        def pandora_sign_out(self):
+            self.pandora_end(True)
+            pandora_forget()
+            self.pandora_layout()
+            self.say("Signed out of Pandora.")
+            self.pd_user.grab_focus()
+
+        def pandora_connect(self, station=None):
+            if not shutil.which("pianobar"):
+                self.say("pianobar isn't installed, so Pandora can't play.")
+                return
+            if station is None:
+                self.say("Signing in to Pandora.")
+            if not self.pandora_stations:
+                self.fill(self.pd_list, [], "Signing in to Pandora.")
+            try:
+                self.pandora = Pianobar(GLib, self.on_pandora)
+            except OSError as e:
+                self.pandora = None
+                self.say(f"Couldn't start Pandora: {e}")
+
+        def pandora_play(self, index):
+            if self.pandora is None:
+                self.pandora_connect(station=index)
+                if self.pandora is None:
+                    return
+            if self.player is not None and self.player is not self.pandora:
+                self.stop(quiet=True)
+            name = self.pandora_stations[index] if index < len(self.pandora_stations) else ""
+            self.player = self.pandora
+            self.playing = {"name": name or "Pandora", "service": "pandora"}
+            self.now = None
+            self.say(f"Starting {name}." if name else "Starting Pandora.")
+            self.status.set_text(f"Starting {name} on Pandora.")
+            self.pandora.choose(index)
+
+        def on_pandora(self, bar, kind, data):
+            if kind == "ended":
+                if bar is self.player:
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                    if data:
+                        self.say(data)
+                elif bar is self.pandora and data:
+                    self.say(data)
+                if bar is self.pandora:
+                    self.pandora = None
+                return
+            if bar is not self.pandora:
+                return
+            if kind == "login":
+                if data:
+                    user = pandora_account() or ""
+                    self.pandora_end(True)
+                    pandora_forget()
+                    self.pandora_layout()
+                    self.pd_user.set_text(user)
+                    self.pd_pass.grab_focus()
+                    self.say(f"Pandora sign in failed: {data}. Check the email "
+                             "address and password, and sign in again.")
+                else:
+                    self.say("Signed in. Getting your stations.", speak=False)
+            elif kind == "stations":
+                row = self.pd_list.get_selected_row()
+                keep = row.get_index() if row else 0
+                self.pandora_stations = data
+                self.fill(self.pd_list, [{"name": n} for n in data],
+                          "You have no Pandora stations yet. Make one on pandora.com "
+                          "or in the Pandora app.")
+                if 0 < keep < len(data):
+                    self.pd_list.select_row(self.pd_list.get_row_at_index(keep))
+                if self.player is not bar:
+                    self.say(f"Signed in to Pandora. {len(data)} stations.")
+            elif kind == "song":
+                text = ", ".join(x for x in (data["artist"], data["title"]) if x)
+                if data["album"]:
+                    text += f", from {data['album']}"
+                if data["liked"]:
+                    text += ", liked"
+                if self.player is not bar:
+                    return
+                self.now = text
+                station = data["station"] or self.playing.get("name", "Pandora")
+                self.playing["name"] = station
+                self.status.set_text(f"Pandora, {station}: {text}")
+                self.say(f"Now playing: {text}", speak=self.say_songs_item.get_active())
+            elif kind == "paused":
+                self.say("Paused." if data else "Playing.")
+            elif kind in ("rated", "message"):
+                self.say(data)
+
+        # ----- messages -----
+        def can_announce(self):
+            try:
+                gi.require_version("Atk", "1.0")
+                from gi.repository import Atk, GObject
+                return "announcement" in GObject.signal_list_names(Atk.Object)
+            except (ImportError, ValueError):
+                return False
+
+        def say(self, text, speak=True):
+            """Add a line to the Log, and have the screen reader say it."""
+            buf = self.log.get_buffer()
+            if buf.get_char_count():
+                buf.insert(buf.get_end_iter(), "\n")
+            buf.insert(buf.get_end_iter(), text)
+            buf.place_cursor(buf.get_end_iter())
+            if speak:
+                self.speak(text)
+
+        def speak(self, text):
+            if self.announce_ok:
+                try:
+                    self.get_accessible().emit("announcement", text)
+                    return
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
+
+        def on_say_songs(self, item):
+            self.prefs["say_songs"] = item.get_active()
+            save_json(PREFS, self.prefs)
+            self.say("New songs will be said." if item.get_active()
+                     else "New songs won't be said. Control+I says what's playing.")
+
+        def show_help(self):
+            self.text_dialog("Sona Radio keyboard help", HELP)
+
+        def about(self):
+            self.text_dialog("About Sona Radio",
+                             "Sona Radio plays iHeartRadio, TuneIn and Pandora.\n"
+                             "It isn't made by or connected with iHeartMedia, TuneIn "
+                             "or Pandora.\n"
+                             "iHeartRadio and TuneIn play with mpv; Pandora with "
+                             "pianobar.\nhttps://github.com/jhdrummer3/sona-radio")
+
+        def text_dialog(self, title, text):
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.add_button("Close", Gtk.ResponseType.CLOSE)
+            d.set_default_size(560, 460)
+            tv = Gtk.TextView()
+            tv.set_editable(False)
+            tv.set_cursor_visible(True)
+            tv.set_wrap_mode(Gtk.WrapMode.WORD)
+            tv.get_buffer().set_text(text)
+            tv.get_buffer().place_cursor(tv.get_buffer().get_start_iter())
+            tv.get_accessible().set_name(title)
+            sc = Gtk.ScrolledWindow()
+            sc.add(tv)
+            d.get_content_area().pack_start(sc, True, True, 0)
+            d.show_all()
+            tv.grab_focus()
+            d.run()
+            d.destroy()
+
+        def on_destroy(self, *args):
+            self.pandora_end(False)
+            self.stop(quiet=True)
+            # Give the players a moment to stop, then make sure.
+            GLib.timeout_add(500, Gtk.main_quit)
+
+    win = Window()
+    win.show_all()
+    win.pandora_layout()
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    Gtk.main()
+
+
+def main(args):
+    if args and args[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    if args and args[0] == "--keys":
+        print(HELP)
+        return 0
+    run_gui()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
