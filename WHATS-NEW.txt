@@ -10,6 +10,12 @@ says.
 December 3, 2026
 ----------------
 
+- A fix for "Couldn't check for updates". Sona's scheduled cache
+  cleaning could take an empty folder out of the place where updates are
+  downloaded, and then checking for updates failed every time. Cleaning
+  now leaves that place alone, and Check for updates repairs it by
+  itself if it was already damaged.
+
 - Choose dictation's sounds. In Sona Manager's Speech category,
   "Dictation sounds" chooses the beeps (the usual), the soft sounds
   dictation started with, or no sounds. "Dictation sounds, how loud"

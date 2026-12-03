@@ -3221,12 +3221,15 @@ def clean_old_cache(days=CLEAN_OLDER_THAN):
     freed = 0
     for d in os.listdir(cache) if os.path.isdir(cache) else []:
         top = os.path.join(cache, d)
-        if d == "sona" or os.path.islink(top):
+        # Nix's cache is left alone: its downloads are kept in a Git
+        # store, and taking files or empty folders out of it stops updates.
+        if d in ("sona", "nix") or os.path.islink(top):
             continue
         if not os.path.isdir(top):
             tops = [(cache, [], [d])]
         else:
             tops = os.walk(top, topdown=False, onerror=lambda e: None)
+        emptied = set()
         for root, dirs, files in tops:
             for f in files:
                 path = os.path.join(root, f)
@@ -3235,11 +3238,16 @@ def clean_old_cache(days=CLEAN_OLDER_THAN):
                     if max(st.st_atime, st.st_mtime) < limit:
                         os.remove(path)
                         freed += st.st_size
+                        emptied.add(root)
                 except OSError:
                     pass
-            if root != cache:
+            # A folder goes only when this cleaning emptied it. Programs
+            # keep some empty folders on purpose and break without them.
+            if root != cache and (root in emptied or emptied & {
+                    os.path.join(root, x) for x in dirs}):
                 try:
                     os.rmdir(root)    # only works when it is empty
+                    emptied.add(root)
                 except OSError:
                     pass
     return freed
@@ -4334,17 +4342,22 @@ def check_updates():
             shutil.copy(os.path.join(directory, name), tmp)
         command = ["nix", "flake", "update", "--refresh", "--flake", "path:" + tmp]
         out = subprocess.run(command, capture_output=True, text=True)
-        if out.returncode != 0 and "is not a database" in out.stderr:
+        if out.returncode != 0 and ("is not a database" in out.stderr
+                                    or "tarball-cache" in out.stderr):
             # Nix's download cache in the home folder was damaged, which a
-            # power cut or a forced power-off can do. It is only a cache:
-            # remove the damaged files and try once more.
+            # power cut, a forced power-off or an older Sona's cache
+            # cleaning can do. It is only a cache: remove the damaged
+            # parts and try once more.
             cache = os.path.expanduser("~/.cache/nix")
             for name in (os.listdir(cache) if os.path.isdir(cache) else []):
+                path = os.path.join(cache, name)
                 if ".sqlite" in name:
                     try:
-                        os.remove(os.path.join(cache, name))
+                        os.remove(path)
                     except OSError:
                         pass
+                elif name.startswith("tarball-cache") and not os.path.islink(path):
+                    shutil.rmtree(path, ignore_errors=True)
             out = subprocess.run(command, capture_output=True, text=True)
         if out.returncode != 0:
             # Say what Nix said, so the real reason isn't hidden.
