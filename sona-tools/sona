@@ -196,7 +196,7 @@ def failed_services():
 
 # True when "Percent: N" lines are wanted: in Sona Manager's window, and in
 # the commands it runs as root. The window turns them into its progress
-# bar and beeps. In a terminal they would only be clutter.
+# bar. In a terminal they would only be clutter.
 PERCENT_LINES = False
 PERCENT_FLAG = "--percent-lines"
 
@@ -4304,32 +4304,6 @@ def linda_running():
 MANAGER_PREFS = os.path.expanduser("~/.config/sona/manager.json")
 
 
-def progress_beep(percent):
-    """A short beep for a progress bar at percent: low at 1, rising to
-    four octaves higher at 100, the way NVDA and Linda beep for progress
-    bars. Played by Sona Manager itself, so it is heard whichever window
-    has the focus and whichever screen reader is running."""
-    import math
-    import struct
-    import threading
-    rate = 44100
-    freq = 110 * 2 ** (percent / 25)
-    n = int(rate * 0.05)
-    frames = b"".join(
-        struct.pack("<h", int(9000 * min(1.0, i / 200, (n - i) / 200)
-                              * math.sin(2 * math.pi * freq * i / rate)))
-        for i in range(n))
-
-    def play():
-        try:
-            subprocess.run(["paplay", "--raw", f"--rate={rate}", "--channels=1",
-                            "--format=s16le", "--latency-msec=40"], input=frames,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    threading.Thread(target=play, daemon=True).start()
-
-
 # Set by Sona Manager's window: a function that hands a message to the
 # screen reader as an announcement, which Linda speaks itself, in its own
 # voice and with its own settings, whichever window has the focus.
@@ -6384,21 +6358,16 @@ def run_gui(update=False, tab=None):
             vbox.pack_start(hbox, True, True, 0)
 
             # How far along the work is, 1 to 100 percent, shown while
-            # Sona Manager is working. To a screen reader it is not a
-            # progress bar: Linda would beep for it by itself, on top of
-            # Sona Manager's own beeps, and only while this window has the
-            # focus.
+            # Sona Manager is working. It is an ordinary progress bar, so
+            # the screen reader reports it the way its own settings say:
+            # Linda beeps, speaks, does both or stays quiet (Linda+U).
             self.progress_bar = Gtk.ProgressBar()
             self.progress_bar.set_show_text(True)
             self.progress_bar.set_no_show_all(True)
-            try:
-                gi.require_version("Atk", "1.0")
-                from gi.repository import Atk
-                self.progress_bar.get_accessible().set_role(Atk.Role.FILLER)
-            except (ImportError, ValueError):
-                pass
+            self.progress_bar.get_accessible().set_name("Progress")
             self.percent = 0
             self.progress_timer = None
+            self.progress_hide = None
             vbox.pack_start(self.progress_bar, False, False, 0)
 
             # Find New Software category: search box and results.
@@ -6626,12 +6595,6 @@ def run_gui(update=False, tab=None):
             self.speak_check.connect("toggled", self.on_speak_toggled)
             page.pack_start(self.speak_check, False, False, 0)
             buttons.append(self.speak_check)
-            self.beep_check = Gtk.CheckButton.new_with_label(
-                "Beep progress of everything Sona Manager does, rising from 1 to 100 percent")
-            self.beep_check.set_active(load_json(MANAGER_PREFS, {}).get("beep_progress", False))
-            self.beep_check.connect("toggled", self.on_beep_toggled)
-            page.pack_start(self.beep_check, False, False, 0)
-            buttons.append(self.beep_check)
             self.add_tab(page, "Upda_te and Help", buttons, "update")
 
             # Log category: everything Sona Manager has said.
@@ -6968,7 +6931,9 @@ def run_gui(update=False, tab=None):
         # done, and is only reached when it worked.
         def progress_start(self):
             import time
-            self.progress_beeps = load_json(MANAGER_PREFS, {}).get("beep_progress", False)
+            if self.progress_hide is not None:
+                GLib.source_remove(self.progress_hide)
+                self.progress_hide = None
             self.progress_began = time.monotonic()
             self.progress_real = None
             self.progress_base = 1
@@ -7004,16 +6969,23 @@ def run_gui(update=False, tab=None):
             self.percent = percent
             self.progress_bar.set_fraction(percent / 100)
             self.progress_bar.set_text(f"{percent} percent")
-            if self.progress_beeps:
-                progress_beep(percent)
 
         def progress_end(self, worked):
             if self.progress_timer is not None:
                 GLib.source_remove(self.progress_timer)
                 self.progress_timer = None
-            if worked:
-                self.progress_set(100)
-            self.progress_bar.hide()
+            if not worked:
+                self.progress_bar.hide()
+                return
+            # Stays a moment at 100, so the screen reader still finds the
+            # bar there when it comes to report it.
+            self.progress_set(100)
+
+            def hide():
+                self.progress_hide = None
+                self.progress_bar.hide()
+                return False
+            self.progress_hide = GLib.timeout_add(1500, hide)
 
         # ----- background work -----
         def work(self, start_text, fn, done=None):
@@ -8757,18 +8729,6 @@ def run_gui(update=False, tab=None):
             save_json(MANAGER_PREFS, prefs)
             self.say("Progress will be spoken." if w.get_active()
                      else "Progress won't be spoken.")
-
-        def on_beep_toggled(self, w):
-            prefs = load_json(MANAGER_PREFS, {})
-            prefs["beep_progress"] = w.get_active()
-            os.makedirs(os.path.dirname(MANAGER_PREFS), exist_ok=True)
-            save_json(MANAGER_PREFS, prefs)
-            self.say("Progress will beep, from a low beep at 1 percent to a high one at "
-                     "100 percent." if w.get_active() else "Progress won't beep.")
-            if w.get_active():
-                for at, percent in enumerate((1, 25, 50, 75, 100)):
-                    GLib.timeout_add(1500 + at * 200,
-                                     lambda p=percent: progress_beep(p) and False)
 
         # ----- Power category -----
 
