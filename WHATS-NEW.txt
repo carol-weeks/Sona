@@ -10,6 +10,25 @@ says.
 December 3, 2026
 ----------------
 
+- Sona Radio is now Sona Media Center. Besides radio and podcasts it
+  plays your music, audiobooks and CDs. It is in the menu under Sound
+  and Video as Sona Media Center; the sona-radio command still starts
+  it, and your favorites, podcasts and Pandora sign in are kept.
+  - CD (Alt+C): put in an audio CD and its tracks are listed, with the
+    album, artist and track names from MusicBrainz, the free music
+    database. Enter plays. Rip the whole CD copies it into your Music
+    folder, named and tagged, as FLAC (the same quality as the CD),
+    MP3, Ogg Vorbis or Opus. Type the names corrects them before
+    ripping. Eject opens the drive.
+  - Music Library (Alt+M): your Music folder by artist and album, with
+    search and Shuffle all songs.
+  - Audiobooks (Alt+A): put each book in its own folder inside the
+    Audiobooks folder in your home folder. Each book carries on from
+    where you stopped.
+  - Control+N and Control+B move between songs, tracks and parts.
+    Control+T sets a sleep timer.
+  - VLC plays CDs, and takes over by itself when something won't play.
+
 - The dictation key is now Alt+Shift+D. It was Control+Alt+V, which was
   a hard stretch for the hand. Everything else about dictation is the
   same: press it, talk, and press it again. Control+Alt+V no longer does
