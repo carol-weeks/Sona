@@ -10,6 +10,14 @@ says.
 December 2, 2026
 ----------------
 
+- Postroom, the email program: Enter on an account opens that
+  account's Inbox. Before, Enter did nothing there, and only moving
+  onto the account with the arrow keys switched to it. And
+  Control+Shift+B opens the message you are reading in your web
+  browser, for emails that don't read well as plain text. Nothing is
+  fetched from the internet when you do, so the sender can't tell you
+  opened it; pictures inside the email still show.
+
 - Update everything now says what changed. Before, it only said
   "Everything is up to date". Now the window at the end names the parts
   that have new versions, says what is new in Sona itself in a sentence
