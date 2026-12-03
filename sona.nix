@@ -488,6 +488,16 @@ in
     unzip
     unrar
     cabextract
+    # More kinds of archive for the archive manager (Engrampa), which uses
+    # whichever of these it finds: zip makes .zip files (unzip only opens
+    # them), and the rest open and make less common kinds.
+    zip
+    lzip
+    lzop
+    lz4
+    lhasa
+    arj
+    brotli
     yt-dlp
     sox
     magic-wormhole

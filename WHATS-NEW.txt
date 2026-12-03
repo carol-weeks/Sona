@@ -10,6 +10,19 @@ says.
 December 2, 2026
 ----------------
 
+- Update everything now says what changed. Before, it only said
+  "Everything is up to date". Now the window at the end names the parts
+  that have new versions, says what is new in Sona itself in a sentence
+  each, and names the programs that were updated with their old and new
+  version numbers, your own programs first. The full list is in Sona
+  Manager's Log category. If nothing changed, it says so. The question
+  that offers updates also says what is new in Sona before you choose.
+
+- The archive manager can make .zip files, and opens more kinds of
+  archive. In the file manager, "Compress" on a file can now make a
+  .zip; before, Sona could open .zip files but not make them. The less
+  common kinds lzip, lzop, lz4, LHA, ARJ and Brotli work too.
+
 - After an update, Sona Manager says when something only takes effect
   after you log out and back in, and offers to do it. Before, it only
   knew about changes that need a full restart, so a change such as a

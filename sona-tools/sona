@@ -384,9 +384,144 @@ def change(old, new, log, done):
                        "The log says why.")
 
 
+# ---------- saying what an update changed ----------
+
+PART_NAMES = {"sona": "Sona", "nixpkgs": "NixOS and programs",
+              "nixpkgs_2": "NixOS and programs", "linda": "Linda",
+              "openevv": "Linda's openevv voice",
+              "home-manager": "desktop settings (Home Manager)"}
+
+
+def lock_nodes(directory):
+    return load_json(os.path.join(directory, "flake.lock"), {}).get("nodes", {})
+
+
+def parts_changed(old, new):
+    """The parts (Sona, NixOS and programs, Linda...) whose version differs
+    between two flake.lock "nodes"."""
+    changed = []
+    for key in old:
+        a = old[key].get("locked", {})
+        b = new.get(key, {}).get("locked", {})
+        if a.get("narHash") != b.get("narHash"):
+            label = PART_NAMES.get(key, key)
+            if label not in changed:
+                changed.append(label)
+    return changed
+
+
+def news_entries(text):
+    """The entries of What's new in Sona: each "- " paragraph as one line."""
+    entries, cur = [], None
+    for line in text.splitlines():
+        if line.startswith("- "):
+            cur = [line[2:].strip()]
+            entries.append(cur)
+        elif line.startswith("  ") and line.strip() and cur is not None:
+            cur.append(line.strip())
+        else:
+            cur = None
+    return [" ".join(e) for e in entries]
+
+
+def first_sentence(entry):
+    m = re.match(r"(.+?[.!?])(\s|$)", entry)
+    return m.group(1) if m else entry
+
+
+def whats_new_at(node):
+    """The text of WHATS-NEW.txt in the Sona a flake.lock node points at, or
+    "" if it can't be had (no internet, or not from GitHub)."""
+    locked = (node or {}).get("locked", {})
+    if locked.get("type") != "github" or not locked.get("rev"):
+        return ""
+    ref = f"github:{locked['owner']}/{locked['repo']}/{locked['rev']}"
+    try:
+        out = subprocess.run(["nix", "flake", "prefetch", "--json", ref],
+                             capture_output=True, text=True, timeout=120)
+        return read(os.path.join(json.loads(out.stdout)["storePath"], "WHATS-NEW.txt"))
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return ""
+
+
+def sona_news(old_nodes, new_nodes):
+    """The first sentence of each What's new entry the new Sona has and the
+    old one doesn't, newest first."""
+    old_text = whats_new_at(old_nodes.get("sona"))
+    new_text = whats_new_at(new_nodes.get("sona"))
+    if not old_text or not new_text:
+        return []
+    have = set(news_entries(old_text))
+    return [first_sentence(e) for e in news_entries(new_text) if e not in have]
+
+
+def program_changes(old_system, new_system):
+    """(name, old version, new version) for everything whose version differs
+    between two system versions, from "nix store diff-closures"."""
+    try:
+        out = subprocess.run(["nix", "store", "diff-closures", old_system, new_system],
+                             capture_output=True, text=True, timeout=300).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    found = {}
+    for line in re.sub(r"\x1b\[[0-9;]*m", "", out).splitlines():
+        m = re.match(r"(\S+): (.+?) \u2192 (.+?)(?:, [+-]?[\d.]+ \w+)?$", line.strip())
+        if not m:
+            continue
+
+        def versions(side):
+            return [v for v in (x.strip() for x in side.split(","))
+                    if v and v not in ("\u2205", "\u03b5")]
+        before, after = versions(m.group(2)), versions(m.group(3))
+        # Several versions of one thing can be in a system at once; it is an
+        # update only if a version is there now that wasn't before.
+        fresh = [v for v in after if v not in before]
+        gone = [v for v in before if v not in after]
+        if before and fresh:
+            found[m.group(1)] = ((gone or before)[-1], fresh[-1])
+    # firefox-unwrapped says the same as firefox.
+    for name in list(found):
+        if name.endswith("-unwrapped") and name.removesuffix("-unwrapped") in found:
+            del found[name]
+    return [(name, a, b) for name, (a, b) in sorted(found.items())]
+
+
+def update_report(old_nodes, new_nodes, old_system, new_system, log):
+    """What an update changed, in a few sentences, or "" if nothing did.
+    The full list of new versions goes to the log."""
+    parts = parts_changed(old_nodes, new_nodes)
+    if not parts and old_system == new_system:
+        return ""
+    said = []
+    if parts:
+        said.append("New versions of: " + ", ".join(parts) + ".")
+    news = sona_news(old_nodes, new_nodes) if "Sona" in parts else []
+    if news:
+        said.append("New in Sona: " + " ".join(news[:4])
+                    + (f" And {len(news) - 4} more." if len(news) > 4 else "")
+                    + " What's new in Sona, on your desktop, has the details.")
+    programs = program_changes(old_system, new_system)
+    for name, a, b in programs:
+        log(f"Updated: {name} {a} to {b}")
+    if programs:
+        # The programs this person added, and the ones everyone knows,
+        # are said first; the rest are counted.
+        mine = set(load_apps()) | {"linda", "firefox", "linux", "sona-manager"}
+        first = [p for p in programs if p[0] in mine] + [p for p in programs if p[0] not in mine]
+        named = ", ".join(f"{n} {a} to {b}" for n, a, b in first[:5])
+        rest = len(programs) - 5
+        said.append(f"{len(programs)} program{'s' if len(programs) != 1 else ''} and "
+                    f"system part{'s' if len(programs) != 1 else ''} have a newer "
+                    f"version: {named}"
+                    + (f", and {rest} more, listed in the Log category." if rest > 0 else "."))
+    return " ".join(said)
+
+
 def do_update(log):
     need_flake()
     directory = flake().split("#")[0]
+    old_nodes = lock_nodes(directory)
+    old_system = os.path.realpath("/run/current-system")
     log("Downloading the newest versions.")
     log("Progress: Downloading the newest versions.")
     if not run_logged(["nix", "flake", "update", "--refresh", "--flake", directory], log):
@@ -399,11 +534,17 @@ def do_update(log):
         raise RuntimeError("The update didn't work. Your system is unchanged.")
     os.makedirs(os.path.dirname(LAST_UPDATE), exist_ok=True)
     write_file(LAST_UPDATE, "")
+    # Say what changed, not only that it worked.
+    log("Progress: The update is in place. Working out what changed.")
+    report = update_report(old_nodes, lock_nodes(directory), old_system,
+                           os.path.realpath(SYSTEM_PROFILE), log)
+    start = ("The update is done. " + report if report else
+             "Everything was already up to date, so nothing changed.")
     later = restart_needed()
     if later:
-        return (f"Everything is up to date. Restart the computer to finish: {later} "
+        return (f"{start} Restart the computer to finish: {later} "
                 "changed, and the new version is used after a restart.")
-    return "Everything is up to date. No restart is needed."
+    return start + " No restart is needed."
 
 
 # ---------- stable or testing ----------
@@ -3926,18 +4067,16 @@ def check_updates():
             old = json.load(f)["nodes"]
         with open(os.path.join(tmp, "flake.lock")) as f:
             new = json.load(f)["nodes"]
-    names = {"sona": "Sona (new Sona Manager features and fixes)",
-             "nixpkgs": "NixOS and programs", "nixpkgs_2": "NixOS and programs",
-             "linda": "Linda", "openevv": "Linda's openevv voice",
-             "home-manager": "desktop settings (Home Manager)"}
-    changed = []
-    for key in old:
-        a = old[key].get("locked", {})
-        b = new.get(key, {}).get("locked", {})
-        if a.get("narHash") != b.get("narHash"):
-            label = names.get(key, key)
-            if label not in changed:
-                changed.append(label)
+    changed = parts_changed(old, new)
+    # Sona's own changes can be named before updating: its What's new file
+    # says them. Programs can't be, without building the new system.
+    news = sona_news(old, new) if "Sona" in changed else []
+    if news:
+        changed[changed.index("Sona")] = (
+            "Sona (" + " ".join(news[:3])
+            + (f" And {len(news) - 3} more." if len(news) > 3 else "") + ")")
+    elif "Sona" in changed:
+        changed[changed.index("Sona")] = "Sona (new Sona Manager features and fixes)"
     return changed
 
 
@@ -5745,6 +5884,7 @@ def run_gui(update=False, tab=None):
                         last = line
                     # Only the plain-English lines; the build itself is noisy.
                     if line.startswith(("Building", "Downloading", "Going back", "Fixed", "Progress:",
+                                        "Updated:",
                                         "Installed", "Removed", "Done", "Error",
                                         "Turned", "Your programs", "That didn't",
                                         "Changed", "Added", "Made", "Password",
