@@ -22,6 +22,7 @@
   curl,
   libnotify,
   speechd,
+  util-linux,
   runCommand,
   sox,
 }:
@@ -62,16 +63,39 @@ let
 in
 writeShellApplication {
   name = "sona-dictate";
-  runtimeInputs = [ whisper-cpp pipewire pulseaudio xdotool xclip coreutils gnused curl libnotify speechd ];
+  runtimeInputs = [ whisper-cpp pipewire pulseaudio xdotool xclip coreutils gnused curl libnotify speechd util-linux ];
   text = ''
     model_name="small.en-q5_1"
     dir="''${XDG_DATA_HOME:-$HOME/.local/share}/sona-dictate"
     model="$dir/ggml-$model_name.bin"
     run="''${XDG_RUNTIME_DIR:-/tmp}/sona-dictate"
     sounds=${sounds}
-    say() { paplay "$sounds/$1.wav" 2>/dev/null & }
+    # 9>&- : programs left running in the background must not keep the
+    # lock below.
+    say() { paplay "$sounds/$1.wav" 2>/dev/null 9>&- & }
 
     mkdir -p "$run"
+
+    # Holding Control+Alt+V down repeats the key many times a second, and
+    # every repeat starts this program again. A press that comes less than
+    # 0.4 seconds after the one before is a repeat, not a new press:
+    # ignore it. The presses take turns writing down their time (lock 8),
+    # so that of a burst of presses arriving together, the first counts.
+    exec 8>"$run/press-lock"
+    flock 8
+    now=$(date +%s%N)
+    last=$(cat "$run/last-press" 2>/dev/null || true)
+    echo "$now" > "$run/last-press"
+    exec 8>&-
+    if [[ "$last" =~ ^[0-9]+$ ]] && [ $((now - last)) -lt 400000000 ]; then
+      exit 0
+    fi
+
+    # Only one copy at a time: two copies at once lose track of the
+    # recording and leave it running. A press while another is still at
+    # work (writing down what was said) is ignored.
+    exec 9>"$run/lock"
+    flock -n 9 || exit 0
     if [ ! -f "$model" ]; then
       notify-send "Dictation" "Downloading the speech model (about 190 MB). This happens once." || true
       say notice
@@ -85,8 +109,13 @@ writeShellApplication {
 
     if [ -f "$run/pid" ] && kill -0 "$(cat "$run/pid")" 2>/dev/null; then
       # Second press: stop listening, write down what was said, type it.
-      kill -INT "$(cat "$run/pid")" 2>/dev/null || true
-      while kill -0 "$(cat "$run/pid")" 2>/dev/null; do sleep 0.05; done
+      pid=$(cat "$run/pid")
+      kill -INT "$pid" 2>/dev/null || true
+      # A recording stopped just as it starts can miss the request: after
+      # two seconds, stop it firmly.
+      for _ in $(seq 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
+      kill -TERM "$pid" 2>/dev/null || true
+      while kill -0 "$pid" 2>/dev/null; do sleep 0.05; done
       rm -f "$run/pid"
       say stop
       text=$(whisper-cli -m "$model" -f "$run/speech.wav" -nt -np -t "$(nproc)" 2>/dev/null \
@@ -98,9 +127,12 @@ writeShellApplication {
         say error
         exit 0
       fi
-      printf '%s' "$text" | xclip -selection clipboard
+      printf '%s' "$text" | xclip -selection clipboard 9>&-
       xdotool type --clearmodifiers --delay 6 -- "$text"
       say typed
+      # The work is done: let go of the lock, so the next dictation can
+      # start during the read-back.
+      exec 9>&-
       # Read back what was typed, so you can check it. To switch this off,
       # create the file ~/.config/sona/dictate-quiet.
       if [ ! -e "$HOME/.config/sona/dictate-quiet" ]; then
@@ -110,7 +142,7 @@ writeShellApplication {
     else
       # First press: start listening.
       rm -f "$run/speech.wav"
-      pw-record --rate 16000 --channels 1 --format s16 "$run/speech.wav" &
+      pw-record --rate 16000 --channels 1 --format s16 "$run/speech.wav" 9>&- &
       echo $! > "$run/pid"
       say start
     fi
