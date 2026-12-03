@@ -5505,6 +5505,28 @@ def cli(argv):
         return welcome()
     cmd, args = argv[0], argv[1:]
     log = print
+    # What these commands need after their name. Checked here, before the
+    # password is asked for, so a slip gets a plain answer and not an error
+    # from deep inside.
+    wants = {
+        "revert": (1, "sona revert NUMBER, with a change's number from Recent Changes"),
+        "printer-add": (2, "sona printer-add ADDRESS NAME"),
+        "printer-remove": (1, "sona printer-remove NAME"),
+        "set": (2, "sona set SETTING VALUE"),
+        "unset": (1, "sona unset SETTING"),
+        "user-add": (3, "sona user-add USERNAME \"FULL NAME\" admin (or normal), "
+                        "then the password on a line by itself"),
+        "user-remove": (1, "sona user-remove USERNAME"),
+        "user-admin": (2, "sona user-admin USERNAME on (or off)"),
+        "passwd": (1, "sona passwd USERNAME, then the password on a line by itself"),
+        "autologin": (1, "sona autologin USERNAME (or off)"),
+        "admin-password": (1, "sona admin-password on (or off)"),
+        "restore-system": (1, "sona restore-setup FOLDER"),
+    }
+    if cmd in wants and (len(args) != wants[cmd][0]
+                         or (cmd == "revert" and not args[0].isdigit())):
+        print("Say it like this: " + wants[cmd][1])
+        return 2
     try:
         if cmd in ("find", "search"):
             if not args:
@@ -5567,7 +5589,7 @@ def cli(argv):
             code = as_root(argv)
             if code is not None:
                 return code
-            result_out(set_password(args[0], sys.stdin.readline().rstrip("\n")))
+            result_out(set_password(args[0], read_password()))
         elif cmd in ("service", "services"):
             states = service_states()
             if args and args[0] == "--all":
@@ -5665,7 +5687,11 @@ def cli(argv):
             if code is not None:
                 return code
             if cmd == "set":
-                result_out(do_set({args[0]: json.loads(args[1])}, log))
+                try:
+                    value = json.loads(args[1])
+                except ValueError:
+                    value = args[1]  # a plain word, like a computer's name
+                result_out(do_set({args[0]: value}, log))
             elif cmd == "unset":
                 result_out(do_set({args[0]: REMOVE}, log))
             elif cmd == "user-add":
@@ -5835,6 +5861,28 @@ def cli(argv):
             return 2
     except RuntimeError as e:
         print(f"Error: {e}")
+        return 1
+    except subprocess.TimeoutExpired as e:
+        name = e.cmd[0] if isinstance(e.cmd, (list, tuple)) and e.cmd else e.cmd
+        print(f"Error: {os.path.basename(str(name))} didn't finish in time and was stopped.")
+        return 1
+    except FileNotFoundError as e:
+        # A folder or file that was named isn't there (a drive that isn't
+        # plugged in, a game's name spelled differently), or a program
+        # Sona needs is missing.
+        print(f"Error: {e.filename or e} wasn't found. Check the name, and that the "
+              "drive is plugged in.")
+        return 1
+    except BrokenPipeError:
+        raise
+    except OSError as e:
+        print(f"Error: {e.strerror or e}" + (f": {e.filename}" if e.filename else "") + ".")
+        return 1
+    except (ValueError, KeyError, IndexError) as e:
+        # Something wasn't what Sona expected: a file with the wrong
+        # contents, or a word missing from the command.
+        print(f"Error: that didn't work, because something wasn't as Sona expected "
+              f"({type(e).__name__}: {e}). Run sona help to check the command.")
         return 1
     return 0
 
