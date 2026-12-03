@@ -21,6 +21,15 @@ December 2, 2026
   update" says the same in words. This begins working from your next
   login after this update.
 
+- Sona Manager no longer goes quiet after you type your password. As
+  soon as the password is accepted it says "Password accepted.
+  Starting now." Progress messages during updates and installs are
+  also said when they happen. Before, they were held back and came
+  late, in bursts, so the computer could seem to be doing nothing for
+  minutes. Linda now speaks these messages itself, in the voice and
+  at the speed you set in Linda, instead of a second voice from Speech
+  Dispatcher.
+
 - Shift+F10 now opens the context menu in every program. It already
   did in programs such as Caja and Pluma, but not in TeamTalk and other
   programs built with Qt, which only listened for the applications key
