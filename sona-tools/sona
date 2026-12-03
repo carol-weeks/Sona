@@ -4844,6 +4844,68 @@ def close_dialog(d):
         Gtk.main_iteration()
 
 
+def bring_forward(window):
+    """Show a window opened by a background program, and give it the
+    keyboard so the screen reader reads it. Without the time of right now
+    on it, the desktop leaves such a window behind whatever is in front,
+    unread, and nobody knows it is there."""
+    window.show_all()
+    try:
+        import gi
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import GdkX11
+        window.present_with_time(GdkX11.x11_get_server_time(window.get_window()))
+    except Exception:  # noqa: BLE001
+        window.present()
+
+
+# Until December 3, 2026 every Sona computer used this one key for Get Help,
+# and it was written in Sona's public files.
+OLD_HELP_KEY = "sona-support"
+
+
+def old_help_key_fix(log=None):
+    """If Get Help was left switched on from the time of the shared key,
+    switch it off and replace the key: with it on, anyone who knew the key
+    could connect to this computer. True if that was done. (With Get Help
+    off, the old key does no harm, and the next Get Help replaces it.)"""
+    import re
+    try:
+        with open(LINDA_INI) as f:
+            part = remote_settings(f.read())
+    except (OSError, RuntimeError):
+        return False
+    old_key = re.search(rf"^\s*key\s*=\s*{re.escape(OLD_HELP_KEY)}\s*$", part, re.M)
+    left_on = re.search(r"^\s*autoconnect\s*=\s*True\s*$", part, re.M)
+    if not (old_key and left_on):
+        return False
+    restart_linda(lambda: set_autoconnect(False, new_help_key()), log or (lambda line: None))
+    return True
+
+
+def old_help_key_once():
+    """At login: do the above, and say so in a window."""
+    if not old_help_key_fix():
+        return
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.OK,
+                          text="Get Help was switched off, to keep this computer safe")
+    d.set_title("Sona: Get Help was switched off")
+    d.format_secondary_text(
+        "Get Help had been left switched on, from before Sona's update of December 3, "
+        "2026. Until then every Sona computer used the same key for it, and that key "
+        "was public, so someone else could have connected to this computer. Sona has "
+        "switched Get Help off and thrown the old key away; Linda restarted for that. "
+        "Nothing else was changed. When you want help again, press Control+H in Sona "
+        "Manager: it now makes a new key each time. This message is shown once.")
+    d.set_keep_above(True)
+    bring_forward(d)
+    d.run()
+    close_dialog(d)
+
+
 def google_notice_once(accounts):
     """Tell someone who has a Google Drive account, once, in a normal
     window, that the wait is Google's and not a fault. Sent to every
@@ -4863,6 +4925,7 @@ def google_notice_once(accounts):
         GOOGLE_SLOW + "\n\n" + GOOGLE_MAY_STOP + "\n\nThere is a note saying the "
         "same in your Cloud folder. This message is shown once.")
     d.set_keep_above(True)
+    bring_forward(d)
     d.run()
     close_dialog(d)
     os.makedirs(STATE_DIR, exist_ok=True)
@@ -4886,6 +4949,10 @@ def notify_at_login():
     if not flake():
         return 0
     time.sleep(60)
+    try:
+        old_help_key_once()
+    except Exception:  # noqa: BLE001  (nor must this)
+        pass
     try:
         google_notice_once(accounts)
     except Exception:  # noqa: BLE001  (a notice must never stop the update check)
@@ -4942,6 +5009,7 @@ def check_once(at_login=False):
     d.add_button("_Install now", Gtk.ResponseType.YES)
     d.set_default_response(Gtk.ResponseType.YES)
     d.set_keep_above(True)
+    bring_forward(d)
     answer = d.run()
     close_dialog(d)
     if answer == Gtk.ResponseType.YES:
@@ -4956,6 +5024,7 @@ def check_once(at_login=False):
     d.set_title("Sona updates")
     d.format_secondary_text(WHERE_TO_UPDATE)
     d.set_keep_above(True)
+    bring_forward(d)
     d.run()
     close_dialog(d)
     return 0
