@@ -10,6 +10,19 @@ says.
 December 3, 2026
 ----------------
 
+- New program: Talking Maps, in the Main Menu (or type talking-maps).
+  It gives the weather where you are, a rain outlook, places nearby
+  with how far away and which direction they are, turn-by-turn
+  directions, and a map you explore with the arrow keys. It can also
+  tell you about rain, sunny days, severe weather and traffic.
+  - Up and Down arrows pick a section, Right arrow goes in, and
+    Escape comes back. Press Alt by itself for its settings menu.
+    Help opens the first time you start it, and F1 opens it again.
+  - Your saved places stay on your own computer.
+  - Closing its window leaves it watching for alerts until you log
+    out. To stop that, turn off "Keep watching for alerts when the
+    window is closed" in its settings menu, or press Control Q.
+
 - TeamTalk sound packs are easy to add. Sona Manager has a new TeamTalk
   category. Give it a sound pack's zip file (or 7z or rar) or its
   folder, and it puts the pack where TeamTalk finds it. A zip with

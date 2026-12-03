@@ -43,6 +43,11 @@
     sona-media-center.url = "github:jhdrummer3/sona-media-center";
     sona-media-center.flake = false;
 
+    # Talking Maps: weather, maps, places nearby, directions and alerts,
+    # from its own GitHub. Its package.nix says how it is built.
+    talking-maps.url = "github:jhdrummer3/talking-maps";
+    talking-maps.flake = false;
+
     # Home Manager looks after the settings in each person's home folder.
     # The release that goes with the NixOS release above. Home Manager's
     # main branch moves on to the next release and then warns that its
@@ -51,7 +56,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, sona-media-center, github-notifier, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, sona-media-center, github-notifier, talking-maps, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -62,7 +67,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station sona-media-center github-notifier home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station sona-media-center github-notifier talking-maps home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -84,7 +89,7 @@
         in
         lib.nixosSystem {
           system = "x86_64-linux";
-          specialArgs = { inherit linda postroom station sona-media-center github-notifier; };
+          specialArgs = { inherit linda postroom station sona-media-center github-notifier talking-maps; };
           modules = [
             ./sona.nix
             (import ./sona-extra.nix { inherit dir; })
@@ -114,7 +119,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sona-media-center github-notifier;
+          inherit linda postroom station sona-media-center github-notifier talking-maps;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -169,6 +174,7 @@
           station = pkgs.sona-station;
           sona-media-center = pkgs.callPackage "${sona-media-center}/package.nix" { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
+          talking-maps = pkgs.callPackage "${talking-maps}/package.nix" { };
           # Linda and OpenEVV, so GitHub can check new versions build.
           linda = linda.packages.x86_64-linux.default;
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
