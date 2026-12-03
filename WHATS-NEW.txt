@@ -10,6 +10,25 @@ says.
 December 2, 2026
 ----------------
 
+- Choose your Wi-Fi band, and test the internet speed. In Sona Manager's
+  Network and Wi-Fi category, "Wi-Fi band" chooses 2.4 GHz (reaches
+  furthest), 5 GHz (fast), 6 GHz (fastest, on Wi-Fi 6E and Wi-Fi 7
+  computers), or automatic, the usual. 6 GHz needs WPA3 security, so
+  Sona sets that up with the same password, and uses 5 GHz whenever
+  6 GHz is out of reach. "Test the internet speed" says how fast
+  downloads and uploads are. In the terminal: sona wifi, sona wifi band
+  6 (or 5, 2.4 or auto), and sona wifi speed.
+
+- A fix for Wi-Fi that keeps dropping. Some routers have a 6 GHz band
+  under the same name, and a computer can keep trying it and losing the
+  connection for up to 20 seconds each time. Sona now watches for this,
+  and when it happens, offers to use 6 GHz properly or to stay on
+  another band. To stop it asking, untick "Offer a fix when Wi-Fi keeps
+  dropping" in Network and Wi-Fi.
+
+- Wi-Fi knows which country it is in from the start, taken from the
+  time zone, so 6 GHz networks can be found right away.
+
 - Dictation no longer gets stuck when Control+Alt+V is held down or
   pressed many times quickly. Before, each repeat of the key started
   dictation again, the copies lost track of each other, and recordings
