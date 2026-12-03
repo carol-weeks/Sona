@@ -10,6 +10,14 @@ says.
 December 3, 2026
 ----------------
 
+- Files open in better programs when you press Enter on them in the
+  file manager. Text files and scripts open in Pluma, the plain text
+  editor; before, they opened in gVim, which is hard to use and hard to
+  leave. Pictures open in the picture viewer, not the web browser.
+  Music and video keep opening in VLC, even if you install another
+  player later. If you already chose a program for a kind of file, in
+  Default Programs or with Open With, your choice is kept.
+
 - Getting help from a person is now in one place, and no longer opens a
   terminal.
   - Sona Manager has a new category, Get Support, with every way of

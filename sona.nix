@@ -397,10 +397,38 @@ in
 
   # ===== Everyday services =====
 
-  # Enter on a Windows program (.exe, .msi, .bat, shortcuts) in the file
-  # manager runs it with Wine. People can still pick another program in
-  # Default Programs or the file manager's Open With.
-  xdg.mime.defaultApplications = lib.genAttrs windows-program-types (t: "sona-wine.desktop") // {
+  # What Enter on a file in the file manager opens it with, for an account
+  # that hasn't chosen for itself. People can still pick another program
+  # in Default Programs or the file manager's Open With; their choice wins.
+  #
+  # A Windows program (.exe, .msi, .bat, shortcuts) runs with Wine.
+  xdg.mime.defaultApplications = lib.genAttrs windows-program-types (t: "sona-wine.desktop")
+    # Text files, scripts and program source open in Pluma, the plain text
+    # editor. Left to itself the desktop picked gVim, the first program in
+    # its list that says it reads text, which is no editor to land in by
+    # accident. A script opens to be read, not run.
+    // lib.genAttrs [
+      "text/plain" "text/english" "application/x-shellscript" "text/x-c" "text/x-c++"
+      "text/x-c++hdr" "text/x-c++src" "text/x-chdr" "text/x-csrc" "text/x-java"
+      "text/x-makefile" "text/x-moc" "text/x-pascal" "text/x-tcl" "text/x-tex"
+      "text/x-python" "text/x-log" "text/markdown" "text/csv" "application/json"
+    ] (t: "pluma.desktop")
+    # Pictures open in the picture viewer, not the web browser.
+    // lib.genAttrs [
+      "image/jpeg" "image/png" "image/gif" "image/webp" "image/bmp" "image/tiff"
+      "image/svg+xml"
+    ] (t: "eom.desktop")
+    # Music and video open in VLC, and stay with it if another program that
+    # plays them is installed later.
+    // lib.genAttrs [
+      "audio/mpeg" "audio/mp4" "audio/aac" "audio/flac" "audio/x-flac" "audio/ogg"
+      "audio/x-vorbis+ogg" "audio/opus" "audio/x-opus+ogg" "audio/x-wav" "audio/wav"
+      "audio/x-ms-wma" "audio/x-m4a" "audio/x-aiff" "audio/x-mpegurl" "audio/x-scpls"
+      "video/mp4" "video/mpeg" "video/x-matroska" "video/webm" "video/quicktime"
+      "video/x-msvideo" "video/x-ms-wmv" "video/x-flv" "video/ogg" "video/mp2t"
+      "video/3gpp"
+    ] (t: "vlc.desktop")
+    // {
     # Postroom is the email program: Control+Alt+E and mail links open it.
     # People can pick Evolution or Thunderbird in Default Programs instead.
     "x-scheme-handler/mailto" = "io.github.postroom.Postroom.desktop";
