@@ -21,7 +21,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     # Linda, the screen reader, from its author's GitHub.
-    linda.url = "github:Mudb0y/linda";
+    linda.url = "github:getlinda/linda";
 
     # Postroom, the email program, from its own GitHub (postroom.nix).
     postroom.url = "github:chasecichorz/postroom";
@@ -33,7 +33,10 @@
     station.flake = false;
 
     # Home Manager looks after the settings in each person's home folder.
-    home-manager.url = "github:nix-community/home-manager";
+    # The release that goes with the NixOS release above. Home Manager's
+    # main branch moves on to the next release and then warns that its
+    # version and NixOS's don't match.
+    home-manager.url = "github:nix-community/home-manager/release-26.11";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 

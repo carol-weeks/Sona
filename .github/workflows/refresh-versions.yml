@@ -1,0 +1,71 @@
+# Once a week, looks for newer versions of what Sona is built from (NixOS
+# and its programs, Linda, Postroom, Station, Home Manager) and, if there
+# are any, opens a pull request into main with the refreshed version list
+# (flake.lock).
+#
+# Without this, Sona computers only get new programs, such as web browser
+# security fixes, when someone remembers to refresh the list by hand.
+#
+# It does not merge anything. A person merges the pull request, after the
+# new versions have been built and tried: a new Linda or NixOS that doesn't
+# work would reach every Sona computer with its next update. The job only
+# checks that Sona's system still evaluates with the new versions, which
+# catches settings that were renamed or removed, not programs that fail to
+# build or don't work.
+name: Refresh versions
+
+on:
+  schedule:
+    - cron: "0 12 * * 1"   # Mondays, 12:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Look for newer versions
+        id: update
+        run: |
+          nix flake update 2>&1 | tee update.log
+          if git diff --quiet flake.lock; then
+            echo "changed=no" >> "$GITHUB_OUTPUT"
+            echo "Everything is already the newest version."
+          else
+            echo "changed=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check that Sona still evaluates
+        if: steps.update.outputs.changed == 'yes'
+        run: nix eval --raw .#nixosConfigurations.sona-iso.config.system.build.toplevel.drvPath
+      - name: Open the pull request
+        if: steps.update.outputs.changed == 'yes'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "Sona version refresh"
+          git config user.email "noreply@github.com"
+          git checkout -B refresh-versions-weekly
+          git add flake.lock
+          git commit -m "Refresh versions: $(date -u +'%B %-d, %Y')"
+          git push --force origin refresh-versions-weekly
+          {
+            echo "The weekly look for newer versions of what Sona is built from found these:"
+            echo
+            echo '```'
+            grep -E "Updated input|→" update.log | sed 's/?narHash=[^ ]*//'
+            echo '```'
+            echo
+            echo "Sona's system evaluates with them. Nothing was built or tried, so build it and check that Linda talks before merging."
+          } > body.md
+          gh pr create --base main --head refresh-versions-weekly \
+            --title "Refresh versions: $(date -u +'%B %-d, %Y')" --body-file body.md \
+            || gh pr edit refresh-versions-weekly --body-file body.md
