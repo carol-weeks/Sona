@@ -30,11 +30,11 @@
         "openevv": "openevv"
       },
       "locked": {
-        "lastModified": 1796201020,
-        "narHash": "sha256-MdXSXqOR4hSb/MpsAvT/zVaaNbR/mOE4KiztESBngdg=",
+        "lastModified": 1796315354,
+        "narHash": "sha256-+bFRJMOz61ZKktCTwaWYtSIzTOn06EU7LPP3c56Rl0E=",
         "owner": "getlinda",
         "repo": "linda",
-        "rev": "77dd73a4acc7de4e1b19ea275a347542cb0af52e",
+        "rev": "c733565c1fde73a5dbb338f1bb40918c66a9e983",
         "type": "github"
       },
       "original": {
