@@ -162,23 +162,23 @@
         "linda": "linda",
         "nixpkgs": "nixpkgs_2",
         "postroom": "postroom",
-        "sona-radio": "sona-radio",
+        "sona-media-center": "sona-media-center",
         "station": "station"
       }
     },
-    "sona-radio": {
+    "sona-media-center": {
       "flake": false,
       "locked": {
-        "lastModified": 1796293554,
-        "narHash": "sha256-BpTRPE5UBV42n86Xlp3QH+e4hL2q9iVrlMjAfT8mrJU=",
+        "lastModified": 1796294917,
+        "narHash": "sha256-/QR/gE+QVBk/Fn3KkzWU8hYhsYRrlWTF9ZZ+boTl8RM=",
         "owner": "jhdrummer3",
-        "repo": "sona-radio",
-        "rev": "53c4a78a3e0e805269eba7be1d6f57363b6ae5d9",
+        "repo": "sona-media-center",
+        "rev": "0f07b82280c1d0aaef761d8f79bb672bf93137ab",
         "type": "github"
       },
       "original": {
         "owner": "jhdrummer3",
-        "repo": "sona-radio",
+        "repo": "sona-media-center",
         "type": "github"
       }
     },
