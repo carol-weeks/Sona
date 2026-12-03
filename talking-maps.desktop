@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Talking Maps
+GenericName=Maps and Weather
+Comment=Weather, maps, nearby places, directions and alerts that talk
+Exec=talking-maps
+Icon=applications-internet
+Terminal=false
+Categories=Utility;Maps;
+Keywords=map;maps;weather;rain;forecast;alerts;traffic;directions;nearby;address;zip;flight;
