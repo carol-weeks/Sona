@@ -348,7 +348,16 @@ def ring_window(kind, ident, label):
         return False
     d.connect("key-press-event", on_key)
     d.show_all()
-    d.present()
+    # Give it the keyboard, so the screen reader reads it: a window from
+    # a background program is otherwise left behind what is in front.
+    d.show_all()
+    try:
+        import gi
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import GdkX11
+        d.present_with_time(GdkX11.x11_get_server_time(d.get_window()))
+    except Exception:  # noqa: BLE001
+        d.present()
     answer = d.run()
     d.destroy()
     subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "^paplay .*" +

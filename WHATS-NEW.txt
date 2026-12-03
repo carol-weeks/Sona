@@ -10,6 +10,17 @@ says.
 December 3, 2026
 ----------------
 
+- If Get Help was left switched on from before today, Sona switches
+  it off at your next login, and tells you. Until today every Sona
+  computer used one key for Get Help, and that key was public, so a
+  computer with Get Help left on could have been reached by a stranger.
+  Linda restarts once for this. If Get Help was off, nothing happens.
+
+- Windows that Sona opens by itself are read. The update notice, the
+  "Wi-Fi keeps dropping" window and the Talking Clock's alarm window
+  could open behind what you were doing, where the screen reader never
+  read them. They now come to the front.
+
 - Sona Assist helpers can work on your desktop, not only at a command
   line. When you ask for help (Control+Alt+H), the helper can switch on
   Linda Remote for you, and then hears and controls your desktop the

@@ -647,7 +647,15 @@ def offer(ssid, found, options):
     d.set_default_response(2)
     d.set_keep_above(True)
     d.set_position(Gtk.WindowPosition.CENTER)
-    d.present()
+    # Give it the keyboard, so the screen reader reads it: a window from
+    # a background program is otherwise left behind what is in front.
+    d.show_all()
+    try:
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import GdkX11
+        d.present_with_time(GdkX11.x11_get_server_time(d.get_window()))
+    except Exception:  # noqa: BLE001
+        d.present()
     say("Your Wi-Fi keeps dropping. A window has opened with what Sona can do about it. "
         "Nothing changes unless you choose.")
     answer = d.run()
