@@ -10,6 +10,13 @@ says.
 December 2, 2026
 ----------------
 
+- Shift+F10 now opens the context menu in every program. It already
+  did in programs such as Caja and Pluma, but not in TeamTalk and other
+  programs built with Qt, which only listened for the applications key
+  that many laptop keyboards don't have. Sona now makes Shift+F10 act
+  as that key. Plain F10 is unchanged. It starts working after you log
+  out and back in, or restart, following the update.
+
 - You can remove all older system versions at once. Sona keeps older
   versions so you can go back, and each one is a line in the boot menu,
   which makes the menu long to arrow through. When the computer works
