@@ -100,7 +100,9 @@ the screen reader is not talking. It speaks by itself.
 5. Wait. A trusted Sona helper is told that you are waiting. When one
    connects, you are told. The helper works on your computer from a
    command line, as the administrator, so they can read and change
-   anything on it.
+   anything on it. If it suits the problem better, the helper can also
+   switch on Linda Remote for you, and then hears and controls your
+   desktop the way you do. Linda restarts when that happens.
 6. Press Enter to end it. After that nobody can connect.
 
 Nothing is left behind afterwards: no account, no password, no setting.

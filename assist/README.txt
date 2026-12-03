@@ -34,6 +34,10 @@ How a session works
    tunnel from the help server to it.
 3. The help desk tells the helpers' computers, which say it aloud.
 4. A helper accepts and logs in through the tunnel as the administrator.
+   The helper chooses Desktop or Command line. Desktop switches Linda
+   Remote on for the person, with a key made for that one time, and asks
+   the helper's own Linda to connect, so the helper hears and controls
+   the desktop and needs no command line. It goes off with the session.
 5. When the person presses Enter, or four hours pass, or the computer is
    restarted, the login service and the tunnel are gone. Nothing is left
    behind: no account, no password, no setting.
