@@ -10,6 +10,16 @@ says.
 December 3, 2026
 ----------------
 
+- Choose your screen reader. Sona starts Linda, as before, and nothing
+  changes unless you choose. In Sona Manager's Speech category, "Screen
+  reader" now lets you pick Orca instead. Each person on the computer
+  has their own choice. If the one you chose doesn't start, Linda
+  starts in its place and tells you, so you are never left without
+  speech. Control+Alt+N restarts whichever one you chose. In the
+  terminal: sona-reader use orca, or sona-reader use linda. Getting
+  help through Linda Remote and speech in Windows games still need
+  Linda.
+
 - If Get Help was left switched on from before today, Sona switches
   it off at your next login, and tells you. Until today every Sona
   computer used one key for Get Help, and that key was public, so a

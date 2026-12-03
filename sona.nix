@@ -145,6 +145,7 @@ let
     '';
   });
   sona-dictate = pkgs.callPackage ./dictate.nix { };
+  sona-reader = pkgs.callPackage ./reader.nix { };
   sona-assist = pkgs.callPackage ./assist.nix { };
   # Runs a Windows program with Wine when it's opened in the file manager.
   # Wine's own entry misses the type file managers give .exe files
@@ -269,18 +270,23 @@ in
   # instructions say it must be on.
   services.gnome.at-spi2-core.enable = true;
 
-  # Start Linda every time you log in. This makes a MATE startup entry for it.
+  # Start the screen reader every time you log in. This makes a MATE
+  # startup entry for it. sona-reader (reader.nix) starts Linda, unless
+  # the person logging in chose another screen reader, and falls back to
+  # Linda if that one doesn't come up.
   environment.etc."xdg/autostart/linda.desktop".text = ''
     [Desktop Entry]
     Type=Application
-    Name=Linda
-    Comment=Start the Linda screen reader at login
-    Exec=linda
+    Name=Screen reader
+    Comment=Start the screen reader at login (Linda, unless you chose another)
+    Exec=sona-reader start
     X-MATE-Autostart-Phase=Applications
     NoDisplay=true
   '';
 
-  # Linda is the only screen reader. Orca was removed on 2026-11-29.
+  # Linda is the screen reader everyone starts with. Orca is installed
+  # too, for people who choose it in Sona Manager's Speech category; it
+  # never starts by itself (home.nix), only through sona-reader.
 
   # speech-dispatcher, the speech service other programs talk through:
   # Fenrir on the text consoles, RS Games, TeamTalk's announcements, spd-say.
@@ -505,6 +511,8 @@ in
     pkgs.ifuse
     # Dictation: Control+Alt+V, talk, Control+Alt+V again (dictate.nix).
     sona-dictate
+    sona-reader
+    pkgs.orca
     # Sona Assist: ask a trusted helper to connect and fix this computer,
     # even when the screen reader isn't talking (assist.nix).
     sona-assist

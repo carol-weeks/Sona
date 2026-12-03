@@ -78,9 +78,10 @@ in
 
     # ===== Your MATE settings from Arch =====
 
-    # Control+Alt+T opens a terminal. Control+Alt+N starts Linda, as it
-    # starts NVDA on Windows: if Linda was closed it comes back, and if it
-    # is running it restarts.
+    # Control+Alt+T opens a terminal. Control+Alt+N starts the screen
+    # reader, as it starts NVDA on Windows: if it was closed it comes
+    # back, and if it is running it restarts. That is Linda, unless you
+    # chose another (sona-reader, reader.nix).
     "org/mate/marco/global-keybindings" = {
       run-command-terminal = "<Primary><Alt>t";
       run-command-1 = "<Primary><Alt>n";
@@ -105,7 +106,7 @@ in
       show-desktop = "<Mod4>d";
     };
     "org/mate/marco/keybinding-commands" = {
-      command-1 = "linda";
+      command-1 = "sona-reader restart";
       command-2 = "sona-dictate";
       command-3 = "sona-clock now";
       command-4 = "sona-menu";
