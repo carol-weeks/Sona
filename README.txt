@@ -322,9 +322,13 @@ shortcuts for those same buttons.
 - Recent Changes (Alt+R): the changes made with Sona Manager, newest
   first. Undo the selected change (or Enter on one) goes back to how
   things were before it.
-- Update and Help (Alt+T): check for updates, update everything, undo
-  the last change, get help from the developer or a sighted helper, and
-  set up your fingerprint.
+- Update and Help (Alt+T): check for updates, undo the last change, get
+  help from the developer or a sighted helper, and set up your
+  fingerprint. Check for updates looks for new versions and, if there
+  are any, asks whether to install them now. If you say not now, an
+  "Install pending updates" button appears here for later. Sona also
+  checks each time you log in, and a notification says whether there
+  are updates.
   "Stable or testing version" chooses which Sona this computer gets:
   see Stable and testing below.
   When an update changes something that only takes effect after a
@@ -512,8 +516,8 @@ configuration.nix as above.
 Updating
 --------
 
-Update everything in Sona Manager gets the newest Sona: new Sona Manager
-features, and the newest fixes for NixOS, Linda and your programs. In a
+Check for updates in Sona Manager, and saying yes when it asks, gets the
+newest Sona: new Sona Manager features, and the newest fixes for NixOS, Linda and your programs. In a
 terminal, the same thing is:
 
     sona update

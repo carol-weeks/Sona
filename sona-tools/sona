@@ -3295,7 +3295,7 @@ def health_check():
             days = int((time.time() - last) / 86400)
             if days > 45:
                 warn(f"Sona hasn't been updated for {days} days.",
-                     "Use Update everything in the Update and Help category.")
+                     "Use Check for updates in the Update and Help category.")
             else:
                 ok(f"Sona is up to date enough (updated {days} days ago).")
     return out
@@ -4143,8 +4143,9 @@ TOUR = [
      "Control+Alt+V again. What you said is typed where you are. It works on "
      "this computer only; nothing you say is sent anywhere."),
     ("Updates and help",
-     "Update everything, in Sona Manager's Update and Help category, brings "
-     "new versions of Sona, Linda and your programs, and Undo goes back if an "
+     "Check for updates, in Sona Manager's Update and Help category, finds "
+     "new versions of Sona, Linda and your programs and asks whether to "
+     "install them. Sona also checks each time you log in. Undo goes back if an "
      "update causes trouble. What's new in Sona, on your desktop, lists every "
      "change. For help, Get Help from the Developer lets Sona's developer "
      "connect with Linda Remote, and "
@@ -4264,6 +4265,43 @@ def check_updates():
 
 STATE_DIR = os.path.expanduser("~/.local/state/sona")
 LAST_CHECK = os.path.join(STATE_DIR, "last-update-check")
+# Updates that were found and not installed ("Not now"): what they are, so
+# Sona Manager can show its Install pending updates button.
+PENDING_UPDATES = os.path.join(STATE_DIR, "updates-pending.json")
+WHERE_TO_UPDATE = ("To install them later, open Sona Manager, go to the Update and "
+                   "Help category, and press Install pending updates.")
+
+
+def pending_updates():
+    """The updates found earlier and not installed yet, or [] if none."""
+    found = load_json(PENDING_UPDATES, [])
+    return found if isinstance(found, list) else []
+
+
+def set_pending_updates(changed):
+    try:
+        if changed:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            with open(PENDING_UPDATES, "w") as f:
+                json.dump(list(changed), f)
+        elif os.path.exists(PENDING_UPDATES):
+            os.remove(PENDING_UPDATES)
+    except OSError:
+        pass
+
+
+def toast(title, text):
+    """A notification in the corner of the screen, which the screen reader
+    reads out; it needs no answer and goes away by itself."""
+    try:
+        subprocess.run(["gdbus", "call", "--session",
+                        "--dest", "org.freedesktop.Notifications",
+                        "--object-path", "/org/freedesktop/Notifications",
+                        "--method", "org.freedesktop.Notifications.Notify",
+                        "Sona", "0", "", title, text, "[]", "{}", "10000"],
+                       capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def google_notice_once(accounts):
@@ -4293,10 +4331,12 @@ def google_notice_once(accounts):
 
 def notify_at_login():
     """Run at login and stay running: wait a minute for the network, then
-    check for updates at most once a day for as long as you're logged in
-    (people who never log out still hear about updates), and if there are
-    any, ask in a normal window (MATE's panel notifications are hard to use
-    with a screen reader)."""
+    check for updates, and say in a notification whether there are any. If
+    there are, ask in a normal window whether to install them (a
+    notification can't be answered easily with a screen reader). After
+    that, check again once a day for as long as you're logged in, so people
+    who never log out still hear about updates; those later checks only
+    speak up when there is something to install."""
     import time
     note_session_system()
     try:
@@ -4310,18 +4350,20 @@ def notify_at_login():
         google_notice_once(accounts)
     except Exception:  # noqa: BLE001  (a notice must never stop the update check)
         pass
+    check_once(at_login=True)
     while True:
+        time.sleep(3600)
         try:
             due = time.time() - os.path.getmtime(LAST_CHECK) >= 20 * 3600
         except OSError:
             due = True
         if due:
             check_once()
-        time.sleep(3600)
 
 
-def check_once():
-    """Check for updates once, and offer them if there are any."""
+def check_once(at_login=False):
+    """Check for updates once, and offer them if there are any. At login,
+    also say when there are none."""
     import time
     try:
         changed = check_updates()
@@ -4331,7 +4373,13 @@ def check_once():
     with open(LAST_CHECK, "w") as f:
         f.write(str(int(time.time())))
     if not changed:
+        set_pending_updates(None)
+        if at_login:
+            toast("Sona is up to date", "There are no updates to install.")
         return 0
+    if at_login:
+        toast("Updates are available for Sona",
+              "A window is asking whether to install them now.")
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk
@@ -4340,10 +4388,10 @@ def check_once():
                           text="Updates are available for Sona.")
     d.set_title("Sona updates")
     d.format_secondary_text("New versions of: " + ", ".join(changed) +
-                            ". Update now? It can take a while, and asks for "
-                            "your password.")
+                            ". Install them now? It can take a while, and asks "
+                            "for your password.")
     d.add_button("_Not now", Gtk.ResponseType.NO)
-    d.add_button("_Update now", Gtk.ResponseType.YES)
+    d.add_button("_Install now", Gtk.ResponseType.YES)
     d.set_default_response(Gtk.ResponseType.YES)
     d.set_keep_above(True)
     answer = d.run()
@@ -4351,6 +4399,17 @@ def check_once():
     if answer == Gtk.ResponseType.YES:
         me = os.path.realpath(sys.argv[0])
         subprocess.Popen([me, "gui", "--update"], start_new_session=True)
+        return 0
+    # Not now: remember them, and say where to install them later.
+    set_pending_updates(changed)
+    d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO,
+                          buttons=Gtk.ButtonsType.OK,
+                          text="The updates were not installed.")
+    d.set_title("Sona updates")
+    d.format_secondary_text(WHERE_TO_UPDATE)
+    d.set_keep_above(True)
+    d.run()
+    d.destroy()
     return 0
 
 
@@ -5375,14 +5434,15 @@ send to someone helping you.
 Recent Changes: the changes made with Sona Manager, newest first. Enter
 on one goes back to how things were before it.
 
-Update and Help: check for updates, update everything, undo the last
+Update and Help: check for updates and install them, undo the last
 change, get help from the developer, and set up your fingerprint.
 
 Log: everything Sona Manager has said, to read again.
 
 F10 opens the Actions menu. Other keys anywhere in the window:
 Control+F: search for new software.
-Control+U: update everything. (Check for Updates is in the Actions menu.)
+Control+U: check for updates. If there are any, you choose whether to
+install them now.
 Control+Z: undo the last change.
 Control+H: get help from the developer. Linda connects to Linda Remote
 so Sona's developer can control your computer with you. Stop Getting Help
@@ -5515,8 +5575,8 @@ def run_gui(update=False, tab=None):
                 ("_Try Selected Program", self.try_selected, "t", None),
                 ("_Uninstall Selected Program", self.remove_selected, "Delete", None),
                 (None, None, None, None),
-                ("_Check for Updates", self.check, None, None),
-                ("Update _Everything", self.update, "<Control>u", accel),
+                ("_Check for Updates", self.check, "<Control>u", accel),
+                ("Install _Pending Updates", self.install_pending, None, None),
                 ("U_ndo Last Change", self.undo, "<Control>z", accel),
                 ("Stable or Testing _Version...", self.track, None, None),
                 (None, None, None, None),
@@ -5759,8 +5819,13 @@ def run_gui(update=False, tab=None):
             # Update and Help category: the buttons.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             buttons = []
+            # Install pending updates is only there when a check found
+            # updates and they weren't installed.
+            self.pending_btn = Gtk.Button.new_with_label("Install pending updates")
+            self.pending_btn.connect("clicked", lambda w: self.install_pending())
+            self.pending_btn.set_no_show_all(True)
             for label, cb in (("_Check for updates", self.check),
-                              ("Update every_thing", self.update),
+                              (None, self.pending_btn),
                               ("Und_o last change", self.undo),
                               ("Stable or testi_ng version...", self.track),
                               ("Get help from the de_veloper", lambda: self.get_help(True)),
@@ -5768,10 +5833,15 @@ def run_gui(update=False, tab=None):
                               ("Get help from a sighted helper (TeamViewer)",
                                self.sighted_help),
                               ("Done with sighted help", self.sighted_help_stop)):
-                b = Gtk.Button.new_with_label(nm(label))
-                b.connect("clicked", lambda w, f=cb: f())
+                if label is None:
+                    b = cb
+                else:
+                    b = Gtk.Button.new_with_label(nm(label))
+                    b.connect("clicked", lambda w, f=cb: f())
                 page.pack_start(b, False, False, 0)
                 buttons.append(b)
+            self.refresh_pending()
+            page.on_show = self.refresh_pending
             self.speak_check = Gtk.CheckButton.new_with_label(
                 "Speak progress of updates and installs (while Linda is running)")
             self.speak_check.set_active(load_json(MANAGER_PREFS, {}).get("speak_progress", True))
@@ -6235,8 +6305,24 @@ def run_gui(update=False, tab=None):
                       lambda r, e: self.say(("Error: " if e else "") + r))
 
         def update(self):
-            if self.need_installed():
-                self.start_update()
+            self.check()
+
+        def refresh_pending(self):
+            """Show Install pending updates only while updates are waiting."""
+            waiting = pending_updates()
+            self.pending_btn.set_label(
+                "Install pending updates: " + ", ".join(waiting) if waiting
+                else "Install pending updates")
+            self.pending_btn.set_visible(bool(waiting))
+
+        def install_pending(self):
+            if not self.need_installed():
+                return
+            if not pending_updates():
+                self.tell("No updates are waiting. Use Check for updates to look "
+                          "for new ones.", False)
+                return
+            self.start_update()
 
         def start_update(self):
             self.work("Updating everything. This can take a while. You may be "
@@ -6249,6 +6335,9 @@ def run_gui(update=False, tab=None):
             do it now, so nobody waits for a change that can't show up yet."""
             self.refresh_mine()
             self.refresh_popular()
+            if not error:
+                set_pending_updates(None)
+            self.refresh_pending()
             kind, words = ("", "") if error else finish_advice()
             if not kind:
                 self.tell((result + " " + words).strip(), error)
@@ -6275,14 +6364,39 @@ def run_gui(update=False, tab=None):
             if not self.need_installed():
                 return
 
-            def fn(log):
-                changed = check_updates()
-                if changed:
-                    return ("Updates are available for: " + ", ".join(changed) +
-                            ". Press Control+U to update.")
-                return "Everything is up to date."
-            self.work("Checking for updates.", fn,
-                      lambda r, e: self.tell(r, e))
+            def found(changed, error):
+                if error:
+                    self.tell(changed, True)
+                    return
+                if not changed:
+                    set_pending_updates(None)
+                    self.refresh_pending()
+                    self.tell("Everything is up to date. There is nothing to install.",
+                              False)
+                    return
+                text = "Updates are available."
+                detail = ("New versions of: " + ", ".join(changed) + ". Install them "
+                          "now? It can take a while, and asks for your password.")
+                self.say(text + " " + detail)
+                d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                      message_type=Gtk.MessageType.QUESTION,
+                                      buttons=Gtk.ButtonsType.NONE, text=text)
+                d.format_secondary_text(detail)
+                d.add_button("_Not now", Gtk.ResponseType.NO)
+                d.add_button("_Install now", Gtk.ResponseType.YES)
+                d.set_default_response(Gtk.ResponseType.YES)
+                answer = d.run()
+                d.destroy()
+                if answer == Gtk.ResponseType.YES:
+                    self.start_update()
+                    return
+                # Not now: keep them, show the button for them, and say where it is.
+                set_pending_updates(changed)
+                self.refresh_pending()
+                self.tell("The updates were not installed. " + WHERE_TO_UPDATE
+                          + " The button is in this window now, after Check for "
+                          "updates.", False)
+            self.work("Checking for updates.", lambda log: check_updates(), found)
 
         def track(self):
             if not self.need_installed():
