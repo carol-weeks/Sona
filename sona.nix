@@ -179,13 +179,19 @@ in
   # computer set to use 6 GHz (sona-wifi band 6) could start with no
   # Wi-Fi.
   hardware.wirelessRegulatoryDatabase = true;
-  systemd.services.sona-wifi-country = {
+  # Not on the install disc: its time zone is always the built-in one
+  # (US Central), wherever it is started, and the wrong country's rules
+  # can hide networks. An installed computer has the time zone its owner
+  # chose.
+  systemd.services.sona-wifi-country = lib.mkIf (config.sona.flake != "") {
     description = "Set the Wi-Fi country from the time zone";
     wantedBy = [ "multi-user.target" ];
     before = [ "NetworkManager.service" ];
     after = [ "systemd-modules-load.service" ];
     path = [ pkgs.iw pkgs.kmod pkgs.coreutils pkgs.gawk ];
     serviceConfig.Type = "oneshot";
+    # Never hold up the network for long if a Wi-Fi driver hangs.
+    serviceConfig.TimeoutStartSec = 10;
     script = ''
       zone=$(readlink -f /etc/localtime)
       zone=''${zone#*/zoneinfo/}
@@ -422,12 +428,17 @@ in
     enable = true;
     extraBackends = [ pkgs.sane-airscan ];
   };
-  users.users.${config.services.displayManager.autoLogin.user} = {
-    extraGroups = lib.mkIf on.scanning [ "scanner" "lp" ];
-    # For speech at the text console login; see "Logging in at the text
-    # console" further up.
-    linger = lib.mkIf config.sona.consoleLogin true;
-  };
+  # (Nothing is set here when nobody logs in automatically, so that
+  # clearing the automatic login doesn't stop the system building.)
+  users.users = let user = config.services.displayManager.autoLogin.user; in
+    lib.optionalAttrs (user != null) {
+      ${user} = {
+        extraGroups = lib.mkIf on.scanning [ "scanner" "lp" ];
+        # For speech at the text console login; see "Logging in at the text
+        # console" further up.
+        linger = lib.mkIf config.sona.consoleLogin true;
+      };
+    };
 
   # Evolution, for email, contacts and calendar. Turning it on this way
   # also starts the background services it needs.
@@ -634,7 +645,9 @@ in
   # Syncthing, which keeps folders in sync with your other devices. It runs
   # as the person who logs in automatically, with its settings in
   # ~/.local/state/syncthing. Open it from the menu (Syncthing Web UI).
-  services.syncthing = let user = config.services.displayManager.autoLogin.user; in {
+  # It needs someone to run as, so it stays off when nobody logs in
+  # automatically.
+  services.syncthing = let user = config.services.displayManager.autoLogin.user; in lib.mkIf (user != null) {
     enable = on.syncthing;
     inherit user;
     # Lets other devices on your network find and sync with this one.
