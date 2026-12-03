@@ -172,6 +172,33 @@ in
   # NetworkManager: the panel icon and nmcli.
   networking.networkmanager.enable = true;
 
+  # The Wi-Fi country, from the time zone (America/Chicago is the US), set
+  # at startup. Without it Wi-Fi starts out in a careful worldwide mode
+  # where 6 GHz networks can't be found, and only learns the country from
+  # a router after connecting, then forgets it on every disconnect. So a
+  # computer set to use 6 GHz (sona-wifi band 6) could start with no
+  # Wi-Fi.
+  hardware.wirelessRegulatoryDatabase = true;
+  systemd.services.sona-wifi-country = {
+    description = "Set the Wi-Fi country from the time zone";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "NetworkManager.service" ];
+    after = [ "systemd-modules-load.service" ];
+    path = [ pkgs.iw pkgs.kmod pkgs.coreutils pkgs.gawk ];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      zone=$(readlink -f /etc/localtime)
+      zone=''${zone#*/zoneinfo/}
+      country=$(awk -F'\t' -v z="$zone" '$3 == z { print $1; exit }' \
+        ${pkgs.tzdata}/share/zoneinfo/zone.tab)
+      if [ -n "$country" ]; then
+        modprobe cfg80211 || true
+        iw reg set "$country" || true
+        echo "Wi-Fi country: $country (time zone $zone)"
+      fi
+    '';
+  };
+
   # iPhone and iPad: internet through the phone's Personal Hotspot over a
   # USB cable, and access to the phone's files. usbmuxd pairs with the
   # phone (the phone asks "Trust this computer?"); after that the phone

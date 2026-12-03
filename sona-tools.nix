@@ -46,6 +46,7 @@ let
       install -Dm755 sona-clock $out/bin/sona-clock
       install -Dm755 sona-menu $out/bin/sona-menu
       install -Dm755 sona-sound $out/bin/sona-sound
+      install -Dm755 sona-wifi $out/bin/sona-wifi
       # Talking Clock: its window in the menu, and its background part
       # (chimes, alarms, timers) from login on.
       mkdir -p $out/share/applications
@@ -91,6 +92,16 @@ let
       Name=Choose a sound card, if there is more than one
       Exec=sona-sound pick --once
       NoDisplay=true
+      EOF
+      # Watches for Wi-Fi that keeps dropping while trying a 6 GHz band the
+      # computer can't use, and offers to stay on another band (sona-wifi).
+      cat > $out/etc/xdg/autostart/sona-wifi-watch.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Offer a fix when Wi-Fi keeps dropping
+      Exec=sona-wifi watch
+      NoDisplay=true
+      X-MATE-AutoRestart=true
       EOF
       cat > $out/etc/xdg/autostart/sona-menu-key.desktop <<EOF
       [Desktop Entry]
@@ -145,7 +156,7 @@ let
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';
     postFixup = ''
-      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped; do
+      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped; do
         [ -e $out/bin/$f ] && sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/$f
       done
     '';
@@ -383,6 +394,8 @@ in
         "${sona-manager}/etc/xdg/autostart/sona-menu-key.desktop";
       environment.etc."xdg/autostart/sona-sound-pick.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-sound-pick.desktop";
+      environment.etc."xdg/autostart/sona-wifi-watch.desktop".source =
+        "${sona-manager}/etc/xdg/autostart/sona-wifi-watch.desktop";
 
       environment.etc."sona/flake" = lib.mkIf (config.sona.flake != "") {
         text = config.sona.flake;
