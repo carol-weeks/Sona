@@ -1264,6 +1264,35 @@ CLOUD_KINDS = [
 ]
 CLOUD_DIR = os.path.expanduser("~/Cloud")
 
+# Google limits how fast programs like the one behind the Cloud folder may
+# ask it things, so the first look into a Google Drive folder takes up to a
+# minute, and the folder looks empty until the answer comes. People took
+# that for "broken", so it is said wherever they meet it.
+GOOGLE_DRIVE = "Google Drive"
+GOOGLE_SLOW = ("Google Drive works, but Google answers slowly. The first time you "
+               "open a folder it can look empty for up to a minute before its files "
+               "appear. It is not broken: wait a little, then press F5 in the file "
+               "manager. After that the folder opens quickly for the rest of the day.")
+GOOGLE_NOTE = os.path.join(CLOUD_DIR, "Read me - Google Drive is slow at first.txt")
+
+
+def google_note_sync(accounts):
+    """Keep a note about the wait next to the Google Drive folders, in the
+    Cloud folder, for as long as there is a Google Drive account."""
+    try:
+        if any(kind == GOOGLE_DRIVE for _, kind, _ in accounts):
+            if not os.path.exists(GOOGLE_NOTE):
+                os.makedirs(CLOUD_DIR, exist_ok=True)
+                with open(GOOGLE_NOTE, "w") as f:
+                    f.write("About Google Drive in this folder\n\n" + GOOGLE_SLOW + "\n\n"
+                            "Changes you make on another device show up here within "
+                            "about a minute.\n\nThis note is kept by Sona Manager and "
+                            "goes away if you remove your Google Drive accounts.\n")
+        elif os.path.exists(GOOGLE_NOTE):
+            os.remove(GOOGLE_NOTE)
+    except OSError:
+        pass
+
 
 def split_host_port(host, port):
     """Allow "name:2222" or "[::1]:2222" in the address box: the port typed
@@ -1297,6 +1326,7 @@ def cloud_accounts():
         kind = kind.strip()
         found.append((name.strip(), kinds.get(kind, kind),
                       os.path.ismount(os.path.join(CLOUD_DIR, name.strip()))))
+    google_note_sync(found)
     return found
 
 
@@ -1332,12 +1362,8 @@ def cloud_add(name, kind, settings, log=print):
         raise RuntimeError(f"Couldn't add it: {reason}")
     done = cloud_show(name, log)
     if kind == "drive":
-        # Google limits how fast programs like this one may ask it things,
-        # so the first look into a folder is slow, and it looks empty until
-        # the answer comes.
-        done += (" Google Drive is slow to answer: the first time you open a "
-                 "folder it can look empty for up to a minute before its files "
-                 "appear. Wait, then press F5 in the file manager.")
+        cloud_accounts()  # writes the note into the Cloud folder
+        done += " " + GOOGLE_SLOW
     return done
 
 
@@ -4092,6 +4118,31 @@ STATE_DIR = os.path.expanduser("~/.local/state/sona")
 LAST_CHECK = os.path.join(STATE_DIR, "last-update-check")
 
 
+def google_notice_once(accounts):
+    """Tell someone who has a Google Drive account, once, in a normal
+    window, that the wait is Google's and not a fault. Sent to every
+    computer with the update that brought it, since people who added Google
+    Drive earlier never saw the warning that is now shown when adding one."""
+    told = os.path.join(STATE_DIR, "told-google-drive-slow")
+    if os.path.exists(told) or not any(kind == GOOGLE_DRIVE for _, kind, _ in accounts):
+        return
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO,
+                          buttons=Gtk.ButtonsType.OK,
+                          text="About your Google Drive in the Cloud folder")
+    d.set_title("Sona: Google Drive")
+    d.format_secondary_text(
+        GOOGLE_SLOW + "\n\nThere is a note saying the same in your Cloud folder. "
+        "This message is shown once.")
+    d.set_keep_above(True)
+    d.run()
+    d.destroy()
+    os.makedirs(STATE_DIR, exist_ok=True)
+    open(told, "w").close()
+
+
 def notify_at_login():
     """Run at login and stay running: wait a minute for the network, then
     check for updates at most once a day for as long as you're logged in
@@ -4100,9 +4151,17 @@ def notify_at_login():
     with a screen reader)."""
     import time
     note_session_system()
+    try:
+        accounts = cloud_accounts()  # keeps the Google Drive note in the Cloud folder
+    except OSError:
+        accounts = []
     if not flake():
         return 0
     time.sleep(60)
+    try:
+        google_notice_once(accounts)
+    except Exception:  # noqa: BLE001  (a notice must never stop the update check)
+        pass
     while True:
         try:
             due = time.time() - os.path.getmtime(LAST_CHECK) >= 20 * 3600
@@ -8406,7 +8465,9 @@ def run_gui(update=False, tab=None):
                       "home folder, like any other folder. The buttons after the list "
                       "open the selected one in the file manager (Enter), and remove "
                       "it from this computer (Delete); the files in the account itself "
-                      "stay.")
+                      "stay. Google Drive is slow at first: a folder can look empty "
+                      "for up to a minute the first time you open it. Wait, then "
+                      "press F5.")
             self.cloud_list = self.make_list("Cloud accounts", None,
                                              "No accounts yet. Use Add a cloud account.")
             page.pack_start(self.titled("Cloud accounts", self.cloud_list), True, True, 0)
@@ -8427,9 +8488,12 @@ def run_gui(update=False, tab=None):
                     self.say("Couldn't read the cloud accounts: " + str(found))
                     return
                 keep = self.selected(self.cloud_list)
+                self.cloud_kinds = {n: kind for n, kind, _ in found}
                 self.fill(self.cloud_list, [
                     (n, f"{n}, {kind}, " + ("in the Cloud folder" if shown
-                                            else "not showing as a folder yet"))
+                                            else "not showing as a folder yet")
+                        + (", slow to show its files at first" if kind == GOOGLE_DRIVE
+                           else ""))
                     for n, kind, shown in found])
                 if keep:
                     self.reselect(self.cloud_list, keep)
@@ -8444,6 +8508,12 @@ def run_gui(update=False, tab=None):
                 self.work(f"Connecting {name}.", lambda log: cloud_show(name, log),
                           lambda r, e: (self.tell(r, e), self.refresh_cloud()))
                 return
+            if getattr(self, "cloud_kinds", {}).get(name) == GOOGLE_DRIVE:
+                slow = (f"Opening {name}. Google Drive is slow to answer: the folder "
+                        "may look empty for up to a minute. It is not broken. Wait, "
+                        "then press F5.")
+                self.say(slow)
+                say_aloud(slow)
             subprocess.Popen(["xdg-open", path], start_new_session=True)
 
         def cloud_delete(self):
@@ -8460,6 +8530,8 @@ def run_gui(update=False, tab=None):
             if not kind:
                 return
             label, how = next((l, h) for k, l, h in CLOUD_KINDS if k == kind)
+            if kind == "drive" and not self.ask(GOOGLE_SLOW + "\n\nAdd Google Drive?"):
+                return
             default = re.sub(r"[^A-Za-z0-9]+", "-", label.split(",")[0]).strip("-")
             fields = [("Name for this account (a folder of this name appears in Cloud):",
                        "text", default)]

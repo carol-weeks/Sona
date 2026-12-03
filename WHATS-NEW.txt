@@ -17,6 +17,12 @@ December 2, 2026
   another device still show up within about a minute. When you add a
   Google Drive account, Sona Manager says to expect the first wait. If
   a folder looks empty, wait a little and press F5 in the file manager.
+  So nobody takes the wait for a fault, Sona says it in several places:
+  before you add Google Drive, in the list of cloud accounts, each time
+  you open a Google Drive folder from Sona Manager, and in a short note
+  kept in the Cloud folder itself, next to your Google Drive folder. If
+  you already have a Google Drive account, a window tells you once,
+  about a minute after you log in.
 
 - Postroom, the email program: Enter on an account opens that
   account's Inbox. Before, Enter did nothing there, and only moving
