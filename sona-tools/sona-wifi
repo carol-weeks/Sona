@@ -547,6 +547,16 @@ def save_state(data):
     os.replace(STATE + ".new", STATE)
 
 
+def say(text):
+    """Say it aloud. The watcher has no window of its own to put it in.
+    "--": a text that starts with a dash is still text."""
+    try:
+        subprocess.run(["spd-say", "-P", "important", "--", text],
+                       capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def offer(ssid, found, options):
     """Ask what to do. Returns a band from options, "later" or "never"."""
     import gi
@@ -576,10 +586,15 @@ def offer(ssid, found, options):
     d.add_button(f"_Stay on {stay} GHz", 1)
     d.add_button("_Not now", 2)
     d.add_button("_Don't ask again for this network", 3)
-    d.set_default_response(6 if "6" in options else 1)
+    # This window comes up by itself, perhaps while you are typing. So
+    # Enter and Space land on "Not now", never on a button that takes
+    # Wi-Fi down, and it is announced, so you know what has opened.
+    d.set_default_response(2)
     d.set_keep_above(True)
     d.set_position(Gtk.WindowPosition.CENTER)
     d.present()
+    say("Your Wi-Fi keeps dropping. A window has opened with what Sona can do about it. "
+        "Nothing changes unless you choose.")
     answer = d.run()
     d.destroy()
     while Gtk.events_pending():
@@ -587,33 +602,45 @@ def offer(ssid, found, options):
     return {6: "6", 1: stay, 3: "never"}.get(answer, "later")
 
 
+def look(asked):
+    """One look for drops; asked is the networks asked about since login."""
+    state = load_state()
+    device, name = wifi_device()
+    base = base_of(name or "")
+    if not (state.get("ask") is not False and name and not six_copy(base)
+            and setting(base, "802-11-wireless.band") == ""):
+        return
+    ssid = ssid_of(base)
+    found = [d for d in drops(60) if d["ssid"] == ssid]
+    if (len(found) < DROPS_TO_OFFER or ssid in asked
+            or ssid in (state.get("never") or [])):
+        return
+    asked.add(ssid)
+    answer = offer(ssid, found, choices_for(device, base))
+    if answer in NM_BAND:
+        say("Changing the Wi-Fi band. Wi-Fi goes off for a moment. This can take a minute.")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            set_band(answer, base)
+        said = [line for line in out.getvalue().splitlines()
+                if not line.startswith("Progress: ")]
+        # Spoken: the answer has no window, and Wi-Fi was just off and on.
+        say(" ".join(said) or "The Wi-Fi band was not changed.")
+    elif answer == "never":
+        state = load_state()
+        state["never"] = sorted(set(state.get("never") or []) | {ssid})
+        save_state(state)
+
+
 def watch():
     time.sleep(FIRST_LOOK)
-    asked = set()   # networks asked about since login
+    asked = set()
     while True:
-        state = load_state()
-        device, name = wifi_device()
-        base = base_of(name or "")
-        if (state.get("ask") is not False and name and not six_copy(base)
-                and setting(base, "802-11-wireless.band") == ""):
-            ssid = ssid_of(base)
-            found = [d for d in drops(60) if d["ssid"] == ssid]
-            if (len(found) >= DROPS_TO_OFFER and ssid not in asked
-                    and ssid not in (state.get("never") or [])):
-                asked.add(ssid)
-                answer = offer(ssid, found, choices_for(device, base))
-                if answer in NM_BAND:
-                    out = io.StringIO()
-                    with contextlib.redirect_stdout(out):
-                        set_band(answer, base)
-                    said = [line for line in out.getvalue().splitlines()
-                            if not line.startswith("Progress: ")]
-                    subprocess.run(["notify-send", "Wi-Fi", " ".join(said)],
-                                   capture_output=True)
-                elif answer == "never":
-                    state = load_state()
-                    state["never"] = sorted(set(state.get("never") or []) | {ssid})
-                    save_state(state)
+        # Whatever goes wrong in one look, the next one still happens.
+        try:
+            look(asked)
+        except Exception as e:  # noqa: BLE001
+            print(f"sona-wifi watch: {e}", file=sys.stderr)
         time.sleep(LOOK_EVERY)
 
 
@@ -633,15 +660,25 @@ def main():
     if args == ["watch"]:
         watch()
         return 0
-    if args[:1] == ["ask"]:
-        data = load_state()
+    if args[:1] == ["ask"] and len(args) <= 2:
+        # Prints on or off and nothing else: Sona Manager's checkbox reads
+        # it. Anything that went wrong goes to the error output, with a
+        # code that says so.
+        data, code = load_state(), 0
         if args[1:2] in (["on"], ["off"]):
             data["ask"] = args[1] == "on"
             if data["ask"]:
                 data.pop("never", None)   # on again: ask about every network
-            save_state(data)
+            try:
+                save_state(data)
+            except OSError as e:
+                print(f"Couldn't save that: {e}", file=sys.stderr)
+                data, code = load_state(), 1
+        elif len(args) == 2:
+            print("Say on or off: sona-wifi ask off", file=sys.stderr)
+            code = 2
         print("on" if data.get("ask") is not False else "off")
-        return 0
+        return code
     print(__doc__)
     return 0 if args[:1] in (["-h"], ["--help"]) else 1
 
