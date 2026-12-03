@@ -20,6 +20,26 @@ December 3, 2026
   in the Now Playing menu. Pandora needs a Pandora account and only
   works in the United States. F1 lists every key.
 
+- The dictation key is now Alt+Shift+D. It was Control+Alt+V, which was
+  a hard stretch for the hand. Everything else about dictation is the
+  same: press it, talk, and press it again. Control+Alt+V no longer does
+  anything.
+
+- Progress bars in Sona Manager. Everything Sona Manager does that takes
+  time, such as installing a program, updating or cleaning up, now has a
+  progress bar that goes from 1 to 100 percent. Linda beeps for it, low
+  at 1 percent and rising to high at 100. Linda+U switches between
+  beeps, speech, both and nothing, as for any progress bar. To have beeps
+  and no speech, untick "Speak progress" in Sona Manager's Update and
+  Help category. Work that can't know how long it will take moves the bar
+  by the clock, fast at first and then slower; 100 percent always means
+  it is done.
+
+  Linda only reports a progress bar in the window you are in. To hear
+  the beeps after you switch to another window, press Linda+N, then
+  Preferences, Settings, Object Presentation, and tick "Report background
+  progress bars". New Sona installs start with that ticked.
+
 - Choose your screen reader. Sona starts Linda, as before, and nothing
   changes unless you choose. In Sona Manager's Speech category, "Screen
   reader" now lets you pick Orca instead. Each person on the computer

@@ -194,12 +194,26 @@ def failed_services():
             for line in out.stdout.splitlines() if line.split()]
 
 
+# True when "Percent: N" lines are wanted: in Sona Manager's window, and in
+# the commands it runs as root. The window turns them into its progress
+# bar. In a terminal they would only be clutter.
+PERCENT_LINES = False
+PERCENT_FLAG = "--percent-lines"
+
+
+def log_percent(log, percent):
+    """Tell Sona Manager's window how far along the work is, 0 to 100."""
+    if PERCENT_LINES:
+        log(f"Percent: {max(0, min(100, int(percent)))}")
+
+
 class Progress:
     """Turns nixos-rebuild's output into "Progress:" lines (stages, and every
-    quarter of the downloads and builds), which Sona Manager says aloud."""
+    quarter of the downloads and builds), which Sona Manager says aloud,
+    and into "Percent:" lines for its progress bar."""
 
     def __init__(self, log):
-        self.log, self.total, self.done, self.said = log, 0, 0, 0
+        self.log, self.total, self.done, self.said, self.percent = log, 0, 0, 0, 0
 
     def __call__(self, line):
         self.log(line)
@@ -209,6 +223,10 @@ class Progress:
             return
         if re.match(r"\s*(building '|copying path ')", line) and self.total:
             self.done += 1
+            percent = min(99, self.done * 100 // self.total)
+            if percent != self.percent:
+                self.percent = percent
+                log_percent(self.log, percent)
             quarter = min(3, self.done * 4 // self.total)
             if quarter > self.said:
                 self.said = quarter
@@ -1411,7 +1429,7 @@ def fetch_checked(url, sha256, dest, log, what):
     try:
         with urllib.request.urlopen(url, timeout=60) as r, open(part, "wb") as f:
             total = int(r.headers.get("Content-Length") or 0)
-            got = said = 0
+            got = said = percent = 0
             while True:
                 block = r.read(1 << 20)
                 if not block:
@@ -1419,6 +1437,9 @@ def fetch_checked(url, sha256, dest, log, what):
                 f.write(block)
                 digest.update(block)
                 got += len(block)
+                if total and got * 100 // total != percent:
+                    percent = got * 100 // total
+                    log_percent(log, percent)
                 quarter = got * 4 // total if total else 0
                 if total > (20 << 20) and said < quarter < 4:
                     said = quarter
@@ -4667,8 +4688,8 @@ TOUR = [
      "Software or Popular Software, pick each one with the Pick button or "
      "Space, then Install picked programs installs them, after asking."),
     ("Dictation",
-     "To type with your voice, press Control+Alt+V, talk, then press "
-     "Control+Alt+V again. What you said is typed where you are. It works on "
+     "To type with your voice, press Alt+Shift+D, talk, then press "
+     "Alt+Shift+D again. What you said is typed where you are. It works on "
      "this computer only; nothing you say is sent anywhere. Its sounds, and "
      "how loud they are, can be changed in the Speech category."),
     ("Updates and help",
@@ -6180,10 +6201,13 @@ def nm(text):
 
 
 def run_gui(update=False, tab=None):
+    global PERCENT_LINES
     import threading
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, Gdk, GLib, Gio
+    # Work done in this window's own process says how far along it is too.
+    PERCENT_LINES = True
 
     class Pages(Gtk.Stack):
         """The categories' pages, one shown at a time. It answers to the few
@@ -6332,6 +6356,19 @@ def run_gui(update=False, tab=None):
             hbox.pack_start(self.scrolled(self.cats), False, False, 0)
             hbox.pack_start(self.tabs, True, True, 0)
             vbox.pack_start(hbox, True, True, 0)
+
+            # How far along the work is, 1 to 100 percent, shown while
+            # Sona Manager is working. It is an ordinary progress bar, so
+            # the screen reader reports it the way its own settings say:
+            # Linda beeps, speaks, does both or stays quiet (Linda+U).
+            self.progress_bar = Gtk.ProgressBar()
+            self.progress_bar.set_show_text(True)
+            self.progress_bar.set_no_show_all(True)
+            self.progress_bar.get_accessible().set_name("Progress")
+            self.percent = 0
+            self.progress_timer = None
+            self.progress_hide = None
+            vbox.pack_start(self.progress_bar, False, False, 0)
 
             # Find New Software category: search box and results.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -6884,19 +6921,92 @@ def run_gui(update=False, tab=None):
             d.run()
             d.destroy()
 
+        # ----- progress bar -----
+        # Every piece of work goes from 1 to 100 percent. Work that knows
+        # how far along it is (downloads, building a new system) says so
+        # with "Percent:" lines. Until it does, and for work that can't
+        # know, the bar moves by the clock: quickly at first, then slower,
+        # never past 90, so it always has room left. Real numbers then
+        # fill what is left of the bar, up to 99. 100 is the work being
+        # done, and is only reached when it worked.
+        def progress_start(self):
+            import time
+            if self.progress_hide is not None:
+                GLib.source_remove(self.progress_hide)
+                self.progress_hide = None
+            self.progress_began = time.monotonic()
+            self.progress_real = None
+            self.progress_base = 1
+            self.percent = 0
+            self.progress_set(1)
+            self.progress_bar.show()
+            self.progress_timer = GLib.timeout_add(250, self.progress_tick)
+
+        def progress_tick(self):
+            import math
+            import time
+            if self.progress_real is None:
+                seconds = time.monotonic() - self.progress_began
+                self.progress_set(1 + int(89 * (1 - math.exp(-seconds / 45))))
+            return True
+
+        def progress_known(self, percent):
+            """The work says how far along it is, 0 to 100."""
+            if self.progress_timer is None:
+                return
+            if self.progress_real is None or percent < self.progress_real:
+                # The first real number, or a new stage starting over
+                # from 0: it fills what is left of the bar.
+                self.progress_base = self.percent
+            self.progress_real = percent
+            self.progress_set(self.progress_base
+                              + (99 - self.progress_base) * percent // 100)
+
+        def progress_set(self, percent):
+            percent = min(100, percent)
+            if percent <= self.percent:
+                return
+            self.percent = percent
+            self.progress_bar.set_fraction(percent / 100)
+            self.progress_bar.set_text(f"{percent} percent")
+
+        def progress_end(self, worked):
+            if self.progress_timer is not None:
+                GLib.source_remove(self.progress_timer)
+                self.progress_timer = None
+            if not worked:
+                self.progress_bar.hide()
+                return
+            # Stays a moment at 100, so the screen reader still finds the
+            # bar there when it comes to report it.
+            self.progress_set(100)
+
+            def hide():
+                self.progress_hide = None
+                self.progress_bar.hide()
+                return False
+            self.progress_hide = GLib.timeout_add(1500, hide)
+
         # ----- background work -----
         def work(self, start_text, fn, done=None):
             if self.busy:
                 self.say("Please wait, Sona Manager is still working.")
                 return
             self.busy = True
+            self.progress_start()
             # Said like a progress message, so that something is heard
             # while the work starts.
             self.say(start_text, speak=False)
             say_aloud(start_text)
 
             def log(line):
-                if line.startswith("Progress: "):
+                if line.startswith("Percent: "):
+                    try:
+                        percent = int(line.removeprefix("Percent: "))
+                    except ValueError:
+                        return
+                    GLib.idle_add(lambda: self.progress_known(percent) and False)
+                elif line.startswith("Progress: "):
                     said = line.removeprefix("Progress: ")
                     say_aloud(said)
                     GLib.idle_add(lambda: self.say(said, speak=False) and False)
@@ -6912,6 +7022,7 @@ def run_gui(update=False, tab=None):
 
             def finish(result, error):
                 self.busy = False
+                self.progress_end(not error)
                 if done:
                     done(result, error)
                 else:
@@ -6933,7 +7044,8 @@ def run_gui(update=False, tab=None):
             hello = [PASSWORD_ACCEPTED_FLAG] if prefix == ["pkexec"] else []
 
             def fn(log):
-                p = subprocess.Popen(prefix + [me, *hello, *args], stdout=subprocess.PIPE,
+                p = subprocess.Popen(prefix + [me, *hello, PERCENT_FLAG, *args],
+                                     stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, bufsize=1,
                                      stdin=subprocess.PIPE if stdin else subprocess.DEVNULL)
                 if stdin:
@@ -6943,7 +7055,7 @@ def run_gui(update=False, tab=None):
                 lines = []
                 for line in p.stdout:
                     line = line.rstrip()
-                    if line == PASSWORD_ACCEPTED_LINE:
+                    if line == PASSWORD_ACCEPTED_LINE or line.startswith("Percent: "):
                         # Said and shown, but not part of the result.
                         log(line)
                         continue
@@ -10886,4 +10998,8 @@ if __name__ == "__main__":
         # Started by the window after the password window: say so at once.
         arguments = arguments[1:]
         print(PASSWORD_ACCEPTED_LINE)
+    if arguments[:1] == [PERCENT_FLAG]:
+        # Started by the window, which shows how far along the work is.
+        arguments = arguments[1:]
+        PERCENT_LINES = True
     sys.exit(cli(arguments))
