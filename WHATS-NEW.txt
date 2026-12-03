@@ -10,6 +10,23 @@ says.
 December 3, 2026
 ----------------
 
+- TeamTalk sound packs are easy to add. Sona Manager has a new TeamTalk
+  category. Give it a sound pack's zip file (or 7z or rar) or its
+  folder, and it puts the pack where TeamTalk finds it. A zip with
+  several packs in it adds each one in its own folder. Then in TeamTalk,
+  choose the pack under Preferences, Sound Events, Sound pack. The list
+  shows the packs you have; Delete removes the selected one. Sounds in
+  .ogg, .mp3 or .flac are turned into .wav for TeamTalk. In a terminal:
+  sona teamtalk-sounds add FILE.
+  - Before, TeamTalk could only use the packs it came with: it looks for
+    packs next to its own program, and on Sona that folder can't be
+    changed. TeamTalk now runs from a copy in the .tt5 folder in your
+    home folder, so its packs folder is .tt5/sounds. Your TeamTalk
+    settings stay where they were.
+  - Start TeamTalk once after updating before you add packs. If you had
+    chosen one of the packs TeamTalk came with, it keeps working after
+    TeamTalk updates.
+
 - For people who use GitHub: Sona now tells you when something happens
   in your repositories. It is called GitHub Notifier and runs in the
   background from login. If you are not signed in to GitHub, it does

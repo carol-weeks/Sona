@@ -48,6 +48,11 @@ Terminal:
     sona game add FILE   set up a Windows audio game (zip, installer or folder) with
                          Linda reading it (also: game list, game run NAME,
                          game remove NAME)
+    sona teamtalk-sounds add FILE
+                         add TeamTalk sound packs from a zip, 7z or rar file
+                         or a folder, each in its own folder so TeamTalk lists
+                         it (also: teamtalk-sounds list, teamtalk-sounds
+                         remove NAME, teamtalk-sounds folder)
     sona gui             open the Sona Manager window (also: no command)
 
 Programs added here are kept in /etc/nixos/sona-apps.json, so nobody has
@@ -5632,6 +5637,218 @@ def game_remove(slug):
     return f"Removed {info['name']} and its Windows folder."
 
 
+# ---------- TeamTalk sound packs ----------
+
+# TeamTalk lists the packs under Preferences, Sound Events, Sound pack from
+# the folders in here. Sona's TeamTalk starter (teamtalk.nix) runs TeamTalk
+# from ~/.tt5/program, whose "sounds" points to this folder.
+TT_DIR = os.path.expanduser("~/.tt5")
+TT_SOUNDS = os.path.join(TT_DIR, "sounds")
+# Sound files TeamTalk can't play itself, turned into .wav with sox.
+TT_CONVERT = (".ogg", ".mp3", ".flac", ".opus", ".aiff", ".aif")
+# Folder names that say nothing about the pack, so the folder above names it.
+TT_PLAIN_NAMES = {"sounds", "sound", "wav", "wavs", "files", "pack", "soundpack",
+                  "sound pack", "teamtalk", "teamtalk5", "tt5"}
+
+
+def tt_event_names():
+    """{lowercase file name: the name TeamTalk looks for} for each sound
+    event, like interceptend.wav: interceptEnd.wav. TeamTalk only uses a
+    pack's files with exactly these names."""
+    places = []
+    tt = shutil.which("teamtalk5")
+    if tt:
+        places.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(tt))),
+                                   "share", "teamtalk5", "sounds"))
+    places.append(TT_SOUNDS)
+    for place in places:
+        try:
+            names = [n for n in os.listdir(place) if n.lower().endswith(".wav")
+                     and os.path.isfile(os.path.join(place, n))]
+        except OSError:
+            continue
+        if names:
+            return {n.lower(): n for n in names}
+    raise RuntimeError("TeamTalk's sounds weren't found. Is TeamTalk installed?")
+
+
+def tt_sound_key(filename):
+    """The lowercase .wav name a sound file stands for, or None if it isn't a
+    sound file TeamTalk can use."""
+    stem, ext = os.path.splitext(filename.lower())
+    if ext == ".wav" or ext in TT_CONVERT:
+        return stem + ".wav"
+    return None
+
+
+def tt_pack_name(text):
+    name = re.sub(r"[_]+", " ", text).strip()
+    name = re.sub(r"[/\\:*?\"<>|]", "-", name).strip(" .")
+    return name or "Sound pack"
+
+
+def tt_find_packs(root, top_name):
+    """[(pack name, folder)] for each folder under root holding sounds for
+    TeamTalk's events. A pack at the very top is named top_name; a folder
+    with a plain name like "sounds" takes the name of the folder above it."""
+    events = tt_event_names()
+    found = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "__MACOSX")
+        if not any(tt_sound_key(f) in events for f in files):
+            continue
+        rel = os.path.relpath(folder, root)
+        parts = [] if rel == "." else rel.split(os.sep)
+        while parts and parts[-1].lower() in TT_PLAIN_NAMES:
+            parts.pop()
+        found.append((tt_pack_name(parts[-1] if parts else top_name), folder))
+    # Two packs with the same name get a number.
+    seen = {}
+    named = []
+    for name, folder in found:
+        seen[name.lower()] = seen.get(name.lower(), 0) + 1
+        named.append((name if seen[name.lower()] == 1 else f"{name} {seen[name.lower()]}",
+                      folder))
+    return named
+
+
+def tt_sound_packs():
+    """[(folder name, number of sounds)] of the sound packs TeamTalk lists."""
+    try:
+        names = os.listdir(TT_SOUNDS)
+    except OSError:
+        return []
+    packs = []
+    for n in sorted(names, key=str.lower):
+        path = os.path.join(TT_SOUNDS, n)
+        if n.startswith(".") or os.path.islink(path) or not os.path.isdir(path):
+            continue
+        packs.append((n, sum(1 for f in os.listdir(path) if f.lower().endswith(".wav"))))
+    return packs
+
+
+def tt_running():
+    return subprocess.run(["pgrep", "-x", "teamtalk5"],
+                          capture_output=True).returncode == 0
+
+
+def tt_after_change():
+    """What to say after a pack was added or removed."""
+    if not os.path.isdir(os.path.join(TT_DIR, "program")):
+        return (" Start TeamTalk once after Sona's update so it uses the packs folder; "
+                "if it is open now, close it and start it again.")
+    if tt_running():
+        return " TeamTalk is open: close it and start it again to see the change."
+    return ""
+
+
+def tt_packs_in(source, log=print):
+    """[(pack name, exists already)] that adding source would make, for
+    asking before replacing a pack."""
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="sona-tt-") as tmp:
+        root, top = tt_unpack(source, tmp, log)
+        return [(name, os.path.isdir(os.path.join(TT_SOUNDS, name)))
+                for name, _ in tt_find_packs(root, top)]
+
+
+def tt_unpack(source, tmp, log):
+    """(folder to look in, name for a pack at its top)."""
+    source = os.path.abspath(os.path.expanduser(source))
+    if not os.path.exists(source):
+        raise RuntimeError(f"There is no file or folder called {source}.")
+    base = os.path.basename(source.rstrip("/"))
+    if os.path.isdir(source):
+        here = os.path.realpath(source)
+        sounds = os.path.realpath(TT_SOUNDS)
+        if here == sounds or here.startswith(sounds + os.sep):
+            raise RuntimeError("That folder is already TeamTalk's sound packs folder.")
+        return source, base
+    if not source.lower().endswith(ARCHIVES):
+        raise RuntimeError("Pick a zip, 7z or rar file, or a folder with the sound pack.")
+    log("Progress: Unpacking.")
+    r = subprocess.run(["7zz", "x", "-y", f"-o{tmp}", source],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("Couldn't unpack it: " + (r.stderr or r.stdout).strip()[-200:])
+    for ext in ARCHIVES:
+        if base.lower().endswith(ext):
+            base = base[: -len(ext)]
+    return tmp, base
+
+
+def tt_sound_add(source, log=print):
+    """Put the TeamTalk sound pack(s) in a zip, 7z or rar file, or a folder,
+    each into its own folder in TT_SOUNDS. A pack with the same name is
+    replaced. Returns what was done, in words."""
+    import tempfile
+    events = tt_event_names()
+    with tempfile.TemporaryDirectory(prefix="sona-tt-") as tmp:
+        root, top = tt_unpack(source, tmp, log)
+        packs = tt_find_packs(root, top)
+        if not packs:
+            some = ", ".join(sorted(events.values())[:4])
+            raise RuntimeError("No TeamTalk sounds were found in it. A TeamTalk sound pack "
+                               f"is a folder of .wav files named like {some}.")
+        os.makedirs(TT_SOUNDS, exist_ok=True)
+        done, skipped, failed = [], 0, 0
+        for name, folder in packs:
+            log(f"Progress: Adding {name}.")
+            dest = os.path.join(TT_SOUNDS, name)
+            new = os.path.join(TT_SOUNDS, f".{name}.new")
+            shutil.rmtree(new, ignore_errors=True)
+            os.makedirs(new)
+            count = 0
+            for f in sorted(os.listdir(folder)):
+                src = os.path.join(folder, f)
+                key = tt_sound_key(f)
+                if os.path.islink(src) or not os.path.isfile(src) or key not in events:
+                    skipped += not os.path.isdir(src)
+                    continue
+                target = os.path.join(new, events[key])
+                if os.path.exists(target):
+                    # Both a .wav and an .ogg for the same event: keep the .wav.
+                    continue
+                if f.lower().endswith(".wav"):
+                    shutil.copyfile(src, target)
+                else:
+                    r = subprocess.run(["sox", src, target], capture_output=True, text=True)
+                    if r.returncode != 0:
+                        failed += 1
+                        continue
+                count += 1
+            if not count:
+                shutil.rmtree(new, ignore_errors=True)
+                continue
+            shutil.rmtree(dest, ignore_errors=True)
+            os.rename(new, dest)
+            done.append(name)
+    if not done:
+        raise RuntimeError("None of its sounds could be added.")
+    text = (f"Added the sound pack {done[0]}." if len(done) == 1 else
+            f"Added {len(done)} sound packs: {', '.join(done)}.")
+    if skipped:
+        text += (f" {skipped} other file{'s were' if skipped != 1 else ' was'} left out, "
+                 "because TeamTalk has no sound event with that name.")
+    if failed:
+        text += f" {failed} sound{'s' if failed != 1 else ''} couldn't be turned into .wav."
+    text += (f" In TeamTalk, choose {'it' if len(done) == 1 else 'one'} under Preferences, "
+             "Sound Events, Sound pack."
+             + tt_after_change())
+    return text
+
+
+def tt_sound_remove(name):
+    if not name or "/" in name or name in (".", "..") or name.startswith("."):
+        raise RuntimeError(f"There is no sound pack called {name}.")
+    path = os.path.join(TT_SOUNDS, name)
+    if os.path.islink(path) or not os.path.isdir(path):
+        raise RuntimeError(f"There is no sound pack called {name}.")
+    shutil.rmtree(path)
+    return (f"Removed the sound pack {name}. If TeamTalk was using it, choose another "
+            "under Preferences, Sound Events, Sound pack." + tt_after_change())
+
+
 # ---------- terminal ----------
 
 def as_root(argv):
@@ -5930,6 +6147,23 @@ def cli(argv):
             print(restore_user(args[0], log))
         elif cmd == "speech-refresh":
             speechd_refresh()
+        elif cmd == "teamtalk-sounds":
+            sub = args[0] if args else "list"
+            if sub == "list":
+                found = tt_sound_packs()
+                for name, count in found:
+                    print(f"{name} ({count} sound{'' if count == 1 else 's'})")
+                if not found:
+                    print("No TeamTalk sound packs yet. To add one: sona teamtalk-sounds add FILE")
+            elif sub == "add" and len(args) == 2:
+                print(tt_sound_add(args[1], log))
+            elif sub == "remove" and len(args) >= 2:
+                print(tt_sound_remove(" ".join(args[1:])))
+            elif sub == "folder" and len(args) == 1:
+                print(TT_SOUNDS)
+            else:
+                print("sona teamtalk-sounds list | add FILE-OR-FOLDER | remove NAME | folder")
+                return 2
         elif cmd == "game":
             sub = args[0] if args else "list"
             if sub == "list":
@@ -6598,6 +6832,7 @@ def run_gui(update=False, tab=None):
             self.build_hardware()
             self.build_advanced()
             self.build_games()
+            self.build_teamtalk()
             self.build_keyboard()
             self.build_menu()
             self.build_display()
@@ -8418,7 +8653,8 @@ def run_gui(update=False, tab=None):
                      "keyboard", "menu", "display", "defaults", "cloud", "vmware", "security",
                      "printers",
                      "hardware", "system", "disk", "health", "settings",
-                     "changes", "update", "support", "advanced", "games", "log"]
+                     "changes", "update", "support", "advanced", "games",
+                     "teamtalk", "log"]
         # Hidden until someone shows them in the Categories menu.
         HIDDEN_AT_FIRST = {"advanced"}
         PREFS = os.path.expanduser("~/.config/sona/manager.json")
@@ -9064,6 +9300,85 @@ def run_gui(update=False, tab=None):
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.say(f"Starting {os.path.basename(path)}. From now on it also runs "
                          "when you open it in the file manager.")
+
+        # ----- TeamTalk category -----
+
+        def build_teamtalk(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Sound packs for TeamTalk 5. Add one from its zip file or its "
+                      "folder; a zip with several packs in it adds each one. Each pack "
+                      "gets its own folder where TeamTalk finds it. Then in TeamTalk, "
+                      "choose it under Preferences, Sound Events, Sound pack. If "
+                      "TeamTalk is open, close it and start it again first. The list "
+                      "shows the packs TeamTalk has; Delete removes the selected one.")
+            self.tt_list = self.make_list("TeamTalk sound packs", None,
+                                          "No sound packs yet. Use Add sound packs.")
+            page.pack_start(self.titled("TeamTalk sound packs", self.tt_list), True, True, 0)
+            self.keyed(self.tt_list, {"Delete": self.tt_delete, "KP_Delete": self.tt_delete})
+            btns = self.buttons(page, [
+                ("Add sound packs from a file (zip, 7z or rar)", self.tt_from_file),
+                ("Add sound packs from a folder", self.tt_from_folder),
+                ("Remove the selected sound pack", self.tt_delete),
+                ("Open the sound packs folder", self.tt_open_folder),
+            ])
+            page.on_show = self.refresh_teamtalk
+            self.add_tab(page, "TeamTalk", [self.tt_list] + btns, "teamtalk")
+
+        def refresh_teamtalk(self):
+            keep = self.selected(self.tt_list)
+            self.fill(self.tt_list, [(name, f"{name}, {count} sound{'' if count == 1 else 's'}")
+                                     for name, count in tt_sound_packs()])
+            if keep:
+                self.reselect(self.tt_list, keep)
+
+        def tt_from_file(self):
+            d = Gtk.FileChooserDialog(title="Add TeamTalk sound packs from a file",
+                                      transient_for=self,
+                                      action=Gtk.FileChooserAction.OPEN)
+            d.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Add", Gtk.ResponseType.OK)
+            filt = Gtk.FileFilter()
+            filt.set_name("Sound packs (zip, 7z, rar)")
+            for pattern in ("*.zip", "*.7z", "*.rar", "*.ZIP", "*.7Z", "*.RAR"):
+                filt.add_pattern(pattern)
+            d.add_filter(filt)
+            d.set_current_folder(os.path.expanduser("~/Downloads"))
+            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            if path:
+                self.tt_add(path)
+
+        def tt_from_folder(self):
+            path = self.choose_folder("The sound pack's folder")
+            if path:
+                self.tt_add(path)
+
+        def tt_add(self, path):
+            def done(result, error):
+                if error:
+                    self.tell(result, error)
+                    return
+                there = [name for name, exists in result if exists]
+                if there and not self.ask(
+                        ("There is already a sound pack called " + there[0] if len(there) == 1
+                         else "There are already sound packs called " + ", ".join(there))
+                        + ". Replace it with the new one?"):
+                    return
+                self.work("Adding the sound packs.", lambda log: tt_sound_add(path, log),
+                          lambda r, e: (self.tell(r, e), self.refresh_teamtalk()))
+            self.work("Looking for sound packs.", lambda log: tt_packs_in(path, lambda line: None), done)
+
+        def tt_delete(self):
+            name = self.selected(self.tt_list)
+            if not name:
+                self.say("Pick a sound pack first.")
+                return
+            if self.ask(f"Remove the TeamTalk sound pack {name}? Its sounds are deleted."):
+                self.work(f"Removing {name}.", lambda log: tt_sound_remove(name),
+                          lambda r, e: (self.tell(r, e), self.refresh_teamtalk()))
+
+        def tt_open_folder(self):
+            os.makedirs(TT_SOUNDS, exist_ok=True)
+            subprocess.Popen(["xdg-open", TT_SOUNDS], start_new_session=True)
 
         # ----- Audio Games category -----
 

@@ -278,6 +278,28 @@ Each fix changes that one game only:
 In a terminal: sona game (it lists what it can do).
 
 
+TeamTalk sound packs
+--------------------
+
+Sona Manager's TeamTalk category adds sound packs to TeamTalk 5. Give it
+the pack's zip, 7z or rar file, or its folder. If the file has several
+packs in it, each one gets its own folder. Then in TeamTalk, choose the
+pack under Preferences, Sound Events, Sound pack. If TeamTalk is open,
+close it and start it again first, so it sees the new pack.
+
+A TeamTalk sound pack is a folder of .wav files named after TeamTalk's
+sound events, like user_msg.wav or newuser.wav. Files with other names
+are left out. Sounds in .ogg, .mp3 or .flac are turned into .wav.
+
+The packs are in the .tt5/sounds folder in your home folder; Open the
+sound packs folder in the TeamTalk category opens it. TeamTalk runs from a
+copy in .tt5/program, because it only finds packs next to its own
+program. Your TeamTalk settings stay in .config/BearWare.dk.
+
+In a terminal: sona teamtalk-sounds (list, add FILE-OR-FOLDER, remove
+NAME, folder).
+
+
 Sona Manager: adding programs, updating, undoing
 ------------------------------------------------
 
