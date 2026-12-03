@@ -10,6 +10,16 @@ says.
 December 3, 2026
 ----------------
 
+- Progress beeps in Sona Manager. Everything Sona Manager does that takes
+  time, such as installing a program, updating or cleaning up, now has a
+  progress bar that goes from 1 to 100 percent. To hear it as beeps that
+  rise in pitch, low at 1 percent and high at 100, tick "Beep progress of
+  everything Sona Manager does" in the Update and Help category. It is
+  off until you turn it on. The beeps are heard whichever window you are
+  in. To have beeps and no speech, also untick "Speak progress". Work
+  that can't know how long it will take moves the bar by the clock, fast
+  at first and then slower; 100 percent always means it is done.
+
 - Choose your screen reader. Sona starts Linda, as before, and nothing
   changes unless you choose. In Sona Manager's Speech category, "Screen
   reader" now lets you pick Orca instead. Each person on the computer
