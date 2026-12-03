@@ -61,9 +61,13 @@ def bus_id(address):
 def is_laptop(sysfs="/sys"):
     if read(os.path.join(sysfs, "class/dmi/id/chassis_type")) in PORTABLE:
         return True
+    # A battery that powers the computer itself. Wireless mice, keyboards
+    # and headsets also show up here as batteries, with scope "Device":
+    # those say nothing about the computer, so they don't count.
     supplies = os.path.join(sysfs, "class/power_supply")
     try:
         return any(read(os.path.join(supplies, s, "type")) == "Battery"
+                   and read(os.path.join(supplies, s, "scope")) != "Device"
                    for s in os.listdir(supplies))
     except OSError:
         return False

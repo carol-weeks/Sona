@@ -37,7 +37,8 @@ def speak(text):
         return
     spd = shutil.which("spd-say") or "/run/current-system/sw/bin/spd-say"
     try:
-        subprocess.Popen([spd, "-P", "important", "-C", "-w", text],
+        # "--": a reply that starts with a dash is text, not an option.
+        subprocess.Popen([spd, "-P", "important", "-C", "-w", "--", text],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:

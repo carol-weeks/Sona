@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 
@@ -219,48 +220,81 @@ def ring(kind, ident, label):
                      start_new_session=True)
 
 
+# An alarm that fell due while the computer was asleep still rings, if that
+# was no longer ago than this. A little over an hour, so that on the night
+# the clocks go forward (1:59 is followed by 3:00) an alarm set between 2:00
+# and 2:59 rings at 3:00 and is not skipped.
+CATCH_UP = timedelta(minutes=65)
+
+
+def minutes_to_check(last_minute, minute):
+    """The minutes whose alarms are due now: each one since the last check,
+    or only this one after a long sleep or when the clock went back."""
+    missed = minute - last_minute
+    check = last_minute + timedelta(minutes=1) if missed <= CATCH_UP else minute
+    out = []
+    while check <= minute:
+        out.append(check)
+        check += timedelta(minutes=1)
+    return out
+
+
+def due_alarms(alarms, minutes):
+    """The alarms to ring for these minutes. Each is marked with the day and
+    time it rang for ("rang"), so the same alarm never rings twice for one
+    time: not on the night the clocks go back, when 1:00 to 1:59 comes
+    round twice, and not when the clock is corrected by a minute."""
+    out = []
+    for check in minutes:
+        for alarm in alarms:
+            mark = f"{check:%Y-%m-%d} {alarm.get('time')}"
+            if alarm_due(alarm, check) and alarm.get("rang") != mark:
+                alarm["rang"] = mark
+                if alarm.get("repeat", "once") == "once":
+                    alarm["on"] = False
+                out.append(alarm)
+    return out
+
+
 def daemon():
     last_minute = datetime.now().replace(second=0, microsecond=0)
     while True:
         now = datetime.now()
         data = load()
-        changed = False
+        changed = rang = chime = False
         minute = now.replace(second=0, microsecond=0)
         if minute != last_minute:
             mode = data["chime"]
             due = ((mode in ("hour", "half", "quarter") and now.minute == 0)
                    or (mode in ("half", "quarter") and now.minute == 30)
                    or (mode == "quarter" and now.minute in (15, 45)))
-            if due and not in_quiet_hours(data, now):
-                do_chime(data, now)
-            # Every minute since the last check: an alarm that fell due while
-            # the computer was asleep (up to an hour ago) still rings.
-            missed = minute - last_minute
-            start = last_minute + timedelta(minutes=1) if missed <= timedelta(hours=1) \
-                else minute
+            chime = due and not in_quiet_hours(data, now)
+            minutes = minutes_to_check(last_minute, minute)
             last_minute = minute
-            check = start
-            while check <= minute:
-                for alarm in data["alarms"]:
-                    if alarm_due(alarm, check):
-                        ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
-                        if alarm.get("repeat", "once") == "once":
-                            alarm["on"] = False
-                            changed = True
-                check += timedelta(minutes=1)
+            for alarm in due_alarms(data["alarms"], minutes):
+                ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
+                changed = rang = True
         stamp = time.time()
         for alarm in data["alarms"]:
             if alarm.get("snooze_until") and stamp >= alarm["snooze_until"]:
                 alarm["snooze_until"] = None
-                changed = True
+                changed = rang = True
                 ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
         for timer in list(data["timers"]):
             if stamp >= timer["end"]:
                 data["timers"].remove(timer)
-                changed = True
+                changed = rang = True
                 ring("timer", timer["id"], timer.get("label") or "Timer")
+        # Saved straight away, from what was read a moment ago, so nothing
+        # the window changed meanwhile is lost.
         if changed:
             save(data)
+        # The chime comes after the alarms and timers, and plays on its own
+        # without holding them up: a full Westminster chime with twelve
+        # strikes takes over half a minute. When an alarm or timer rings at
+        # the same moment, it says the time itself, so the chime is left out.
+        if chime and not rang:
+            threading.Thread(target=do_chime, args=(data, now), daemon=True).start()
         time.sleep(1)
 
 
@@ -379,7 +413,13 @@ def window():
             return lb
 
         def fill(self, lb, rows):
+            # Nothing to change: leave the rows alone. Putting new rows in
+            # takes the keyboard focus away from the one you are on.
+            if getattr(lb, "rows", None) == rows:
+                return
+            lb.rows = list(rows)
             keep = self.key_of(lb)
+            had_focus = any(r.has_focus() for r in lb.get_children())
             for child in lb.get_children():
                 lb.remove(child)
             for key, text in rows:
@@ -393,12 +433,13 @@ def window():
             lb.show_all()
             for row in lb.get_children():
                 if row.key == keep:
-                    lb.select_row(row)
                     break
             else:
-                first = lb.get_row_at_index(0)
-                if first:
-                    lb.select_row(first)
+                row = lb.get_row_at_index(0)
+            if row:
+                lb.select_row(row)
+                if had_focus:
+                    row.grab_focus()
 
         def key_of(self, lb):
             row = lb.get_selected_row()
@@ -520,21 +561,16 @@ def window():
                 return False
             key = self.key_of(self.settings)
             data = load()
+            got = None
             if key == "chime":
                 got = self.choose("Chimes", CHIMES, data["chime"])
-                if got:
-                    data["chime"] = got
             elif key == "style":
                 got = self.choose("Chimes are", STYLES, data["style"])
-                if got:
-                    data["style"] = got
             elif key in ("quiet", "hour24"):
-                data[key] = not data[key]
+                got = not data[key]
             elif key in ("quiet_from", "quiet_to"):
                 got = self.ask_time("Quiet hours " + ("start" if key == "quiet_from"
                                                       else "end"), data[key])
-                if got:
-                    data[key] = got
             elif key == "test":
                 # A short quarter-hour chime, and the real time.
                 now = datetime.now()
@@ -543,6 +579,14 @@ def window():
                 if data["style"] in ("speak", "both"):
                     speak(f"It's {time_words(now, data['hour24'])}.")
                 return True
+            # Cancelled, or the same as before: nothing to save.
+            if got is None or got == data.get(key):
+                return True
+            # Read again before saving. While a box was open, a timer may
+            # have ended or an alarm rung, and saving the older copy would
+            # bring it back to ring a second time.
+            data = load()
+            data[key] = got
             save(data)
             self.refresh()
             self.tell(self.settings, key)
@@ -598,6 +642,7 @@ def window():
             data = load()
             alarm.update(time=t, label=label.strip(), repeat=repeat, on=True,
                          snooze_until=None)
+            alarm.pop("rang", None)
             if new:
                 alarm["id"] = new_id(data["alarms"])
                 data["alarms"].append(alarm)
