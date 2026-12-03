@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sona Radio: iHeartRadio, TuneIn and Pandora in one window.
+"""Sona Radio: iHeartRadio, TuneIn, Pandora and podcasts in one window.
 
 The window is laid out like Sona Manager: a list of categories down the
 left, and one page for each. Tab moves around the page you are on,
@@ -8,7 +8,10 @@ menus and F1 is the keyboard help.
 
 iHeartRadio and TuneIn stations play with mpv. Pandora plays with
 pianobar, and needs a Pandora account (Pandora only works in the United
-States). Favorites are kept in ~/.config/sona-radio/favorites.json. The
+States). Podcasts are found in Apple Podcasts, gpodder.net and fyyd, or
+brought in from an OPML file, and are kept in
+~/.config/sona-radio/podcasts.json; downloaded episodes go in
+~/Podcasts. Favorites are kept in ~/.config/sona-radio/favorites.json. The
 Pandora sign in is kept in ~/.config/sona-radio/pianobar/config, which
 only you can read.
 
@@ -30,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import urllib.request
 
@@ -38,6 +42,9 @@ CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduse
                           "sona-radio")
 FAVORITES = os.path.join(CONFIG_DIR, "favorites.json")
 PREFS = os.path.join(CONFIG_DIR, "settings.json")
+PODCASTS = os.path.join(CONFIG_DIR, "podcasts.json")
+# Downloaded episodes, one folder for each podcast.
+DOWNLOADS = os.path.expanduser("~/Podcasts")
 # pianobar reads $XDG_CONFIG_HOME/pianobar/config. Sona Radio gives it a
 # folder of its own, so a pianobar you set up yourself is left alone.
 PIANOBAR_HOME = CONFIG_DIR
@@ -60,7 +67,8 @@ Tab and Shift+Tab move around the page you are on.
 Control+Page Down and Control+Page Up: the next and previous category.
 Alt and a category's underlined letter goes straight to it:
   Alt+F Favorites, Alt+I iHeartRadio, Alt+T TuneIn search,
-  Alt+B Browse TuneIn, Alt+P Pandora, Alt+L Log.
+  Alt+B Browse TuneIn, Alt+P Pandora, Alt+O Podcasts,
+  Alt+E Episodes, Alt+S Podcast Search, Alt+L Log.
 F10: the menus.
 
 In a list of stations:
@@ -77,6 +85,23 @@ While something plays, from anywhere in the window:
   Control+Up and Control+Down change the volume.
   Control+N skips to the next song (Pandora only).
   Control+L likes the song, and Control+K dislikes it (Pandora only).
+
+Podcasts:
+  Podcast Search looks in Apple Podcasts, gpodder.net and fyyd, or one
+  of them (Search in). Enter on a podcast shows its episodes.
+  Podcasts lists the ones you subscribe to, with how many are new.
+  Enter shows the episodes; Delete unsubscribes.
+  Import OPML brings in a podcast list from another program or a
+  Victor Reader Stream; Export OPML saves yours for one.
+  In Episodes, Enter plays an episode from where you stopped, and
+  Backspace goes back. Show notes reads the episode's description.
+  While an episode plays:
+    Alt+Right skips ahead 30 seconds, Alt+Left goes back 15.
+    Control+Shift+Up and Control+Shift+Down change the speed.
+    Control+I says how far in you are.
+  Downloaded episodes are kept in the Podcasts folder in your home
+  folder, and play without the internet.
+
 The name of each new song is said as it starts. Switch that off in the
 Now Playing menu: Say Each New Song.
 
@@ -221,16 +246,238 @@ def tidy_title(t):
     return t
 
 
-# ---------- mpv: iHeartRadio and TuneIn ----------
+# ---------- podcasts ----------
+#
+# Like the Victor Reader Stream: podcasts are subscribed to by their feed
+# (RSS) address, found by searching podcast directories, typed in, or
+# brought in from an OPML file (the list other podcast programs and the
+# Stream save). The list can be saved as OPML the same way.
+
+DIRECTORIES = {
+    "apple": "Apple Podcasts",
+    "gpodder": "gpodder.net",
+    "fyyd": "fyyd",
+}
+
+
+def podcast_search(words, where):
+    """Podcasts matching words, from one directory, as
+    {"title", "feed", "author", "about", "from"}."""
+    q = urllib.parse.quote(words)
+    out = []
+    if where == "apple":
+        data = get_json("https://itunes.apple.com/search?media=podcast&entity=podcast"
+                        f"&limit=50&term={q}")
+        for r in data.get("results", []):
+            if r.get("feedUrl"):
+                about = ", ".join(x for x in (
+                    r.get("primaryGenreName"),
+                    r.get("trackCount") and f"{r['trackCount']} episodes") if x)
+                out.append({"title": r.get("collectionName") or "Untitled podcast",
+                            "feed": r["feedUrl"], "author": r.get("artistName") or "",
+                            "about": about})
+    elif where == "gpodder":
+        for r in get_json(f"https://gpodder.net/search.json?q={q}")[:50]:
+            if r.get("url"):
+                out.append({"title": r.get("title") or "Untitled podcast",
+                            "feed": r["url"], "author": r.get("author") or "",
+                            "about": ""})
+    elif where == "fyyd":
+        data = get_json(f"https://api.fyyd.de/0.2/search/podcast?title={q}&count=50")
+        for r in data.get("data") or []:
+            if r.get("xmlURL"):
+                about = f"{r['episode_count']} episodes" if r.get("episode_count") else ""
+                out.append({"title": r.get("title") or "Untitled podcast",
+                            "feed": r["xmlURL"], "author": r.get("author") or "",
+                            "about": about})
+    for r in out:
+        r["from"] = DIRECTORIES[where]
+    return out
+
+
+def podcast_search_all(words):
+    """Every directory, the same podcast (by feed address) listed once.
+    A directory that doesn't answer is left out, unless none do."""
+    found, seen, errors = [], set(), []
+    for where in DIRECTORIES:
+        try:
+            for r in podcast_search(words, where):
+                key = r["feed"].lower().rstrip("/").split("://", 1)[-1]
+                if key not in seen:
+                    seen.add(key)
+                    found.append(r)
+        except (OSError, ValueError) as e:
+            errors.append(e)
+    if not found and errors:
+        raise errors[0]
+    return found
+
+
+def fetch(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def local(tag):
+    """A tag without its namespace: {http://...}title is title."""
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def child_text(el, *names):
+    for c in el:
+        if local(c.tag) in names and (c.text or "").strip():
+            return c.text.strip()
+    return ""
+
+
+def clean_text(text):
+    """Show notes without their HTML, in a few short lines."""
+    import html
+    text = re.sub(r"<(br|p|div|li)[^>]*>", "\n", text or "", flags=re.I)
+    text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    return "\n".join(ln.strip() for ln in text.splitlines() if ln.strip())
+
+
+def seconds(text):
+    """itunes:duration: 3600, 60:00 or 1:00:00."""
+    try:
+        parts = [float(p) for p in (text or "").strip().split(":")]
+    except ValueError:
+        return 0
+    total = 0
+    for p in parts:
+        total = total * 60 + p
+    return int(total)
+
+
+def how_long(secs):
+    secs = int(secs or 0)
+    h, m, s = secs // 3600, secs % 3600 // 60, secs % 60
+    if h:
+        return f"{h} hour{'s' * (h != 1)} {m} minute{'s' * (m != 1)}"
+    if m:
+        return f"{m} minute{'s' * (m != 1)}"
+    return f"{s} second{'s' * (s != 1)}"
+
+
+def parse_feed(data):
+    """A podcast's RSS (or Atom) feed: (title, author, episodes), newest first.
+    Each episode: {"id", "title", "url", "date", "when", "length", "notes"}."""
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    root = ET.fromstring(data)
+    channel = next((c for c in root.iter() if local(c.tag) in ("channel", "feed")), root)
+    title = child_text(channel, "title") or "Untitled podcast"
+    author = child_text(channel, "author")
+    episodes = []
+    for item in channel.iter():
+        if local(item.tag) not in ("item", "entry"):
+            continue
+        url = ""
+        for c in item:
+            name = local(c.tag)
+            if name == "enclosure" and c.get("url"):
+                url = c.get("url")
+                break
+            if name == "link" and c.get("rel") == "enclosure" and c.get("href"):
+                url = c.get("href")
+                break
+        if not url:
+            continue
+        when = 0.0
+        raw = child_text(item, "pubdate", "published", "updated")
+        if raw:
+            try:
+                when = parsedate_to_datetime(raw).timestamp()
+            except (TypeError, ValueError, IndexError):
+                try:
+                    from datetime import datetime
+                    when = datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    when = 0.0
+        episodes.append({
+            "id": child_text(item, "guid", "id") or url,
+            "title": child_text(item, "title") or "Untitled episode",
+            "url": url,
+            "when": when,
+            "date": time.strftime("%B %-d, %Y", time.localtime(when)) if when else "",
+            "length": seconds(child_text(item, "duration")),
+            "notes": clean_text(child_text(item, "summary", "description", "content")),
+        })
+    episodes.sort(key=lambda e: e["when"], reverse=True)
+    return title, author, episodes
+
+
+def load_podcasts():
+    data = load_json(PODCASTS, {})
+    subs = [p for p in data.get("subscriptions", [])
+            if isinstance(p, dict) and p.get("feed")]
+    state = data.get("episodes") if isinstance(data.get("episodes"), dict) else {}
+    return {"subscriptions": subs, "episodes": state}
+
+
+def save_podcasts(data):
+    save_json(PODCASTS, data)
+
+
+def opml_read(path):
+    """The podcasts in an OPML file: [{"title", "feed"}]."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(path).getroot()
+    out = []
+    for o in root.iter():
+        if local(o.tag) != "outline":
+            continue
+        feed = o.get("xmlUrl") or o.get("xmlurl") or o.get("url")
+        if feed and feed.startswith(("http://", "https://")):
+            out.append({"title": o.get("title") or o.get("text") or feed, "feed": feed})
+    return out
+
+
+def opml_write(path, subscriptions):
+    from xml.sax.saxutils import quoteattr
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<opml version="2.0">',
+             "  <head>", "    <title>Podcasts from Sona Radio</title>",
+             f"    <dateCreated>{time.strftime('%a, %d %b %Y %H:%M:%S %z')}</dateCreated>",
+             "  </head>", "  <body>"]
+    for p in subscriptions:
+        t = quoteattr(p.get("title") or p["feed"])
+        lines.append(f'    <outline type="rss" text={t} title={t} '
+                     f'xmlUrl={quoteattr(p["feed"])}/>')
+    lines += ["  </body>", "</opml>", ""]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+
+
+def safe_name(text):
+    """A file or folder name made from a title."""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", text).strip(" .")
+    return re.sub(r"\s+", " ", name)[:100] or "Untitled"
+
+
+def download_path(podcast_title, episode):
+    ext = os.path.splitext(urllib.parse.urlsplit(episode["url"]).path)[1].lower()
+    if not re.fullmatch(r"\.[a-z0-9]{1,5}", ext):
+        ext = ".mp3"
+    return os.path.join(DOWNLOADS, safe_name(podcast_title),
+                        safe_name(episode["title"]) + ext)
+
+
+# ---------- mpv: iHeartRadio, TuneIn and podcasts ----------
 
 class Mpv:
     """mpv playing one stream, driven through its control socket. on_event
     is called (in the main thread, by GLib) with ("title", text) when the
-    song changes, ("paused", bool), ("volume", number) and ("ended",
-    message or None)."""
+    song changes, ("paused", bool), ("volume", number), ("speed", number),
+    ("finished", None) when an episode plays to its end, and ("ended",
+    message or None) when it stops any other way. start is where to begin,
+    in seconds. While it plays, position and duration say where it is."""
 
-    def __init__(self, glib, url, title, on_event):
+    def __init__(self, glib, url, title, on_event, start=0):
         self.glib = glib
+        self.position = float(start or 0)
+        self.duration = 0.0
         self.on_event = on_event
         self.folder = tempfile.mkdtemp(prefix="sona-radio-")
         self.path = os.path.join(self.folder, "mpv.sock")
@@ -246,7 +493,8 @@ class Mpv:
         self.proc = subprocess.Popen(
             ["mpv", "--no-video", "--no-terminal", "--idle=no", "--really-quiet",
              f"--input-ipc-server={self.path}", f"--title={title}",
-             f"--user-agent={AGENT}", "--volume=80", *MPV_EXTRA, "--", url],
+             f"--user-agent={AGENT}", "--volume=80", f"--start={int(start or 0)}",
+             *MPV_EXTRA, "--", url],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True)
         self.tries = 0
@@ -271,7 +519,21 @@ class Mpv:
         self.send("observe_property", 2, "media-title")
         self.send("observe_property", 3, "pause")
         self.send("observe_property", 4, "volume")
+        self.send("observe_property", 5, "speed")
+        self.send("observe_property", 6, "duration")
+        # Where it is, asked every two seconds: watching it would send a
+        # message many times a second.
+        self.glib.timeout_add(2000, self.ask_position)
         return False
+
+    def ask_position(self):
+        if self.sock is None:
+            return False
+        try:
+            self.sock.send(b'{"command": ["get_property", "time-pos"], "request_id": 7}\n')
+        except OSError:
+            pass
+        return True
 
     def send(self, *command):
         if self.sock is None:
@@ -300,6 +562,8 @@ class Mpv:
                 continue
             if msg.get("event") == "property-change":
                 self.changed(msg.get("name"), msg.get("data"))
+            elif msg.get("request_id") == 7 and isinstance(msg.get("data"), (int, float)):
+                self.position = float(msg["data"])
         return True
 
     def changed(self, name, data):
@@ -321,12 +585,22 @@ class Mpv:
             self.on_event(self, "paused", data)
         elif name == "volume" and isinstance(data, (int, float)):
             self.on_event(self, "volume", round(data))
+        elif name == "speed" and isinstance(data, (int, float)):
+            self.on_event(self, "speed", round(data, 2))
+        elif name == "duration" and isinstance(data, (int, float)):
+            self.duration = float(data)
 
     def exited(self, pid, status):
-        self.proc.wait()
+        code = self.proc.wait()
         self.cleanup()
-        self.on_event(self, "ended", None if self.stopping else
-                      "The station stopped playing. It may be off the air.")
+        if self.stopping:
+            self.on_event(self, "ended", None)
+        elif code == 0 and self.duration:
+            # Played to the end (a live station has no end, and no length).
+            self.on_event(self, "finished", None)
+        else:
+            self.on_event(self, "ended", "It stopped playing. A station may be off the "
+                          "air; an episode may not be there any more.")
 
     def cleanup(self):
         # A file number is used again once closed: a watch left on it
@@ -347,6 +621,13 @@ class Mpv:
 
     def volume(self, step):
         self.send("add", "volume", step)
+
+    def speed(self, step):
+        self.send("add", "speed", step)
+
+    def seek(self, secs):
+        self.send("seek", secs, "relative")
+        self.position = max(0.0, self.position + secs)
 
     def stop(self):
         self.stopping = True
@@ -682,6 +963,10 @@ def run_gui():
             self.browse_trail = []    # TuneIn folders opened, for Backspace
             self.wanted = None        # a station being connected to
             self.asked = None         # "pause" or "volume": say mpv's answer
+            self.feeds = {}           # feed address: (title, author, episodes, when read)
+            self.shown_feed = None    # the podcast on the Episodes page
+            self.downloading = set()  # episode keys being downloaded
+            GLib.timeout_add_seconds(15, self.keep_position)
             self.page_of = {}
             self.cat_rows = {}
             self.cat_sync = False
@@ -709,6 +994,11 @@ def run_gui():
                 ("_What's Playing", self.whats_playing, "<Control>i"),
                 ("Volume _Up", lambda: self.volume(5), "<Control>Up"),
                 ("Volume _Down", lambda: self.volume(-5), "<Control>Down"),
+                (None, None, None),
+                ("Skip _Ahead 30 Seconds (Podcasts)", lambda: self.seek(30), "<Alt>Right"),
+                ("Skip _Back 15 Seconds (Podcasts)", lambda: self.seek(-15), "<Alt>Left"),
+                ("_Faster (Podcasts)", lambda: self.speed(0.1), "<Control><Shift>Up"),
+                ("Slo_wer (Podcasts)", lambda: self.speed(-0.1), "<Control><Shift>Down"),
                 (None, None, None),
                 ("_Next Song (Pandora)", self.next_song, "<Control>n"),
                 ("_Like This Song (Pandora)", self.like, "<Control>l"),
@@ -738,6 +1028,9 @@ def run_gui():
             self.build_tunein()
             self.build_browse()
             self.build_pandora()
+            self.build_podcasts()
+            self.build_episodes()
+            self.build_podsearch()
             self.build_log()
 
             # What's playing, always on show at the bottom.
@@ -1075,7 +1368,8 @@ def run_gui():
         def page_list(self):
             return {"favorites": self.fav_list, "iheart": self.ih_list,
                     "tunein": self.ti_list, "browse": self.br_list,
-                    "pandora": self.pd_list}.get(self.current_id())
+                    "pandora": self.pd_list, "podcasts": self.pc_list,
+                    "episodes": self.ep_list, "podsearch": self.ps_list}.get(self.current_id())
 
         def selected_item(self):
             lb = self.page_list()
@@ -1185,6 +1479,9 @@ def run_gui():
                     row.grab_focus()
 
         def favorite_selected(self):
+            if self.current_id() in ("podcasts", "episodes", "podsearch"):
+                self.say("Podcasts aren't kept in Favorites. Subscribe to them instead.")
+                return
             item = self.selected_item()
             if item is None or item.get("folder") or item.get("service") not in SERVICES:
                 if self.current_id() == "pandora":
@@ -1248,6 +1545,16 @@ def run_gui():
                 else:
                     self.pandora_play(row.get_index())
                 return
+            page = self.current_id()
+            if page == "podcasts":
+                self.podcast_open()
+                return
+            if page == "podsearch":
+                self.podsearch_open()
+                return
+            if page == "episodes":
+                self.episode_play()
+                return
             item = self.selected_item()
             if item is None:
                 self.say("Select a station first.")
@@ -1299,6 +1606,18 @@ def run_gui():
             threading.Thread(target=work, daemon=True).start()
 
         def on_mpv(self, player, kind, data):
+            if kind == "finished":
+                if player is self.player:
+                    ep = self.playing
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                    if ep and ep.get("service") == "podcast":
+                        self.episode_state(ep["feed"], ep["id"], played=True, pos=0)
+                        self.say(f"Finished {ep['name']}.")
+                        self.refresh_episode_list()
+                return
             if kind == "ended":
                 if player is self.player:
                     if data:
@@ -1320,9 +1639,13 @@ def run_gui():
             elif kind == "volume" and self.asked == "volume":
                 self.asked = None
                 self.say(f"Volume {data}.")
+            elif kind == "speed" and self.asked == "speed":
+                self.asked = None
+                self.say("Normal speed." if data == 1 else f"Speed {data:g}.")
 
         def stop(self, quiet=False):
             self.wanted = None
+            self.keep_position()
             if self.player is None:
                 if not quiet:
                     self.say("Nothing is playing.")
@@ -1360,6 +1683,11 @@ def run_gui():
         def whats_playing(self):
             if self.player is None:
                 self.say("Nothing is playing.")
+            elif self.playing.get("service") == "podcast":
+                where = how_long(self.player.position)
+                if self.player.duration:
+                    where += f" of {how_long(self.player.duration)}"
+                self.say(f"{self.playing['name']}, {where}, from {self.playing['podcast']}.")
             elif self.now:
                 self.say(f"{self.now}, on {self.playing['name']}.")
             else:
@@ -1540,6 +1868,611 @@ def run_gui():
             elif kind in ("rated", "message"):
                 self.say(data)
 
+        # ----- podcasts: building -----
+        def build_podcasts(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "The podcasts you subscribe to, with how many new episodes "
+                      "each has. Enter shows a podcast's episodes. Find new podcasts in "
+                      "Podcast Search, or bring in your list from another podcast "
+                      "program or a Victor Reader Stream with Import OPML.")
+            self.pc_list = self.make_list("My podcasts", "No podcasts yet. Use Podcast "
+                                          "Search, Import OPML, or Add by address.",
+                                          self.on_podcasts_key)
+            page.pack_start(self.titled("My podcasts", self.pc_list), True, True, 0)
+            btns = self.buttons(page, [("Show episodes", self.podcast_open),
+                                       ("Check for new episodes", self.podcasts_refresh),
+                                       ("Unsubscribe", self.podcast_unsubscribe)])
+            btns += self.buttons(page, [("Import OPML...", self.opml_import),
+                                        ("Export OPML...", self.opml_export),
+                                        ("Add by address...", self.podcast_add_address)])
+            self.add_tab(page, "P_odcasts", [self.pc_list] + btns, "podcasts")
+            page.on_show = self.podcasts_shown
+
+        def build_episodes(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.ep_note = self.note(page, "Choose a podcast in Podcasts or Podcast "
+                                     "Search first.")
+            self.ep_list = self.make_list("Episodes", "No episodes.", self.on_episodes_key)
+            self.ep_frame = self.titled("Episodes", self.ep_list)
+            page.pack_start(self.ep_frame, True, True, 0)
+            btns = self.buttons(page, [("Play", self.episode_play),
+                                       ("Show notes", self.episode_notes),
+                                       ("Mark played or not played", self.episode_toggle_played)])
+            btns += self.buttons(page, [("Download, or delete the download",
+                                         self.episode_download),
+                                        ("Back to podcasts", self.episodes_back)])
+            self.ep_sub = Gtk.Button.new_with_label("Subscribe")
+            self.ep_sub.connect("clicked", lambda w: self.episodes_subscribe())
+            page.pack_start(self.ep_sub, False, False, 0)
+            self.add_tab(page, "_Episodes", [self.ep_list] + btns + [self.ep_sub], "episodes")
+
+        def build_podsearch(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Search podcast directories by name, subject or host, and "
+                      "press Enter. Enter on a podcast shows its episodes; Subscribe "
+                      "adds it to your podcasts.")
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Search in:")
+            self.ps_where = Gtk.ComboBoxText()
+            self.ps_where.append("all", "All directories")
+            for key, name in DIRECTORIES.items():
+                self.ps_where.append(key, name)
+            self.ps_where.set_active_id(self.prefs.get("podcast_directory", "all"))
+            self.ps_where.connect("changed", self.on_where_changed)
+            self.ps_where.get_accessible().set_name("Search in")
+            lab.set_mnemonic_widget(self.ps_where)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.ps_where, True, True, 0)
+            page.pack_start(box, False, False, 0)
+            self.ps_find = self.search_box(page, "Search podcasts:", "Search podcasts",
+                                           self.podsearch)
+            self.ps_list = self.make_list("Podcasts found",
+                                          "Type in the search box and press Enter.")
+            page.pack_start(self.titled("Podcasts found", self.ps_list), True, True, 0)
+            btns = self.buttons(page, [("Show episodes", self.podsearch_open),
+                                       ("Subscribe", self.podsearch_subscribe)])
+            self.add_tab(page, "Podcast _Search", [self.ps_where, self.ps_find,
+                                                   self.ps_list] + btns, "podsearch")
+
+        # ----- podcasts: the list -----
+        def podcast_key(self, feed, ep_id):
+            return f"{feed}|{ep_id}"
+
+        def episode_state(self, feed, ep_id, **changes):
+            """An episode's saved state ({"played", "pos", "file"}), changed
+            by changes if any are given."""
+            data = load_podcasts()
+            key = self.podcast_key(feed, ep_id)
+            st = dict(data["episodes"].get(key) or {})
+            if changes:
+                st.update(changes)
+                st = {k: v for k, v in st.items() if v not in (None, False, 0, "")}
+                if st:
+                    data["episodes"][key] = st
+                else:
+                    data["episodes"].pop(key, None)
+                save_podcasts(data)
+            return st
+
+        def subscribed(self, feed):
+            return next((p for p in load_podcasts()["subscriptions"] if p["feed"] == feed),
+                        None)
+
+        def new_count(self, sub):
+            got = self.feeds.get(sub["feed"])
+            if not got:
+                return None
+            state = load_podcasts()["episodes"]
+            since = sub.get("added", 0)
+            return sum(1 for e in got[2] if e["when"] > since and not
+                       state.get(self.podcast_key(sub["feed"], e["id"]), {}).get("played"))
+
+        def refresh_podcast_list(self):
+            row = self.pc_list.get_selected_row()
+            keep = row.get_index() if row else 0
+            items = []
+            for sub in load_podcasts()["subscriptions"]:
+                n = self.new_count(sub)
+                about = "" if n is None else ("no new episodes" if n == 0 else
+                                              f"{n} new episode{'s' * (n != 1)}")
+                items.append({"name": sub.get("title") or sub["feed"], "about": about,
+                              "feed": sub["feed"]})
+            self.fill(self.pc_list, items)
+            if 0 < keep < len(items):
+                self.pc_list.select_row(self.pc_list.get_row_at_index(keep))
+
+        def podcasts_shown(self):
+            self.refresh_podcast_list()
+            stale = [s for s in load_podcasts()["subscriptions"]
+                     if time.time() - self.feeds.get(s["feed"], (0, 0, 0, 0))[3] > 3600]
+            if stale:
+                self.podcasts_refresh(stale, quiet=True)
+
+        def podcasts_refresh(self, subs=None, quiet=False):
+            subs = subs if subs is not None else load_podcasts()["subscriptions"]
+            if not subs:
+                if not quiet:
+                    self.say("No podcasts to check.")
+                return
+            if not quiet:
+                self.say(f"Checking {len(subs)} podcasts for new episodes.")
+
+            def work():
+                failed = []
+                for sub in subs:
+                    try:
+                        got = parse_feed(fetch(sub["feed"]))
+                    except Exception:  # noqa: BLE001  (a bad feed is just skipped)
+                        failed.append(sub.get("title") or sub["feed"])
+                        continue
+                    GLib.idle_add(store, sub["feed"], got)
+                GLib.idle_add(done, failed)
+
+            def store(feed, got):
+                self.feeds[feed] = (*got, time.time())
+                return False
+
+            def done(failed):
+                self.refresh_podcast_list()
+                if self.shown_feed in self.feeds:
+                    self.refresh_episode_list()
+                if not quiet:
+                    total = sum(self.new_count(s) or 0
+                                for s in load_podcasts()["subscriptions"])
+                    msg = f"Done. {total} new episode{'s' * (total != 1)}."
+                    if failed:
+                        msg += f" Couldn't check {', '.join(failed)}."
+                    self.say(msg)
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def subscribe(self, feed, title):
+            data = load_podcasts()
+            if any(p["feed"] == feed for p in data["subscriptions"]):
+                self.say(f"You already subscribe to {title}.")
+                return False
+            data["subscriptions"].append({"title": title, "feed": feed,
+                                          "added": time.time()})
+            save_podcasts(data)
+            self.refresh_podcast_list()
+            self.say(f"Subscribed to {title}.")
+            return True
+
+        def podcast_unsubscribe(self):
+            item = self.selected_on(self.pc_list)
+            if item is None:
+                self.say("Select a podcast first.")
+                return
+            row = self.pc_list.get_selected_row().get_index()
+            data = load_podcasts()
+            data["subscriptions"] = [p for p in data["subscriptions"] if p["feed"] != item["feed"]]
+            prefix = item["feed"] + "|"
+            data["episodes"] = {k: v for k, v in data["episodes"].items()
+                                if not k.startswith(prefix)}
+            save_podcasts(data)
+            self.refresh_podcast_list()
+            n = len(self.pc_list.get_children())
+            if n:
+                r = self.pc_list.get_row_at_index(min(row, n - 1))
+                self.pc_list.select_row(r)
+                r.grab_focus()
+            self.say(f"Unsubscribed from {item['name']}. Downloaded episodes are kept "
+                     "in the Podcasts folder.")
+
+        def selected_on(self, lb):
+            row = lb.get_selected_row()
+            return getattr(row, "item", None) if row else None
+
+        def on_podcasts_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) in ("Delete", "KP_Delete") and plain(event):
+                self.podcast_unsubscribe()
+                return True
+            return False
+
+        # ----- podcasts: OPML and addresses -----
+        def opml_import(self):
+            d = Gtk.FileChooserDialog(title="Import OPML", transient_for=self,
+                                      action=Gtk.FileChooserAction.OPEN)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Import", Gtk.ResponseType.OK)
+            f = Gtk.FileFilter()
+            f.set_name("OPML podcast lists")
+            for pat in ("*.opml", "*.OPML", "*.xml", "*.XML"):
+                f.add_pattern(pat)
+            d.add_filter(f)
+            d.set_current_folder(os.path.expanduser("~"))
+            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            if not path:
+                return
+            try:
+                found = opml_read(path)
+            except Exception as e:  # noqa: BLE001  (any broken file)
+                self.say(f"Couldn't read that file as OPML: {e}")
+                return
+            data = load_podcasts()
+            have = {p["feed"] for p in data["subscriptions"]}
+            new = [p for p in found if p["feed"] not in have]
+            for p in new:
+                data["subscriptions"].append({"title": p["title"], "feed": p["feed"],
+                                              "added": time.time()})
+                have.add(p["feed"])
+            save_podcasts(data)
+            self.refresh_podcast_list()
+            self.say(f"Imported {len(new)} podcast{'s' * (len(new) != 1)}"
+                     + (f"; {len(found) - len(new)} you already had." if len(found) > len(new)
+                        else ".") + (" Checking them for episodes." if new else ""))
+            if new:
+                self.podcasts_refresh([p for p in data["subscriptions"]
+                                       if p["feed"] in {n["feed"] for n in new}], quiet=True)
+
+        def opml_export(self):
+            subs = load_podcasts()["subscriptions"]
+            if not subs:
+                self.say("There are no podcasts to export.")
+                return
+            d = Gtk.FileChooserDialog(title="Export OPML", transient_for=self,
+                                      action=Gtk.FileChooserAction.SAVE)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.OK)
+            d.set_do_overwrite_confirmation(True)
+            d.set_current_folder(os.path.expanduser("~"))
+            d.set_current_name("podcasts.opml")
+            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            if not path:
+                return
+            try:
+                opml_write(path, subs)
+            except OSError as e:
+                self.say(f"Couldn't save: {e}")
+                return
+            self.say(f"Saved {len(subs)} podcasts to {os.path.basename(path)}.")
+
+        def ask_text(self, title, label):
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "OK", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            lab = Gtk.Label(label=label, xalign=0)
+            entry = Gtk.Entry()
+            entry.set_activates_default(True)
+            entry.get_accessible().set_name(label)
+            lab.set_mnemonic_widget(entry)
+            box = d.get_content_area()
+            box.set_spacing(6)
+            box.set_border_width(8)
+            box.pack_start(lab, False, False, 0)
+            box.pack_start(entry, False, False, 0)
+            d.show_all()
+            text = entry.get_text().strip() if d.run() == Gtk.ResponseType.OK else ""
+            d.destroy()
+            return text
+
+        def podcast_add_address(self):
+            url = self.ask_text("Add a podcast by address",
+                                "The podcast's feed (RSS) address:")
+            if not url:
+                return
+            if not url.startswith(("http://", "https://")):
+                url = "https://" + url
+            self.say("Checking the address.")
+
+            def work():
+                try:
+                    got, error = parse_feed(fetch(url)), None
+                except Exception as e:  # noqa: BLE001
+                    got, error = None, e
+                GLib.idle_add(done, got, error)
+
+            def done(got, error):
+                if error is not None:
+                    self.say(f"That address isn't a podcast feed, or couldn't be "
+                             f"reached: {error}")
+                    return False
+                self.feeds[url] = (*got, time.time())
+                self.subscribe(url, got[0])
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        # ----- podcasts: searching -----
+        def on_where_changed(self, combo):
+            self.prefs["podcast_directory"] = combo.get_active_id()
+            save_json(PREFS, self.prefs)
+
+        def podsearch(self):
+            words = self.ps_find.get_text().strip()
+            if not words:
+                self.say("Type something to search for first.")
+                return
+            where = self.ps_where.get_active_id() or "all"
+            name = "every directory" if where == "all" else DIRECTORIES[where]
+            self.say(f"Searching {name} for {words}.")
+            self.fill(self.ps_list, [], "Searching.")
+
+            def work():
+                try:
+                    found = (podcast_search_all(words) if where == "all"
+                             else podcast_search(words, where))
+                    error = None
+                except (OSError, ValueError) as e:
+                    found, error = [], e
+                GLib.idle_add(done, found, error)
+
+            def done(found, error):
+                if error is not None:
+                    self.fill(self.ps_list, [], "Couldn't search.")
+                    self.say(f"Couldn't search {name}: {error}")
+                    return False
+                items = []
+                for r in found:
+                    about = ", ".join(x for x in (
+                        r["author"] and f"by {r['author']}", r["about"],
+                        where == "all" and r["from"]) if x)
+                    items.append({"name": r["title"], "about": about, "feed": r["feed"]})
+                if not items:
+                    self.fill(self.ps_list, [], "Nothing found. Try other words.")
+                    self.say("Nothing found. Try other words.")
+                else:
+                    self.ps_list.want_focus = True
+                    self.fill(self.ps_list, items)
+                    self.say(f"{len(items)} podcasts found.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def podsearch_subscribe(self):
+            item = self.selected_on(self.ps_list)
+            if item is None:
+                self.say("Select a podcast first.")
+                return
+            self.subscribe(item["feed"], item["name"])
+            self.podcasts_refresh([self.subscribed(item["feed"])], quiet=True)
+
+        def podsearch_open(self):
+            item = self.selected_on(self.ps_list)
+            if item is None:
+                self.say("Select a podcast first.")
+                return
+            self.episodes_show(item["feed"], item["name"], back="podsearch")
+
+        # ----- podcasts: episodes -----
+        def podcast_open(self):
+            item = self.selected_on(self.pc_list)
+            if item is None:
+                self.say("Select a podcast first.")
+                return
+            self.episodes_show(item["feed"], item["name"], back="podcasts")
+
+        def episodes_show(self, feed, title, back):
+            self.shown_feed = feed
+            self.shown_title = title
+            self.episodes_from = back
+            self.ep_frame.set_label(f"Episodes of {title}")
+            self.ep_list.get_accessible().set_name(f"Episodes of {title}")
+            self.ep_sub.set_label("Unsubscribe" if self.subscribed(feed) else "Subscribe")
+            self.go_to("episodes")
+            if feed in self.feeds and time.time() - self.feeds[feed][3] < 3600:
+                self.refresh_episode_list(focus=True)
+                self.say(f"{title}, {len(self.feeds[feed][2])} episodes.", speak=False)
+                return
+            self.ep_note.set_text(f"Getting the episodes of {title}.")
+            self.fill(self.ep_list, [], "Getting the episodes.")
+            self.ep_list.grab_focus()
+            self.say(f"Getting the episodes of {title}.")
+
+            def work():
+                try:
+                    got, error = parse_feed(fetch(feed)), None
+                except Exception as e:  # noqa: BLE001
+                    got, error = None, e
+                GLib.idle_add(done, got, error)
+
+            def done(got, error):
+                if self.shown_feed != feed:
+                    return False
+                if error is not None:
+                    self.ep_note.set_text(f"Couldn't get the episodes of {title}.")
+                    self.fill(self.ep_list, [], "Couldn't get the episodes.")
+                    self.say(f"Couldn't get the episodes of {title}: {error}")
+                    return False
+                self.feeds[feed] = (*got, time.time())
+                self.refresh_episode_list(focus=True)
+                self.refresh_podcast_list()
+                self.say(f"{title}, {len(got[2])} episodes.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def refresh_episode_list(self, focus=False):
+            feed = self.shown_feed
+            if feed not in self.feeds:
+                return
+            title, author, episodes, _ = self.feeds[feed]
+            self.ep_note.set_text(
+                f"{title}{', by ' + author if author else ''}. Enter plays an episode, "
+                "from where you stopped. Backspace goes back. While it plays, Alt+Right "
+                "skips ahead 30 seconds, Alt+Left goes back 15, and Control+Shift+Up "
+                "and Down change the speed.")
+            state = load_podcasts()["episodes"]
+            sub = self.subscribed(feed)
+            since = sub.get("added", 0) if sub else time.time()
+            row = self.ep_list.get_selected_row()
+            keep = row.get_index() if row else 0
+            items = []
+            for e in episodes:
+                st = state.get(self.podcast_key(feed, e["id"]), {})
+                bits = [e["date"], e["length"] and how_long(e["length"])]
+                if st.get("played"):
+                    bits.append("played")
+                elif st.get("pos"):
+                    bits.append(f"stopped at {how_long(st['pos'])}")
+                elif e["when"] > since:
+                    bits.append("new")
+                if st.get("file") and os.path.exists(st["file"]):
+                    bits.append("downloaded")
+                if self.podcast_key(feed, e["id"]) in self.downloading:
+                    bits.append("downloading")
+                items.append({"name": e["title"], "about": ", ".join(b for b in bits if b),
+                              "episode": e})
+            self.ep_list.want_focus = focus
+            self.fill(self.ep_list, items, "This podcast has no episodes.")
+            if 0 < keep < len(items) and not focus:
+                self.ep_list.select_row(self.ep_list.get_row_at_index(keep))
+
+        def selected_episode(self):
+            item = self.selected_on(self.ep_list)
+            if item is None:
+                self.say("Select an episode first.")
+                return None
+            return item["episode"]
+
+        def episode_play(self):
+            ep = self.selected_episode()
+            if ep is None:
+                return
+            if not shutil.which("mpv"):
+                self.say("mpv isn't installed, so episodes can't play.")
+                return
+            feed = self.shown_feed
+            st = self.episode_state(feed, ep["id"])
+            source = st.get("file") if st.get("file") and os.path.exists(st["file"]) \
+                else ep["url"]
+            start = 0 if st.get("played") else st.get("pos", 0)
+            # Starting a few seconds early picks up the thread.
+            start = max(0, start - 3)
+            self.stop(quiet=True)
+            self.playing = {"name": ep["title"], "service": "podcast", "feed": feed,
+                            "id": ep["id"], "podcast": self.shown_title}
+            self.now = None
+            self.asked = None
+            self.player = Mpv(GLib, source, ep["title"], self.on_mpv, start=start)
+            if start:
+                self.say(f"Playing {ep['title']}, from {how_long(start)}.")
+            else:
+                self.say(f"Playing {ep['title']}.")
+            self.status.set_text(f"{self.shown_title}: {ep['title']}")
+
+        def keep_position(self):
+            """Save where the playing episode is, so it can carry on later."""
+            p = self.playing
+            if p and p.get("service") == "podcast" and isinstance(self.player, Mpv) \
+                    and self.player.position > 5:
+                self.episode_state(p["feed"], p["id"], pos=int(self.player.position),
+                                   played=False)
+            return True
+
+        def episode_notes(self):
+            ep = self.selected_episode()
+            if ep is None:
+                return
+            text = "\n".join(x for x in (
+                ep["title"], ep["date"], ep["length"] and how_long(ep["length"]),
+                "", ep["notes"] or "This episode has no notes.") if x is not None)
+            self.text_dialog(f"Notes: {ep['title']}", text)
+
+        def episode_toggle_played(self):
+            ep = self.selected_episode()
+            if ep is None:
+                return
+            played = not self.episode_state(self.shown_feed, ep["id"]).get("played")
+            self.episode_state(self.shown_feed, ep["id"], played=played, pos=0)
+            self.refresh_episode_list()
+            self.refresh_podcast_list()
+            self.say("Marked played." if played else "Marked not played.")
+
+        def episode_download(self):
+            ep = self.selected_episode()
+            if ep is None:
+                return
+            feed, title = self.shown_feed, self.shown_title
+            key = self.podcast_key(feed, ep["id"])
+            st = self.episode_state(feed, ep["id"])
+            if st.get("file") and os.path.exists(st["file"]):
+                try:
+                    os.remove(st["file"])
+                except OSError as e:
+                    self.say(f"Couldn't delete it: {e}")
+                    return
+                self.episode_state(feed, ep["id"], file=None)
+                self.refresh_episode_list()
+                self.say(f"Deleted the download of {ep['title']}.")
+                return
+            if key in self.downloading:
+                self.say("It's already downloading.")
+                return
+            path = download_path(title, ep)
+            self.downloading.add(key)
+            self.refresh_episode_list()
+            self.say(f"Downloading {ep['title']}. You can carry on meanwhile.")
+
+            def work():
+                part = path + ".part"
+                try:
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    req = urllib.request.Request(ep["url"], headers={"User-Agent": AGENT})
+                    with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
+                        shutil.copyfileobj(r, f, 1 << 20)
+                    os.replace(part, path)
+                    error = None
+                except OSError as e:
+                    error = e
+                    try:
+                        os.remove(part)
+                    except OSError:
+                        pass
+                GLib.idle_add(done, error)
+
+            def done(error):
+                self.downloading.discard(key)
+                if error is None:
+                    self.episode_state(feed, ep["id"], file=path)
+                    self.say(f"Downloaded {ep['title']}.")
+                else:
+                    self.say(f"Couldn't download {ep['title']}: {error}")
+                if self.shown_feed == feed:
+                    self.refresh_episode_list()
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def episodes_back(self):
+            self.go_to_category(getattr(self, "episodes_from", "podcasts"))
+
+        def episodes_subscribe(self):
+            if not self.shown_feed:
+                return
+            if self.subscribed(self.shown_feed):
+                data = load_podcasts()
+                data["subscriptions"] = [p for p in data["subscriptions"]
+                                         if p["feed"] != self.shown_feed]
+                save_podcasts(data)
+                self.refresh_podcast_list()
+                self.ep_sub.set_label("Subscribe")
+                self.say(f"Unsubscribed from {self.shown_title}.")
+            elif self.subscribe(self.shown_feed, self.shown_title):
+                self.ep_sub.set_label("Unsubscribe")
+                self.refresh_episode_list()
+
+        def on_episodes_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) == "BackSpace" and plain(event):
+                self.episodes_back()
+                return True
+            return False
+
+        def seek(self, secs):
+            if not (self.playing and self.playing.get("service") == "podcast"):
+                self.say("Skipping is for podcasts, and no episode is playing.")
+                return
+            self.player.seek(secs)
+            self.say(f"Ahead {secs} seconds." if secs > 0 else f"Back {-secs} seconds.")
+
+        def speed(self, step):
+            if not (self.playing and self.playing.get("service") == "podcast"):
+                self.say("Speed is for podcasts, and no episode is playing.")
+                return
+            self.asked = "speed"
+            self.player.speed(step)
+
         # ----- messages -----
         def can_announce(self):
             try:
@@ -1583,7 +2516,7 @@ def run_gui():
 
         def about(self):
             self.text_dialog("About Sona Radio",
-                             "Sona Radio plays iHeartRadio, TuneIn and Pandora.\n"
+                             "Sona Radio plays iHeartRadio, TuneIn, Pandora and podcasts.\n"
                              "It isn't made by or connected with iHeartMedia, TuneIn "
                              "or Pandora.\n"
                              "iHeartRadio and TuneIn play with mpv; Pandora with "

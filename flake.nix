@@ -1,5 +1,5 @@
 {
-  description = "Sona Radio: iHeartRadio, TuneIn and Pandora in one accessible window";
+  description = "Sona Radio: iHeartRadio, TuneIn, Pandora and podcasts in one accessible window";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 

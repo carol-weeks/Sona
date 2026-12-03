@@ -8,7 +8,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "sona-radio";
-  version = "1.0";
+  version = "1.1";
   src = ./.;
 
   nativeBuildInputs = [ gobject-introspection wrapGAppsHook3 ];
@@ -34,7 +34,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "Listen to iHeartRadio, TuneIn and Pandora in one accessible window";
+    description = "Listen to iHeartRadio, TuneIn, Pandora and podcasts in one accessible window";
     homepage = "https://github.com/jhdrummer3/sona-radio";
     mainProgram = "sona-radio";
     license = lib.licenses.gpl3Plus;
