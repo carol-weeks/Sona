@@ -3609,13 +3609,27 @@ def linda_running():
 MANAGER_PREFS = os.path.expanduser("~/.config/sona/manager.json")
 
 
+# Set by Sona Manager's window: a function that hands a message to the
+# screen reader as an announcement, which Linda speaks itself, in its own
+# voice and with its own settings, whichever window has the focus.
+ANNOUNCE = None
+
+
 def say_aloud(text):
-    """Say a progress message, through Speech Dispatcher, while Linda is
-    running and "Speak progress" is on. Without a screen reader it stays quiet."""
+    """Say a progress message while Linda is running and "Speak progress"
+    is on. From Sona Manager's window Linda says it itself; otherwise, or
+    if that can't be done, Speech Dispatcher says it. Without a screen
+    reader it stays quiet."""
     if not load_json(MANAGER_PREFS, {}).get("speak_progress", True):
         return
     if not linda_running():
         return
+    if ANNOUNCE is not None:
+        try:
+            ANNOUNCE(text)
+            return
+        except Exception:  # noqa: BLE001
+            pass
     try:
         subprocess.Popen(["spd-say", "-P", "message", "--", text],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -3938,6 +3952,7 @@ def notify_at_login():
     any, ask in a normal window (MATE's panel notifications are hard to use
     with a screen reader)."""
     import time
+    note_session_system()
     if not flake():
         return 0
     time.sleep(60)
@@ -3997,6 +4012,77 @@ def restart_needed():
         if os.path.exists(booted) and os.path.exists(now) and booted != now:
             parts.append(what)
     return " and ".join(dict.fromkeys(parts))
+
+
+# Where "sona notify" notes, at each login, which system version the
+# desktop was started from. An update changes the system under a running
+# desktop, and some of it (the keyboard and screen setup, the desktop's
+# own programs) is only read when the desktop starts.
+SESSION_SYSTEM = os.path.join(os.path.expanduser("~/.local/state/sona"), "session-system")
+
+
+def note_session_system():
+    try:
+        os.makedirs(os.path.dirname(SESSION_SYSTEM), exist_ok=True)
+        write_file(SESSION_SYSTEM, os.path.realpath("/run/current-system") + "\n")
+    except OSError:
+        pass
+
+
+def changed_since_login(*paths):
+    """True if any of these paths inside the system differs between the
+    version the desktop started from and the one running now."""
+    old = read(SESSION_SYSTEM).strip()
+    if not old or not os.path.isdir(old):
+        return False
+    new = os.path.realpath("/run/current-system")
+    for path in paths:
+        a, b = os.path.realpath(f"{old}/{path}"), os.path.realpath(f"{new}/{path}")
+        if a != b and (os.path.exists(a) or os.path.exists(b)):
+            return True
+    return False
+
+
+def logout_needed():
+    """What changed that only takes effect when the desktop starts again
+    (logging out and back in), in plain words, or "" if nothing did."""
+    parts = []
+    # How the screen and keyboard are started: by the login screen, or by
+    # start-sona when the computer starts at the text console.
+    if changed_since_login("etc/systemd/system/display-manager.service",
+                           "sw/bin/start-sona"):
+        parts.append("the keyboard and screen setup")
+    if changed_since_login("etc/set-environment"):
+        parts.append("the desktop's start-up settings")
+    if changed_since_login("sw/bin/mate-session", "sw/bin/marco", "sw/bin/mate-panel"):
+        parts.append("the MATE desktop")
+    return ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1] if parts else ""
+
+
+def linda_changed():
+    """True if Linda was updated since the desktop started; the Linda that
+    is talking is still the old one until it is started again."""
+    return changed_since_login("sw/bin/linda")
+
+
+def finish_advice():
+    """After a change to the system: (kind, words). kind is "restart",
+    "logout" or "" and words say what is still to do, or "" if nothing."""
+    words = []
+    kind = ""
+    later = restart_needed()
+    out = logout_needed()
+    if later:
+        kind = "restart"
+        # The system's own words (do_update) already say to restart.
+    elif out:
+        kind = "logout"
+        words.append(f"To finish, log out and back in: {out} changed, and the "
+                     "new version is used when the desktop starts again.")
+    if not later and linda_changed():
+        words.append("Linda was updated too. The new Linda is used after you log "
+                     "out and back in, or press Control+Alt+N to start it now.")
+    return kind, " ".join(words)
 
 
 # ---------- fingerprint ----------
@@ -4493,6 +4579,13 @@ def result_out(text):
     record(text)
 
 
+# The window puts this first when it starts this program through the
+# password window, so the first thing heard after typing the password is
+# that it was accepted.
+PASSWORD_ACCEPTED_FLAG = "--password-accepted"
+PASSWORD_ACCEPTED_LINE = "Progress: Password accepted. Starting now."
+
+
 def cli(argv):
     if not argv or argv[0] in ("gui", "window"):
         tab = argv[argv.index("--tab") + 1] if "--tab" in argv[:-1] else None
@@ -4763,6 +4856,8 @@ def cli(argv):
         elif cmd in ("add", "install", "remove", "uninstall", "update", "upgrade", "undo"):
             code = as_root(argv)
             if code is not None:
+                if code == 0 and cmd in ("update", "upgrade") and finish_advice()[1]:
+                    print(finish_advice()[1])
                 return code
             if cmd in ("add", "install"):
                 result = do_add(args, log)
@@ -4781,6 +4876,8 @@ def cli(argv):
             else:
                 code = as_root(argv)
                 if code is not None:
+                    if code == 0 and finish_advice()[1]:
+                        print(finish_advice()[1])
                     return code
                 result_out(do_track(args[0], log))
         elif cmd in ("help", "-h", "--help"):
@@ -5305,6 +5402,7 @@ def run_gui(update=False, tab=None):
 
             # Log category: everything Sona Manager has said.
             self.messages = Gtk.TextView()
+            self.set_up_announcing()
             self.messages.set_editable(False)
             self.messages.set_cursor_visible(True)
             self.messages.set_wrap_mode(Gtk.WrapMode.WORD)
@@ -5543,6 +5641,27 @@ def run_gui(update=False, tab=None):
             return getattr(row, "app_name", None) if row else None
 
         # ----- messages -----
+        def set_up_announcing(self):
+            """Let say_aloud hand progress messages to the screen reader
+            through this window (an accessibility "announcement"), if this
+            computer's ATK can; otherwise say_aloud keeps to Speech
+            Dispatcher."""
+            global ANNOUNCE
+            try:
+                import gi
+                gi.require_version("Atk", "1.0")
+                from gi.repository import Atk, GObject
+                if "announcement" not in GObject.signal_list_names(Atk.Object):
+                    return
+            except (ImportError, ValueError):
+                return
+
+            def announce(text):
+                # say_aloud is called from the working thread; GTK is only
+                # to be touched from the main one.
+                GLib.idle_add(lambda: self.get_accessible().emit("announcement", text) and False)
+            ANNOUNCE = announce
+
         def say(self, text):
             buf = self.messages.get_buffer()
             if buf.get_char_count():
@@ -5603,9 +5722,11 @@ def run_gui(update=False, tab=None):
                 prefix = ["sudo", "-n"]
             else:
                 prefix = ["pkexec"]
+            # Only the password window needs "Password accepted" said.
+            hello = [PASSWORD_ACCEPTED_FLAG] if prefix == ["pkexec"] else []
 
             def fn(log):
-                p = subprocess.Popen(prefix + [me, *args], stdout=subprocess.PIPE,
+                p = subprocess.Popen(prefix + [me, *hello, *args], stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, bufsize=1,
                                      stdin=subprocess.PIPE if stdin else subprocess.DEVNULL)
                 if stdin:
@@ -5615,6 +5736,10 @@ def run_gui(update=False, tab=None):
                 lines = []
                 for line in p.stdout:
                     line = line.rstrip()
+                    if line == PASSWORD_ACCEPTED_LINE:
+                        # Said and shown, but not part of the result.
+                        log(line)
+                        continue
                     lines.append(line)
                     if line:
                         last = line
@@ -5734,7 +5859,36 @@ def run_gui(update=False, tab=None):
 
         def start_update(self):
             self.work("Updating everything. This can take a while. You may be "
-                      "asked for your password.", self.as_root(["update"]))
+                      "asked for your password.", self.as_root(["update"]),
+                      self.after_update)
+
+        def after_update(self, result, error):
+            """Say how the update went. If part of it only takes effect after
+            a restart, or after logging out and back in, say so and offer to
+            do it now, so nobody waits for a change that can't show up yet."""
+            self.refresh_mine()
+            self.refresh_popular()
+            kind, words = ("", "") if error else finish_advice()
+            if not kind:
+                self.tell((result + " " + words).strip(), error)
+                return
+            text = (result.replace(" No restart is needed.", "") + " " + words).strip()
+            self.say(text)
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.NONE, text=text)
+            d.format_secondary_text(
+                "Save your work in other programs first. "
+                + ("Restarting closes everything." if kind == "restart" else
+                   "Logging out closes every program; you log in again and the "
+                   "desktop comes back with the new version."))
+            d.add_button("_Later", Gtk.ResponseType.CANCEL)
+            d.add_button("_Restart now" if kind == "restart" else "_Log out now", 1)
+            answer = d.run()
+            d.destroy()
+            if answer == 1:
+                subprocess.Popen(["systemctl", "reboot"] if kind == "restart" else
+                                 ["mate-session-save", "--logout"])
 
         def check(self):
             if not self.need_installed():
@@ -5780,7 +5934,7 @@ def run_gui(update=False, tab=None):
             if answer == 1:
                 self.work(f"Changing to the {other} version and updating. This can "
                           "take a while. You may be asked for your password.",
-                          self.as_root(["track", other]))
+                          self.as_root(["track", other]), self.after_update)
 
         def undo(self):
             if not self.need_installed():
@@ -9074,4 +9228,18 @@ if __name__ == "__main__":
     # pkexec and sudo start us with a bare PATH; NixOS keeps its programs
     # (nix, nixos-rebuild, sudo, pkexec) here.
     os.environ["PATH"] = "/run/wrappers/bin:/run/current-system/sw/bin:" + os.environ.get("PATH", "")
-    sys.exit(cli(sys.argv[1:]))
+    # Sona Manager's window reads what this program prints, line by line,
+    # to say and show progress. Python holds printed lines back when they
+    # go to another program instead of a terminal, so without this the
+    # window heard nothing until thousands of characters had piled up:
+    # silence after the password, then progress in late bursts.
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
+    arguments = sys.argv[1:]
+    if arguments[:1] == [PASSWORD_ACCEPTED_FLAG]:
+        # Started by the window after the password window: say so at once.
+        arguments = arguments[1:]
+        print(PASSWORD_ACCEPTED_LINE)
+    sys.exit(cli(arguments))
