@@ -1,5 +1,5 @@
 {
-  description = "Sona Radio: iHeartRadio, TuneIn, Pandora and podcasts in one accessible window";
+  description = "Sona Media Center: radio, podcasts, music, audiobooks and CDs in one accessible window";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
@@ -10,28 +10,28 @@
     in
     {
       packages = each (pkgs: rec {
-        sona-radio = pkgs.callPackage ./package.nix { };
-        default = sona-radio;
+        sona-media-center = pkgs.callPackage ./package.nix { };
+        default = sona-media-center;
       });
 
       apps = each (pkgs: {
         default = {
           type = "app";
-          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.sona-radio}/bin/sona-radio";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.sona-media-center}/bin/sona-media-center";
         };
       });
 
       overlays.default = final: prev: {
-        sona-radio = final.callPackage ./package.nix { };
+        sona-media-center = final.callPackage ./package.nix { };
       };
 
       # On NixOS: add this flake as an input, put
-      # inputs.sona-radio.nixosModules.default in your modules, and set
-      # programs.sona-radio.enable = true;
+      # inputs.sona-media-center.nixosModules.default in your modules, and set
+      # programs.sona-media-center.enable = true;
       nixosModules.default = { config, lib, pkgs, ... }: {
-        options.programs.sona-radio.enable =
-          lib.mkEnableOption "Sona Radio, for iHeartRadio, TuneIn and Pandora";
-        config = lib.mkIf config.programs.sona-radio.enable {
+        options.programs.sona-media-center.enable =
+          lib.mkEnableOption "Sona Media Center, for iHeartRadio, TuneIn and Pandora";
+        config = lib.mkIf config.programs.sona-media-center.enable {
           environment.systemPackages = [ (pkgs.callPackage ./package.nix { }) ];
         };
       };

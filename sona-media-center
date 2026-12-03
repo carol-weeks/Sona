@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Sona Radio: iHeartRadio, TuneIn, Pandora and podcasts in one window.
+"""Sona Media Center: radio, podcasts, music, audiobooks and CDs in one window.
+
+Sona Media Center was called Sona Radio; the sona-radio command still starts it.
 
 The window is laid out like Sona Manager: a list of categories down the
 left, and one page for each. Tab moves around the page you are on,
@@ -10,20 +12,21 @@ iHeartRadio and TuneIn stations play with mpv. Pandora plays with
 pianobar, and needs a Pandora account (Pandora only works in the United
 States). Podcasts are found in Apple Podcasts, gpodder.net and fyyd, or
 brought in from an OPML file, and are kept in
-~/.config/sona-radio/podcasts.json; downloaded episodes go in
-~/Podcasts. Favorites are kept in ~/.config/sona-radio/favorites.json. The
-Pandora sign in is kept in ~/.config/sona-radio/pianobar/config, which
+~/.config/sona-media-center/podcasts.json; downloaded episodes go in
+~/Podcasts. Favorites are kept in ~/.config/sona-media-center/favorites.json. The
+Pandora sign in is kept in ~/.config/sona-media-center/pianobar/config, which
 only you can read.
 
-    sona-radio            the window
-    sona-radio --help     this text
+    sona-media-center            the window
+    sona-media-center --help     this text
 
-Sona Radio is free software: you can redistribute it and/or modify it
+Sona Media Center is free software: you can redistribute it and/or modify it
 under the terms of the GNU General Public License, version 3 or (at your
 option) any later version. See the LICENSE file.
 """
 
 import json
+import math
 import os
 import re
 import shutil
@@ -34,33 +37,49 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
-NAME = "Sona Radio"
+NAME = "Sona Media Center"
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                          "sona-radio")
+                          "sona-media-center")
+# Sona Media Center was called Sona Radio, and kept its settings in
+# ~/.config/sona-radio. They are moved over the first time.
+_OLD_CONFIG = os.path.join(os.path.dirname(CONFIG_DIR), "sona-radio")
+if os.path.isdir(_OLD_CONFIG) and not os.path.exists(CONFIG_DIR):
+    try:
+        os.rename(_OLD_CONFIG, CONFIG_DIR)
+    except OSError:
+        pass
 FAVORITES = os.path.join(CONFIG_DIR, "favorites.json")
 PREFS = os.path.join(CONFIG_DIR, "settings.json")
 PODCASTS = os.path.join(CONFIG_DIR, "podcasts.json")
 # Downloaded episodes, one folder for each podcast.
 DOWNLOADS = os.path.expanduser("~/Podcasts")
-# pianobar reads $XDG_CONFIG_HOME/pianobar/config. Sona Radio gives it a
+# pianobar reads $XDG_CONFIG_HOME/pianobar/config. Sona Media Center gives it a
 # folder of its own, so a pianobar you set up yourself is left alone.
 PIANOBAR_HOME = CONFIG_DIR
 PIANOBAR_CONFIG = os.path.join(PIANOBAR_HOME, "pianobar", "config")
 # The small program pianobar runs on each event (a song starts, the
 # stations arrive). It passes them on to this window. The Nix package
 # puts it next to this program.
-EVENT_HELPER = os.environ.get("SONA_RADIO_EVENT_HELPER") or os.path.join(
-    os.path.dirname(os.path.realpath(__file__)), "sona-radio-pandora-event")
+EVENT_HELPER = os.environ.get("SONA_MEDIA_EVENT_HELPER") or os.path.join(
+    os.path.dirname(os.path.realpath(__file__)), "sona-media-center-pandora-event")
 FORMATS = "mp3,aac,ogg,hls"
-AGENT = "Sona Radio"
+# Sent with every request. MusicBrainz asks for the program's name, version
+# and where to find it.
+VERSION = "2.0"
+AGENT = f"SonaMediaCenter/{VERSION} ( https://github.com/jhdrummer3/sona-media-center )"
 # For testing: extra words for mpv, such as --ao=null to play to nowhere.
-MPV_EXTRA = os.environ.get("SONA_RADIO_MPV_ARGS", "").split()
-END = "@@sona-radio-end@@"
+MPV_EXTRA = os.environ.get("SONA_MEDIA_MPV_ARGS", "").split()
+VLC_EXTRA = os.environ.get("SONA_MEDIA_VLC_ARGS", "").split()
+END = "@@sona-media-center-end@@"
 
-HELP = """Sona Radio keyboard help
+HELP = """Sona Media Center keyboard help
+
+Radio (iHeartRadio, TuneIn, Pandora), podcasts, your music, audiobooks
+and CDs, in one window.
 
 The window has a list of categories on the left and a page for each.
 Tab and Shift+Tab move around the page you are on.
@@ -68,7 +87,8 @@ Control+Page Down and Control+Page Up: the next and previous category.
 Alt and a category's underlined letter goes straight to it:
   Alt+F Favorites, Alt+I iHeartRadio, Alt+T TuneIn search,
   Alt+B Browse TuneIn, Alt+P Pandora, Alt+O Podcasts,
-  Alt+E Episodes, Alt+S Podcast Search, Alt+L Log.
+  Alt+E Episodes, Alt+S Podcast Search, Alt+M Music Library,
+  Alt+A Audiobooks, Alt+C CD, Alt+L Log.
 F10: the menus.
 
 In a list of stations:
@@ -83,8 +103,46 @@ While something plays, from anywhere in the window:
   Control+S stops.
   Control+I says what is playing.
   Control+Up and Control+Down change the volume.
-  Control+N skips to the next song (Pandora only).
+  Control+N: the next song (Pandora), or the next track or part.
+  Control+B: back a track or part.
+  Control+T: the sleep timer.
   Control+L likes the song, and Control+K dislikes it (Pandora only).
+
+Music Library:
+  The music in the Music folder in your home folder, by artist, then
+  album. Enter opens an artist or album, or plays a song and the rest
+  of its album. Play plays everything in what is selected; Shuffle all
+  songs plays everything in a random order. Backspace goes back.
+  Type in Search music and press Enter to find songs.
+
+Audiobooks:
+  Put each book in its own folder inside the Audiobooks folder in your
+  home folder (or a book in one file straight in it). Enter carries on
+  from where you stopped. Start from the beginning does what it says.
+
+CD:
+  Put an audio CD in the drive and go to the CD category. The track
+  names come from MusicBrainz, the free music database; Type the names
+  lets you correct them. Enter plays a track and the ones after it.
+  Rip the whole CD copies it into the Music folder, as
+  Artist, Album, then the tracks, in the format chosen in Rip as:
+  FLAC (the same quality as the CD), MP3, Ogg Vorbis or Opus.
+  Eject opens the drive.
+
+Albums, CDs and books:
+  Control+N goes to the next song, track or part; Control+B goes back
+  to the start of this one, or, near its start, the one before.
+  Alt+Right and Alt+Left skip; Control+Shift+Up and Down change the
+  speed, as for podcasts.
+
+Sleep timer:
+  Control+T sets the sleep timer: playing stops after 15 minutes to
+  2 hours. Control+I says how long is left.
+
+Players:
+  mpv plays most things. VLC plays CDs, and is tried by itself when mpv
+  can't play something. To use VLC for everything, tick Play
+  Everything with VLC in the Media menu.
 
 Podcasts:
   Podcast Search looks in Apple Podcasts, gpodder.net and fyyd, or one
@@ -146,12 +204,20 @@ def plain_error(e):
     program doesn't understand (it may have changed)."""
     if isinstance(e, OSError):
         return e
-    return RuntimeError("its answer wasn't what Sona Radio expected. Try again "
-                        "later; if it keeps happening, Sona Radio needs updating")
+    return RuntimeError("its answer wasn't what Sona Media Center expected. Try again "
+                        "later; if it keeps happening, Sona Media Center needs updating")
+
+
+def web_only(url):
+    """Only http and https addresses are opened: an address from a feed,
+    a directory or an OPML file must not open a file on this computer."""
+    if not str(url).lower().startswith(("http://", "https://")):
+        raise ValueError(f"not a web address: {str(url)[:60]}")
+    return url
 
 
 def get_json(url):
-    req = urllib.request.Request(url, headers={"User-Agent": AGENT})
+    req = urllib.request.Request(web_only(url), headers={"User-Agent": AGENT})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.load(r)
 
@@ -245,6 +311,12 @@ def tidy_title(t):
     kept."""
     if not t:
         return None
+    # The newer form: title="Song",artist="Singer",url="..." (in any order).
+    if re.search(r'(^|,)\s*title="', t):
+        title = re.search(r'(?:^|,)\s*title="(.*?)"\s*(?:,|$)', t)
+        artist = re.search(r'(?:^|,)\s*artist="(.*?)"\s*(?:,|$)', t)
+        parts = [x.group(1).strip() for x in (artist, title) if x and x.group(1).strip()]
+        return ", ".join(parts) or None
     m = re.match(r'^(.*?) - text="(.*?)"', t)
     if m:
         artist, title = m.group(1).strip(), m.group(2).strip()
@@ -324,7 +396,7 @@ def podcast_search_all(words):
 
 
 def fetch(url, timeout=30):
-    req = urllib.request.Request(url, headers={"User-Agent": AGENT})
+    req = urllib.request.Request(web_only(url), headers={"User-Agent": AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
@@ -355,10 +427,11 @@ def seconds(text):
         parts = [float(p) for p in (text or "").strip().split(":")]
     except ValueError:
         return 0
-    total = 0
+    total = 0.0
     for p in parts:
         total = total * 60 + p
-    return int(total)
+    # "nan" and "inf" turn up in real feeds: they mean no length is known.
+    return int(total) if math.isfinite(total) and total >= 0 else 0
 
 
 def how_long(secs):
@@ -431,6 +504,16 @@ def save_podcasts(data):
     save_json(PODCASTS, data)
 
 
+def forget_podcast(feed):
+    """Unsubscribe, and forget what was played and where you stopped.
+    Downloaded files are kept."""
+    data = load_podcasts()
+    data["subscriptions"] = [p for p in data["subscriptions"] if p["feed"] != feed]
+    prefix = feed + "|"
+    data["episodes"] = {k: v for k, v in data["episodes"].items() if not k.startswith(prefix)}
+    save_podcasts(data)
+
+
 def opml_read(path):
     """The podcasts in an OPML file: [{"title", "feed"}]."""
     import xml.etree.ElementTree as ET
@@ -448,7 +531,7 @@ def opml_read(path):
 def opml_write(path, subscriptions):
     from xml.sax.saxutils import quoteattr
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<opml version="2.0">',
-             "  <head>", "    <title>Podcasts from Sona Radio</title>",
+             "  <head>", "    <title>Podcasts from Sona Media Center</title>",
              f"    <dateCreated>{time.strftime('%a, %d %b %Y %H:%M:%S %z')}</dateCreated>",
              "  </head>", "  <body>"]
     for p in subscriptions:
@@ -466,28 +549,356 @@ def safe_name(text):
     return re.sub(r"\s+", " ", name)[:100] or "Untitled"
 
 
-def download_path(podcast_title, episode):
+def download_path(podcast_title, episode, taken=()):
+    """Where an episode is downloaded to: the podcast's folder, named by
+    date and title. Two episodes with the same name get "2", "3"... so
+    one never replaces or deletes the other. taken: files other
+    episodes already have."""
     ext = os.path.splitext(urllib.parse.urlsplit(episode["url"]).path)[1].lower()
     if not re.fullmatch(r"\.[a-z0-9]{1,5}", ext):
         ext = ".mp3"
-    return os.path.join(DOWNLOADS, safe_name(podcast_title),
-                        safe_name(episode["title"]) + ext)
+    day = time.strftime("%Y-%m-%d ", time.localtime(episode["when"])) if episode.get("when") else ""
+    base = os.path.join(DOWNLOADS, safe_name(podcast_title), safe_name(day + episode["title"]))
+    path, n = base + ext, 1
+    while path in taken or os.path.exists(path) or os.path.exists(path + ".part"):
+        n += 1
+        path = f"{base} {n}{ext}"
+    return path
+
+
+# ---------- music, audiobooks and CDs ----------
+
+AUDIO_TYPES = {".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".m4b", ".aac",
+               ".wav", ".wma", ".aif", ".aiff", ".ape", ".wv", ".mka", ".mp2"}
+CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                         "sona-media-center")
+LIBRARY_CACHE = os.path.join(CACHE_DIR, "library.json")
+AUDIOBOOK_STATE = os.path.join(CONFIG_DIR, "audiobooks.json")
+AUDIOBOOK_DIR = os.path.expanduser("~/Audiobooks")
+
+
+def natural(text):
+    """Sorts "Track 2" before "Track 10"."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]
+
+
+def music_dirs():
+    """The Music folder, as the desktop names it, and ~/Music."""
+    dirs = []
+    try:
+        with open(os.path.join(os.path.dirname(CONFIG_DIR), "user-dirs.dirs")) as f:
+            for line in f:
+                if line.startswith("XDG_MUSIC_DIR="):
+                    value = line.split("=", 1)[1].strip().strip('"')
+                    dirs.append(os.path.expandvars(value.replace("$HOME", os.path.expanduser("~"))))
+    except OSError:
+        pass
+    dirs.append(os.path.expanduser("~/Music"))
+    out = []
+    for d in dirs:
+        d = os.path.realpath(d)
+        if d not in out and os.path.isdir(d) and d != os.path.realpath(os.path.expanduser("~")):
+            out.append(d)
+    return out
+
+
+def audio_files(top):
+    found = []
+    for folder, subs, files in os.walk(top):
+        subs[:] = [d for d in subs if not d.startswith(".")]
+        for name in files:
+            if os.path.splitext(name)[1].lower() in AUDIO_TYPES and not name.startswith("."):
+                found.append(os.path.join(folder, name))
+    return found
+
+
+def number(text):
+    m = re.match(r"\s*(\d+)", str(text or ""))
+    return int(m.group(1)) if m else 0
+
+
+def read_tags(path):
+    """A file's artist, album, title, track and disc numbers and length.
+    Missing tags are filled in from the folder and file names."""
+    info = {}
+    try:
+        import mutagen
+        f = mutagen.File(path, easy=True)
+        if f is not None:
+            tags = f.tags or {}
+
+            def first(key):
+                try:
+                    v = tags.get(key)
+                except (KeyError, ValueError):
+                    v = None
+                return str(v[0]).strip() if v else ""
+            info = {"artist": first("albumartist") or first("artist"),
+                    "track_artist": first("artist"),
+                    "album": first("album"), "title": first("title"),
+                    "track": number(first("tracknumber")), "disc": number(first("discnumber")),
+                    "length": int(getattr(f.info, "length", 0) or 0)}
+    except Exception:  # noqa: BLE001  (an unreadable file still gets listed)
+        info = {}
+    folder = os.path.basename(os.path.dirname(path))
+    parent = os.path.basename(os.path.dirname(os.path.dirname(path)))
+    stem = os.path.splitext(os.path.basename(path))[0]
+    info.setdefault("length", 0)
+    info["album"] = info.get("album") or folder or "Unknown album"
+    info["artist"] = info.get("artist") or parent or "Unknown artist"
+    info["track_artist"] = info.get("track_artist") or info["artist"]
+    info["title"] = info.get("title") or re.sub(r"^\d+[\s.\-_]+", "", stem) or stem
+    info["track"] = info.get("track") or number(stem)
+    info["disc"] = info.get("disc") or 0
+    return info
+
+
+def scan_files(paths):
+    """Tags for these files, read again only if a file changed since the
+    last time (kept in ~/.cache/sona-media-center/library.json)."""
+    cache = load_json(LIBRARY_CACHE, {})
+    out, fresh = {}, {}
+    for p in paths:
+        try:
+            mtime = os.path.getmtime(p)
+        except OSError:
+            continue
+        got = cache.get(p)
+        if not (isinstance(got, list) and len(got) == 2 and got[0] == mtime):
+            got = [mtime, read_tags(p)]
+        fresh[p] = got
+        out[p] = got[1]
+    # Keep what other scans (audiobooks, music) put in the cache, too.
+    cache.update(fresh)
+    try:
+        save_json(LIBRARY_CACHE, cache)
+    except OSError:
+        pass
+    return out
+
+
+def scan_library():
+    """Every song in the Music folder: [{"path", "artist", "album", ...}]."""
+    paths = []
+    for d in music_dirs():
+        paths += audio_files(d)
+    tags = scan_files(paths)
+    songs = [dict(tags[p], path=p) for p in tags]
+    songs.sort(key=lambda s: (natural(s["artist"]), natural(s["album"]), s["disc"],
+                              s["track"], natural(s["title"])))
+    return songs
+
+
+def list_audiobooks():
+    """Each folder in ~/Audiobooks is one book, its files in order; a file
+    on its own there is a book too."""
+    books = []
+    try:
+        names = sorted(os.listdir(AUDIOBOOK_DIR), key=natural)
+    except OSError:
+        return books
+    for name in names:
+        if name.startswith("."):
+            continue
+        path = os.path.join(AUDIOBOOK_DIR, name)
+        if os.path.isdir(path):
+            files = sorted(audio_files(path), key=lambda p: natural(os.path.relpath(p, path)))
+            title = name
+        elif os.path.splitext(name)[1].lower() in AUDIO_TYPES:
+            files, title = [path], os.path.splitext(name)[0]
+        else:
+            continue
+        if files:
+            tags = scan_files(files)
+            books.append({"title": title, "path": path, "files": files,
+                          "lengths": [tags.get(f, {}).get("length", 0) for f in files]})
+    return books
+
+
+def cd_device():
+    for d in ("/dev/cdrom", "/dev/sr0", "/dev/sr1", "/dev/dvd"):
+        if os.path.exists(d):
+            return os.path.realpath(d)
+    return None
+
+
+def cd_read(device):
+    """The disc in the drive: its MusicBrainz disc ID, table of contents,
+    and its tracks' numbers and lengths. Raises OSError with no disc."""
+    import discid
+    try:
+        disc = discid.read(device)
+    except discid.DiscError as e:
+        raise OSError(f"no audio CD could be read ({e})") from e
+    tracks = [{"number": t.number, "length": int(t.seconds or 0),
+               "title": f"Track {t.number}", "artist": ""} for t in disc.tracks]
+    return {"id": disc.id, "toc": disc.toc_string, "tracks": tracks,
+            "artist": "", "album": "", "year": "", "found": False}
+
+
+def credit(names):
+    """MusicBrainz's artist credit, as one name: "A feat. B"."""
+    return "".join((c.get("name") or c.get("artist", {}).get("name", "")) + c.get("joinphrase", "")
+                   for c in names or []).strip()
+
+
+def cd_lookup(cd):
+    """Fill in the album, artist and track names from MusicBrainz, the free
+    music database. Returns True if the disc was found."""
+    q = urllib.parse.urlencode({"toc": cd["toc"], "inc": "recordings artist-credits",
+                                "fmt": "json", "cdstubs": "yes"})
+    url = f"https://musicbrainz.org/ws/2/discid/{urllib.parse.quote(cd['id'])}?{q}"
+    for attempt in range(3):
+        try:
+            data = get_json(url)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return False
+            # MusicBrainz answers 503 to more than one question a second
+            # from the same place: wait, and ask again.
+            if e.code != 503 or attempt == 2:
+                raise
+            time.sleep(1.5)
+    tracks = cd["tracks"]
+    if data.get("releases"):
+        release = data["releases"][0]
+        media = release.get("media") or []
+        medium = next((m for m in media if any(d.get("id") == cd["id"]
+                                               for d in m.get("discs") or [])), None)
+        # Not this exact disc: MusicBrainz's closest match by track lengths.
+        cd["guess"] = medium is None
+        medium = medium or next((m for m in media if len(m.get("tracks") or []) == len(tracks)),
+                                media[0] if media else {})
+        artist = credit(release.get("artist-credit"))
+        for i, t in enumerate(medium.get("tracks") or []):
+            if i < len(tracks):
+                tracks[i]["title"] = t.get("title") or (t.get("recording") or {}).get("title") \
+                    or tracks[i]["title"]
+                tracks[i]["artist"] = credit(t.get("artist-credit")) or artist
+        cd.update(artist=artist, album=release.get("title", ""),
+                  year=(release.get("date") or "")[:4], found=True,
+                  releases=len(data["releases"]))
+        return True
+    if data.get("title") and data.get("tracks"):   # a CD stub someone typed in
+        for i, t in enumerate(data["tracks"]):
+            if i < len(tracks):
+                tracks[i]["title"] = t.get("title") or tracks[i]["title"]
+                tracks[i]["artist"] = t.get("artist") or data.get("artist", "")
+        cd.update(artist=data.get("artist", ""), album=data["title"], found=True, guess=True)
+        return True
+    return False
+
+
+RIP_FORMATS = {
+    "flac": ("FLAC: the same quality as the CD, bigger files", ".flac",
+             ["-c:a", "flac", "-compression_level", "8"]),
+    "mp3": ("MP3: plays everywhere", ".mp3", ["-c:a", "libmp3lame", "-q:a", "2"]),
+    "ogg": ("Ogg Vorbis", ".ogg", ["-c:a", "libvorbis", "-q:a", "6"]),
+    "opus": ("Opus: small files, good quality", ".opus", ["-c:a", "libopus", "-b:a", "160k"]),
+}
+
+
+def rip_path(cd, track, fmt):
+    artist = safe_name(cd.get("artist") or "Unknown artist")
+    album = safe_name(cd.get("album") or f"Unknown album {cd['id'][:6]}")
+    name = safe_name(f"{track['number']:02d} {track['title']}")
+    return os.path.join(music_dirs()[0] if music_dirs() else os.path.expanduser("~/Music"),
+                        artist, album, name + RIP_FORMATS[fmt][1])
+
+
+def rip_track(device, cd, track, fmt, should_stop):
+    """Copy one track off the CD (cdparanoia, which corrects scratches) and
+    save it with its names (ffmpeg). Returns the file's path."""
+    out = rip_path(cd, track, fmt)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    work = temp_folder("rip")
+    try:
+        wav = os.path.join(work, "track.wav")
+        p = subprocess.Popen(["cdparanoia", "-q", "-d", device, "-w", str(track["number"]), wav],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                             preexec_fn=die_with_us)
+        while p.poll() is None:
+            if should_stop():
+                end_now(p)
+                raise InterruptedError("stopped")
+            time.sleep(0.3)
+        if p.returncode != 0 or not os.path.exists(wav):
+            err = (p.stderr.read() or b"").decode(errors="replace").strip().splitlines()
+            raise OSError(f"the CD couldn't be read ({err[-1] if err else 'cdparanoia failed'})")
+        meta = {"title": track["title"], "artist": track.get("artist") or cd.get("artist", ""),
+                "album_artist": cd.get("artist", ""), "album": cd.get("album", ""),
+                "track": f"{track['number']}/{len(cd['tracks'])}", "date": cd.get("year", "")}
+        args = ["ffmpeg", "-y", "-loglevel", "error", "-i", wav, *RIP_FORMATS[fmt][2]]
+        for k, v in meta.items():
+            if v:
+                args += ["-metadata", f"{k}={v}"]
+        tmp = out + ".part" + RIP_FORMATS[fmt][1]
+        r = subprocess.run(args + [tmp], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           preexec_fn=die_with_us)
+        if r.returncode != 0:
+            raise OSError("saving it failed: " + (r.stderr.decode(errors="replace").strip()
+                                                  .splitlines() or ["ffmpeg failed"])[-1])
+        os.replace(tmp, out)
+        return out
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# ---------- temporary folders ----------
+#
+# Players' control sockets and rips in progress are kept in folders named
+# after this run's process number. A run that was killed can't tidy up,
+# so each run removes folders left by runs that are no longer running.
+
+TMP_ROOT = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(),
+                        "sona-media-center")
+
+
+def temp_folder(kind):
+    os.makedirs(TMP_ROOT, mode=0o700, exist_ok=True)
+    return tempfile.mkdtemp(prefix=f"{os.getpid()}-{kind}-", dir=TMP_ROOT)
+
+
+def tidy_temp():
+    try:
+        names = os.listdir(TMP_ROOT)
+    except OSError:
+        names = []
+    for name in names:
+        pid = name.split("-", 1)[0]
+        if pid.isdigit() and int(pid) != os.getpid() and not os.path.exists(f"/proc/{pid}"):
+            shutil.rmtree(os.path.join(TMP_ROOT, name), ignore_errors=True)
+    # Sona Radio's folders (before the rename) were left in the temporary
+    # folder. Those more than a day old are certainly finished with.
+    import glob
+    for old in glob.glob(os.path.join(tempfile.gettempdir(), "sona-radio-*")):
+        try:
+            if os.stat(old).st_uid == os.getuid() and time.time() - os.path.getmtime(old) > 86400:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
 
 
 # ---------- players ----------
 
+try:
+    import ctypes
+    # Loaded now, once: doing it in a newly started player, while other
+    # threads may be running, isn't safe.
+    _PRCTL = ctypes.CDLL(None, use_errno=True).prctl
+except (ImportError, OSError, AttributeError):
+    _PRCTL = None
+
+
 def die_with_us(parent=os.getpid()):
     """Run in each player just before it starts: the kernel ends the player
-    when Sona Radio ends, even if Sona Radio crashes or is killed, so music
+    when Sona Media Center ends, even if it crashes or is killed, so music
     never carries on with no window to stop it."""
-    try:
-        import ctypes
-        libc = ctypes.CDLL(None, use_errno=True)
-        libc.prctl(1, signal.SIGTERM)   # PR_SET_PDEATHSIG
-    except (OSError, AttributeError):
-        pass
+    if _PRCTL is not None:
+        _PRCTL(1, signal.SIGTERM)   # PR_SET_PDEATHSIG
     if os.getppid() != parent:
-        # Sona Radio ended before that was set up.
+        # Sona Media Center ended before that was set up.
         os._exit(0)
 
 
@@ -518,13 +929,17 @@ class Mpv:
     message or None) when it stops any other way. start is where to begin,
     in seconds. While it plays, position and duration say where it is."""
 
-    def __init__(self, glib, url, title, on_event, start=0, volume=80):
+    name = "mpv"
+
+    def __init__(self, glib, url, title, on_event, start=0, volume=80, extra=()):
         self.glib = glib
         self.parent = os.getpid()
+        self.url = url
+        self.started = time.monotonic()
         self.position = float(start or 0)
         self.duration = 0.0
         self.on_event = on_event
-        self.folder = tempfile.mkdtemp(prefix="sona-radio-")
+        self.folder = temp_folder("player")
         self.path = os.path.join(self.folder, "mpv.sock")
         self.sock = None
         self.watch = None
@@ -694,6 +1109,156 @@ class Mpv:
         return False
 
 
+class Vlc:
+    """VLC playing one thing, driven through its remote control socket
+    (VLC's "oldrc" interface). VLC plays audio CDs, which NixOS's mpv can't,
+    and it is tried when mpv can't play something. It answers to the same
+    calls as Mpv and sends the same events, apart from song titles."""
+
+    name = "VLC"
+
+    def __init__(self, glib, url, title, on_event, start=0, volume=80, extra=()):
+        self.glib = glib
+        self.parent = os.getpid()
+        self.url = url
+        self.started = time.monotonic()
+        self.position = float(start or 0)
+        self.duration = 0.0
+        self.title = None
+        self.on_event = on_event
+        self.vol = int(volume)
+        self.rate = 1.0
+        self.paused = False
+        self.folder = temp_folder("player")
+        self.path = os.path.join(self.folder, "vlc.sock")
+        self.sock = None
+        self.watch = None
+        self.buf = b""
+        self.asking = []          # questions sent, in order: their answers come back so
+        self.stopping = False
+        self.proc = subprocess.Popen(
+            ["vlc", "-I", "oldrc", f"--rc-unix={self.path}", "--rc-fake-tty",
+             "--no-video", "--play-and-exit", "--quiet", "--no-interact",
+             f"--http-user-agent={AGENT}", f"--start-time={int(start or 0)}",
+             *extra, *VLC_EXTRA, "--", url],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True,
+            preexec_fn=lambda: die_with_us(self.parent))
+        self.tries = 0
+        glib.timeout_add(100, self.connect)
+        glib.child_watch_add(glib.PRIORITY_DEFAULT, self.proc.pid, self.exited)
+
+    def connect(self):
+        if self.proc.poll() is not None or self.stopping:
+            return False
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.connect(self.path)
+        except OSError:
+            self.tries += 1
+            return self.tries < 150
+        s.setblocking(False)
+        self.sock = s
+        self.watch = self.glib.io_add_watch(s.fileno(), self.glib.PRIORITY_DEFAULT,
+                                            self.glib.IOCondition.IN | self.glib.IOCondition.HUP,
+                                            self.readable)
+        self.set_volume()
+        self.ask_position()
+        self.glib.timeout_add(2000, self.ask_position)
+        return False
+
+    def send(self, line):
+        if self.sock is None:
+            return
+        try:
+            self.sock.send((line + "\n").encode())
+        except OSError:
+            pass
+
+    def ask_position(self):
+        if self.sock is None:
+            return False
+        self.asking += ["time", "length"]
+        self.send("get_time")
+        self.send("get_length")
+        return True
+
+    def readable(self, fd, cond):
+        try:
+            chunk = self.sock.recv(65536)
+        except BlockingIOError:
+            return True
+        except OSError:
+            chunk = b""
+        if not chunk:
+            self.watch = None
+            return False
+        self.buf += chunk
+        *lines, self.buf = self.buf.split(b"\n")
+        for line in lines:
+            text = line.decode(errors="replace").strip()
+            while text.startswith(">"):
+                text = text[1:].strip()
+            if not re.fullmatch(r"-?\d+", text) or not self.asking:
+                continue
+            what, number = self.asking.pop(0), int(text)
+            if what == "time":
+                self.position = float(max(0, number))
+            elif number > 0 and not self.duration:
+                self.duration = float(number)
+        return True
+
+    def set_volume(self):
+        # VLC counts 256 as full volume.
+        self.send(f"volume {int(self.vol * 256 / 100)}")
+
+    def exited(self, pid, status):
+        code = self.proc.wait()
+        self.cleanup()
+        if self.stopping:
+            self.on_event(self, "ended", None)
+        elif code == 0 and self.duration and self.position >= self.duration - 5:
+            self.on_event(self, "finished", None)
+        else:
+            self.on_event(self, "ended", "It stopped playing. A station may be off the "
+                          "air; a disc or file may not be readable.")
+
+    cleanup = Mpv.cleanup
+
+    def pause(self):
+        self.paused = not self.paused
+        self.send("pause")
+        self.on_event(self, "paused", self.paused)
+
+    def volume(self, step):
+        self.vol = max(0, min(130, self.vol + step))
+        self.set_volume()
+        self.on_event(self, "volume", self.vol)
+
+    def speed(self, step):
+        self.rate = round(max(0.5, min(3.0, self.rate + step)), 2)
+        self.send(f"rate {self.rate}")
+        self.on_event(self, "speed", self.rate)
+
+    def seek(self, secs):
+        self.position = max(0.0, self.position + secs)
+        if self.duration:
+            self.position = min(self.position, self.duration - 1)
+        self.send(f"seek {int(self.position)}")
+
+    def stop(self, now=False):
+        self.stopping = True
+        if self.proc.poll() is not None:
+            return
+        if now or self.sock is None:
+            end_now(self.proc)
+        else:
+            self.send("quit")
+            self.glib.timeout_add(1500, self.kill)
+
+    kill = Mpv.kill
+
+
 # ---------- pianobar: Pandora ----------
 
 def pandora_account():
@@ -717,12 +1282,12 @@ def pandora_save(user, password):
     os.makedirs(os.path.dirname(PIANOBAR_CONFIG), mode=0o700, exist_ok=True)
     fd = os.open(PIANOBAR_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
-        f.write("# Written by Sona Radio. Sign out in Sona Radio, or delete this\n"
+        f.write("# Written by Sona Media Center. Sign out in Sona Media Center, or delete this\n"
                 "# file, to sign in as someone else.\n"
                 f"user = {user}\n"
                 f"password = {password}\n"
                 "audio_quality = high\n"
-                # Stations are listed by name, as Sona Radio's list is.
+                # Stations are listed by name, as Sona Media Center's list is.
                 "sort = name_az\n"
                 # The window shows all this itself; pianobar's own messages
                 # would only be noise in the Log.
@@ -761,7 +1326,7 @@ class Pianobar:
         self.paused = False
         self.chosen = False       # a station has been picked once
         self.pending = None       # a station picked before the list came
-        self.folder = tempfile.mkdtemp(prefix="sona-radio-pandora-")
+        self.folder = temp_folder("pandora")
         self.fifo = os.path.join(self.folder, "events")
         os.mkfifo(self.fifo, 0o600)
         # Opened for reading and writing, so it never reads as finished
@@ -770,7 +1335,7 @@ class Pianobar:
         self.ebuf = ""
         self.obuf = b""
         env = dict(os.environ, XDG_CONFIG_HOME=PIANOBAR_HOME,
-                   SONA_RADIO_EVENTS=self.fifo)
+                   SONA_MEDIA_EVENTS=self.fifo)
         self.write_event_setting()
         parent = os.getpid()
         self.proc = subprocess.Popen(
@@ -1027,6 +1592,16 @@ def run_gui():
             self.feeds = {}           # feed address: (title, author, episodes, when read)
             self.shown_feed = None    # the podcast on the Episodes page
             self.downloading = set()  # episode keys being downloaded
+            self.parts = set()        # downloads' unfinished files, removed on closing
+            self.queue = []           # what plays next: an album, a CD, a book's files
+            self.qpos = 0
+            self.sleep_at = None      # when the sleep timer stops playing
+            self.sleep_source = None
+            self.library = None       # the Music folder's songs, once looked at
+            self.lib_trail = []       # where Music Library is: artist, album, search
+            self.books = []
+            self.cd = None            # the CD's tracks and names, once read
+            self.ripping = None       # a list holding True while ripping; set to stop
             GLib.timeout_add_seconds(15, self.keep_position)
             self.page_of = {}
             self.cat_rows = {}
@@ -1042,9 +1617,14 @@ def run_gui():
 
             menubar = Gtk.MenuBar()
             vbox.pack_start(menubar, False, False, 0)
-            menubar.append(self.make_menu("_Radio", accel, [
-                ("_Play Selected Station", self.play_selected, None),
+            self.vlc_item = Gtk.CheckMenuItem.new_with_mnemonic("Play Everything with _VLC")
+            self.vlc_item.set_active(self.prefs.get("use_vlc", False))
+            self.vlc_item.connect("toggled", self.on_use_vlc)
+            menubar.append(self.make_menu("Me_dia", accel, [
+                ("_Play Selected", self.play_selected, None),
                 ("_Add Selected Station to Favorites", self.favorite_selected, "<Control>d"),
+                (None, None, None),
+                (self.vlc_item, None, None),
                 (None, None, None),
                 ("_Quit", self.destroy, "<Control>q"),
             ]))
@@ -1063,7 +1643,9 @@ def run_gui():
                 ("_Faster (Podcasts)", lambda: self.speed(0.1), "<Control><Shift>Up"),
                 ("Slo_wer (Podcasts)", lambda: self.speed(-0.1), "<Control><Shift>Down"),
                 (None, None, None),
-                ("_Next Song (Pandora)", self.next_song, "<Control>n"),
+                ("_Next Track or Song", self.next_song, "<Control>n"),
+                ("Pre_vious Track", self.previous_song, "<Control>b"),
+                ("Sleep _Timer...", self.sleep_timer, "<Control>t"),
                 ("_Like This Song (Pandora)", self.like, "<Control>l"),
                 ("Dis_like This Song (Pandora)", self.dislike, "<Control>k"),
                 ("_Tired of This Song (Pandora)", self.tired, None),
@@ -1072,7 +1654,7 @@ def run_gui():
             ]))
             menubar.append(self.make_menu("_Help", accel, [
                 ("_Keyboard Help", self.show_help, "F1"),
-                ("_About Sona Radio", self.about, None),
+                ("_About Sona Media Center", self.about, None),
             ]))
 
             self.tabs = Gtk.Stack()
@@ -1094,6 +1676,9 @@ def run_gui():
             self.build_podcasts()
             self.build_episodes()
             self.build_podsearch()
+            self.build_library()
+            self.build_audiobooks()
+            self.build_cd()
             self.build_log()
 
             # What's playing, always on show at the bottom.
@@ -1124,7 +1709,7 @@ def run_gui():
             if missing:
                 self.say(f"Not installed: {', '.join(missing)}. "
                          "Some stations won't play.", speak=False)
-            self.say("Welcome to Sona Radio. F1 for keyboard help.", speak=False)
+            self.say("Welcome to Sona Media Center. F1 for keyboard help.", speak=False)
             first = "favorites" if self.favorites else "iheart"
             self.ready = True
             self.go_to(first)
@@ -1173,6 +1758,26 @@ def run_gui():
             lab.set_line_wrap(True)
             page.pack_start(lab, False, False, 4)
             return lab
+
+        def name_combo(self, combo, name):
+            """A combo box is a button inside, and that button is what takes
+            the focus: it gets the name and the current choice ("Search in:
+            All directories"), kept up to date, so the screen reader says
+            both."""
+            def apply(*_):
+                text = combo.get_active_text() or ""
+                full = f"{name}: {text}" if text else name
+                combo.get_accessible().set_name(full)
+
+                def each(w):
+                    if isinstance(w, Gtk.ToggleButton):
+                        w.get_accessible().set_name(full)
+                    elif isinstance(w, Gtk.Container):
+                        w.forall(each)
+                combo.forall(each)
+            apply()
+            combo.connect("realize", apply)
+            combo.connect("changed", apply)
 
         def make_list(self, name, placeholder, on_key=None):
             lb = Gtk.ListBox()
@@ -1433,7 +2038,9 @@ def run_gui():
             return {"favorites": self.fav_list, "iheart": self.ih_list,
                     "tunein": self.ti_list, "browse": self.br_list,
                     "pandora": self.pd_list, "podcasts": self.pc_list,
-                    "episodes": self.ep_list, "podsearch": self.ps_list}.get(self.current_id())
+                    "episodes": self.ep_list, "podsearch": self.ps_list,
+                    "music": self.lib_list, "audiobooks": self.ab_list,
+                    "cd": self.cd_list}.get(self.current_id())
 
         def selected_item(self):
             lb = self.page_list()
@@ -1548,6 +2155,9 @@ def run_gui():
             if self.current_id() in ("podcasts", "episodes", "podsearch"):
                 self.say("Podcasts aren't kept in Favorites. Subscribe to them instead.")
                 return
+            if self.current_id() in ("music", "audiobooks", "cd"):
+                self.say("Favorites are for radio stations.")
+                return
             item = self.selected_item()
             if item is None or item.get("folder") or item.get("service") not in SERVICES:
                 if self.current_id() == "pandora":
@@ -1621,6 +2231,15 @@ def run_gui():
             if page == "episodes":
                 self.episode_play()
                 return
+            if page == "music":
+                self.library_enter()
+                return
+            if page == "audiobooks":
+                self.book_play()
+                return
+            if page == "cd":
+                self.cd_play()
+                return
             item = self.selected_item()
             if item is None:
                 self.say("Select a station first.")
@@ -1663,39 +2282,67 @@ def run_gui():
                     self.status.set_text("Nothing is playing.")
                 else:
                     self.stop(quiet=True)
-                    self.playing = dict(station)
-                    self.now = None
-                    self.asked = None
-                    self.player = Mpv(GLib, url, station["name"], self.on_mpv,
-                                      volume=self.prefs.get("volume", 80))
+                    self.start_player(url, station["name"], dict(station))
                     self.status.set_text(f"Playing {station['name']} on {name}.")
                 return False
 
             threading.Thread(target=work, daemon=True).start()
 
+        def start_player(self, source, title, playing, start=0, extra=(), vlc=False):
+            """Play source with mpv, or with VLC when vlc is set (audio CDs)
+            or chosen in the Media menu. If mpv can't play it at all, VLC
+            is tried once. The player already playing, if any, is stopped
+            first; the queue is left as it is."""
+            self.keep_position()
+            old, self.player = self.player, None
+            if old is not None:
+                if isinstance(old, Pianobar):
+                    self.pandora = None
+                old.stop()
+            use_vlc = vlc or self.prefs.get("use_vlc") or not shutil.which("mpv")
+            if use_vlc and not shutil.which("vlc"):
+                use_vlc = False
+            kind = Vlc if use_vlc else Mpv
+            self.playing = playing
+            self.now = None
+            self.asked = None
+            self.player = kind(GLib, source, title, self.on_mpv, start=start,
+                               volume=self.prefs.get("volume", 80), extra=extra)
+            self.player.retry = None if use_vlc else (source, title, playing, start, extra)
+
         def on_mpv(self, player, kind, data):
             if kind == "finished":
                 if player is self.player:
-                    ep = self.playing
-                    self.player = None
-                    self.playing = None
-                    self.now = None
-                    self.status.set_text("Nothing is playing.")
-                    if ep and ep.get("service") == "podcast":
-                        self.episode_state(ep["feed"], ep["id"], played=True, pos=0)
-                        self.say(f"Finished {ep['name']}.")
-                        self.refresh_episode_list()
+                    self.finished(self.playing)
                 return
             if kind == "ended":
-                if player is self.player:
-                    if data:
-                        self.say(data)
+                if player is not self.player:
+                    return
+                # mpv couldn't play it at all (it never learnt a length or a
+                # title, within a few seconds): VLC may.
+                retry = getattr(player, "retry", None)
+                if (data and retry and isinstance(player, Mpv) and shutil.which("vlc")
+                        and not player.duration and not player.title
+                        and time.monotonic() - player.started < 20):
+                    self.say("mpv couldn't play it. Trying VLC.")
+                    source, title, playing, start, extra = retry
                     self.player = None
-                    self.playing = None
-                    self.now = None
-                    self.status.set_text("Nothing is playing.")
+                    self.start_player(source, title, playing, start, extra, vlc=True)
+                    return
+                if data:
+                    self.say(data)
+                self.player = None
+                self.playing = None
+                self.now = None
+                self.queue = []
+                self.status.set_text("Nothing is playing.")
                 return
             if player is not self.player:
+                return
+            if kind == "title" and self.playing.get("service") not in SERVICES:
+                # Only radio stations say what they play. For an episode,
+                # a track or a book the name is already known, and mpv's
+                # guess at it is often a file name.
                 return
             if kind == "title":
                 self.now = data
@@ -1717,6 +2364,7 @@ def run_gui():
         def stop(self, quiet=False):
             self.wanted = None
             self.keep_position()
+            self.queue = []
             if self.player is None:
                 if not quiet:
                     self.say("Nothing is playing.")
@@ -1745,7 +2393,7 @@ def run_gui():
             if self.player is None:
                 self.say("Nothing is playing.")
                 return
-            if isinstance(self.player, Mpv):
+            if isinstance(self.player, (Mpv, Vlc)):
                 self.asked = "volume"
             else:
                 self.say("Louder." if step > 0 else "Quieter.")
@@ -1754,15 +2402,21 @@ def run_gui():
         def whats_playing(self):
             if self.player is None:
                 self.say("Nothing is playing.")
-            elif self.playing.get("service") == "podcast":
+            elif self.playing.get("service") not in SERVICES and not isinstance(
+                    self.player, Pianobar):
                 where = how_long(self.player.position)
                 if self.player.duration:
                     where += f" of {how_long(self.player.duration)}"
-                self.say(f"{self.playing['name']}, {where}, from {self.playing['podcast']}.")
+                about = self.playing.get("about") or self.playing.get("podcast") or ""
+                if len(self.queue) > 1:
+                    about += f"{', ' if about else ''}{self.queue_word()} {self.qpos + 1} of {len(self.queue)}"
+                self.say(f"{self.playing['name']}, {where}" + (f", {about}." if about else ".")
+                         + self.sleep_left())
             elif self.now:
-                self.say(f"{self.now}, on {self.playing['name']}.")
+                self.say(f"{self.now}, on {self.playing['name']}." + self.sleep_left())
             else:
-                self.say(f"{self.playing['name']}. It hasn't said the song yet.")
+                self.say(f"{self.playing['name']}. It hasn't said the song yet."
+                         + self.sleep_left())
 
         def pandora_only(self):
             if not isinstance(self.player, Pianobar):
@@ -1771,10 +2425,32 @@ def run_gui():
             return self.player
 
         def next_song(self):
-            p = self.pandora_only()
-            if p:
+            """Control+N: Pandora's next song, or the next track, file or
+            episode in the queue."""
+            if isinstance(self.player, Pianobar):
                 self.say("Next song.")
-                p.next_song()
+                self.player.next_song()
+            elif self.queue and self.player is not None:
+                if self.qpos + 1 >= len(self.queue):
+                    self.say(f"This is the last {self.queue_word()}.")
+                else:
+                    self.keep_position(done=True)
+                    self.play_queue_at(self.qpos + 1)
+            else:
+                self.say("There's no next track: a station or a single episode is playing."
+                         if self.player else "Nothing is playing.")
+
+        def previous_song(self):
+            """Control+B: back to the start of this track, or, near its
+            start, the one before."""
+            if not self.queue or self.player is None or isinstance(self.player, Pianobar):
+                self.say("There's no previous track." if self.player else "Nothing is playing.")
+                return
+            if self.player.position > 5 or self.qpos == 0:
+                self.player.seek(-self.player.position)
+                self.say(f"Start of {self.playing['name']}.")
+            else:
+                self.play_queue_at(self.qpos - 1)
 
         def like(self):
             p = self.pandora_only()
@@ -1990,7 +2666,7 @@ def run_gui():
                 self.ps_where.append(key, name)
             self.ps_where.set_active_id(self.prefs.get("podcast_directory", "all"))
             self.ps_where.connect("changed", self.on_where_changed)
-            self.ps_where.get_accessible().set_name("Search in")
+            self.name_combo(self.ps_where, "Search in")
             lab.set_mnemonic_widget(self.ps_where)
             box.pack_start(lab, False, False, 6)
             box.pack_start(self.ps_where, True, True, 0)
@@ -2116,12 +2792,7 @@ def run_gui():
                 self.say("Select a podcast first.")
                 return
             row = self.pc_list.get_selected_row().get_index()
-            data = load_podcasts()
-            data["subscriptions"] = [p for p in data["subscriptions"] if p["feed"] != item["feed"]]
-            prefix = item["feed"] + "|"
-            data["episodes"] = {k: v for k, v in data["episodes"].items()
-                                if not k.startswith(prefix)}
-            save_podcasts(data)
+            forget_podcast(item["feed"])
             self.refresh_podcast_list()
             n = len(self.pc_list.get_children())
             if n:
@@ -2416,25 +3087,30 @@ def run_gui():
             # Starting a few seconds early picks up the thread.
             start = max(0, start - 3)
             self.stop(quiet=True)
-            self.playing = {"name": ep["title"], "service": "podcast", "feed": feed,
-                            "id": ep["id"], "podcast": self.shown_title}
-            self.now = None
-            self.asked = None
-            self.player = Mpv(GLib, source, ep["title"], self.on_mpv, start=start,
-                              volume=self.prefs.get("volume", 80))
+            self.start_player(source, ep["title"],
+                              {"name": ep["title"], "service": "podcast", "feed": feed,
+                               "id": ep["id"], "podcast": self.shown_title}, start=start)
             if start:
                 self.say(f"Playing {ep['title']}, from {how_long(start)}.")
             else:
                 self.say(f"Playing {ep['title']}.")
             self.status.set_text(f"{self.shown_title}: {ep['title']}")
 
-        def keep_position(self):
-            """Save where the playing episode is, so it can carry on later."""
+        def keep_position(self, done=False):
+            """Save where the playing episode or book is, so it can carry on
+            later. done: this file is finished with (the next is starting)."""
             p = self.playing
-            if p and p.get("service") == "podcast" and isinstance(self.player, Mpv) \
-                    and self.player.position > 5:
-                self.episode_state(p["feed"], p["id"], pos=int(self.player.position),
-                                   played=False)
+            if not p or not isinstance(self.player, (Mpv, Vlc)):
+                return True
+            pos = int(self.player.position)
+            if p.get("service") == "podcast" and pos > 5 and not done:
+                self.episode_state(p["feed"], p["id"], pos=pos, played=False)
+            elif p.get("service") == "audiobook":
+                books = load_json(AUDIOBOOK_STATE, {})
+                at = p["file"] + 1 if done else p["file"]
+                books[p["book"]] = {"file": at, "pos": 0 if done else pos,
+                                    "when": time.time()}
+                save_json(AUDIOBOOK_STATE, books)
             return True
 
         def episode_notes(self):
@@ -2476,16 +3152,19 @@ def run_gui():
             if key in self.downloading:
                 self.say("It's already downloading.")
                 return
-            path = download_path(title, ep)
+            taken = {v.get("file") for v in load_podcasts()["episodes"].values() if v.get("file")}
+            path = download_path(title, ep, taken)
             self.downloading.add(key)
             self.refresh_episode_list()
             self.say(f"Downloading {ep['title']}. You can carry on meanwhile.")
 
             def work():
                 part = path + ".part"
+                self.parts.add(part)
                 try:
                     os.makedirs(os.path.dirname(path), exist_ok=True)
-                    req = urllib.request.Request(ep["url"], headers={"User-Agent": AGENT})
+                    req = urllib.request.Request(web_only(ep["url"]),
+                                                 headers={"User-Agent": AGENT})
                     with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
                         shutil.copyfileobj(r, f, 1 << 20)
                     os.replace(part, path)
@@ -2518,10 +3197,7 @@ def run_gui():
             if not self.shown_feed:
                 return
             if self.subscribed(self.shown_feed):
-                data = load_podcasts()
-                data["subscriptions"] = [p for p in data["subscriptions"]
-                                         if p["feed"] != self.shown_feed]
-                save_podcasts(data)
+                forget_podcast(self.shown_feed)
                 self.refresh_podcast_list()
                 self.ep_sub.set_label("Subscribe")
                 self.say(f"Unsubscribed from {self.shown_title}.")
@@ -2535,19 +3211,692 @@ def run_gui():
                 return True
             return False
 
+        def seekable(self, what):
+            if self.player is None:
+                self.say("Nothing is playing.")
+                return False
+            if not isinstance(self.player, (Mpv, Vlc)) or self.playing.get("service") in SERVICES:
+                self.say(f"{what} doesn't work on live radio or Pandora.")
+                return False
+            return True
+
         def seek(self, secs):
-            if not (self.playing and self.playing.get("service") == "podcast"):
-                self.say("Skipping is for podcasts, and no episode is playing.")
-                return
-            self.player.seek(secs)
-            self.say(f"Ahead {secs} seconds." if secs > 0 else f"Back {-secs} seconds.")
+            if self.seekable("Skipping"):
+                self.player.seek(secs)
+                self.say(f"Ahead {secs} seconds." if secs > 0 else f"Back {-secs} seconds.")
 
         def speed(self, step):
-            if not (self.playing and self.playing.get("service") == "podcast"):
-                self.say("Speed is for podcasts, and no episode is playing.")
+            if self.seekable("Changing the speed"):
+                self.asked = "speed"
+                self.player.speed(step)
+
+        # ----- the queue: albums, CDs and books play one file after another -----
+        def queue_word(self):
+            return {"audiobook": "part", "cd": "track", "music": "song"}.get(
+                (self.playing or {}).get("service"), "track")
+
+        def play_queue(self, items, index=0, start=0):
+            """Play items (each {"source", "title", "playing", "extra",
+            "vlc"}) one after another, from items[index]."""
+            self.stop(quiet=True)
+            self.queue = list(items)
+            self.play_queue_at(index, start)
+
+        def play_queue_at(self, index, start=0):
+            self.qpos = index
+            item = self.queue[index]
+            queue = self.queue
+            self.start_player(item["source"], item["title"], dict(item["playing"]),
+                              start=start, extra=item.get("extra", ()), vlc=item.get("vlc", False))
+            self.queue = queue
+            p = self.playing
+            where = f", from {how_long(start)}" if start else ""
+            count = f", {self.queue_word()} {index + 1} of {len(queue)}" if len(queue) > 1 else ""
+            self.say(f"{p['name']}{where}{count}.")
+            self.status.set_text(f"{p.get('about') or ''}{': ' if p.get('about') else ''}{p['name']}")
+
+        def finished(self, done):
+            """The playing file reached its end: the next in the queue, or
+            the end."""
+            self.player = None
+            self.now = None
+            if done and done.get("service") == "podcast":
+                self.playing = None
+                self.status.set_text("Nothing is playing.")
+                self.episode_state(done["feed"], done["id"], played=True, pos=0)
+                self.say(f"Finished {done['name']}.")
+                self.refresh_episode_list()
                 return
-            self.asked = "speed"
-            self.player.speed(step)
+            if done and done.get("service") == "audiobook":
+                books = load_json(AUDIOBOOK_STATE, {})
+                last = self.qpos + 1 >= len(self.queue)
+                books[done["book"]] = {"file": 0 if last else done["file"] + 1, "pos": 0,
+                                       "when": time.time(), "finished": last}
+                save_json(AUDIOBOOK_STATE, books)
+            if self.queue and self.qpos + 1 < len(self.queue):
+                self.play_queue_at(self.qpos + 1)
+                return
+            self.playing = None
+            self.queue = []
+            self.status.set_text("Nothing is playing.")
+            ends = {"audiobook": "The end of the book.", "cd": "The end of the CD.",
+                    "music": "That's the end of the list."}
+            self.say(ends.get((done or {}).get("service"), "Finished."))
+            if done and done.get("service") == "audiobook":
+                self.refresh_books()
+
+        # ----- the sleep timer -----
+        def sleep_timer(self):
+            choices = [(0, "Off")] + [(m, f"{m} minutes") for m in (15, 30, 45, 60, 90, 120)]
+            d = Gtk.Dialog(title="Sleep timer", transient_for=self, modal=True)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "OK", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            lab = Gtk.Label(label="Stop playing after:", xalign=0)
+            lb = Gtk.ListBox()
+            lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            lb.get_accessible().set_name("Stop playing after")
+            for minutes, text in choices:
+                row = Gtk.ListBoxRow()
+                row.add(Gtk.Label(label=text, xalign=0))
+                row.get_accessible().set_name(text)
+                row.minutes = minutes
+                lb.add(row)
+            lb.connect("row-activated", lambda w, r: d.response(Gtk.ResponseType.OK))
+            box = d.get_content_area()
+            box.set_border_width(8)
+            box.set_spacing(6)
+            box.pack_start(lab, False, False, 0)
+            box.pack_start(lb, True, True, 0)
+            d.show_all()
+            first = lb.get_row_at_index(2 if not self.sleep_at else 0)
+            lb.select_row(first)
+            first.grab_focus()
+            ok = d.run() == Gtk.ResponseType.OK
+            row = lb.get_selected_row()
+            d.destroy()
+            if not ok or row is None:
+                return
+            self.set_sleep(row.minutes)
+
+        def set_sleep(self, minutes):
+            if self.sleep_source:
+                GLib.source_remove(self.sleep_source)
+                self.sleep_source = None
+            self.sleep_at = None
+            if not minutes:
+                self.say("Sleep timer off.")
+                return
+            self.sleep_at = time.monotonic() + minutes * 60
+            self.sleep_source = GLib.timeout_add_seconds(minutes * 60, self.sleep_now)
+            self.say(f"Playing will stop in {minutes} minutes.")
+
+        def sleep_now(self):
+            self.sleep_source = None
+            self.sleep_at = None
+            if self.player is not None:
+                self.stop(quiet=True)
+                self.say("Sleep timer: stopped playing.")
+            return False
+
+        def sleep_left(self):
+            if not self.sleep_at:
+                return ""
+            return f" Sleep timer: {how_long(max(0, self.sleep_at - time.monotonic()))} left."
+
+        # ----- Music Library -----
+        def build_library(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "The music in the Music folder in your home folder, by artist "
+                      "and album. Enter opens an artist or album, or plays a song and the "
+                      "rest of its album. Play plays everything in what is selected. "
+                      "Backspace goes back. Control+N and Control+B move between songs.")
+            self.lib_find = self.search_box(page, "Search music:", "Search music",
+                                            self.library_search)
+            self.lib_list = self.make_list("Music", "Looking at the Music folder.",
+                                           self.on_library_key)
+            self.lib_frame = self.titled("Artists", self.lib_list)
+            page.pack_start(self.lib_frame, True, True, 0)
+            btns = self.buttons(page, [("Play", self.library_play),
+                                       ("Shuffle all songs", self.library_shuffle),
+                                       ("Back up", self.library_back),
+                                       ("Look for new music", lambda: self.library_scan(True))])
+            self.add_tab(page, "_Music Library", [self.lib_find, self.lib_list] + btns, "music")
+            page.on_show = lambda: self.library is None and self.library_scan(False)
+
+        def library_scan(self, speak):
+            if speak:
+                self.say("Looking for music.")
+            self.fill(self.lib_list, [], "Looking at the Music folder.")
+
+            def work():
+                try:
+                    songs, error = scan_library(), None
+                except Exception as e:  # noqa: BLE001
+                    songs, error = [], e
+                GLib.idle_add(done, songs, error)
+
+            def done(songs, error):
+                self.library = songs
+                if error is not None:
+                    self.say(f"Couldn't look through the Music folder: {error}")
+                self.lib_trail = [("top", None)]
+                self.library_show()
+                if speak:
+                    artists = len({s["artist"] for s in songs})
+                    self.say(f"{len(songs)} songs by {artists} artists.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+            return False
+
+        def song_item(self, song):
+            bits = [song["track_artist"] if song["track_artist"] != song["artist"] else "",
+                    song["length"] and how_long(song["length"])]
+            return {"kind": "song", "name": song["title"],
+                    "about": ", ".join(b for b in bits if b), "song": song}
+
+        def library_show(self, focus=False):
+            songs = self.library or []
+            where, what = self.lib_trail[-1] if self.lib_trail else ("top", None)
+            empty = ("No music yet. Rip a CD on the CD page, or copy music into the Music "
+                     "folder in your home folder, then press Look for new music.")
+            if where == "top":
+                title = "Artists"
+                artists = {}
+                for s_ in songs:
+                    artists.setdefault(s_["artist"], set()).add(s_["album"])
+                items = [{"kind": "artist", "name": a,
+                          "about": f"{len(al)} album{'s' * (len(al) != 1)}", "artist": a}
+                         for a, al in sorted(artists.items(), key=lambda x: natural(x[0]))]
+            elif where == "artist":
+                title = what
+                albums = {}
+                for s_ in songs:
+                    if s_["artist"] == what:
+                        albums.setdefault(s_["album"], []).append(s_)
+                items = [{"kind": "all", "name": f"All songs by {what}",
+                          "about": f"{sum(len(v) for v in albums.values())} songs", "artist": what}]
+                items += [{"kind": "album", "name": al,
+                           "about": f"{len(v)} song{'s' * (len(v) != 1)}",
+                           "artist": what, "album": al}
+                          for al, v in sorted(albums.items(), key=lambda x: natural(x[0]))]
+            elif where == "album":
+                title = f"{what[1]}, by {what[0]}"
+                items = [self.song_item(s_) for s_ in songs
+                         if s_["artist"] == what[0] and s_["album"] == what[1]]
+            elif where == "all":
+                title = f"All songs by {what}"
+                items = [self.song_item(s_) for s_ in songs if s_["artist"] == what]
+            else:
+                title = f"Songs matching {what}"
+                w = what.lower()
+                items = [self.song_item(s_) for s_ in songs
+                         if w in s_["title"].lower() or w in s_["artist"].lower()
+                         or w in s_["album"].lower() or w in s_["track_artist"].lower()]
+                for it in items:
+                    it["about"] = ", ".join(x for x in (it["song"]["artist"], it["song"]["album"],
+                                                        it["about"]) if x)
+            self.lib_frame.set_label(title)
+            self.lib_list.get_accessible().set_name(title)
+            self.lib_list.want_focus = focus
+            self.fill(self.lib_list, items, empty if not songs else "Nothing here.")
+            return title, len(items)
+
+        def library_open(self, where, what):
+            self.lib_trail.append((where, what))
+            title, n = self.library_show(focus=True)
+            self.say(f"{title}, {n} items.", speak=False)
+
+        def library_back(self):
+            if len(self.lib_trail) <= 1:
+                self.say("This is the list of artists.")
+                return
+            self.lib_trail.pop()
+            title, n = self.library_show(focus=True)
+            self.say(f"{title}.")
+
+        def library_search(self):
+            words = self.lib_find.get_text().strip()
+            if not words:
+                self.say("Type something to search for first.")
+                return
+            if self.library is None:
+                self.say("Still looking through the Music folder. Try again in a moment.")
+                return
+            self.lib_trail = [("top", None), ("search", words)]
+            title, n = self.library_show(focus=True)
+            self.say(f"{n} song matches {words}." if n == 1 else
+                     f"{n} songs match {words}." if n else f"No songs match {words}.")
+
+        def library_songs_of(self, item):
+            songs = self.library or []
+            if item["kind"] == "artist" or item["kind"] == "all":
+                return [s_ for s_ in songs if s_["artist"] == item["artist"]]
+            if item["kind"] == "album":
+                return [s_ for s_ in songs if s_["artist"] == item["artist"]
+                        and s_["album"] == item["album"]]
+            return []
+
+        def library_enter(self):
+            item = self.selected_on(self.lib_list)
+            if item is None:
+                self.say("Select something first.")
+                return
+            if item["kind"] == "artist":
+                self.library_open("artist", item["artist"])
+            elif item["kind"] == "album":
+                self.library_open("album", (item["artist"], item["album"]))
+            elif item["kind"] == "all":
+                self.library_open("all", item["artist"])
+            else:
+                # A song: it and the songs after it in this list.
+                rows = [r.item["song"] for r in self.lib_list.get_children()
+                        if r.item.get("kind") == "song"]
+                self.play_songs(rows, rows.index(item["song"]))
+
+        def library_play(self):
+            item = self.selected_on(self.lib_list)
+            if item is None:
+                self.say("Select something first.")
+                return
+            if item["kind"] == "song":
+                self.library_enter()
+            else:
+                self.play_songs(self.library_songs_of(item), 0)
+
+        def library_shuffle(self):
+            import random
+            songs = list(self.library or [])
+            if not songs:
+                self.say("There's no music to shuffle.")
+                return
+            random.shuffle(songs)
+            self.say("Shuffling all songs.", speak=False)
+            self.play_songs(songs, 0)
+
+        def play_songs(self, songs, index):
+            if not songs:
+                self.say("There are no songs there.")
+                return
+            items = [{"source": s_["path"], "title": s_["title"],
+                      "playing": {"service": "music", "name": s_["title"],
+                                  "about": f"{s_['track_artist']}, {s_['album']}"}}
+                     for s_ in songs]
+            self.play_queue(items, index)
+
+        def on_library_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) == "BackSpace" and plain(event):
+                self.library_back()
+                return True
+            return False
+
+        # ----- Audiobooks -----
+        def build_audiobooks(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "The books in the Audiobooks folder in your home folder: one "
+                      "folder for each book, or a single file. Enter carries on from where "
+                      "you stopped. Control+N and Control+B move between parts; Alt+Right "
+                      "and Alt+Left skip; Control+Shift+Up and Down change the speed.")
+            self.ab_list = self.make_list("Audiobooks", "Looking at the Audiobooks folder.")
+            page.pack_start(self.titled("Audiobooks", self.ab_list), True, True, 0)
+            btns = self.buttons(page, [("Play from where I stopped", self.book_play),
+                                       ("Start from the beginning", lambda: self.book_play(True)),
+                                       ("Look for new books", lambda: self.refresh_books(True))])
+            self.add_tab(page, "_Audiobooks", [self.ab_list] + btns, "audiobooks")
+            page.on_show = lambda: self.refresh_books(False)
+
+        def refresh_books(self, speak=False):
+            if speak and not os.path.isdir(AUDIOBOOK_DIR):
+                try:
+                    os.makedirs(AUDIOBOOK_DIR)
+                    self.say("Made the Audiobooks folder in your home folder. Put each book "
+                             "in it, in a folder of its own.")
+                except OSError as e:
+                    self.say(f"Couldn't make the Audiobooks folder: {e}")
+                    return
+
+            def work():
+                try:
+                    books = list_audiobooks()
+                except Exception:  # noqa: BLE001
+                    books = []
+                GLib.idle_add(done, books)
+
+            def done(books):
+                self.books = books
+                state = load_json(AUDIOBOOK_STATE, {})
+                items = []
+                for b in books:
+                    st = state.get(b["path"], {})
+                    total = sum(b["lengths"])
+                    bits = [f"{len(b['files'])} parts" if len(b["files"]) > 1 else "",
+                            total and how_long(total)]
+                    if st.get("finished"):
+                        bits.append("finished")
+                    elif st.get("file") or st.get("pos"):
+                        done_secs = sum(b["lengths"][:st.get("file", 0)]) + st.get("pos", 0)
+                        bits.append(f"stopped {how_long(done_secs)} in")
+                    items.append({"name": b["title"], "about": ", ".join(x for x in bits if x),
+                                  "book": b})
+                row = self.ab_list.get_selected_row()
+                keep = row.get_index() if row else 0
+                self.fill(self.ab_list, items, "No audiobooks yet. Put each book in its own "
+                          "folder inside the Audiobooks folder in your home folder, then press "
+                          "Look for new books.")
+                if 0 < keep < len(items):
+                    self.ab_list.select_row(self.ab_list.get_row_at_index(keep))
+                if speak:
+                    self.say(f"{len(items)} audiobook{'s' * (len(items) != 1)}.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+            return False
+
+        def book_play(self, from_start=False):
+            item = self.selected_on(self.ab_list)
+            if item is None:
+                self.say("Select a book first.")
+                return
+            b = item["book"]
+            st = {} if from_start else load_json(AUDIOBOOK_STATE, {}).get(b["path"], {})
+            if st.get("finished"):
+                st = {}
+            index = min(st.get("file", 0), len(b["files"]) - 1)
+            start = max(0, st.get("pos", 0) - 3)
+            items = [{"source": f, "title": b["title"],
+                      "playing": {"service": "audiobook", "book": b["path"], "file": i,
+                                  "name": b["title"], "about": ""}}
+                     for i, f in enumerate(b["files"])]
+            self.play_queue(items, index, start)
+
+        # ----- CD -----
+        def build_cd(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.cd_note = self.note(page, "Put an audio CD in the drive. Its tracks are "
+                                     "listed here, with their names from MusicBrainz, the free "
+                                     "music database.")
+            self.cd_list = self.make_list("CD tracks", "No CD read yet.")
+            self.cd_frame = self.titled("CD", self.cd_list)
+            page.pack_start(self.cd_frame, True, True, 0)
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Rip as:")
+            self.cd_format = Gtk.ComboBoxText()
+            for key, (text, _e, _a) in RIP_FORMATS.items():
+                self.cd_format.append(key, text)
+            self.cd_format.set_active_id(self.prefs.get("rip_format", "flac"))
+            self.cd_format.connect("changed", self.on_rip_format)
+            self.name_combo(self.cd_format, "Rip as")
+            lab.set_mnemonic_widget(self.cd_format)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.cd_format, True, True, 0)
+            page.pack_start(box, False, False, 0)
+            btns = self.buttons(page, [("Play", self.cd_play),
+                                       ("Rip the whole CD", lambda: self.cd_rip(True)),
+                                       ("Rip the selected track", lambda: self.cd_rip(False))])
+            btns += self.buttons(page, [("Stop ripping", self.cd_rip_stop),
+                                        ("Read the CD again", lambda: self.cd_load(True)),
+                                        ("Type the names...", self.cd_type_names),
+                                        ("Eject", self.cd_eject)])
+            self.add_tab(page, "_CD", [self.cd_list, self.cd_format] + btns, "cd")
+            page.on_show = lambda: self.cd is None and self.cd_load(False)
+
+        def on_rip_format(self, combo):
+            self.prefs["rip_format"] = combo.get_active_id()
+            save_json(PREFS, self.prefs)
+
+        def on_use_vlc(self, item):
+            self.prefs["use_vlc"] = item.get_active()
+            save_json(PREFS, self.prefs)
+            self.say("Everything will play with VLC." if item.get_active()
+                     else "mpv plays, and VLC is used when mpv can't, and for CDs.")
+
+        def cd_load(self, speak):
+            device = cd_device()
+            if device is None:
+                self.cd_note.set_text("No CD drive was found. A USB CD drive works too: "
+                                      "plug it in and press Read the CD again.")
+                self.fill(self.cd_list, [], "No CD drive.")
+                if speak:
+                    self.say("No CD drive was found.")
+                return False
+            if self.ripping:
+                self.say("The CD is being ripped. Wait until that is done.")
+                return False
+            self.say("Reading the CD.", speak=speak)
+            self.fill(self.cd_list, [], "Reading the CD.")
+
+            def work():
+                try:
+                    cd, error = cd_read(device), None
+                except Exception as e:  # noqa: BLE001
+                    cd, error = None, e
+                found, problem = False, None
+                if cd is not None:
+                    try:
+                        found = cd_lookup(cd)
+                    except Exception as e:  # noqa: BLE001  (no internet: still playable)
+                        problem = plain_error(e)
+                GLib.idle_add(done, cd, error, found, problem, device)
+
+            def done(cd, error, found, problem, device):
+                if error is not None:
+                    self.cd = None
+                    self.cd_note.set_text("No audio CD in the drive, or it couldn't be read.")
+                    self.fill(self.cd_list, [], "No audio CD.")
+                    self.say(f"No audio CD could be read. Put one in and press Read the CD "
+                             f"again. ({error})")
+                    return False
+                cd["device"] = device
+                self.cd = cd
+                self.cd_show(focus=True)
+                total = how_long(sum(t["length"] for t in cd["tracks"]))
+                if found:
+                    guess = (" MusicBrainz doesn't know this exact CD; these names are its "
+                             "closest match, so check them, or use Type the names."
+                             if cd.get("guess") else "")
+                    self.say(f"{cd['album']}, by {cd['artist']}. {len(cd['tracks'])} tracks, "
+                             f"{total}.{guess}")
+                else:
+                    why = (f" MusicBrainz couldn't be reached: {problem}." if problem
+                           else " MusicBrainz doesn't know this CD.")
+                    self.say(f"An audio CD with {len(cd['tracks'])} tracks, {total}.{why} "
+                             "Type the names gives the tracks their names before ripping.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+            return False
+
+        def cd_show(self, focus=False):
+            cd = self.cd
+            if cd is None:
+                return
+            head = (f"{cd['album']}, by {cd['artist']}" + (f", {cd['year']}" if cd["year"] else "")
+                    if cd["album"] else "Audio CD, names not known")
+            self.cd_frame.set_label(head)
+            self.cd_list.get_accessible().set_name(head)
+            self.cd_note.set_text(f"{head}. Enter plays a track and the ones after it. Rip "
+                                  "copies tracks into the Music folder, in the format chosen "
+                                  "in Rip as. Names come from MusicBrainz, the free music "
+                                  "database.")
+            items = []
+            for t in cd["tracks"]:
+                bits = [t["artist"] if t["artist"] and t["artist"] != cd["artist"] else "",
+                        how_long(t["length"])]
+                if t.get("ripped"):
+                    bits.append("ripped")
+                items.append({"name": f"{t['number']}. {t['title']}",
+                              "about": ", ".join(b for b in bits if b), "track": t})
+            row = self.cd_list.get_selected_row()
+            keep = row.get_index() if row else 0
+            self.cd_list.want_focus = focus
+            self.fill(self.cd_list, items, "This CD has no audio tracks.")
+            if 0 < keep < len(items) and not focus:
+                self.cd_list.select_row(self.cd_list.get_row_at_index(keep))
+
+        def cd_play(self):
+            if self.cd is None:
+                self.cd_load(True)
+                return
+            if self.ripping:
+                self.say("The CD is being ripped; playing it now would slow that down. "
+                         "Stop ripping first.")
+                return
+            if not shutil.which("vlc"):
+                self.say("VLC isn't installed, and it is what plays CDs.")
+                return
+            row = self.cd_list.get_selected_row()
+            index = row.get_index() if row else 0
+            cd = self.cd
+            album = cd["album"] or "Audio CD"
+            items = [{"source": f"cdda://{cd['device']}", "title": t["title"], "vlc": True,
+                      "extra": [f"--cdda-track={t['number']}"],
+                      "playing": {"service": "cd", "name": t["title"], "about": album}}
+                     for t in cd["tracks"]]
+            self.play_queue(items, index)
+
+        def cd_eject(self):
+            if self.ripping:
+                self.say("The CD is being ripped. Stop ripping first.")
+                return
+            if self.playing and self.playing.get("service") == "cd":
+                self.stop(quiet=True)
+            device = (self.cd or {}).get("device") or cd_device()
+            if device is None:
+                self.say("No CD drive was found.")
+                return
+            r = subprocess.run(["eject", device], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.PIPE)
+            if r.returncode == 0:
+                self.cd = None
+                self.fill(self.cd_list, [], "No CD read yet.")
+                self.cd_frame.set_label("CD")
+                self.say("Ejected.")
+            else:
+                self.say("The drive didn't open: "
+                         + (r.stderr.decode(errors="replace").strip() or "eject failed"))
+
+        def cd_type_names(self):
+            if self.cd is None:
+                self.say("Read a CD first.")
+                return
+            cd = self.cd
+            d = Gtk.Dialog(title="The CD's names", transient_for=self, modal=True)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "OK", Gtk.ResponseType.OK)
+            grid = Gtk.Grid(column_spacing=6, row_spacing=4)
+            grid.set_border_width(8)
+            entries = []
+
+            def field(row, label, value):
+                lab = Gtk.Label(label=label, xalign=0)
+                e = Gtk.Entry()
+                e.set_text(value)
+                e.set_hexpand(True)
+                e.get_accessible().set_name(label.rstrip(":"))
+                lab.set_mnemonic_widget(e)
+                grid.attach(lab, 0, row, 1, 1)
+                grid.attach(e, 1, row, 1, 1)
+                return e
+            artist = field(0, "Artist:", cd["artist"])
+            album = field(1, "Album:", cd["album"])
+            year = field(2, "Year:", cd["year"])
+            for i, t in enumerate(cd["tracks"]):
+                entries.append(field(3 + i, f"Track {t['number']}:", t["title"]))
+            sc = Gtk.ScrolledWindow()
+            sc.set_min_content_height(360)
+            sc.add(grid)
+            d.get_content_area().pack_start(sc, True, True, 0)
+            d.set_default_size(520, 460)
+            d.show_all()
+            artist.grab_focus()
+            ok = d.run() == Gtk.ResponseType.OK
+            if ok:
+                cd["artist"] = artist.get_text().strip()
+                cd["album"] = album.get_text().strip()
+                cd["year"] = year.get_text().strip()
+                for t, e in zip(cd["tracks"], entries):
+                    t["title"] = e.get_text().strip() or f"Track {t['number']}"
+                    if not t["artist"] or t["artist"] == "":
+                        t["artist"] = cd["artist"]
+            d.destroy()
+            if ok:
+                self.cd_show()
+                self.say("Names saved for this CD.")
+
+        def cd_rip(self, whole):
+            if self.cd is None:
+                self.say("Read a CD first.")
+                return
+            if self.ripping:
+                self.say("Already ripping.")
+                return
+            for tool in ("cdparanoia", "ffmpeg"):
+                if not shutil.which(tool):
+                    self.say(f"{tool} isn't installed, so CDs can't be ripped.")
+                    return
+            if whole:
+                tracks = list(self.cd["tracks"])
+            else:
+                item = self.selected_on(self.cd_list)
+                if item is None:
+                    self.say("Select a track first.")
+                    return
+                tracks = [item["track"]]
+            if self.playing and self.playing.get("service") == "cd":
+                self.stop(quiet=True)
+            fmt = self.cd_format.get_active_id() or "flac"
+            cd = self.cd
+            flag = [True]
+            self.ripping = flag
+            self.say(f"Ripping {len(tracks)} track{'s' * (len(tracks) != 1)} as "
+                     f"{RIP_FORMATS[fmt][0].split(':')[0]}. You can carry on meanwhile; "
+                     "each track is said as it is done.")
+
+            def work():
+                done_paths, error = [], None
+                for n, t in enumerate(tracks, 1):
+                    if not flag[0]:
+                        break
+                    try:
+                        done_paths.append(rip_track(cd["device"], cd, t, fmt, lambda: not flag[0]))
+                        t["ripped"] = True
+                        GLib.idle_add(step, n, t)
+                    except InterruptedError:
+                        break
+                    except Exception as e:  # noqa: BLE001
+                        error = plain_error(e) if not isinstance(e, OSError) else e
+                        break
+                GLib.idle_add(finish, done_paths, error)
+
+            def step(n, t):
+                self.say(f"Ripped track {t['number']}, {t['title']}. {n} of {len(tracks)}.")
+                if self.cd is cd:
+                    self.cd_show()
+                return False
+
+            def finish(paths, error):
+                self.ripping = None
+                if error is not None:
+                    self.say(f"Ripping stopped: {error}")
+                elif not flag[0]:
+                    self.say(f"Stopped ripping, after {len(paths)} tracks.")
+                else:
+                    folder = os.path.dirname(paths[-1]) if paths else ""
+                    self.say(f"Finished ripping. The files are in the Music folder, in "
+                             f"{os.path.basename(os.path.dirname(folder))}, "
+                             f"{os.path.basename(folder)}.")
+                if paths:
+                    # Music Library looks again next time it is shown.
+                    self.library = None
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def cd_rip_stop(self):
+            if not self.ripping:
+                self.say("Nothing is being ripped.")
+                return
+            self.ripping[0] = False
+            self.say("Stopping after this moment.")
 
         # ----- messages -----
         def can_announce(self):
@@ -2588,15 +3937,15 @@ def run_gui():
                      else "New songs won't be said. Control+I says what's playing.")
 
         def show_help(self):
-            self.text_dialog("Sona Radio keyboard help", HELP)
+            self.text_dialog("Sona Media Center keyboard help", HELP)
 
         def about(self):
-            self.text_dialog("About Sona Radio",
-                             "Sona Radio plays iHeartRadio, TuneIn, Pandora and podcasts.\n"
+            self.text_dialog("About Sona Media Center",
+                             "Sona Media Center plays iHeartRadio, TuneIn, Pandora and podcasts.\n"
                              "It isn't made by or connected with iHeartMedia, TuneIn "
                              "or Pandora.\n"
                              "iHeartRadio and TuneIn play with mpv; Pandora with "
-                             "pianobar.\nhttps://github.com/jhdrummer3/sona-radio")
+                             "pianobar.\nhttps://github.com/jhdrummer3/sona-media-center")
 
         def text_dialog(self, title, text):
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
@@ -2621,11 +3970,17 @@ def run_gui():
             # The players are ended here and now, not by timers: the main
             # loop ends next, and a timer would never run.
             self.keep_position()
+            for part in self.parts:
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
             for player in {self.player, self.pandora} - {None}:
                 player.stop(now=True)
             self.player = self.pandora = None
             Gtk.main_quit()
 
+    tidy_temp()
     win = Window()
     win.show_all()
     win.pandora_layout()

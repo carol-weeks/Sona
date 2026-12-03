@@ -1,11 +1,13 @@
-# Sona Radio
+# Sona Media Center
 
-Listen to iHeartRadio, TuneIn, Pandora and podcasts in one window. Sona Radio is
+Radio, podcasts, your music, audiobooks and CDs in one window.
+Sona Media Center was called Sona Radio; the `sona-radio` command still
+starts it, and its settings are moved over the first time. Sona Media Center is
 made for blind people using a screen reader. It is laid out like Sona
 Manager, so it works well with the Linda screen reader. It also works
 with Orca.
 
-Sona Radio isn't made by, or connected with, iHeartMedia, TuneIn or
+Sona Media Center isn't made by, or connected with, iHeartMedia, TuneIn or
 Pandora.
 
 ## What it does
@@ -23,6 +25,16 @@ Pandora.
   without the internet, and read the show notes.
 - OPML, like the Victor Reader Stream: import your podcast list from
   another podcast program or a Stream, and export yours to one.
+- Music Library: the music in your Music folder, by artist and album,
+  with search and shuffle.
+- Audiobooks: one folder for each book in your Audiobooks folder. Each
+  book carries on from where you stopped.
+- CDs: play audio CDs, with the album, artist and track names from
+  MusicBrainz, the free music database. Rip them to FLAC, MP3, Ogg
+  Vorbis or Opus, named and tagged, into your Music folder.
+- Next and previous track, skipping and speed for albums, CDs and books.
+- A sleep timer that stops playing after 15 minutes to 2 hours.
+- VLC plays CDs, and steps in by itself when mpv can't play something.
 - Favorites: keep the iHeartRadio and TuneIn stations you like in one
   list.
 - The name of each new song is read out as it starts. You can switch
@@ -32,24 +44,24 @@ Pandora.
 
 On Sona, or any NixOS computer with flakes, try it without installing:
 
-    nix run github:jhdrummer3/sona-radio
+    nix run github:jhdrummer3/sona-media-center
 
 Install it for yourself:
 
-    nix profile install github:jhdrummer3/sona-radio
+    nix profile install github:jhdrummer3/sona-media-center
 
 Or add it to your system. In /etc/nixos/flake.nix, add the input:
 
-    sona-radio.url = "github:jhdrummer3/sona-radio";
+    sona-media-center.url = "github:jhdrummer3/sona-media-center";
 
-Then add `inputs.sona-radio.nixosModules.default` to your modules, and set:
+Then add `inputs.sona-media-center.nixosModules.default` to your modules, and set:
 
-    programs.sona-radio.enable = true;
+    programs.sona-media-center.enable = true;
 
-Sona Radio then appears in the menu under Sound and Video.
+Sona Media Center then appears in the menu under Sound and Video.
 
 On other Linux systems, install Python 3, PyGObject with GTK 3, mpv and
-pianobar. Then run the `sona-radio` file. Keep `sona-radio-pandora-event`
+pianobar. Then run the `sona-media-center` file. Keep `sona-media-center-pandora-event`
 in the same folder.
 
 ## Keys
@@ -60,7 +72,7 @@ The window has a list of categories on the left and a page for each.
 - Control+Page Down and Control+Page Up: next and previous category.
 - Alt+F Favorites, Alt+I iHeartRadio, Alt+T TuneIn search, Alt+B Browse
   TuneIn, Alt+P Pandora, Alt+O Podcasts, Alt+E Episodes, Alt+S Podcast
-  Search, Alt+L Log.
+  Search, Alt+M Music Library, Alt+A Audiobooks, Alt+C CD, Alt+L Log.
 - Enter on a station: play it. Control+D: add it to Favorites.
 - Browse TuneIn: Enter opens a folder, Backspace goes back up.
 - Favorites: Delete removes a station. Alt+Up and Alt+Down move it.
@@ -68,31 +80,41 @@ The window has a list of categories on the left and a page for each.
 - Control+I: say what is playing.
 - Control+Up and Control+Down: volume.
 - Pandora only: Control+N next song, Control+L like, Control+K dislike.
-- Podcasts only: Alt+Right skips ahead 30 seconds, Alt+Left goes back 15.
+- Control+N: next song (Pandora), or next track or part. Control+B:
+  back a track or part. Control+T: the sleep timer.
+- Podcasts, music, CDs and books: Alt+Right skips ahead 30 seconds, Alt+Left goes back 15.
   Control+Shift+Up and Control+Shift+Down change the speed.
 - Podcasts: Delete unsubscribes. Episodes: Backspace goes back.
 - F1: keyboard help. F10: the menus. Control+Q: quit.
 
-Everything Sona Radio says is also written in the Log category.
+Everything Sona Media Center says is also written in the Log category.
 
 ## Where things are kept
 
-- Favorites: `~/.config/sona-radio/favorites.json`
-- Settings: `~/.config/sona-radio/settings.json`
+- Favorites: `~/.config/sona-media-center/favorites.json`
+- Settings: `~/.config/sona-media-center/settings.json`
 - Podcasts, and where you stopped in each episode:
-  `~/.config/sona-radio/podcasts.json`
+  `~/.config/sona-media-center/podcasts.json`
 - Downloaded episodes: the `Podcasts` folder in your home folder, one
   folder for each podcast.
-- Pandora sign in: `~/.config/sona-radio/pianobar/config`. Only you can
+- Ripped CDs: the Music folder, as Artist, then Album.
+- Where you stopped in each audiobook: `~/.config/sona-media-center/audiobooks.json`
+- What the Music Library found (so it starts quickly):
+  `~/.cache/sona-media-center/library.json`
+- Pandora sign in: `~/.config/sona-media-center/pianobar/config`. Only you can
   read it. The password is kept there in plain text, as pianobar needs
   it. Sign out on the Pandora page to delete it.
 
 ## How it works
 
 iHeartRadio and TuneIn stations are found through their public station
-lists and played with mpv. Pandora is played with pianobar. Sona Radio
-types pianobar's keys for you, and pianobar tells Sona Radio about each
-new song through the small `sona-radio-pandora-event` program.
+lists and played with mpv. Pandora is played with pianobar. Sona Media Center
+types pianobar's keys for you, and pianobar tells Sona Media Center about each
+new song through the small `sona-media-center-pandora-event` program.
+
+CDs are read with libdiscid and looked up on MusicBrainz, ripped with
+cdparanoia (which corrects for scratches) and saved with ffmpeg. VLC plays
+them. Music files' names are read with mutagen.
 
 Podcasts are searched in the public directories of Apple Podcasts,
 gpodder.net and fyyd, and played from their RSS feeds with mpv.
@@ -102,5 +124,5 @@ podcasts on Spotify are also in Apple Podcasts.
 
 ## License
 
-Sona Radio is free software under the GNU General Public License,
+Sona Media Center is free software under the GNU General Public License,
 version 3 or any later version. See the LICENSE file.
