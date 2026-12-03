@@ -134,17 +134,22 @@
           # The package set of an ordinary installed Sona computer (not the
           # ISO's, which changes the installer), so what GitHub builds is
           # exactly what Sona computers ask the download server for.
-          pkgs = (sonaSystem {
+          system = sonaSystem {
             dir = ./.;
             modules = [{
-              fileSystems."/".device = "/dev/disk/by-label/root";
+              fileSystems."/" = { device = "/dev/disk/by-label/root"; fsType = "ext4"; };
               boot.loader.grub.enable = false;
             }];
-          }).pkgs;
+          };
+          pkgs = system.pkgs;
           wine = pkgs.wineWow64Packages.unstable;
         in
         {
           sona-iso = self.nixosConfigurations.sona-iso.config.system.build.isoImage;
+          # A whole installed Sona system. The daily version refresh on
+          # GitHub builds this before it lets new versions of Linda or
+          # NixOS into main (.github/workflows/refresh-versions.yml).
+          sona-system = system.config.system.build.toplevel;
           teamtalk = pkgs.callPackage ./teamtalk.nix { };
           rsgames = pkgs.callPackage ./rsgames.nix { };
           barnard = pkgs.callPackage ./barnard.nix { };

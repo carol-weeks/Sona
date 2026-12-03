@@ -1,73 +1,189 @@
-# Once a week, looks for newer versions of what Sona is built from (NixOS
-# and its programs, Linda, Postroom, Station, Home Manager) and, if there
-# are any, opens a pull request into main with the refreshed version list
-# (flake.lock).
+# Every day, looks for newer versions of what Sona is built from and, if
+# there are any, puts them into main by itself. Nobody has to merge
+# anything. It can also be run at any time from GitHub's Actions page
+# ("Run workflow"), or with: gh workflow run refresh-versions.yml
 #
 # Without this, Sona computers only get new programs, such as web browser
-# security fixes, when someone remembers to refresh the list by hand.
+# security fixes, when someone remembers to refresh the version list
+# (flake.lock) by hand.
 #
-# It does not merge anything. A person merges the pull request, after the
-# new versions have been built and tried: a new Linda or NixOS that doesn't
-# work would reach every Sona computer with its next update. The job only
-# checks that Sona's system still evaluates with the new versions, which
-# catches settings that were renamed or removed, not programs that fail to
-# build or don't work.
+# It works in two parts, each with its own pull request, because the two
+# carry very different risks:
+#
+#   1. The programs: Sona Media Center, Postroom and Station. A fault in
+#      one of these is a fault in that program. They are built, and if
+#      they build, the new versions are merged.
+#
+#   2. The system: NixOS and its programs, Linda and Home Manager. A
+#      fault here can take speech away or stop a computer starting, and
+#      would reach every Sona computer with its next update. So a whole
+#      installed Sona system is built first, and the new versions are
+#      only merged if that works. If it doesn't, the pull request is left
+#      open, saying so, for a person to look at, and this job fails so
+#      GitHub sends an email.
+#
+# What it can't check: that the new system works when it runs, above all
+# that Linda talks. Building catches programs that no longer build and
+# settings that were renamed or removed. If a bad version gets through,
+# "Undo last change" in Sona Manager goes back, and so does choosing the
+# previous system when the computer starts.
 name: Refresh versions
 
 on:
   schedule:
-    - cron: "0 12 * * 1"   # Mondays, 12:00 UTC
+    - cron: "0 12 * * *"   # every day, 12:00 UTC
   workflow_dispatch:
+    inputs:
+      build_anyway:
+        description: "Build the whole system even if nothing is newer (a test of this job; merges nothing extra)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
   pull-requests: write
 
+# One run at a time: two would both write the version list.
+concurrency:
+  group: refresh-versions
+  cancel-in-progress: false
+
 jobs:
-  refresh:
+  programs:
+    name: Programs
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       # Outside actions are named by their exact fingerprint, so a moved
       # version label can't swap in different code. These are v5 and v31.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: main
+          # main, except when this job is run by hand from another branch
+          # to try a change to it: then it builds but opens and merges nothing.
+          ref: ${{ github.ref_name }}
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Look for newer versions
+      - name: Look for newer programs
         id: update
         run: |
-          nix flake update 2>&1 | tee update.log
+          nix flake update sona-media-center postroom station 2>&1 | tee update.log
           if git diff --quiet flake.lock; then
             echo "changed=no" >> "$GITHUB_OUTPUT"
-            echo "Everything is already the newest version."
+            echo "The programs are already the newest versions."
           else
             echo "changed=yes" >> "$GITHUB_OUTPUT"
           fi
-      - name: Check that Sona still evaluates
+      - name: Build the programs, and check that Sona still evaluates
         if: steps.update.outputs.changed == 'yes'
-        run: nix eval --raw .#nixosConfigurations.sona-iso.config.system.build.toplevel.drvPath
-      - name: Open the pull request
-        if: steps.update.outputs.changed == 'yes'
+        run: |
+          nix build --no-link --print-build-logs .#sona-media-center .#postroom .#station
+          nix eval --raw .#sona-system.drvPath
+      - name: Put the new versions into main
+        if: steps.update.outputs.changed == 'yes' && github.ref_name == 'main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name "Sona version refresh"
           git config user.email "noreply@github.com"
-          git checkout -B refresh-versions-weekly
+          git checkout -B refresh-programs
           git add flake.lock
-          git commit -m "Refresh versions: $(date -u +'%B %-d, %Y')"
-          git push --force origin refresh-versions-weekly
+          git commit -m "Refresh programs: $(date -u +'%B %-d, %Y')"
+          git push --force origin refresh-programs
           {
-            echo "The weekly look for newer versions of what Sona is built from found these:"
+            echo "The daily look for newer versions of Sona's own programs found these:"
             echo
             echo '```'
             grep -E "Updated input|→" update.log | sed 's/?narHash=[^ ]*//'
             echo '```'
             echo
-            echo "Sona's system evaluates with them. Nothing was built or tried, so build it and check that Linda talks before merging."
+            echo "They build, and Sona's system evaluates with them, so this is merged by itself."
           } > body.md
-          gh pr create --base main --head refresh-versions-weekly \
-            --title "Refresh versions: $(date -u +'%B %-d, %Y')" --body-file body.md \
-            || gh pr edit refresh-versions-weekly --body-file body.md
+          gh pr create --base main --head refresh-programs \
+            --title "Refresh programs: $(date -u +'%B %-d, %Y')" --body-file body.md \
+            || gh pr edit refresh-programs --body-file body.md
+          gh pr merge refresh-programs --merge --delete-branch
+
+  system:
+    name: System
+    # After the programs, so the two never write the version list at once.
+    needs: programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          # main, except when this job is run by hand from another branch
+          # to try a change to it: then it builds but opens and merges nothing.
+          ref: ${{ github.ref_name }}
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Look for a newer system
+        id: update
+        run: |
+          nix flake update nixpkgs linda home-manager 2>&1 | tee update.log
+          if git diff --quiet flake.lock; then
+            echo "changed=no" >> "$GITHUB_OUTPUT"
+            echo "The system is already the newest version."
+          else
+            echo "changed=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Make room
+        if: steps.update.outputs.changed == 'yes' || inputs.build_anyway
+        # A whole Sona system is over 20 GB, more than GitHub's computer
+        # has free. These are tools it comes with that this job doesn't use.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift
+          sudo docker image prune --all --force > /dev/null 2>&1 || true
+          df -h /
+      - name: Build a whole Sona system
+        id: build
+        if: steps.update.outputs.changed == 'yes' || inputs.build_anyway
+        continue-on-error: true
+        run: |
+          nix build --no-link --print-build-logs .#sona-system 2>&1 | tee build.log | tail -n 400
+          df -h /
+      - name: Open the pull request, and merge it if the system built
+        if: steps.update.outputs.changed == 'yes' && github.ref_name == 'main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILT: ${{ steps.build.outcome }}
+        run: |
+          git config user.name "Sona version refresh"
+          git config user.email "noreply@github.com"
+          git checkout -B refresh-system
+          git add flake.lock
+          git commit -m "Refresh the system: $(date -u +'%B %-d, %Y')"
+          git push --force origin refresh-system
+          {
+            echo "The daily look for newer versions of what Sona's system is built from found these:"
+            echo
+            echo '```'
+            grep -E "Updated input|→" update.log | sed 's/?narHash=[^ ]*//'
+            echo '```'
+            echo
+            if [ "$BUILT" = success ]; then
+              echo "A whole Sona system builds with them, so this is merged by itself. Nothing was run, so nothing checked that Linda talks."
+            else
+              echo "**A whole Sona system does not build with them, so this was NOT merged.** The end of the build:"
+              echo
+              echo '```'
+              tail -n 40 build.log
+              echo '```'
+              echo
+              echo "It is tried again every day and merges by itself once it builds. To merge sooner, fix what stops the build."
+            fi
+          } > body.md
+          gh pr create --base main --head refresh-system \
+            --title "Refresh the system: $(date -u +'%B %-d, %Y')" --body-file body.md \
+            || gh pr edit refresh-system --body-file body.md
+          if [ "$BUILT" = success ]; then
+            gh pr merge refresh-system --merge --delete-branch
+          fi
+      - name: Say so if the system didn't build
+        if: steps.build.outcome == 'failure'
+        run: |
+          echo "A whole Sona system did not build. See the step above, and the open pull request if there is one."
+          exit 1
