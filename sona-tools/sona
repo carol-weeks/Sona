@@ -154,14 +154,34 @@ def main_program(name):
     return name
 
 
-def run_logged(cmd, log, codes=False):
+def run_logged(cmd, log, codes=False, timeout=None):
     """Run a command, passing each output line to log. True if it worked,
-    or with codes=True, the command's exit code."""
+    or with codes=True, the command's exit code. With timeout (seconds), a
+    command that is still going after that long is stopped, and that is an
+    error: a download on a connection that went dead would otherwise wait
+    for ever."""
+    import threading
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, bufsize=1)
-    for line in p.stdout:
-        log(line.rstrip())
-    code = p.wait()
+    late = threading.Event()
+
+    def stop():
+        late.set()
+        p.kill()
+    timer = threading.Timer(timeout, stop) if timeout else None
+    if timer:
+        timer.daemon = True
+        timer.start()
+    try:
+        for line in p.stdout:
+            log(line.rstrip())
+        code = p.wait()
+    finally:
+        if timer:
+            timer.cancel()
+    if late.is_set():
+        raise RuntimeError(f"That took more than {how_long(timeout)} and was stopped. "
+                           "Is the internet connected?")
     return code if codes else code == 0
 
 
@@ -223,8 +243,30 @@ def how_long(seconds):
     return words if half >= 30 or minutes == 1 else words + "s"
 
 
+# Set by rebuild() when the new system only starts at the next restart,
+# so the result can say so (result_out).
+WAITS_FOR_RESTART = False
+
+
 def rebuild(log):
-    global REBUILT
+    """Build and switch to the new system. True if it worked. Being
+    interrupted (Control+C, the terminal or window going away) counts as not
+    working, so that whoever called puts their files back the way they do
+    for a failed build. Otherwise the change would stay in /etc/nixos,
+    unbuilt, and the next change would build it too."""
+    try:
+        return rebuild_now(log)
+    except (KeyboardInterrupt, OSError) as e:
+        try:
+            log("The build was interrupted." if isinstance(e, KeyboardInterrupt)
+                else f"The build was stopped: {e}")
+        except OSError:
+            pass
+        return False
+
+
+def rebuild_now(log):
+    global REBUILT, WAITS_FOR_RESTART
     import threading
     waiting = login_change_waiting()
     # The heartbeat below logs from its own thread; keep lines whole.
@@ -232,7 +274,12 @@ def rebuild(log):
 
     def say(line):
         with lock:
-            log(line)
+            try:
+                log(line)
+            except OSError:
+                # The terminal or window went away. Let the build finish, so
+                # the files and the system still agree at the end.
+                pass
     say("Building the new system. This can take a few minutes.")
     if waiting:
         # A restart before the build is done leaves the computer logging
@@ -275,6 +322,7 @@ def rebuild(log):
     ok = code in (0, 4)
     if ok:
         REBUILT = True
+        WAITS_FOR_RESTART = waiting
         refresh_menus()
     return ok
 
@@ -538,7 +586,8 @@ def do_update(log):
     old_system = os.path.realpath("/run/current-system")
     log("Downloading the newest versions.")
     log("Progress: Downloading the newest versions.")
-    if not run_logged(["nix", "flake", "update", "--refresh", "--flake", directory], log):
+    if not run_logged(["nix", "flake", "update", "--refresh", "--flake", directory], log,
+                      timeout=900):
         raise RuntimeError("Couldn't download the updates. Is the internet connected?")
     if not rebuild(log):
         # Put the old version list back too, or the next change (adding a
@@ -1578,20 +1627,73 @@ def cloud_show(name, log=print):
     return f"{name} is in the Cloud folder in your home folder."
 
 
+# The settings of an account that are passwords.
+CLOUD_SECRETS = {"pass", "password", "key_file_pass"}
+
+
+def cloud_set_hidden(name, values, path=None):
+    """Put already scrambled passwords into an account in rclone's settings
+    file, which only its owner can read."""
+    import configparser
+    if path is None:
+        out = subprocess.run(["rclone", "config", "file"], capture_output=True,
+                             text=True, timeout=30).stdout
+        path = out.strip().splitlines()[-1]
+    conf = configparser.RawConfigParser(strict=False, delimiters=("=",),
+                                        comment_prefixes=("#", ";"))
+    conf.optionxform = str
+    with open(path) as f:
+        conf.read_file(f)
+    for k, v in values.items():
+        conf[name][k] = v
+    tmp = path + ".sona-new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        conf.write(f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def cloud_add(name, kind, settings, log=print):
     """Set up an rclone account. With "browser" sign-in, rclone opens the
     web browser and waits for you to sign in there."""
     cmd = ["rclone", "config", "create", name, kind]
-    cmd += [f"{k}={v}" for k, v in settings.items()]
-    if settings:
-        cmd.append("--obscure")
-    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                       timeout=900)
+    # Passwords never go on a command line, where everyone on the computer
+    # could read them while rclone runs. They are scrambled the way rclone
+    # keeps them (handed over on standard input), and written into rclone's
+    # own settings file afterwards.
+    hidden = {}
+    for k, v in settings.items():
+        if k in CLOUD_SECRETS:
+            if v:
+                o = subprocess.run(["rclone", "obscure", "-"], input=v,
+                                   capture_output=True, text=True, timeout=30)
+                if o.returncode != 0 or not o.stdout.strip():
+                    raise RuntimeError("Couldn't add it: the password couldn't be "
+                                       "prepared.")
+                hidden[k] = o.stdout.strip()
+        else:
+            cmd.append(f"{k}={v}")
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           timeout=900)
+    except subprocess.TimeoutExpired:
+        subprocess.run(["rclone", "config", "delete", name], capture_output=True)
+        raise RuntimeError("Couldn't add it: signing in took more than 15 minutes, "
+                           "so it was stopped. Nothing was added.") from None
     if r.returncode != 0:
         subprocess.run(["rclone", "config", "delete", name], capture_output=True)
         reason = next((l.strip() for l in r.stderr.splitlines() if "rror" in l),
                       "signing in didn't finish")
         raise RuntimeError(f"Couldn't add it: {reason}")
+    if hidden:
+        try:
+            cloud_set_hidden(name, hidden)
+        except (OSError, ValueError, KeyError) as e:
+            subprocess.run(["rclone", "config", "delete", name], capture_output=True)
+            raise RuntimeError(f"Couldn't add it: the password couldn't be saved ({e}).") \
+                from None
     done = cloud_show(name, log)
     if kind == "drive":
         cloud_accounts()  # writes the note into the Cloud folder
@@ -2061,6 +2163,11 @@ def do_user_add(name, full, admin, password, log):
                            "small letters, numbers, - and _.")
     if any(n == name for n, *_ in people()):
         raise RuntimeError(f"There is already someone called {name}.")
+    if login_change_waiting():
+        # The new account would only exist after the restart, so its
+        # password couldn't be set now and it would have none.
+        raise RuntimeError("A change to how this computer logs in is waiting for a "
+                           "restart. Restart the computer first, then add the person.")
     users = load_json(USERS_FILE, {})
     new = dict(users)
     new[name] = {"new": True, "description": full, "admin": admin}
@@ -2750,13 +2857,14 @@ def printer_default(name):
 
 
 def printer_test(name):
-    import tempfile
     import time
-    path = os.path.join(tempfile.gettempdir(), "sona-test-page.txt")
-    with open(path, "w") as f:
-        f.write("Sona test page\n\nIf you can read this, the printer works.\n\n"
-                f"Printer: {name}\nPrinted: {time.strftime('%A %d %B %Y, %H:%M')}\n")
-    r = subprocess.run(["lp", "-d", name, path], capture_output=True, text=True)
+    # Handed to lp directly, not through a file in /tmp: a file with a fixed
+    # name there belongs to whoever printed first, and the next person on
+    # the computer couldn't write it.
+    page = ("Sona test page\n\nIf you can read this, the printer works.\n\n"
+            f"Printer: {name}\nPrinted: {time.strftime('%A %d %B %Y, %H:%M')}\n")
+    r = subprocess.run(["lp", "-d", name, "-t", "Sona test page"], input=page,
+                       capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         raise RuntimeError(f"Couldn't print: {r.stderr.strip()}")
     return f"Sent a test page to {name}."
@@ -2983,13 +3091,21 @@ def disk_report():
 
 def clean_system(log):
     """Remove old system versions and files nothing uses (root)."""
+    if not running_newest():
+        raise RuntimeError(NOT_NEWEST + " Nothing was removed.")
     remember()
     log("Removing system versions older than two weeks and files nothing uses.")
     r = subprocess.run(["nix-collect-garbage", "--delete-older-than", "14d"],
                        capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("Cleaning up didn't work: " + last_line(r.stderr))
     freed = next((ln for ln in r.stdout.splitlines()[::-1] if "freed" in ln), "")
-    subprocess.run(["/run/current-system/bin/switch-to-configuration", "boot"],
-                   capture_output=True)
+    # Take the removed versions out of the boot menu.
+    b = subprocess.run([SYSTEM_PROFILE + "/bin/switch-to-configuration", "boot"],
+                       capture_output=True, text=True)
+    if b.returncode != 0:
+        raise RuntimeError("The files were removed, but the boot menu couldn't be "
+                           "brought up to date: " + last_line(b.stderr))
     import re
     m = re.search(r"([\d.]+) (\w+) freed", freed)
     amount = f"{m.group(1)} {m.group(2).replace('MiB', 'MB').replace('GiB', 'GB')}" if m else "some space"
@@ -2997,6 +3113,23 @@ def clean_system(log):
 
 
 SYSTEM_PROFILE = "/nix/var/nix/profiles/system"
+NOT_NEWEST = ("This computer isn't running its newest system version: it was "
+              "started from an older one in the boot menu, or a change is waiting "
+              "for a restart. Restart it first and check that everything works.")
+
+
+def running_newest():
+    """False if this computer was started from an older version in the boot
+    menu, or a change is waiting for a restart. Removing "the older ones"
+    then could remove the version that works and keep one nobody has tried,
+    and rewriting the boot menu from the running system would make the old
+    version the one that starts."""
+    return os.path.realpath(SYSTEM_PROFILE) == os.path.realpath("/run/current-system")
+
+
+def last_line(text):
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    return lines[-1] if lines else "no reason was given"
 
 
 def older_versions():
@@ -3010,15 +3143,8 @@ def clean_all_old(log):
     the computer works well and the boot menu should be short again: each
     kept version is a line in the boot menu and takes room on the boot
     partition."""
-    if os.path.realpath(SYSTEM_PROFILE) != os.path.realpath("/run/current-system"):
-        # Started from an older version in the boot menu, or a change is
-        # waiting for a restart. Removing "the older ones" now could remove
-        # the version that works and keep one nobody has tried.
-        raise RuntimeError(
-            "This computer isn't running its newest system version: it was "
-            "started from an older one in the boot menu, or a change is waiting "
-            "for a restart. Restart it first and check that everything works. "
-            "Nothing was removed.")
+    if not running_newest():
+        raise RuntimeError(NOT_NEWEST + " Nothing was removed.")
     count = older_versions()
     if not count:
         return "There are no older system versions. Nothing was removed."
@@ -3154,25 +3280,47 @@ def clean_system_scheduled(log=print):
     if not (s["system"] or s["logs"]) or not clean_due(CLEAN_SYSTEM_STAMP, s["every"]):
         return "Nothing is due for cleaning."
     done = []
+    failed = []
+    if s["system"] and not running_newest():
+        # Tried again tomorrow (no stamp), after the restart.
+        return ("Cleaning waits for a restart. " + NOT_NEWEST + " Nothing was removed.")
     if s["system"]:
         # Keep the current system version and the two before it (for Undo
         # and the boot menu), then delete what nothing uses any more. Other
         # old versions (per-person installs, desktop settings) go after 30
         # days.
         log("Removing old system versions and files nothing uses.")
-        subprocess.run(["nix-env", "--profile", "/nix/var/nix/profiles/system",
-                        "--delete-generations", "+3"], capture_output=True)
-        r = subprocess.run(["nix-collect-garbage", "--delete-older-than",
-                            f"{CLEAN_OLDER_THAN}d"], capture_output=True, text=True)
-        freed = next((ln.strip() for ln in r.stdout.splitlines()[::-1] if "freed" in ln), "")
-        subprocess.run(["/run/current-system/bin/switch-to-configuration", "boot"],
-                       capture_output=True)
-        done.append("old system versions" + (f" ({freed})" if freed else ""))
+        steps = [
+            ["nix-env", "--profile", SYSTEM_PROFILE, "--delete-generations", "+3"],
+            ["nix-collect-garbage", "--delete-older-than", f"{CLEAN_OLDER_THAN}d"],
+            # Take the removed versions out of the boot menu.
+            [SYSTEM_PROFILE + "/bin/switch-to-configuration", "boot"],
+        ]
+        freed = ""
+        for step in steps:
+            r = subprocess.run(step, capture_output=True, text=True)
+            if r.returncode != 0:
+                log(f"{os.path.basename(step[0])} didn't work: {last_line(r.stderr)}")
+                failed.append("old system versions")
+                break
+            freed = next((ln.strip() for ln in r.stdout.splitlines()[::-1]
+                          if "freed" in ln), freed)
+        else:
+            done.append("old system versions" + (f" ({freed})" if freed else ""))
     if s["logs"]:
         log(f"Removing system logs older than {CLEAN_OLDER_THAN} days.")
-        subprocess.run(["journalctl", f"--vacuum-time={CLEAN_OLDER_THAN}d"],
-                       capture_output=True)
-        done.append("old system logs")
+        r = subprocess.run(["journalctl", f"--vacuum-time={CLEAN_OLDER_THAN}d"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            log(f"journalctl didn't work: {last_line(r.stderr)}")
+            failed.append("old system logs")
+        else:
+            done.append("old system logs")
+    if failed:
+        # No stamp: it is due again tomorrow.
+        return ("Scheduled cleaning couldn't remove " + " and ".join(failed)
+                + (". It did remove " + " and ".join(done) if done else "")
+                + ". It will try again tomorrow.")
     clean_done(CLEAN_SYSTEM_STAMP)
     return "Scheduled cleaning removed " + " and ".join(done) + "."
 
@@ -3811,8 +3959,7 @@ def record(text):
     history.append({"id": (history[-1]["id"] + 1) if history else 1,
                     "time": time.time(), "text": text, "before": BEFORE})
     os.makedirs(os.path.dirname(HISTORY), exist_ok=True)
-    with open(HISTORY, "w") as f:
-        json.dump(history[-200:], f)
+    write_file(HISTORY, json.dumps(history[-200:]))
     os.chmod(HISTORY, 0o644)
     BEFORE = None
 
@@ -3876,7 +4023,10 @@ def sighted_help_start(log):
         log("Installing TeamViewer. The first time this takes a few minutes.")
         do_extra("services.teamviewer", True, log)
     subprocess.run(["teamviewer", "license", "accept"], capture_output=True)
-    subprocess.run(["systemctl", "start", "teamviewerd"], capture_output=True)
+    s = subprocess.run(["systemctl", "start", "teamviewerd"], capture_output=True, text=True)
+    if s.returncode != 0:
+        raise RuntimeError("TeamViewer's background service didn't start: "
+                           + last_line(s.stderr))
     password = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(8))
     r = subprocess.run(["teamviewer", "passwd", password], capture_output=True, text=True)
     if r.returncode != 0:
@@ -3893,8 +4043,29 @@ def sighted_help_start(log):
 def sighted_help_stop(log):
     """Nobody can connect any more: a password nobody knows, and stopped (root)."""
     import secrets
-    subprocess.run(["teamviewer", "passwd", secrets.token_urlsafe(24)], capture_output=True)
-    subprocess.run(["systemctl", "stop", "teamviewerd"], capture_output=True)
+    if not shutil.which("teamviewer"):
+        return "TeamViewer isn't installed, so nobody can connect with it."
+    # The password is set through TeamViewer's background service, so that
+    # has to be running; then it is stopped.
+    subprocess.run(["systemctl", "start", "teamviewerd"], capture_output=True)
+    p = subprocess.run(["teamviewer", "passwd", secrets.token_urlsafe(24)],
+                       capture_output=True, text=True)
+    s = subprocess.run(["systemctl", "stop", "teamviewerd"], capture_output=True, text=True)
+    if p.returncode != 0 and s.returncode != 0:
+        raise RuntimeError("Sighted help could NOT be switched off: the password "
+                           "couldn't be changed and TeamViewer couldn't be stopped. "
+                           "The helper may still be able to connect. Switch TeamViewer "
+                           "off in All Services, or restart and try again.")
+    if p.returncode != 0:
+        return ("TeamViewer is stopped, so nobody can connect now. But its password "
+                "couldn't be changed, and TeamViewer starts again when the computer "
+                "is restarted: the last helper's password would work again then. "
+                "Choose Stop sighted help once more after the next restart, or switch "
+                "TeamViewer off in All Services.")
+    if s.returncode != 0:
+        return ("TeamViewer has a new password nobody knows, so the last helper "
+                "can't connect. But TeamViewer itself couldn't be stopped: "
+                + last_line(s.stderr))
     return "Sighted help is off. Nobody can connect with TeamViewer now."
 
 
@@ -3904,6 +4075,16 @@ def flatpak_on():
     return shutil.which("flatpak") is not None
 
 
+def flatpak_quiet(cmd, timeout=300):
+    """Run a flatpak command that uses the internet, for at most timeout
+    seconds: on a connection that went dead it would otherwise never end."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Flathub didn't answer in time. Is the internet "
+                           "connected?") from None
+
+
 def flathub_ready(log=print):
     """Add Flathub for this account the first time."""
     have = subprocess.run(["flatpak", "remotes", "--user", "--columns=name"],
@@ -3911,26 +4092,22 @@ def flathub_ready(log=print):
     if "flathub" in have:
         return
     log("Connecting to Flathub for the first time. This takes a minute.")
-    subprocess.run(["flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
-                    "https://dl.flathub.org/repo/flathub.flatpakrepo"],
-                   capture_output=True)
-    subprocess.run(["flatpak", "update", "--user", "--appstream", "-y"],
-                   capture_output=True)
+    flatpak_quiet(["flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
+                   "https://dl.flathub.org/repo/flathub.flatpakrepo"])
+    flatpak_quiet(["flatpak", "update", "--user", "--appstream", "-y"])
 
 
 def flatpak_search(words):
     flathub_ready(lambda line: None)
 
     def run():
-        return subprocess.run(["flatpak", "search",
-                               "--columns=application,name,description", *words],
-                              capture_output=True, text=True).stdout
+        return flatpak_quiet(["flatpak", "search",
+                              "--columns=application,name,description", *words]).stdout
     text = run()
     if "\t" not in text:
         # Nothing found: Flathub's catalog may be missing or old. Fetch it
         # and look again.
-        subprocess.run(["flatpak", "update", "--user", "--appstream", "-y"],
-                       capture_output=True)
+        flatpak_quiet(["flatpak", "update", "--user", "--appstream", "-y"])
         text = run()
     found = []
     for line in text.splitlines():
@@ -4012,14 +4189,14 @@ def flatpak_add(app_id, log):
     flathub_ready(log)
     log(f"Installing {app_id} from Flathub. This can take a few minutes.")
     if not run_logged(["flatpak", "install", "--user", "-y", "--noninteractive",
-                       "flathub", app_id], lambda line: None):
+                       "flathub", app_id], lambda line: None, timeout=3600):
         raise RuntimeError(f"Couldn't install {app_id} from Flathub.")
     return f"Installed: {app_id}. It's in the menu."
 
 
 def flatpak_remove(app_id, log):
     if not run_logged(["flatpak", "uninstall", "--user", "-y", "--noninteractive",
-                       app_id], lambda line: None):
+                       app_id], lambda line: None, timeout=600):
         raise RuntimeError(f"Couldn't remove {app_id}.")
     return f"Removed: {app_id}."
 
@@ -4333,7 +4510,14 @@ def check_updates():
         for name in ("flake.nix", "flake.lock"):
             shutil.copy(os.path.join(directory, name), tmp)
         command = ["nix", "flake", "update", "--refresh", "--flake", "path:" + tmp]
-        out = subprocess.run(command, capture_output=True, text=True)
+
+        def look():
+            try:
+                return subprocess.run(command, capture_output=True, text=True, timeout=600)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("Couldn't check for updates: the internet didn't "
+                                   "answer in time.") from None
+        out = look()
         if out.returncode != 0 and "is not a database" in out.stderr:
             # Nix's download cache in the home folder was damaged, which a
             # power cut or a forced power-off can do. It is only a cache:
@@ -4345,7 +4529,7 @@ def check_updates():
                         os.remove(os.path.join(cache, name))
                     except OSError:
                         pass
-            out = subprocess.run(command, capture_output=True, text=True)
+            out = look()
         if out.returncode != 0:
             # Say what Nix said, so the real reason isn't hidden.
             errors = [l.strip() for l in out.stderr.splitlines() if "error:" in l]
@@ -4411,6 +4595,16 @@ def toast(title, text):
         pass
 
 
+def close_dialog(d):
+    """Close a window of a program that then waits a long time without
+    handling its windows: without this the closed window can stay on the
+    screen, dead, where a screen reader still lands on it."""
+    from gi.repository import Gtk
+    d.destroy()
+    while Gtk.events_pending():
+        Gtk.main_iteration()
+
+
 def google_notice_once(accounts):
     """Tell someone who has a Google Drive account, once, in a normal
     window, that the wait is Google's and not a fault. Sent to every
@@ -4431,7 +4625,7 @@ def google_notice_once(accounts):
         "same in your Cloud folder. This message is shown once.")
     d.set_keep_above(True)
     d.run()
-    d.destroy()
+    close_dialog(d)
     os.makedirs(STATE_DIR, exist_ok=True)
     open(told, "w").close()
 
@@ -4457,7 +4651,15 @@ def notify_at_login():
         google_notice_once(accounts)
     except Exception:  # noqa: BLE001  (a notice must never stop the update check)
         pass
-    check_once(at_login=True)
+
+    def check(at_login=False):
+        # Whatever goes wrong with one check (a damaged file, no room on
+        # the disk), the next one is still tried.
+        try:
+            check_once(at_login)
+        except Exception as e:  # noqa: BLE001
+            print(f"sona notify: the update check didn't work: {e}", file=sys.stderr)
+    check(at_login=True)
     while True:
         time.sleep(3600)
         try:
@@ -4465,7 +4667,7 @@ def notify_at_login():
         except OSError:
             due = True
         if due:
-            check_once()
+            check()
 
 
 def check_once(at_login=False):
@@ -4502,7 +4704,7 @@ def check_once(at_login=False):
     d.set_default_response(Gtk.ResponseType.YES)
     d.set_keep_above(True)
     answer = d.run()
-    d.destroy()
+    close_dialog(d)
     if answer == Gtk.ResponseType.YES:
         me = os.path.realpath(sys.argv[0])
         subprocess.Popen([me, "gui", "--update"], start_new_session=True)
@@ -4516,7 +4718,7 @@ def check_once(at_login=False):
     d.format_secondary_text(WHERE_TO_UPDATE)
     d.set_keep_above(True)
     d.run()
-    d.destroy()
+    close_dialog(d)
     return 0
 
 
@@ -4976,6 +5178,10 @@ def game_set_speed_fix(slug, on):
         os.symlink(real, wines)
         overrides["winmm"] = "n,b"
     else:
+        if not game_speed_fix(slug):
+            # Never switched on: a winmm.dll here is the game's own, not
+            # Sona's stand-in, and must stay.
+            return f"The speed hack fix is already off for {info['name']}."
         for path in (ours, wines):
             if os.path.lexists(path):
                 os.remove(path)
@@ -5095,6 +5301,11 @@ def as_root(argv):
 
 def result_out(text):
     """Say how a change went, and add it to Recent Changes."""
+    if WAITS_FOR_RESTART and "restart" not in text.lower():
+        # Built for the next start only (see login_change_waiting), so
+        # "Installed" or "Turned on" isn't true yet.
+        text += (" This takes effect after the computer is restarted, because a "
+                 "change to how it logs in is waiting for a restart.")
     print(text)
     record(text)
 
