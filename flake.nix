@@ -32,6 +32,11 @@
     station.url = "github:chasecichorz/station";
     station.flake = false;
 
+    # GitHub Notifier: tells people who use GitHub what happens in their
+    # repositories, from its own GitHub. Its package.nix says how it is built.
+    github-notifier.url = "github:chasecichorz/github-notifier";
+    github-notifier.flake = false;
+
     # Sona Media Center (once called Sona Radio): radio, podcasts, music,
     # audiobooks and CDs, from its own GitHub. Its package.nix says how it
     # is built.
@@ -46,7 +51,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, sona-media-center, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, sona-media-center, github-notifier, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -57,7 +62,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station sona-media-center home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station sona-media-center github-notifier home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -79,7 +84,7 @@
         in
         lib.nixosSystem {
           system = "x86_64-linux";
-          specialArgs = { inherit linda postroom station sona-media-center; };
+          specialArgs = { inherit linda postroom station sona-media-center github-notifier; };
           modules = [
             ./sona.nix
             (import ./sona-extra.nix { inherit dir; })
@@ -109,7 +114,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sona-media-center;
+          inherit linda postroom station sona-media-center github-notifier;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -163,6 +168,7 @@
           postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
           station = pkgs.sona-station;
           sona-media-center = pkgs.callPackage "${sona-media-center}/package.nix" { };
+          github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
           # Linda and OpenEVV, so GitHub can check new versions build.
           linda = linda.packages.x86_64-linux.default;
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };

@@ -10,6 +10,24 @@ says.
 December 3, 2026
 ----------------
 
+- For people who use GitHub: Sona now tells you when something happens
+  in your repositories. It is called GitHub Notifier and runs in the
+  background from login. If you are not signed in to GitHub, it does
+  nothing and you will never notice it.
+  - To use it, sign in once: open a terminal and type gh auth login.
+  - When someone pushes changes, opens or merges a pull request,
+    comments, reviews or opens an issue in any of your repositories, a
+    window opens and Linda reads the newest thing.
+  - From the window you can read the details, open the page on GitHub,
+    comment, approve, merge or close. Merge, approve and close ask
+    first. Escape hides the window; it keeps watching.
+  - It has no menu entry. To open its window yourself, press Alt+F2 or
+    open a terminal and type github-notifier. Its Settings button
+    chooses how often it looks, a quiet notification in place of the
+    window, and repositories to leave out.
+  - To stop it for good, switch off GitHub Notifier in Sona Manager's
+    Startup Programs category.
+
 - Files open in better programs when you press Enter on them in the
   file manager. Text files and scripts open in Pluma, the plain text
   editor; before, they opened in gVim, which is hard to use and hard to

@@ -10,7 +10,8 @@
 # It works in two parts, each with its own pull request, because the two
 # carry very different risks:
 #
-#   1. The programs: Sona Media Center, Postroom and Station. A fault in
+#   1. The programs: Sona Media Center, Postroom, Station and GitHub
+#      Notifier. A fault in
 #      one of these is a fault in that program. They are built, and if
 #      they build, the new versions are merged.
 #
@@ -67,7 +68,7 @@ jobs:
       - name: Look for newer programs
         id: update
         run: |
-          nix flake update sona-media-center postroom station 2>&1 | tee update.log
+          nix flake update sona-media-center postroom station github-notifier 2>&1 | tee update.log
           if git diff --quiet flake.lock; then
             echo "changed=no" >> "$GITHUB_OUTPUT"
             echo "The programs are already the newest versions."
@@ -77,7 +78,7 @@ jobs:
       - name: Build the programs, and check that Sona still evaluates
         if: steps.update.outputs.changed == 'yes'
         run: |
-          nix build --no-link --print-build-logs .#sona-media-center .#postroom .#station
+          nix build --no-link --print-build-logs .#sona-media-center .#postroom .#station .#github-notifier
           nix eval --raw .#sona-system.drvPath
       - name: Put the new versions into main
         if: steps.update.outputs.changed == 'yes' && github.ref_name == 'main'
