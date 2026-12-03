@@ -535,6 +535,17 @@ in
 
   # VMware Workstation, with its networking and USB pass-through services.
   virtualisation.vmware.host.enable = on.vmware;
+  # "Install VMware Tools" in a virtual machine's menu needs the guest tools
+  # discs in VMware's own folder, where VMware can't download them on NixOS
+  # (see vmware-tools.nix). They are linked in here, for Windows, Linux,
+  # macOS, FreeBSD, Solaris and NetWare guests, old and new.
+  virtualisation.vmware.host.package = pkgs.vmware-workstation.overrideAttrs (old: {
+    postInstall = (old.postInstall or "") + ''
+      for disc in ${pkgs.callPackage ./vmware-tools.nix { }}/*; do
+        ln -s "$disc" $out/lib/vmware/isoimages/
+      done
+    '';
+  });
   # VMware's USB pass-through can't work when Sona itself runs in a virtual
   # machine, and its failing to start made updates there look as if they had
   # failed. In a virtual machine it is skipped instead.
