@@ -331,6 +331,9 @@ shortcuts for those same buttons.
   are updates.
   "Stable or testing version" chooses which Sona this computer gets:
   see Stable and testing below.
+  "Linda updates" chooses whether Linda is updated with Sona, about
+  once a week after Sona has tried it, or comes straight from Linda's
+  developers, with their newest at every update.
   When an update changes something that only takes effect after a
   restart, or after logging out and back in, the window at the end says
   what changed and offers to restart or log out now.
