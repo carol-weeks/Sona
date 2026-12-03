@@ -6003,8 +6003,9 @@ Control+U: check for updates. If there are any, you choose whether to
 install them now.
 Control+Z: undo the last change.
 Control+H: get help from the developer. Linda connects to Linda Remote
-so Sona's developer can control your computer with you. Stop Getting Help
-(Actions menu) ends it.
+so Sona's developer can control your computer with you. Sona Manager reads
+you a key, new each time: give it to the developer and nobody else. Stop
+Getting Help (Actions menu) ends it, and the key stops working.
 Get Help from a Sighted Helper (Actions menu, and the Update and Help
 category): for Aira, Be My Eyes or a sighted friend. Sona starts TeamViewer
 for you, with a new password each time, and shows the ID and password in
