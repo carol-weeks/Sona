@@ -145,6 +145,7 @@ let
     '';
   });
   sona-dictate = pkgs.callPackage ./dictate.nix { };
+  sona-assist = pkgs.callPackage ./assist.nix { };
   # Runs a Windows program with Wine when it's opened in the file manager.
   # Wine's own entry misses the type file managers give .exe files
   # (application/x-msdownload), so .exe files opened in the archive manager.
@@ -438,6 +439,15 @@ in
         # console" further up.
         linger = lib.mkIf config.sona.consoleLogin true;
       };
+    }
+    # The "sshd" system account, for Sona Assist's own login service when
+    # SSH is switched off (see "SSH" further down).
+    // lib.optionalAttrs (!on.ssh) {
+      sshd = {
+        isSystemUser = true;
+        group = "sshd";
+        description = "SSH privilege separation, for Sona Assist";
+      };
     };
 
   # Evolution, for email, contacts and calendar. Turning it on this way
@@ -495,6 +505,9 @@ in
     pkgs.ifuse
     # Dictation: Control+Alt+V, talk, Control+Alt+V again (dictate.nix).
     sona-dictate
+    # Sona Assist: ask a trusted helper to connect and fix this computer,
+    # even when the screen reader isn't talking (assist.nix).
+    sona-assist
     # Opening a Windows program in the file manager runs it with Wine.
     wine-open
     # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's
@@ -638,6 +651,18 @@ in
 
   # SSH, so you can log in to this computer from another one.
   services.openssh.enable = on.ssh;
+
+  # Sona Assist runs a small login service of its own for the time of a
+  # help session, and that service needs the "sshd" system account. With
+  # SSH on, NixOS makes the account. With SSH switched off it has to be
+  # made here, or nobody who switched SSH off could be helped.
+  # (The account itself is with the other accounts, further up.)
+  users.groups.sshd = lib.mkIf (!on.ssh) { };
+
+  # On a helper's computer, Sona Assist says aloud when someone asks for
+  # help. Everywhere else this startup entry ends at once.
+  environment.etc."xdg/autostart/sona-assist-helper.desktop".source =
+    "${sona-assist}/etc/xdg/autostart/sona-assist-helper.desktop";
 
   # Lets headsetcontrol talk to your headset without root.
   services.udev.packages = [ pkgs.headsetcontrol ];

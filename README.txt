@@ -82,6 +82,28 @@ you, the same as NVDA Remote. It only happens when you ask:
 In a terminal: sona gethelp, and sona stophelp.
 
 
+Getting help when you are stuck: Sona Assist
+-------------------------------------------
+
+Sona Assist is for when something is wrong that you can't fix, even when
+the screen reader is not talking. It speaks by itself.
+
+1. Press Control+Alt+H, or type sona-assist in a terminal.
+2. It asks whether your screen reader is working. If you answer no, it
+   speaks everything, and each key as you type it.
+3. Say what is wrong and how to reach you, then type yes.
+4. Type your password. This step needs an administrator.
+5. Wait. A trusted Sona helper is told that you are waiting. When one
+   connects, you are told. The helper works on your computer from a
+   command line, as the administrator, so they can read and change
+   anything on it.
+6. Press Enter to end it. After that nobody can connect.
+
+Nothing is left behind afterwards: no account, no password, no setting.
+It also ends by itself after four hours, or when you restart. How it works
+is written out in /etc/sona, in the Sona Assist README. The idea comes from
+SAS, by Storm Dragon.
+
 Getting help from a sighted helper
 ----------------------------------
 

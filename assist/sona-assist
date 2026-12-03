@@ -1,0 +1,558 @@
+#!/usr/bin/env python3
+"""Sona Assist: ask a trusted Sona helper to connect to this computer.
+
+    sona-assist            ask for help (answer a few questions, then wait)
+
+It is for when something is wrong that you can't fix yourself, even when
+the screen reader is not talking: Sona Assist speaks by itself.
+
+What happens:
+  1. You say what is wrong and how to reach you.
+  2. You type your password, because the next step needs an administrator.
+  3. This computer opens a private tunnel to Sona's help server, and the
+     helpers are told someone is waiting. Only they see what you wrote.
+  4. A helper connects and gets a command line on this computer, with full
+     administrator rights. They can read and change anything on it.
+  5. Press Enter to end it. The tunnel closes and nobody can connect.
+
+How the helper gets in: for the time of the session only, this program runs
+a small login service of its own that listens on this computer alone (not
+on your network), and that accepts only the helpers' keys, which come with
+Sona. Nothing on the computer is changed for it, no account is made and no
+password is passed to anyone. When the session ends, or the computer is
+restarted, or four hours have passed, it is gone.
+
+The idea, and the spoken typing used when the screen reader isn't working,
+come from SAS, the Stormux Assistance System, by Storm Dragon
+(git.stormux.org/storm/sas, MIT licence; the licence text is kept beside
+this program as SAS-LICENSE.txt).
+"""
+
+import datetime
+import json
+import os
+import select
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import termios
+import time
+import tty
+import unicodedata
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+# Where the help server's address and the keys are kept: beside the
+# program when installed. (Tests name another folder.)
+SHARE = os.environ.get("SONA_ASSIST_SHARE") or os.path.join(HERE, "..", "share", "sona-assist")
+RUN = "/run/sona-assist"
+MAX_SECONDS = 4 * 3600
+QUIET = os.environ.get("SONA_ASSIST_QUIET") == "1"   # tests: no speech
+
+
+def settings():
+    with open(os.path.join(SHARE, "relay.json")) as f:
+        return json.load(f)
+
+
+def tool(name):
+    """Where ssh, sshd and ssh-keygen are. Sona's package says exactly
+    (tools.json), so this works even if SSH is switched off in Sona
+    Manager; otherwise whatever the system has is used."""
+    try:
+        with open(os.path.join(SHARE, "tools.json")) as f:
+            return json.load(f)[name]
+    except (OSError, ValueError, KeyError):
+        return shutil.which(name) or name
+
+
+# ---------- speaking ----------
+
+SPEAK = False    # also speak everything, for when the screen reader is off
+
+
+def speak(text, wait=False):
+    if QUIET or not shutil.which("spd-say"):
+        return
+    try:
+        cmd = ["spd-say", "-N", "sona-assist"] + (["-w"] if wait else []) + ["--", text]
+        run = subprocess.run if wait else subprocess.Popen
+        run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def tell(text, wait=False):
+    """Print a message, and speak it too when the screen reader is off."""
+    print(text, flush=True)
+    if SPEAK:
+        speak(text, wait)
+
+
+# ---------- typing that speaks (from SAS, by Storm Dragon) ----------
+
+def describe_character(character):
+    if character == " ":
+        return "space"
+    if character.isupper():
+        return f"cap {character}"
+    if character.isalnum():
+        return character
+    return unicodedata.name(character, character).lower()
+
+
+def read_terminal_key(fd):
+    first = os.read(fd, 1)
+    if not first:
+        return "eof", None
+    if first == b"\x1b":
+        sequence = b""
+        while len(sequence) < 6 and select.select([fd], [], [], 0.05)[0]:
+            sequence += os.read(fd, 1)
+            if len(sequence) > 1 and 64 <= sequence[-1] <= 126:
+                break
+        return {
+            b"[D": ("left", None), b"[C": ("right", None),
+            b"OD": ("left", None), b"OC": ("right", None),
+            b"[H": ("home", None), b"[F": ("end", None),
+            b"[1~": ("home", None), b"[4~": ("end", None),
+            b"OH": ("home", None), b"OF": ("end", None),
+            b"[3~": ("delete", None),
+        }.get(sequence, ("unknown", None))
+    if first in (b"\n", b"\r"):
+        return "enter", None
+    if first in (b"\x7f", b"\x08"):
+        return "backspace", None
+    if first == b"\x12":
+        return "read_line", None
+    if first == b"\x01":
+        return "home", None
+    if first == b"\x05":
+        return "end", None
+    if first == b"\x04":
+        return "delete", None
+    if first == b"\x03":
+        raise KeyboardInterrupt
+    if first[0] < 32:
+        return "unknown", None
+    data = first
+    while len(data) < 4:
+        try:
+            return "character", data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            if exc.reason != "unexpected end of data":
+                break
+            data += os.read(fd, 1)
+    return "character", data.decode("utf-8", errors="replace")
+
+
+def edit_spoken_line(read_key, announce, render):
+    characters = []
+    cursor = 0
+    while True:
+        key, value = read_key()
+        if key == "enter":
+            return "".join(characters)
+        if key == "eof":
+            raise EOFError
+        if key == "character":
+            characters.insert(cursor, value)
+            cursor += 1
+            announce(describe_character(value))
+        elif key == "backspace":
+            if cursor:
+                cursor -= 1
+                announce("Deleted " + describe_character(characters.pop(cursor)))
+            else:
+                announce("Start of line")
+        elif key == "delete":
+            if cursor < len(characters):
+                announce("Deleted " + describe_character(characters.pop(cursor)))
+            else:
+                announce("End of line")
+        elif key == "left":
+            if cursor:
+                cursor -= 1
+                announce(describe_character(characters[cursor]))
+            else:
+                announce("Start of line")
+        elif key == "right":
+            cursor = min(len(characters), cursor + 1)
+            announce(describe_character(characters[cursor]) if cursor < len(characters)
+                     else "End of line")
+        elif key == "home":
+            cursor = 0
+            announce(describe_character(characters[0]) if characters else "Empty line")
+        elif key == "end":
+            cursor = len(characters)
+            announce("End of line")
+        elif key == "read_line":
+            announce("".join(characters) or "Empty line")
+        else:
+            continue
+        render(characters, cursor)
+
+
+def read_line(prompt):
+    """Ask for one line. With the screen reader off, each key is spoken."""
+    tell(prompt)
+    if not SPEAK or not sys.stdin.isatty():
+        try:
+            return input().strip()
+        except EOFError:
+            return ""
+    fd = sys.stdin.fileno()
+    before = termios.tcgetattr(fd)
+
+    def render(characters, cursor):
+        sys.stdout.write("\r\x1b[2K" + "".join(characters))
+        if cursor < len(characters):
+            sys.stdout.write(f"\x1b[{len(characters) - cursor}D")
+        sys.stdout.flush()
+
+    try:
+        tty.setcbreak(fd, when=termios.TCSANOW)
+        return edit_spoken_line(lambda: read_terminal_key(fd), speak, render).strip()
+    except EOFError:
+        return ""
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, before)
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+
+
+# ---------- the administrator's part: the login service and the tunnel ----------
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def helper_lines(expires):
+    """The helpers' keys, each good only from this computer itself (that
+    is where the tunnel comes out) and only until the session's time is up."""
+    stamp = expires.strftime("%Y%m%d%H%M%SZ")
+    out = []
+    with open(os.path.join(SHARE, "helpers.pub")) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("ssh-"):
+                out.append(f'from="127.0.0.1,::1",expiry-time="{stamp}" {line}')
+    return out
+
+
+def stop(process):
+    if process is None or process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def session():
+    """Runs as root. Reads the request (one JSON line) on standard input,
+    and stays until that input closes. Says what happens on standard
+    output, one line each, for the part of the program the person sees."""
+    def out(line):
+        print(line, flush=True)
+
+    if os.geteuid() != 0:
+        out("FAILED This part needs to run as the administrator.")
+        return 1
+    conf = settings()
+    request = json.loads(sys.stdin.readline() or "{}")
+    if os.path.exists(os.path.join(RUN, "pid")):
+        try:
+            os.kill(int(open(os.path.join(RUN, "pid")).read()), 0)
+            out("FAILED A help session is already running on this computer.")
+            return 1
+        except (OSError, ValueError):
+            pass
+    shutil.rmtree(RUN, ignore_errors=True)
+    os.makedirs(RUN, mode=0o700)
+    with open(os.path.join(RUN, "pid"), "w") as f:
+        f.write(str(os.getpid()))
+    sshd = tunnel = None
+    signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
+    try:
+        host_key = os.path.join(RUN, "host_key")
+        subprocess.run([tool("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-C", "sona-assist",
+                        "-f", host_key], check=True, stdin=subprocess.DEVNULL)
+        with open(host_key + ".pub") as f:
+            request["hostkey"] = " ".join(f.read().split()[:2])
+        expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
+            seconds=MAX_SECONDS)
+        keys = helper_lines(expires)
+        if not keys:
+            out("FAILED This Sona has no helpers' keys, so nobody could connect.")
+            return 1
+        keys_file = os.path.join(RUN, "authorized_keys")
+        with open(keys_file, "w") as f:
+            f.write("\n".join(keys) + "\n")
+        os.chmod(keys_file, 0o600)
+
+        # The login service: this computer only, the helpers' keys only.
+        port = free_port()
+        log = open(os.path.join(RUN, "sshd.log"), "w+")
+        options = {
+            "Port": port, "ListenAddress": "127.0.0.1", "HostKey": host_key,
+            "AuthorizedKeysFile": keys_file, "PidFile": "none",
+            "PermitRootLogin": "prohibit-password", "AllowUsers": "root",
+            "PasswordAuthentication": "no", "KbdInteractiveAuthentication": "no",
+            "UsePAM": "yes" if os.path.exists("/etc/pam.d/sshd") else "no",
+            "AllowTcpForwarding": "no", "X11Forwarding": "no", "AllowAgentForwarding": "no",
+            "PrintMotd": "no", "LogLevel": "VERBOSE",
+            # Every connection arrives through the tunnel, so they all seem
+            # to come from this computer. sshd's habit of shutting out an
+            # address after a few odd connections would shut out the helper.
+            "PerSourcePenalties": "no",
+        }
+        command = [tool("sshd"), "-D", "-e", "-f", "/dev/null"]
+        for k, v in options.items():
+            command += ["-o", f"{k}={v}"]
+        sshd = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                start_new_session=True)
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                if sshd.poll() is not None:
+                    break
+                time.sleep(0.1)
+        else:
+            pass
+        if sshd.poll() is not None:
+            log.seek(0)
+            out("FAILED The login service didn't start: " + (log.read().strip().splitlines()
+                                                            or ["no reason given"])[-1])
+            return 1
+
+        # The tunnel, on the first of the server's ports that is free.
+        known = os.path.join(SHARE, "relay_known_hosts")
+        ident = None
+        reason = "the help server couldn't be reached. Is the internet connected?"
+        for remote in conf["ports"]:
+            tunnel = subprocess.Popen(
+                [tool("ssh"), "-T", "-i", os.path.join(RUN, "client_key"),
+                 "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "BatchMode=yes",
+                 "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30",
+                 "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=20",
+                 "-o", f"UserKnownHostsFile={known}", "-o", "StrictHostKeyChecking=yes",
+                 "-p", str(conf["port"]),
+                 "-R", f"127.0.0.1:{remote}:127.0.0.1:{port}",
+                 f"{conf['user']}@{conf['host']}"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, start_new_session=True) if client_key_ready() else None
+            if tunnel is None:
+                reason = "this Sona's key for the help server is missing."
+                break
+            try:
+                tunnel.stdin.write(json.dumps(dict(request, port=remote)) + "\n")
+                tunnel.stdin.flush()
+            except OSError:
+                pass
+            first = ""
+            if select.select([tunnel.stdout], [], [], 45)[0]:
+                first = tunnel.stdout.readline().strip()
+            if first.startswith("queued "):
+                ident = first.split()[1]
+                break
+            error = ""
+            if tunnel.poll() is not None:
+                error = tunnel.stderr.read()
+            stop(tunnel)
+            tunnel = None
+            if "remote port forwarding failed" in error:
+                continue          # that port is in use: someone else is being helped
+            if first == "error busy":
+                reason = "too many people are waiting for help just now. Try again later."
+            elif first.startswith("error"):
+                reason = "the help server didn't accept the request (" + first[6:] + ")."
+            break
+        else:
+            reason = "all the help lines are in use just now. Try again in a little while."
+        if not ident:
+            out("FAILED Couldn't ask for help: " + reason)
+            return 1
+        out("WAITING " + ident)
+
+        # Stay until told to end, the tunnel drops, or time is up.
+        end = time.time() + MAX_SECONDS
+        seen = 0
+        while time.time() < end:
+            ready = select.select([sys.stdin, tunnel.stdout], [], [], 2)[0]
+            if sys.stdin in ready and not sys.stdin.readline():
+                break
+            if tunnel.stdout in ready:
+                line = tunnel.stdout.readline()
+                if not line:
+                    out("LOST")
+                    break
+                if line.startswith("accepted "):
+                    out("ACCEPTED " + line.split(None, 1)[1].strip())
+            log.seek(seen)
+            for line in log.read().splitlines():
+                if "Accepted publickey for root" in line:
+                    out("CONNECTED")
+                elif "Disconnected from user root" in line or "session closed" in line:
+                    out("LEFT")
+            seen = log.tell()
+            if sshd.poll() is not None:
+                out("LOST")
+                break
+        else:
+            out("TIMEUP")
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        stop(tunnel)
+        stop(sshd)
+        shutil.rmtree(RUN, ignore_errors=True)
+        out("ENDED")
+
+
+def client_key_ready():
+    """ssh refuses a key file others can read, and the one that comes with
+    Sona is readable by all (it is public on purpose: all it can do is ask
+    the help desk). So a private copy is used."""
+    target = os.path.join(RUN, "client_key")
+    if os.path.exists(target):
+        return True
+    try:
+        shutil.copyfile(os.path.join(SHARE, "client_key"), target)
+        os.chmod(target, 0o600)
+        return True
+    except OSError:
+        return False
+
+
+# ---------- the part the person sees ----------
+
+WORDS = {
+    "ACCEPTED": "{0} has seen your request and is connecting.",
+    "CONNECTED": "A helper is now connected to your computer.",
+    "LEFT": "The helper has disconnected. Press Enter to end the session, or wait if "
+            "they are coming back.",
+    "LOST": "The connection to the help server was lost.",
+    "TIMEUP": "Four hours have passed, so the session was ended.",
+}
+
+
+def main():
+    global SPEAK, SHARE
+    if len(sys.argv) > 1 and sys.argv[1] == "--session":
+        if len(sys.argv) > 2:
+            SHARE = sys.argv[2]
+        return session()
+    if len(sys.argv) > 1:
+        print(__doc__)
+        return 0 if sys.argv[1] in ("-h", "--help") else 2
+
+    speak("Sona Assist. Is your screen reader working? Press Y for yes or N for no, "
+          "then Enter.")
+    print("Sona Assist. Is your screen reader working? Press Y for yes or N for no, "
+          "then Enter.", flush=True)
+    try:
+        SPEAK = input().strip().lower() in ("n", "no")
+    except EOFError:
+        return 1
+    tell("Sona Assist lets a trusted Sona helper connect to this computer and work on it "
+         "from a command line, as the administrator, until you end it. They will be able "
+         "to read and change anything on this computer.", wait=True)
+    need = read_line("What do you need help with? Type it, then press Enter."
+                     + (" Control+R reads back what you typed." if SPEAK else ""))
+    contact = read_line("How can the helper reach you to talk? A phone number, an email "
+                        "address or a TeamTalk name. Or just press Enter.")
+    name = read_line("What is your name? Or just press Enter.")
+    if read_line("To ask for help now, type yes and press Enter. Anything else "
+                 "stops here.").lower() not in ("yes", "y"):
+        tell("Stopped. Nothing was started.")
+        return 0
+
+    sona = ""
+    try:
+        with open("/etc/os-release") as f:
+            sona = dict(l.strip().split("=", 1) for l in f if "=" in l).get(
+                "PRETTY_NAME", "").strip('"')
+    except OSError:
+        pass
+    request = {"need": need, "contact": contact, "name": name or os.environ.get("USER", ""),
+               "sona": sona}
+
+    if os.geteuid() != 0 and subprocess.run(["sudo", "-n", "true"],
+                                            capture_output=True).returncode != 0:
+        tell("Your password is asked for next. If someone could overhear your computer, "
+             "for example on a call, mute your microphone first. Nothing is spoken "
+             "while you type it. Type it and press Enter.", wait=True)
+        if subprocess.run(["sudo", "-v"]).returncode != 0:
+            tell("The password wasn't accepted, so nothing was started.")
+            return 1
+    command = [sys.executable, os.path.realpath(__file__), "--session",
+               os.path.realpath(SHARE)]
+    if os.geteuid() != 0:
+        command = ["sudo", "-n"] + command
+    child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    child.stdin.write(json.dumps(request) + "\n")
+    child.stdin.flush()
+    tell("Contacting help, please wait.")
+    waiting = False
+    try:
+        while True:
+            ready = select.select([sys.stdin, child.stdout], [], [], 1)[0]
+            if child.stdout in ready:
+                line = child.stdout.readline()
+                if not line:
+                    break
+                word, _, rest = line.strip().partition(" ")
+                if word == "FAILED":
+                    tell(rest)
+                elif word == "WAITING":
+                    waiting = True
+                    tell("Your request is with the helpers. This computer is ready for one "
+                         "of them to connect. Stay here; you will be told when someone "
+                         "does. To end it at any time, press Enter.")
+                elif word == "ENDED":
+                    break
+                elif word in WORDS:
+                    tell(WORDS[word].format(rest or "A helper"))
+                    if word in ("LOST", "TIMEUP"):
+                        break
+            if sys.stdin in ready:
+                sys.stdin.readline()
+                break
+            if child.poll() is not None and not select.select([child.stdout], [], [], 0)[0]:
+                break
+    except KeyboardInterrupt:
+        pass
+    try:
+        child.stdin.close()
+    except OSError:
+        pass
+    try:
+        child.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        child.terminate()
+    if waiting:
+        tell("The help session has ended. The tunnel is closed and nobody can connect.",
+             wait=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
