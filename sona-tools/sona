@@ -9,6 +9,9 @@ Terminal:
     sona try NAME        run a program once without installing it
     sona check           see whether updates are available
     sona update          update everything
+    sona vmware-tools    list VMware's guest tools discs; sona vmware-tools
+                         get usual (or all, or a disc's name) downloads them,
+                         so Install VMware Tools works in a virtual machine
     sona track           say whether this computer gets the stable or the
                          testing version of Sona; sona track testing (or
                          stable) changes it
@@ -1238,6 +1241,140 @@ def save_screens(state, path=None):
     with open(tmp, "w") as f:
         f.write("\n".join(lines) + "\n")
     os.replace(tmp, path)
+
+
+# ---------- VMware guest tools ----------
+
+# "Install VMware Tools" needs a disc for the kind of system in the virtual
+# machine. VMware can't download them on Sona, and they are too big to come
+# with Sona, so they are downloaded here when someone asks: from VMware's
+# own server, checked against the SHA-256 in Sona's list, into the folder
+# VMware's own folder has links to.
+VMWARE_TOOLS_LIST = "/etc/sona/vmware-tools.json"
+VMWARE_TOOLS_DIR = "/var/lib/sona/vmware-tools"
+
+
+def vmware_discs():
+    return load_json(VMWARE_TOOLS_LIST, {}).get("discs", [])
+
+
+def vmware_have(disc):
+    return os.path.isfile(os.path.join(VMWARE_TOOLS_DIR, disc["name"]))
+
+
+def vmware_status():
+    """(name, which guests it is for, megabytes, usual, downloaded) per disc."""
+    return [(d["name"], d["guests"], d["megabytes"], bool(d.get("usual")), vmware_have(d))
+            for d in vmware_discs()]
+
+
+def fetch_checked(url, sha256, dest, log, what):
+    """Download url to dest, saying how far along it is, and keep it only
+    if its SHA-256 is the expected one."""
+    import hashlib
+    import urllib.request
+    part = dest + ".part"
+    digest = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r, open(part, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            got = said = 0
+            while True:
+                block = r.read(1 << 20)
+                if not block:
+                    break
+                f.write(block)
+                digest.update(block)
+                got += len(block)
+                quarter = got * 4 // total if total else 0
+                if total > (20 << 20) and said < quarter < 4:
+                    said = quarter
+                    log(f"Progress: {what}: {quarter * 25} percent.")
+    except OSError as e:
+        if os.path.exists(part):
+            os.remove(part)
+        raise RuntimeError(f"Couldn't download the tools for {what}. Is the internet "
+                           f"connected? ({e})")
+    if digest.hexdigest() != sha256:
+        os.remove(part)
+        raise RuntimeError(f"The download for {what} wasn't what Sona expected, so it "
+                           "was thrown away. Try again; if it keeps happening, VMware "
+                           "has changed the file and Sona needs an update.")
+    os.chmod(part, 0o644)
+    os.replace(part, dest)
+
+
+def vmware_get(which, log):
+    """Download guest tools discs (root). which: ["usual"], ["all"], or disc
+    names. The ones already here are left alone."""
+    discs = vmware_discs()
+    if not discs:
+        raise RuntimeError("VMware is switched off on this computer, so there is "
+                           "nothing to download the tools for.")
+    if which == ["all"]:
+        chosen = discs
+    elif which == ["usual"]:
+        chosen = [d for d in discs if d.get("usual")]
+    else:
+        chosen = [d for d in discs if d["name"] in which]
+        unknown = set(which) - {d["name"] for d in discs}
+        if unknown:
+            raise RuntimeError("There is no guest tools disc called "
+                               + ", ".join(sorted(unknown)) + ". sona vmware-tools "
+                               "lists them.")
+    os.makedirs(VMWARE_TOOLS_DIR, exist_ok=True)
+    done = []
+    for d in chosen:
+        if vmware_have(d):
+            continue
+        what = d["guests"].split(" (")[0]
+        dest = os.path.join(VMWARE_TOOLS_DIR, d["name"])
+        log(f"Progress: Downloading the tools for {what}, {d['megabytes']} "
+            f"megabyte{'s' if d['megabytes'] != 1 else ''}.")
+        if d.get("wrap"):
+            # VMware publishes this one as an installer: make a disc with it on.
+            import tempfile
+            with tempfile.TemporaryDirectory(dir=VMWARE_TOOLS_DIR) as tmp:
+                folder = os.path.join(tmp, "disc")
+                os.mkdir(folder)
+                fetch_checked(d["url"], d["sha256"], os.path.join(folder, d["wrap"]), log, what)
+                write_file(os.path.join(folder, "README.txt"),
+                           f"VMware Tools for {what}.\r\nRun {d['wrap']} on this disc "
+                           "to install it.\r\n")
+                iso = os.path.join(tmp, "disc.iso")
+                r = subprocess.run([load_json(VMWARE_TOOLS_LIST, {}).get("xorriso", "xorriso"),
+                                    "-as", "mkisofs", "-quiet", "-V", "VMware Tools",
+                                    "-J", "-R", "-o", iso, folder],
+                                   capture_output=True, text=True)
+                if r.returncode != 0:
+                    raise RuntimeError(f"Couldn't make the disc for {what}: "
+                                       + r.stderr.strip()[-200:])
+                os.chmod(iso, 0o644)
+                os.replace(iso, dest)
+        else:
+            for extra in d.get("extra", []):
+                fetch_checked(extra["url"], extra["sha256"],
+                              os.path.join(VMWARE_TOOLS_DIR, extra["name"]), log, what)
+            fetch_checked(d["url"], d["sha256"], dest, log, what)
+        done.append(what)
+    if not done:
+        return "Those guest tools are already on this computer."
+    return ("Downloaded the guest tools for: " + "; ".join(done) + ". In VMware, "
+            "start the virtual machine, then choose Install VMware Tools in the "
+            "VM menu.")
+
+
+def vmware_remove():
+    """Delete the downloaded discs (root)."""
+    count = 0
+    for name in (os.listdir(VMWARE_TOOLS_DIR) if os.path.isdir(VMWARE_TOOLS_DIR) else []):
+        path = os.path.join(VMWARE_TOOLS_DIR, name)
+        if os.path.isfile(path):
+            os.remove(path)
+            count += 1
+    return ("Removed the downloaded guest tools. Virtual machines that already have "
+            "the tools installed keep them." if count else
+            "There were no downloaded guest tools to remove.")
 
 
 # ---------- cloud storage (rclone) ----------
@@ -5085,6 +5222,31 @@ def cli(argv):
             else:
                 result = do_undo(log)
             result_out(result)
+        elif cmd == "vmware-tools":
+            if not args:
+                rows = vmware_status()
+                if not rows:
+                    print("VMware is switched off on this computer.")
+                for name, guests, mb, usual, here in rows:
+                    print(f"{name}: {guests}, {mb} MB, "
+                          + ("downloaded" if here else "not downloaded")
+                          + (" (one of the usual ones)" if usual else ""))
+                print("Download with: sona vmware-tools get usual, sona vmware-tools "
+                      "get all, or sona vmware-tools get NAME. Remove them with: "
+                      "sona vmware-tools remove")
+            elif args[0] in ("get", "remove"):
+                code = as_root(argv)
+                if code is not None:
+                    return code
+                if args[0] == "remove":
+                    print(vmware_remove())
+                elif len(args) < 2:
+                    raise RuntimeError("Say which: sona vmware-tools get usual")
+                else:
+                    print(vmware_get(args[1:], log))
+            else:
+                raise RuntimeError("Say sona vmware-tools, sona vmware-tools get usual "
+                                   "(or all, or a name), or sona vmware-tools remove.")
         elif cmd == "track":
             if not args:
                 now = update_track()
@@ -5586,6 +5748,7 @@ def run_gui(update=False, tab=None):
             self.build_display()
             self.build_defaults()
             self.build_cloud()
+            self.build_vmware()
             self.build_security()
             self.build_printers()
             self.build_startup()
@@ -5962,7 +6125,7 @@ def run_gui(update=False, tab=None):
                         last = line
                     # Only the plain-English lines; the build itself is noisy.
                     if line.startswith(("Building", "Downloading", "Going back", "Fixed", "Progress:",
-                                        "Updated:",
+                                        "Updated:", "Downloaded", "Those guest",
                                         "Installed", "Removed", "Done", "Error",
                                         "Turned", "Your programs", "That didn't",
                                         "Changed", "Added", "Made", "Password",
@@ -7103,7 +7266,8 @@ def run_gui(update=False, tab=None):
         # ----- tabs: showing, hiding, going to one -----
         TAB_ORDER = ["find", "popular", "installed", "startup", "recommended", "all",
                      "accounts", "sound", "speech", "network", "bluetooth", "power",
-                     "keyboard", "menu", "display", "defaults", "cloud", "security", "printers",
+                     "keyboard", "menu", "display", "defaults", "cloud", "vmware", "security",
+                     "printers",
                      "hardware", "system", "disk", "health", "settings",
                      "changes", "update", "advanced", "games", "log"]
         # Hidden until someone shows them in the Categories menu.
@@ -8469,6 +8633,76 @@ def run_gui(update=False, tab=None):
                           lambda r, e: self.tell(r, e))
 
         # ----- Cloud Storage category -----
+
+        def build_vmware(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Guest tools give a virtual machine its drivers, the right "
+                      "screen size, a shared clipboard and shared folders. VMware "
+                      "needs a tools disc for the kind of system in the virtual "
+                      "machine, and can't download it by itself on Sona. Download it "
+                      "here once. Then, in VMware, start the virtual machine and "
+                      "choose Install VMware Tools in the VM menu.")
+            self.vmware_list = self.make_list("Guest tools discs", None,
+                                              "VMware is switched off on this computer.")
+            page.pack_start(self.titled("Guest tools discs", self.vmware_list), True, True, 0)
+            btns = self.buttons(page, [
+                ("Download the usual ones: Windows 10 and 11, and Linux",
+                 lambda: self.vmware_download(["usual"])),
+                ("Download the selected one", self.vmware_download_selected),
+                ("Download all of them", lambda: self.vmware_download(["all"])),
+                ("Remove the downloaded tools", self.vmware_delete),
+                ("Look again", self.refresh_vmware)])
+            page.on_show = self.refresh_vmware
+            self.add_tab(page, "VMware Guest Tools", [self.vmware_list] + btns, "vmware")
+
+        def refresh_vmware(self):
+            keep = self.selected(self.vmware_list)
+            self.fill(self.vmware_list, [
+                (name, f"{guests}, {mb} megabytes, "
+                       + ("downloaded" if here else "not downloaded"))
+                for name, guests, mb, usual, here in vmware_status()])
+            if keep:
+                self.reselect(self.vmware_list, keep)
+
+        def vmware_download(self, which):
+            if not self.need_installed():
+                return
+            rows = vmware_status()
+            if not rows:
+                self.tell("VMware is switched off on this computer. Switch it on in "
+                          "Recommended Services first.", True)
+                return
+            wanted = [r for r in rows if not r[4] and (
+                which == ["all"] or (which == ["usual"] and r[3]) or r[0] in which)]
+            if not wanted:
+                self.tell("Those guest tools are already on this computer.", False)
+                return
+            size = sum(r[2] for r in wanted)
+            if not self.ask(f"Download the guest tools for {len(wanted)} kind"
+                            f"{'s' if len(wanted) != 1 else ''} of system, {size} "
+                            "megabytes in all, from VMware?"):
+                return
+            self.work("Downloading the guest tools. You may be asked for your password.",
+                      self.as_root(["vmware-tools", "get", *which]),
+                      lambda r, e: (self.refresh_vmware(), self.tell(r, e)))
+
+        def vmware_download_selected(self):
+            name = self.selected(self.vmware_list)
+            if not name:
+                self.say("Pick a disc in the list first.")
+                return
+            self.vmware_download([name])
+
+        def vmware_delete(self):
+            if not any(r[4] for r in vmware_status()):
+                self.tell("There are no downloaded guest tools to remove.", False)
+                return
+            if self.ask("Remove the downloaded guest tools from this computer? Virtual "
+                        "machines that already have the tools installed keep them. You "
+                        "can download the discs again at any time."):
+                self.work("Removing the guest tools. You may be asked for your password.",
+                          self.as_root(["vmware-tools", "remove"]),
+                          lambda r, e: (self.refresh_vmware(), self.tell(r, e)))
 
         def build_cloud(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)

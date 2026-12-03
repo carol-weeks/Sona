@@ -299,6 +299,9 @@ shortcuts for those same buttons.
   screen, sound, network, drives, battery, camera, fingerprint reader
   and USB devices. Copy the summary puts it on the clipboard, to paste
   into a message to someone helping you.
+- VMware Guest Tools: download the tools discs VMware needs for
+  "Install VMware Tools" in a virtual machine: the usual ones (Windows
+  10 and 11, and Linux) with one button, or others one at a time.
 - Disk Space (Alt+D): what is using the drive, and buttons to clean
   up old system versions, empty the trash and clear the cache.
   "Remove all older system versions" keeps only the version the
