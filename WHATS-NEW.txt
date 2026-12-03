@@ -7,6 +7,14 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 3, 2026
+----------------
+
+- Choose dictation's sounds. In Sona Manager's Speech category,
+  "Dictation sounds" chooses the beeps (the usual), the soft sounds
+  dictation started with, or no sounds. "Dictation sounds, how loud"
+  chooses full, half or quiet. Nothing changes unless you choose.
+
 December 2, 2026
 ----------------
 

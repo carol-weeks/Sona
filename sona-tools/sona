@@ -3498,6 +3498,25 @@ def set_linda_speech(values, log):
 # Files that switch these off (sona-agent-speech and sona-dictate look for them).
 AGENT_SPEECH_OFF = os.path.expanduser("~/.config/sona/agent-speech-off")
 DICTATE_QUIET = os.path.expanduser("~/.config/sona/dictate-quiet")
+# Dictation's sounds (sona-dictate reads these): which set, and how loud.
+DICTATE_SOUNDS = os.path.expanduser("~/.config/sona/dictate-sounds")
+DICTATE_VOLUME = os.path.expanduser("~/.config/sona/dictate-volume")
+DICTATE_SOUND_SETS = {
+    "beeps": "Beeps: plain, clear beeps (the usual)",
+    "soft": "Soft: the gentler sounds dictation started with",
+    "off": "Off: no sounds",
+}
+DICTATE_VOLUMES = {"100": "Full (the usual)", "50": "Half", "25": "Quiet"}
+
+
+def read_word(path, choices, default):
+    """The one word kept in a small settings file, if it is a known choice."""
+    try:
+        with open(path) as f:
+            word = f.read().strip()
+    except OSError:
+        return default
+    return word if word in choices else default
 SOUND_SWITCHES = os.path.expanduser("~/.config/sona/sounds.json")
 # (key, what it is, the sound T plays to test it)
 SOUND_ROWS = [
@@ -4228,7 +4247,8 @@ TOUR = [
     ("Dictation",
      "To type with your voice, press Control+Alt+V, talk, then press "
      "Control+Alt+V again. What you said is typed where you are. It works on "
-     "this computer only; nothing you say is sent anywhere."),
+     "this computer only; nothing you say is sent anywhere. Its sounds, and "
+     "how loud they are, can be changed in the Speech category."),
     ("Updates and help",
      "Check for updates, in Sona Manager's Update and Help category, finds "
      "new versions of Sona, Linda and your programs and asks whether to "
@@ -9305,6 +9325,10 @@ def run_gui(update=False, tab=None):
                                  + ("off" if os.path.exists(AGENT_SPEECH_OFF) else "on")),
                 ("dictate-readback", "Dictation reads back what it typed: "
                                      + ("off" if os.path.exists(DICTATE_QUIET) else "on")),
+                ("dictate-sounds", "Dictation sounds: " + DICTATE_SOUND_SETS[
+                    read_word(DICTATE_SOUNDS, DICTATE_SOUND_SETS, "beeps")].split(":")[0]),
+                ("dictate-volume", "Dictation sounds, how loud: " + DICTATE_VOLUMES[
+                    read_word(DICTATE_VOLUME, DICTATE_VOLUMES, "100")]),
                 ("DefaultModule", "Speech Dispatcher engine: "
                                   + SPEECHD_ENGINES.get(sd["DefaultModule"], sd["DefaultModule"])),
                 ("DefaultRate", f"Speech Dispatcher speed: {sd['DefaultRate']}"),
@@ -9326,6 +9350,22 @@ def run_gui(update=False, tab=None):
                 else:
                     os.makedirs(os.path.dirname(path), exist_ok=True)
                     open(path, "w").close()
+                self.refresh_speech()
+                for row in self.speech.get_children():
+                    if row.app_name == key:
+                        self.say(row.plain_text)
+                return
+            if key in ("dictate-sounds", "dictate-volume"):
+                path, labels, title = (
+                    (DICTATE_SOUNDS, DICTATE_SOUND_SETS, "Dictation sounds")
+                    if key == "dictate-sounds" else
+                    (DICTATE_VOLUME, DICTATE_VOLUMES, "How loud dictation's sounds are"))
+                got = self.choose_from(title, list(labels), labels)
+                if not got:
+                    return
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    f.write(got + "\n")
                 self.refresh_speech()
                 for row in self.speech.get_children():
                     if row.app_name == key:
