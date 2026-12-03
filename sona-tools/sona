@@ -5042,6 +5042,7 @@ def run_gui(update=False, tab=None):
                 ("_Check for Updates", self.check, None, None),
                 ("Update _Everything", self.update, "<Control>u", accel),
                 ("U_ndo Last Change", self.undo, "<Control>z", accel),
+                ("Stable or Testing _Version...", self.track, None, None),
                 (None, None, None, None),
                 ("Show _All Services (Advanced)...", self.show_all_services, "<Control>l", accel),
                 ("Set Up _Fingerprint", self.setup_fingerprint, None, None),
