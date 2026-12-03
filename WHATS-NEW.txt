@@ -10,6 +10,13 @@ says.
 December 3, 2026
 ----------------
 
+- The Sona USB stick now starts on Lenovo laptops and other computers
+  where it stopped at a blank screen before Sona loaded. Its boot menu
+  now uses plain text instead of pictures. Nothing changes on a computer
+  that already has Sona installed. If a computer still won't start from
+  the stick, switch Secure Boot off in its setup screen (see Installing
+  Sona in the README).
+
 - Postroom, the email program, sets up iCloud email for you. In Add
   Account, type your address ending in icloud.com, me.com or mac.com,
   or choose iCloud as the account type. Apple's servers are filled in

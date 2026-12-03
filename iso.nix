@@ -44,6 +44,12 @@
   isoImage.volumeID = lib.mkForce "sona-${config.system.nixos.release}-x86_64";
   isoImage.appendToMenuLabel = lib.mkForce " Sona live";
 
+  # The USB stick's boot menu (GRUB) uses plain text, not pictures. On some
+  # computers, Lenovo laptops among them, GRUB stopped with a blank screen
+  # while it switched to its picture mode, and Sona never started. Text
+  # works on every computer, and nobody here needs the pictures.
+  isoImage.forceTextMode = true;
+
   # Faster to build and still small enough.
   isoImage.squashfsCompression = "zstd -Xcompression-level 6";
 
