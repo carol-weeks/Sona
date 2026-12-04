@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sona Media Center
+GenericName=Media Center
+Comment=Radio, podcasts, music, audiobooks and CDs
+Exec=sona-media-center
+Icon=multimedia-audio-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=radio;iheart;iheartradio;tunein;pandora;music;stations;podcast;podcasts;opml;cd;audiobook;audiobooks;rip;music;library;
