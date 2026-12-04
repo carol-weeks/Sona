@@ -7,9 +7,24 @@
 # package and makes it run on NixOS:
 #   - The programs inside are pointed at NixOS's copies of the libraries
 #     they need (autoPatchelfHook).
-#   - The starter adds the small tools the app calls by name, which Ubuntu
-#     installs next to it: xdg-open, gio (to move files to the trash),
-#     bubblewrap, socat and ssh.
+#   - The app looks for a dozen things at the fixed places Ubuntu keeps
+#     them, such as /usr/bin/qemu-system-x86_64, /usr/share/OVMF,
+#     /usr/bin/busctl, /usr/bin/secret-tool, /bin/ps and its own menu entry
+#     in /usr/share/applications. NixOS has none of those places. So the
+#     app is started inside a small Ubuntu-style folder layout (an "FHS
+#     environment", buildFHSEnv) where they all exist. Your home folder,
+#     sound, the desktop and the rest of the computer are the same inside
+#     it as outside.
+#   - Cowork, the part that runs long tasks in a virtual machine, needs
+#     QEMU, its OVMF firmware and virtiofsd. They are in that layout too.
+#     It also needs /dev/kvm and /dev/vhost-vsock, which NixOS lets every
+#     logged-in person use.
+#   - The app writes its own location into things it sets up for you: the
+#     "open at login" entry, and the helper for the Claude browser
+#     extension. That location has to stay the same from one version to the
+#     next, and be there outside the layout too. So the app runs from
+#     /opt/claude-desktop, and sona.nix makes /opt/claude-desktop on the
+#     computer itself lead to the same program.
 #   - It is told to turn its screen reader support on at once
 #     (--force-renderer-accessibility), so Linda can read it from the first
 #     window.
@@ -18,9 +33,6 @@
 #     telling the desktop about .mcpb, .dxt and .skill files, is done here.
 # The app saves your sign-in in the desktop's keyring (GNOME Keyring, which
 # Sona has).
-#
-# What doesn't work: Cowork. It runs its tasks in a virtual machine and
-# expects QEMU and its firmware where Ubuntu keeps them.
 #
 # The app doesn't update itself on Linux. A new version arrives when the
 # version and hash below change.
@@ -31,7 +43,9 @@
   fetchurl,
   autoPatchelfHook,   # points the programs at NixOS's copies of the libraries they need
   dpkg,               # unpacks the .deb file
-  makeWrapper,
+  makeShellWrapper,   # makes the starter, as a script
+  buildFHSEnv,       # the Ubuntu-style folder layout the app runs in
+  runCommand,
   wrapGAppsHook3,     # the settings GTK programs need (file dialogs, icons)
   alsa-lib,
   at-spi2-atk,
@@ -71,6 +85,13 @@
   bubblewrap,
   socat,
   openssh,
+  git,
+  procps,
+  systemd,
+  desktop-file-utils,
+  qemu_kvm,
+  OVMF,
+  virtiofsd,
 }:
 
 let
@@ -79,9 +100,19 @@ let
   # line this prints:
   #   curl -s https://downloads.claude.ai/claude-desktop/apt/stable/dists/stable/main/binary-amd64/Packages | grep '^Version' | sort -V
   version = "18.19841.1";
-in
-stdenv.mkDerivation {
-  pname = "claude-desktop";
+
+  # Where the app runs from (see the top of this file).
+  home = "/opt/claude-desktop";
+
+  # QEMU's firmware, where Ubuntu's ovmf package has it.
+  ovmf = runCommand "claude-desktop-ovmf" { } ''
+    mkdir -p $out/share/OVMF
+    ln -s ${OVMF.fd}/FV/OVMF_CODE.fd ${OVMF.fd}/FV/OVMF_VARS.fd $out/share/OVMF/
+  '';
+
+  # The app itself, unpacked and pointed at NixOS's libraries.
+  unwrapped = stdenv.mkDerivation {
+  pname = "claude-desktop-unwrapped";
   inherit version;
 
   src = fetchurl {
@@ -89,7 +120,7 @@ stdenv.mkDerivation {
     hash = "sha256-4oakiXFUuHA/8/+Cy6CaQM+eyKgJcGSwahXOqfTiSVk=";
   };
 
-  nativeBuildInputs = [ autoPatchelfHook dpkg makeWrapper wrapGAppsHook3 ];
+  nativeBuildInputs = [ autoPatchelfHook dpkg makeShellWrapper wrapGAppsHook3 ];
   buildInputs = [
     stdenv.cc.cc.lib
     alsa-lib at-spi2-atk at-spi2-core cairo cups dbus expat glib gtk3
@@ -131,20 +162,68 @@ stdenv.mkDerivation {
     runHook postInstall
   '';
 
-  # The starter. The app finds its parts through the folder it is in, so it
-  # stays in lib/claude-desktop and the starter runs it from there.
+  # The starter used inside the layout. It is made for the program here,
+  # then pointed at the same program in ${home}.
   postFixup = ''
-    makeWrapper $out/lib/claude-desktop/claude-desktop $out/bin/claude-desktop \
+    makeShellWrapper $out/lib/claude-desktop/claude-desktop $out/bin/claude-desktop \
       "''${gappsWrapperArgs[@]}" \
-      --suffix PATH : ${lib.makeBinPath [ xdg-utils glib bubblewrap socat openssh ]} \
       --add-flags --force-renderer-accessibility
+    substituteInPlace $out/bin/claude-desktop \
+      --replace-fail "$out/lib/claude-desktop/claude-desktop" "${home}/claude-desktop"
   '';
+  };
 
   meta = {
-    description = "Claude Desktop: Anthropic's app for Claude, with Chat and Claude Code";
+    description = "Claude Desktop: Anthropic's app for Claude, with Chat, Cowork and Claude Code";
     homepage = "https://claude.ai";
     license = lib.licenses.unfree;
     platforms = [ "x86_64-linux" ];
     mainProgram = "claude-desktop";
   };
+in
+buildFHSEnv {
+  pname = "claude-desktop";
+  inherit version meta;
+
+  # What Ubuntu would have installed next to the app. Each of these is
+  # something the app looks for at a fixed place or calls by name.
+  targetPkgs = pkgs: [
+    unwrapped
+    # Cowork's virtual machine.
+    qemu_kvm ovmf virtiofsd
+    # busctl (asks the desktop what it supports), secret-tool (reads a
+    # browser's saved sign-ins when you import from it),
+    # update-desktop-database, ps and pgrep.
+    systemd libsecret desktop-file-utils procps
+    # Opening links, moving files to the trash, and the tools Claude Code
+    # sessions use.
+    xdg-utils glib bubblewrap socat openssh git
+  ];
+
+  runScript = "${unwrapped}/bin/claude-desktop";
+  extraBwrapArgs = [ "--ro-bind ${unwrapped}/lib/claude-desktop ${home}" ]
+    # The layout shows only some of the computer's /etc. These are more
+    # settings folders and files the app, and the terminal and Claude Code
+    # sessions inside it, read. Among them is /etc/claude-code, which makes
+    # Claude Code screen reader friendly on Sona. One the computer doesn't
+    # have is a link to nothing, which reads as "not there".
+    ++ map (name: "--symlink /.host-etc/${name} /etc/${name}") [
+      "claude-code" "claude-desktop" "codex" "sona" "speech-dispatcher"
+      "xdg" "chromium" "opt" "set-environment" "environment.d" "inputrc"
+      "nanorc" "gitconfig" "terminfo" "locale.conf" "hostname"
+      "machine-info" "lsb-release" "services" "protocols" "host.conf"
+      "gai.conf" "subuid" "subgid" "fuse.conf" "pipewire" "dbus-1" "X11"
+      "systemd" "udev" "cups" "printcap" "nixos" "NIXOS"
+    ];
+
+  # The menu entry, icons and file types, for the desktop.
+  extraInstallCommands = ''
+    mkdir -p $out/share
+    for d in applications icons pixmaps mime; do
+      ln -s ${unwrapped}/share/$d $out/share/$d
+    done
+  '';
+
+  # For sona.nix, which makes ${home} on the computer itself.
+  passthru = { inherit unwrapped home; };
 }

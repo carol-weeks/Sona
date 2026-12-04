@@ -14,8 +14,8 @@ December 4, 2026
   with Chat and Claude Code in a window. It is "Claude" in the menu, or
   type claude-desktop in a terminal, then sign in with your Claude
   account. It is Anthropic's official Linux app, which is a beta. Cowork,
-  the part that runs long tasks in a virtual machine, doesn't work on
-  Sona yet. Claude Code in the terminal (claude) is still there.
+  the part that runs long tasks in a virtual machine, has what it needs
+  (QEMU). Claude Code in the terminal (claude) is still there.
 
 - Linda no longer reads the spinning circles Claude Code shows while it
   is thinking ("circle left half filled", "circle right half filled").

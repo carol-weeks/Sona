@@ -677,7 +677,18 @@ in
       ln -s /var/lib/sona/vmware-tools/${name} $out/lib/vmware/isoimages/${name}
     '') vmwareToolsNames;
   });
-  systemd.tmpfiles.rules = lib.mkIf on.vmware [ "d /var/lib/sona/vmware-tools 0755 root root -" ];
+  systemd.tmpfiles.rules = lib.mkMerge [
+    (lib.mkIf on.vmware [ "d /var/lib/sona/vmware-tools 0755 root root -" ])
+    # Claude Desktop writes its own location, /opt/claude-desktop, into the
+    # "open at login" entry and the browser extension's helper (see
+    # claude-desktop.nix). These make that location lead to the installed
+    # app, whichever version it is.
+    [
+      "d /opt/claude-desktop 0755 root root -"
+      "L+ /opt/claude-desktop/claude-desktop - - - - ${claude-desktop}/bin/claude-desktop"
+      "L+ /opt/claude-desktop/resources - - - - ${claude-desktop.unwrapped}/lib/claude-desktop/resources"
+    ]
+  ];
   # The list of discs for Sona Manager, and the program that makes a disc
   # out of the one that VMware publishes as an installer.
   environment.etc."sona/vmware-tools.json" = lib.mkIf on.vmware {
