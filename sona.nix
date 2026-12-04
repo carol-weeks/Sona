@@ -99,6 +99,35 @@ let
     export DESKTOP_SESSION=mate
     exec ${config.services.displayManager.sessionData.wrapper} ${pkgs.mate-session-manager}/bin/mate-session
   '';
+  # Is a keyboard plugged in that Fenrir can use? Fenrir stops with an error
+  # when it finds none, so its service asks this first. It is the same test
+  # Fenrir makes: a device with the A, Z and Enter keys, or the number pad's
+  # 7, 5 and 1. The kernel lists each device's keys in
+  # /sys/class/input/event*/device/capabilities/key, as hexadecimal words,
+  # the last word being keys 0 to 63 and the one before it keys 64 to 127.
+  fenrirKeyboardThere = pkgs.writeShellScript "fenrir-keyboard-there" ''
+    for d in /sys/class/input/event*/device; do
+      read -r name < "$d/name" 2>/dev/null || continue
+      case "$name" in "fenrir "*|fenrir-uinput) continue ;; esac   # Fenrir's own
+      read -r -a w < "$d/capabilities/key" 2>/dev/null || continue
+      n=''${#w[@]}
+      [ "$n" -ge 1 ] || continue
+      lo=$((16#''${w[n-1]}))
+      hi=0
+      [ "$n" -ge 2 ] && hi=$((16#''${w[n-2]}))
+      has() {
+        if [ "$1" -lt 64 ]; then [ $(( (lo >> $1) & 1 )) -eq 1 ]
+        else [ $(( (hi >> ($1 - 64)) & 1 )) -eq 1 ]; fi
+      }
+      # A=30, Z=44, Enter=28; number pad 7=71, 5=76, 1=79.
+      if { has 30 && has 44 && has 28; } || { has 71 && has 76 && has 79; }; then
+        exit 0
+      fi
+    done
+    echo "No keyboard is plugged in, so Fenrir is waiting. It starts when one is."
+    exit 1
+  '';
+
   start-sona = pkgs.writeShellScriptBin "start-sona" ''
     case "$(tty 2>/dev/null)" in
       /dev/tty[0-9]*) ;;
@@ -371,6 +400,12 @@ in
   # to F6), so there is still speech if the desktop doesn't start. It lets go
   # of the keyboard by itself whenever the desktop is on the screen, so it
   # never gets in Linda's way. Sona Manager's Services list can switch it off.
+  #
+  # Fenrir needs a keyboard and stops with an error without one. So with no
+  # keyboard plugged in (a wireless one whose receiver is out, say) it is
+  # not started at all, instead of failing and being started again every
+  # few seconds for as long as the computer is on. The udev rule below
+  # starts it when a keyboard is plugged in.
   systemd.services.fenrir = lib.mkIf on.fenrir {
     description = "Fenrir, the console screen reader";
     wantedBy = [ "multi-user.target" ];
@@ -386,6 +421,7 @@ in
     path = [ pkgs.speechd ];
     serviceConfig = {
       # The OpenEVV voice, like Linda.
+      ExecCondition = fenrirKeyboardThere;
       ExecStart = "${fenrir}/bin/fenrir -f -speech-module openevv";
       Restart = "on-failure";
       RestartSec = 3;
@@ -399,6 +435,10 @@ in
       cp -r ${fenrir}/etc/fenrirscreenreader /etc/fenrirscreenreader
       chmod -R u+w /etc/fenrirscreenreader
     fi
+  '';
+  # A keyboard was plugged in: start Fenrir, if it isn't running already.
+  services.udev.extraRules = lib.mkIf on.fenrir ''
+    ACTION=="add", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", ATTRS{name}!="fenrir*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="fenrir.service"
   '';
   # Fenrir sends keys back through uinput.
   hardware.uinput.enable = lib.mkIf on.fenrir true;
