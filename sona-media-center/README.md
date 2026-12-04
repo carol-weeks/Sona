@@ -1,14 +1,14 @@
 # Sona Media Center
 
-Radio, podcasts, your music, audiobooks and CDs in one window.
+Radio, podcasts, YouTube, your music, audiobooks and CDs in one window.
 Sona Media Center was called Sona Radio; the `sona-radio` command still
 starts it, and its settings are moved over the first time. Sona Media Center is
 made for blind people using a screen reader. It is laid out like Sona
 Manager, so it works well with the Linda screen reader. It also works
 with Orca.
 
-Sona Media Center isn't made by, or connected with, iHeartMedia, TuneIn or
-Pandora.
+Sona Media Center isn't made by, or connected with, iHeartMedia, TuneIn,
+Pandora, YouTube or Google.
 
 ## What it does
 
@@ -25,6 +25,10 @@ Pandora.
   without the internet, and read the show notes.
 - OPML, like the Victor Reader Stream: import your podcast list from
   another podcast program or a Stream, and export yours to one.
+- YouTube and YouTube Music: search, or paste the address of a video,
+  playlist or channel. Videos play as sound only; a playlist plays
+  one video after another. Download a video or a whole list as MP3,
+  M4A or Opus, or as an MP4 video.
 - Music Library: the music in your Music folder, by artist and album,
   with search and shuffle.
 - Audiobooks: one folder for each book in your Audiobooks folder. Each
@@ -72,7 +76,7 @@ The window has a list of categories on the left and a page for each.
 - Control+Page Down and Control+Page Up: next and previous category.
 - Alt+F Favorites, Alt+I iHeartRadio, Alt+T TuneIn search, Alt+B Browse
   TuneIn, Alt+P Pandora, Alt+O Podcasts, Alt+E Episodes, Alt+S Podcast
-  Search, Alt+M Music Library, Alt+A Audiobooks, Alt+C CD, Alt+L Log.
+  Search, Alt+Y YouTube, Alt+M Music Library, Alt+A Audiobooks, Alt+C CD, Alt+L Log.
 - Enter on a station: play it. Control+D: add it to Favorites.
 - Browse TuneIn: Enter opens a folder, Backspace goes back up.
 - Favorites: Delete removes a station. Alt+Up and Alt+Down move it.
@@ -85,6 +89,7 @@ The window has a list of categories on the left and a page for each.
 - Podcasts, music, CDs and books: Alt+Right skips ahead 30 seconds, Alt+Left goes back 15.
   Control+Shift+Up and Control+Shift+Down change the speed.
 - Podcasts: Delete unsubscribes. Episodes: Backspace goes back.
+- YouTube: Enter plays a video or opens a playlist. Backspace goes back.
 - F1: keyboard help. F10: the menus. Control+Q: quit.
 
 Everything Sona Media Center says is also written in the Log category.
@@ -98,6 +103,9 @@ Everything Sona Media Center says is also written in the Log category.
 - Downloaded episodes: the `Podcasts` folder in your home folder, one
   folder for each podcast.
 - Ripped CDs: the Music folder, as Artist, then Album.
+- YouTube downloads: sound in the `YouTube` folder in your Music folder,
+  videos in the `YouTube` folder in your Videos folder. A playlist gets
+  a folder of its own.
 - Where you stopped in each audiobook: `~/.config/sona-media-center/audiobooks.json`
 - What the Music Library found (so it starts quickly):
   `~/.cache/sona-media-center/library.json`
@@ -121,6 +129,12 @@ gpodder.net and fyyd, and played from their RSS feeds with mpv.
 Spotify can't be searched without a Spotify developer key, and most of
 its shows only play inside Spotify. Stitcher closed in 2023. Most
 podcasts on Spotify are also in Apple Podcasts.
+
+YouTube is searched and downloaded with yt-dlp, and played with mpv,
+which asks yt-dlp for each video's sound. The YouTube page follows
+[StreamerBot](https://github.com/kcrpine/StreamerBot), the TeamTalk
+streaming bot, which does the same in a TeamTalk channel. On other Linux
+systems, install yt-dlp as well.
 
 ## License
 
