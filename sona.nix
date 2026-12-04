@@ -20,6 +20,7 @@ let
   virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
   teamtalk = pkgs.callPackage ./teamtalk.nix { };
   rsgames = pkgs.callPackage ./rsgames.nix { };
+  claude-desktop = pkgs.callPackage ./claude-desktop.nix { };
   barnard = pkgs.callPackage ./barnard.nix { };
   fenrir = pkgs.callPackage ./fenrir.nix { };
 
@@ -644,6 +645,9 @@ in
     claude-code
     codex
     antigravity-cli
+    # Claude Desktop, Anthropic's app for Claude: Chat and Claude Code in a
+    # window. From Anthropic's official Linux package (claude-desktop.nix).
+    claude-desktop
     # Headset settings (battery, sidetone).
     headsetcontrol
     # Game tools.
