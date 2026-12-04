@@ -4309,6 +4309,50 @@ def linda_running():
 
 MANAGER_PREFS = os.path.expanduser("~/.config/sona/manager.json")
 
+# Headset settings Sona Manager can change, through headsetcontrol:
+# (id, name, the capability a headset needs, the option, the choices).
+HEADSET_SETTINGS = [
+    ("sidetone", "Sidetone (hearing your own voice)", "CAP_SIDETONE", "--sidetone",
+     [("0", "Off"), ("32", "Low"), ("64", "Medium"), ("96", "High"), ("128", "Highest")]),
+    ("noise", "Microphone noise filter", "CAP_NOISE_FILTER", "--noise-filter",
+     [("0", "Off"), ("1", "Low"), ("2", "High")]),
+    ("lights", "Lights", "CAP_LIGHTS", "--light", [("0", "Off"), ("1", "On")]),
+    ("voice", "Voice prompts", "CAP_VOICE_PROMPTS", "--voice-prompt",
+     [("0", "Off"), ("1", "On")]),
+    ("rotate", "Mute when the microphone arm is raised", "CAP_ROTATE_TO_MUTE",
+     "--rotate-to-mute", [("0", "Off"), ("1", "On")]),
+    ("limiter", "Volume limiter", "CAP_VOLUME_LIMITER", "--volume-limiter",
+     [("0", "Off"), ("1", "On")]),
+    ("inactive", "Switch itself off when not used", "CAP_INACTIVE_TIME", "--inactive-time",
+     [("0", "Never"), ("10", "After 10 minutes"), ("30", "After 30 minutes"),
+      ("60", "After 1 hour"), ("90", "After 90 minutes")]),
+]
+
+
+def headset_status():
+    """The first headset headsetcontrol can talk to, as it describes it,
+    or None when there is none."""
+    try:
+        out = subprocess.run(["headsetcontrol", "-o", "json"], capture_output=True,
+                             text=True, timeout=15).stdout
+        devices = json.loads(out).get("devices", [])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return next((d for d in devices if d.get("device")), None)
+
+
+def headset_set(option, value):
+    """Change one setting. Returns "" when it worked, or what went wrong."""
+    try:
+        r = subprocess.run(["headsetcontrol", option, value], capture_output=True,
+                           text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    if r.returncode == 0:
+        return ""
+    lines = [x.strip() for x in (r.stderr + r.stdout).splitlines() if x.strip()]
+    return lines[-1] if lines else "The headset didn't take the change."
+
 
 # Set by Sona Manager's window: a function that hands a message to the
 # screen reader as an announcement, which Linda speaks itself, in its own
@@ -6837,6 +6881,7 @@ def run_gui(update=False, tab=None):
             self.build_network()
             self.build_power()
             self.build_bluetooth()
+            self.build_headset()
             self.build_hardware()
             self.build_advanced()
             self.build_games()
@@ -8677,8 +8722,8 @@ def run_gui(update=False, tab=None):
             ("software", "Software", ["find", "popular", "installed", "advanced",
                                       "defaults", "games", "teamtalk"]),
             ("soundspeech", "Sound and Speech", ["sound", "speech"]),
-            ("devices", "Devices", ["keyboard", "display", "bluetooth", "printers",
-                                    "hardware"]),
+            ("devices", "Devices", ["keyboard", "display", "bluetooth", "headset",
+                                    "printers", "hardware"]),
             ("network", "Network and Accounts", ["network", "cloud", "accounts",
                                                  "security"]),
             ("system", "System", ["system", "power", "startup", "disk", "menu",
@@ -9186,6 +9231,99 @@ def run_gui(update=False, tab=None):
             save_json(MANAGER_PREFS, prefs)
             self.say("Progress will be spoken." if w.get_active()
                      else "Progress won't be spoken.")
+
+        # ----- Headset category -----
+
+        def build_headset(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "For USB and wireless gaming headsets from Logitech, "
+                      "SteelSeries, HyperX, Corsair and others. The list tells you "
+                      "the battery level and has the settings your headset allows. "
+                      "Enter, or the button after the list, changes the selected "
+                      "setting.")
+            self.headset_list = self.make_list(
+                "Headset", None, "No headset that Sona can change settings for is "
+                "connected. Plug it in or switch it on, then choose Look again.")
+            page.pack_start(self.titled("Headset", self.headset_list), True, True, 0)
+            btns = self.buttons(page, [
+                ("Change the selected setting", self.headset_change),
+                ("Look again", lambda: self.refresh_headset(True))])
+            self.keyed(self.headset_list, {"Return": self.headset_change,
+                                           "KP_Enter": self.headset_change})
+            self.headset = None
+            page.on_show = self.refresh_headset
+            self.add_tab(page, "Headset", [self.headset_list] + btns, "headset")
+
+        def headset_lines(self, dev):
+            """The lines of the Headset list for a headset: what it reports,
+            then the settings it has. Most headsets can't be asked what a
+            setting is, so a setting shows what was last chosen here."""
+            lines = [("name", dev.get("device", "Headset"))]
+            battery = dev.get("battery") or {}
+            state, level = battery.get("status"), battery.get("level")
+            if state == "BATTERY_CHARGING":
+                lines.append(("battery", "Battery: charging" + (
+                    f", {level} percent" if isinstance(level, int) and level >= 0 else "")))
+            elif state == "BATTERY_AVAILABLE":
+                lines.append(("battery", f"Battery: {level} percent"))
+            elif state:
+                lines.append(("battery", "Battery: not known. The headset may be "
+                                         "switched off."))
+            volume = (dev.get("headset_volume") or {}).get("level")
+            if isinstance(volume, int):
+                lines.append(("volume", f"Volume dial on the headset: "
+                                        f"{round(volume * 100 / 128)} percent"))
+            caps = dev.get("capabilities", [])
+            chosen = load_json(MANAGER_PREFS, {}).get("headset", {}).get(
+                dev.get("device", ""), {})
+            for key, name, cap, _option, choices in HEADSET_SETTINGS:
+                if cap in caps:
+                    words = dict(choices).get(chosen.get(key))
+                    lines.append((key, f"{name}: {words}" if words
+                                  else f"{name}: not changed from here yet"))
+            return lines
+
+        def refresh_headset(self, announce=False):
+            keep = self.selected(self.headset_list)
+
+            def done(dev, error):
+                self.headset = None if error else dev
+                self.fill(self.headset_list, self.headset_lines(dev) if self.headset else [])
+                if keep:
+                    self.reselect(self.headset_list, keep)
+                if announce:
+                    self.say(self.headset.get("device", "Headset") + " found."
+                             if self.headset else "No headset found.")
+            self.background(headset_status, done)
+
+        def headset_change(self):
+            key = self.selected(self.headset_list)
+            if not key or not self.headset:
+                return
+            setting = next((s for s in HEADSET_SETTINGS if s[0] == key), None)
+            if setting is None:
+                self.say("This line only tells you something. The settings are "
+                         "further down the list.")
+                return
+            _key, name, _cap, option, choices = setting
+            device = self.headset.get("device", "")
+            # Without "current": choosing the same thing again sends it
+            # again, for a headset that went back to its own settings.
+            got = self.choose_from(name, [v for v, _ in choices], dict(choices))
+            if got is None:
+                return
+
+            def done(problem, error):
+                if problem:
+                    self.tell(f"The headset didn't take the change. {problem}", error=True)
+                    return
+                prefs = load_json(MANAGER_PREFS, {})
+                prefs.setdefault("headset", {}).setdefault(device, {})[key] = got
+                os.makedirs(os.path.dirname(MANAGER_PREFS), exist_ok=True)
+                save_json(MANAGER_PREFS, prefs)
+                self.say(f"{name}: {dict(choices)[got]}.")
+                self.refresh_headset()
+            self.background(lambda: headset_set(option, got), done)
 
         # ----- Power category -----
 

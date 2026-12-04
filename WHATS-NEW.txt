@@ -10,6 +10,13 @@ says.
 December 3, 2026
 ----------------
 
+- Sona Manager has a Headset category, in the Devices group. For USB
+  and wireless gaming headsets (Logitech, SteelSeries, HyperX, Corsair,
+  Sony, Audeze and others), it tells you the battery level and changes
+  the settings your headset allows: sidetone (hearing your own voice),
+  the microphone noise filter, lights and more. Nothing on your headset
+  changes until you choose something there.
+
 - Sona Manager's list of categories is shorter. The categories are now
   in six groups: Software, Sound and Speech, Devices, Network and
   Accounts, System, and Updates and Help. On a group, press the Right
