@@ -31,7 +31,7 @@ stdenv.mkDerivation {
 
   meta = {
     description = "Accessible maps, weather, nearby places, directions and alerts";
-    homepage = "https://github.com/jhdrummer3/talking-maps";
+    homepage = "https://github.com/chasecichorz/Sona/tree/main/talking-maps";
     mainProgram = "talking-maps";
     license = lib.licenses.gpl3Plus;
     platforms = lib.platforms.linux;
