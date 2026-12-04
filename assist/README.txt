@@ -11,6 +11,7 @@ The files here
                       (what a helper's computer runs is not part of Sona;
                       only helpers have it)
 - desk                the help desk, which runs on the help server
+- server-setup        sets the help desk up on the help server
 - relay.json          where the help server is
 - relay_known_hosts   the help server's identity, so nothing can pose as it
 - helpers.pub         the helpers' public keys: who may connect when asked
@@ -47,17 +48,38 @@ How a session works
    restarted, the login service and the tunnel are gone. Nothing is left
    behind: no account, no password, no setting.
 
-Setting up the help server
-Copy desk to ~/sona-assist/desk on the server and make it executable. Then
-add the public half of client_key to ~/.ssh/authorized_keys there as one
-line, starting with these options (the ports must match relay.json):
+The help desk's own account
+On the help server, the help desk runs as an account of its own,
+sona-assist, that nobody can log in to. It has no password and gets no
+terminal. The keys it accepts are in a file only the server's
+administrator can change, and each key can do one thing:
+- client_key, which every Sona computer has: open a tunnel on one of the
+  ports in relay.json and hand one request to the help desk.
+- a helper's key (helpers.pub): ask the help desk what is waiting, say
+  "I am coming", and reach those tunnels. Nothing else on the server.
+So a helper needs no login on the help server, only their own key.
 
-  restrict,port-forwarding,permitopen="127.0.0.1:9",permitlisten="42200",
-  ...one permitlisten for each port...,
-  command="/home/NAME/sona-assist/desk client" ssh-ed25519 AAAA...
+Setting up the help server
+Copy this folder to the server (a Debian or Ubuntu server with python3)
+and run, there:
+
+    sudo ./server-setup
+
+It makes the account, puts the help desk in /opt/sona-assist/desk, writes
+the keys to /etc/ssh/sona-assist.keys and adds sshd settings for that one
+account. Run it again whenever helpers.pub, desk or relay.json changes.
+The top of server-setup says exactly what it does.
 
 Becoming a helper
 Helpers are people Sona's developer trusts with other people's computers,
 so it is by invitation. A helper makes a key of their own, whose public
-half is added to helpers.pub here, and gets the helper's program and a
-login on the help server from the developer.
+half is added to helpers.pub here (and server-setup is run again on the
+help server), and gets the helper's program from the developer. In the
+helper's ~/.ssh/config, the help desk is:
+
+    Host sona-help-desk
+        HostName paralleledition.xyz
+        Port 4141
+        User sona-assist
+        IdentityFile ~/.ssh/sona-help
+        IdentitiesOnly yes
