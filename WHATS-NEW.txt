@@ -10,6 +10,13 @@ says.
 December 4, 2026
 ----------------
 
+- The terminal is now Terminator instead of MATE Terminal. Control+Alt+T
+  opens it, as before, and so do "Open in Terminal" in the file manager
+  and programs that run in a terminal. Linda reads it the same way. It
+  can also split a window into several terminals: Control+Shift+O splits
+  it top and bottom, Control+Shift+E side by side, Alt and the arrow keys
+  move between them, and Control+Shift+W closes one.
+
 - The Claude desktop app is installed: Anthropic's own app for Claude,
   with Chat and Claude Code in a window. It is "Claude" in the menu, or
   type claude-desktop in a terminal, then sign in with your Claude

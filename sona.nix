@@ -249,6 +249,17 @@ in
   services.xserver.enable = true;
   # The MATE desktop.
   services.xserver.desktopManager.mate.enable = true;
+  # The terminal is Terminator instead of MATE Terminal. It is the same
+  # kind of terminal underneath (VTE), so Linda reads it the same way, and
+  # it can split one window into several terminals. Control+Alt+T opens it
+  # (home.nix).
+  environment.mate.excludePackages = [ pkgs.mate.mate-terminal ];
+  # Programs that need a terminal (Terminal=true in their menu entry) open
+  # in Terminator too.
+  xdg.terminal-exec = {
+    enable = true;
+    settings.default = [ "terminator.desktop" ];
+  };
   # LightDM is the login screen. Each computer turns on auto-login for its
   # own user, so you go straight to the desktop.
   services.xserver.displayManager.lightdm.enable = !config.sona.consoleLogin;
@@ -601,7 +612,8 @@ in
     thunderbird
     # Spotify.
     spotify
-    # Terminal tools.
+    # Terminal tools, and Terminator, the terminal itself.
+    terminator
     git
     vim
     nano
