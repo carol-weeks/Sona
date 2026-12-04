@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# server-setup: sets up, or refreshes, the Sona Assist help desk on the
+# help server. Run it there, as root, from a copy of this folder:
+#
+#     sudo ./server-setup
+#
+# Run it again whenever helpers.pub, desk or relay.json changes. It is safe
+# to run as often as you like.
+#
+# What it sets up
+# - An account of its own, sona-assist, that nobody can log in to: it has
+#   no password, gets no terminal, and cannot add keys for itself.
+# - The help desk program in /opt/sona-assist/desk, which only root can
+#   change.
+# - The keys that account accepts, in /etc/ssh/sona-assist.keys, which only
+#   root can change. There are two kinds, and each can do one thing:
+#     the key every Sona computer has (client_key): open a tunnel on one of
+#       the ports in relay.json and hand one request to "desk client";
+#     each helper's key (helpers.pub): run "desk helper", which lists and
+#       accepts requests, and reach those tunnels. Nothing else.
+# - A piece of sshd configuration for that account alone, in
+#   /etc/ssh/sshd_config.d/sona-assist.conf. Other accounts are not touched.
+#
+# It needs a server with OpenSSH, python3 and useradd, whose sshd_config
+# includes /etc/ssh/sshd_config.d/*.conf (Debian and Ubuntu do).
+
+set -eu
+
+[ "$(id -u)" -eq 0 ] || { echo "Run this as root: sudo ./server-setup"; exit 1; }
+
+here=$(cd "$(dirname "$0")" && pwd)
+user=sona-assist
+home=/var/lib/sona-assist
+desk=/opt/sona-assist/desk
+keys=/etc/ssh/sona-assist.keys
+conf=/etc/ssh/sshd_config.d/sona-assist.conf
+sshd=$(command -v sshd || echo /usr/sbin/sshd)
+
+for f in desk client_key helpers.pub relay.json; do
+  [ -f "$here/$f" ] || { echo "$f is missing from $here."; exit 1; }
+done
+grep -Eqs '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' /etc/ssh/sshd_config || {
+  echo "/etc/ssh/sshd_config does not include /etc/ssh/sshd_config.d/*.conf."
+  echo "Add this as its first line, then run this again:"
+  echo "    Include /etc/ssh/sshd_config.d/*.conf"
+  exit 1
+}
+
+ports=$(python3 -c 'import json, sys
+print(" ".join(str(int(p)) for p in json.load(open(sys.argv[1]))["ports"]))' "$here/relay.json")
+[ -n "$ports" ] || { echo "relay.json has no ports."; exit 1; }
+
+# The account. No password, and a home it cannot write to, so it cannot
+# keep keys or settings of its own.
+if ! getent passwd "$user" >/dev/null; then
+  useradd --system --user-group --home-dir "$home" --no-create-home --shell /bin/sh "$user"
+  echo "Made the account $user."
+fi
+passwd -l "$user" >/dev/null
+install -d -o root -g root -m 755 "$home"
+# The one folder it may write: the requests that are waiting.
+install -d -o "$user" -g "$user" -m 700 "$home/sona-assist"
+
+# The program.
+install -D -o root -g root -m 755 "$here/desk" "$desk"
+
+# The keys.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+install -m 600 "$here/client_key" "$work/client_key"
+client_pub=$(ssh-keygen -y -f "$work/client_key")
+
+listen=""; open=""
+for p in $ports; do
+  listen="$listen,permitlisten=\"$p\""
+  open="$open,permitopen=\"127.0.0.1:$p\""
+done
+{
+  echo "# Made by Sona's assist/server-setup. Do not edit: run it again instead."
+  echo "# The key every Sona computer has: a tunnel and one request."
+  echo "restrict,port-forwarding,permitopen=\"127.0.0.1:9\"$listen,command=\"$desk client\" $client_pub sona-assist client"
+  echo "# The helpers: list and accept requests, and reach those tunnels."
+  grep -E '^ssh-ed25519 [A-Za-z0-9+/=]+( .*)?$' "$here/helpers.pub" | while read -r line; do
+    echo "restrict,port-forwarding,permitlisten=\"127.0.0.1:9\"$open,command=\"$desk helper\" $line"
+  done
+} > "$work/keys"
+install -o root -g root -m 644 "$work/keys" "$keys"
+helpers=$(grep -c 'desk helper' "$keys" || true)
+
+# sshd, for this account alone.
+open_list=""
+for p in $ports; do open_list="$open_list 127.0.0.1:$p"; done
+cat > "$work/conf" <<EOF
+# Made by Sona's assist/server-setup. Do not edit: run it again instead.
+# The Sona Assist help desk account. Nobody can log in to it. Its keys,
+# which only root can change, are each tied to one help desk command.
+Match User $user
+    AuthorizedKeysFile $keys
+    PubkeyAuthentication yes
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    PermitTTY no
+    PermitUserRC no
+    X11Forwarding no
+    AllowAgentForwarding no
+    AllowStreamLocalForwarding no
+    PermitTunnel no
+    GatewayPorts no
+    AllowTcpForwarding yes
+    PermitListen $ports
+    PermitOpen$open_list
+EOF
+had_conf=no
+[ -f "$conf" ] && { cp "$conf" "$work/conf.before"; had_conf=yes; }
+install -o root -g root -m 644 "$work/conf" "$conf"
+if ! "$sshd" -t; then
+  # Never leave sshd with settings it cannot read.
+  if [ "$had_conf" = yes ]; then install -o root -g root -m 644 "$work/conf.before" "$conf"; else rm -f "$conf"; fi
+  echo "sshd did not accept the new settings, so I took them out again. Nothing was reloaded."
+  exit 1
+fi
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl reload ssh 2>/dev/null || systemctl reload sshd
+else
+  service ssh reload 2>/dev/null || service sshd reload
+fi
+
+echo "The help desk is set up: account $user, $helpers helper key(s), ports $(echo $ports | cut -d' ' -f1) to $(echo $ports | awk '{print $NF}')."

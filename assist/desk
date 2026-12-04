@@ -12,6 +12,12 @@ is wrong. A helper's computer asks this program what is waiting.
     desk watch           for a helper: print what is waiting, then each
                          change as it happens, one JSON line each
     desk accept ID NAME  for a helper: tell the person NAME is coming
+    desk helper          started by sshd for a helper (it is the only thing a
+                         helper's key may run): does the watch or the accept
+                         the helper asked for, and nothing else
+
+It runs as an account of its own, which nobody can log in to: every key
+that account accepts is tied to "desk client" or "desk helper".
 
 Everything a Sona computer sends is treated as untrusted: one short line,
 checked field by field, never run, and only ever written out as JSON.
@@ -24,6 +30,7 @@ import os
 import re
 import secrets
 import select
+import shlex
 import socket
 import sys
 import time
@@ -170,11 +177,30 @@ def accept(ident, name):
     return 0
 
 
+def asked():
+    """What a helper asked for, from the command its ssh sent. Only the
+    words after the program's name are looked at, and only as words: nothing
+    here is ever run."""
+    try:
+        words = shlex.split(os.environ.get("SSH_ORIGINAL_COMMAND", ""))[1:]
+    except ValueError:
+        return []
+    if words[:1] == ["accept"] and len(words) > 3:
+        # A name with spaces in it arrives as several words.
+        words = ["accept", words[1], " ".join(words[2:])]
+    return words
+
+
 def main():
-    # A Sona computer's key is tied to "desk client" in authorized_keys, so
-    # whatever it asked for is ignored. Helpers log in normally and name
-    # what they want.
+    # In authorized_keys, a Sona computer's key is tied to "desk client"
+    # and a helper's key to "desk helper", so neither can run anything
+    # else. A helper says which of watch and accept it wants.
     args = sys.argv[1:]
+    if args == ["helper"]:
+        args = asked()
+        if args != ["watch"] and args[:1] != ["accept"]:
+            print("A helper may ask for: watch, or accept ID NAME.")
+            return 2
     if args == ["client"]:
         return client()
     if args == ["watch"]:
