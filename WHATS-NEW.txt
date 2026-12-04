@@ -10,6 +10,11 @@ says.
 December 4, 2026
 ----------------
 
+- Fenrir, the screen reader for the text consoles, no longer fails over
+  and over when no keyboard is plugged in, for example when a wireless
+  keyboard's receiver is out. It now waits quietly, and starts by itself
+  when a keyboard is plugged in.
+
 - The terminal is now Terminator instead of MATE Terminal. Control+Alt+T
   opens it, as before, and so do "Open in Terminal" in the file manager
   and programs that run in a terminal. Linda reads it the same way. It
