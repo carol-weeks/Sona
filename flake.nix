@@ -126,6 +126,15 @@
           }
         ];
       };
+      # The small network-install ISO (netinst.nix): text-only, Fenrir
+      # talking, no desktop, pulls Sona from the internet. The graphical
+      # installer above is untouched.
+      nixosConfigurations.sona-netinst-iso = lib.nixosSystem {
+        system = "x86_64-linux";
+        specialArgs = { inherit linda; };
+        modules = [ ./netinst.nix ];
+      };
+
       # The live ISO, and Sona's own programs (the ones NixOS doesn't have),
       # so they can be built on their own: nix build .#sona-iso, .#teamtalk...
       packages.x86_64-linux =
@@ -145,6 +154,7 @@
         in
         {
           sona-iso = self.nixosConfigurations.sona-iso.config.system.build.isoImage;
+          sona-netinst-iso = self.nixosConfigurations.sona-netinst-iso.config.system.build.isoImage;
           # A whole installed Sona system. The daily version refresh on
           # GitHub builds this before it lets new versions of Linda or
           # NixOS into main (.github/workflows/refresh-versions.yml).

@@ -10,6 +10,17 @@ says.
 December 4, 2026
 ----------------
 
+- New way to install Sona: a small network-install image, next to the
+  usual one. It is text-only, with no desktop. It starts talking straight
+  away with Fenrir and asks its questions one at a time: it picks the
+  sound card you can hear (press Enter on the one that is loud and clear,
+  plus and minus for the volume), lets you choose a voice before anything
+  else, connects to Wi-Fi if there is no network cable, and asks your time
+  zone, keyboard, name and disk. It then downloads Sona from the internet
+  as it installs. This image is small because it keeps nothing on it; the
+  usual installer, which works without the internet, is unchanged. Build
+  it with: nix build .#sona-netinst-iso
+
 - The terminal is now Terminator instead of MATE Terminal. Control+Alt+T
   opens it, as before, and so do "Open in Terminal" in the file manager
   and programs that run in a terminal. Linda reads it the same way. It
