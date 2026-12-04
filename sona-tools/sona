@@ -6330,10 +6330,18 @@ def cli(argv):
 
 HELP = """Sona Manager keyboard help
 
-The categories are in a list down the left side of the window.
+The categories are in a list down the left side of the window, in six
+groups: Software, Sound and Speech, Devices, Network and Accounts, System,
+and Updates and Help. A group is a line in the list that opens and closes.
+On a group, the Right arrow key (or Enter or Space) opens it, and its
+categories appear under it; the Left arrow key closes it. On a category,
+the Left arrow key goes back to its group. A group also has a page with
+a button for each of its categories: Tab from the group reaches them.
+The groups you opened stay open the next time.
+
 Control+Page Down goes to the next category and Control+Page Up to the
-one before; on the list of categories, the arrow keys move too. Alt and a
-letter goes straight to a category:
+one before, opening a group when needed; on the list of categories, the
+arrow keys move too. Alt and a letter goes straight to a category:
 Alt+N Find New Software
 Alt+P Popular Software
 Alt+I Installed Programs
@@ -7077,13 +7085,21 @@ def run_gui(update=False, tab=None):
         def shown_categories(self):
             """The ids of the categories that aren't hidden, in order."""
             pages = [self.tabs.get_nth_page(i) for i in range(self.tabs.get_n_pages())]
-            return [p.tab_id for p in pages if p.get_visible()]
+            return [p.tab_id for p in pages if p.tab_id is not None and p.get_visible()]
 
         def step_category(self, step):
             ids = self.shown_categories()
             if not ids:
                 return
             here = self.current_id()
+            if here is None:
+                # On a group's own page: forward is the group's first
+                # category, back is the last one before the group.
+                page = self.tabs.get_nth_page(self.tabs.get_current_page())
+                gid = getattr(page, "group_id", None)
+                i = next((n for n, t in enumerate(ids) if self.group_of.get(t) == gid), 0)
+                self.go_to_category(ids[i if step > 0 else i - 1])
+                return
             i = ids.index(here) if here in ids else 0
             self.go_to_category(ids[(i + step) % len(ids)])
 
@@ -7094,19 +7110,26 @@ def run_gui(update=False, tab=None):
             into the new page for a moment, and that would be read too."""
             row = self.cat_rows.get(tab_id)
             if row:
+                page = self.page_of[tab_id]
+                if not page.get_visible():
+                    self.show_tab(tab_id, True)
+                self.set_group_open(self.group_of[tab_id], True)
                 row.grab_focus()
             self.go_to(tab_id)
 
         def on_category_selected(self, lb, row):
             if row is None or self.cat_sync:
                 return
-            page = self.page_of.get(row.tab_id)
+            page = (self.group_pages.get(row.group_id) if row.tab_id is None
+                    else self.page_of.get(row.tab_id))
             if page is not None and self.tabs.page_num(page) != self.tabs.get_current_page():
                 self.tabs.set_current_page(self.tabs.page_num(page))
 
         def select_category(self, tab_id):
             """Show tab_id as the selected one in the Categories list."""
             row = self.cat_rows.get(tab_id)
+            if row:
+                self.set_group_open(self.group_of[tab_id], True)
             if row and self.cats.get_selected_row() is not row:
                 self.cat_sync = True
                 self.cats.select_row(row)
@@ -8648,13 +8671,22 @@ def run_gui(update=False, tab=None):
             return False
 
         # ----- tabs: showing, hiding, going to one -----
-        TAB_ORDER = ["find", "popular", "installed", "startup", "recommended", "all",
-                     "accounts", "sound", "speech", "network", "bluetooth", "power",
-                     "keyboard", "menu", "display", "defaults", "cloud", "vmware", "security",
-                     "printers",
-                     "hardware", "system", "disk", "health", "settings",
-                     "changes", "update", "support", "advanced", "games",
-                     "teamtalk", "log"]
+        # The categories, in groups. A group is a line in the Categories
+        # list that opens and closes, so the list stays short.
+        GROUPS = [
+            ("software", "Software", ["find", "popular", "installed", "advanced",
+                                      "defaults", "games", "teamtalk"]),
+            ("soundspeech", "Sound and Speech", ["sound", "speech"]),
+            ("devices", "Devices", ["keyboard", "display", "bluetooth", "printers",
+                                    "hardware"]),
+            ("network", "Network and Accounts", ["network", "cloud", "accounts",
+                                                 "security"]),
+            ("system", "System", ["system", "power", "startup", "disk", "menu",
+                                  "recommended", "all", "vmware"]),
+            ("help", "Updates and Help", ["update", "changes", "health", "support",
+                                          "settings", "log"]),
+        ]
+        TAB_ORDER = [t for _gid, _name, ids in GROUPS for t in ids]
         # Hidden until someone shows them in the Categories menu.
         HIDDEN_AT_FIRST = {"advanced"}
         PREFS = os.path.expanduser("~/.config/sona/manager.json")
@@ -8678,23 +8710,63 @@ def run_gui(update=False, tab=None):
             for i, tab_id in enumerate(self.TAB_ORDER):
                 if tab_id in self.page_of:
                     self.tabs.reorder_child(self.page_of[tab_id], i)
-            # The Categories list, in the same order as the pages.
-            for i in range(self.tabs.get_n_pages()):
-                page = self.tabs.get_nth_page(i)
+            # The Categories list: a line for each group and, under it
+            # while the group is open, a line for each of its categories.
+            # A group has a page of its own too, with a button for each of
+            # its categories, shown while the group's line is selected.
+            prefs = load_json(self.PREFS, {})
+            self.open_groups = set(prefs.get("open_groups", []))
+            self.group_of, self.group_rows, self.group_pages = {}, {}, {}
+            self.group_buttons = {}
+
+            def cat_row(markup, indent):
                 row = Gtk.ListBoxRow()
-                row.tab_id = page.tab_id
                 lab = Gtk.Label(xalign=0)
-                lab.set_markup(page.tab_markup)
-                lab.set_margin_start(6)
+                lab.set_markup(markup)
+                lab.set_margin_start(indent)
                 lab.set_margin_end(6)
                 lab.set_margin_top(2)
                 lab.set_margin_bottom(2)
                 row.add(lab)
-                row.get_accessible().set_name(page.tab_title)
+                row.label = lab
                 self.cats.add(row)
-                self.cat_rows[page.tab_id] = row
+                return row
+
+            for gid, name, ids in self.GROUPS:
+                ids = [t for t in ids if t in self.page_of]
+                if not ids:
+                    continue
+                row = cat_row("<b>" + GLib.markup_escape_text(name) + "</b>", 6)
+                row.tab_id = None
+                row.group_id = gid
+                self.group_rows[gid] = row
+                page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                self.note(page, f"{name}. Choose a category. Tab reaches the buttons.")
+                buttons = []
+                for tab_id in ids:
+                    b = Gtk.Button.new_with_label(self.page_of[tab_id].tab_title)
+                    b.set_halign(Gtk.Align.START)
+                    b.connect("clicked", lambda w, t=tab_id: self.go_to_category(t))
+                    page.pack_start(b, False, False, 0)
+                    buttons.append(b)
+                    self.group_buttons[tab_id] = b
+                page.set_border_width(6)
+                page.tab_stops = buttons
+                page.tab_id = None
+                page.group_id = gid
+                page.tab_title = name
+                page.tab_letter = None
+                self.group_pages[gid] = page
+                self.tabs.append_page(page)
+                for tab_id in ids:
+                    row = cat_row(self.page_of[tab_id].tab_markup, 22)
+                    row.tab_id = tab_id
+                    row.get_accessible().set_name(self.page_of[tab_id].tab_title)
+                    self.cat_rows[tab_id] = row
+                    self.group_of[tab_id] = gid
+            self.cats.connect("key-press-event", self.on_cats_key)
+            self.cats.connect("row-activated", self.on_cats_activated)
             self.tabs.connect("switch-page", self.on_switch_page)
-            prefs = load_json(self.PREFS, {})
             hidden = set(prefs.get("hidden_tabs", [])) | (
                 self.HIDDEN_AT_FIRST - set(prefs.get("shown_tabs", [])))
             self.tab_items = {}
@@ -8703,7 +8775,11 @@ def run_gui(update=False, tab=None):
                 page = self.page_of.get(tab_id)
                 if page is None:
                     continue
+                if items and self.group_of.get(tab_id) != self.group_of.get(items[-1].tab_id):
+                    items.append(Gtk.SeparatorMenuItem())
+                    items[-1].tab_id = tab_id
                 mi = Gtk.CheckMenuItem(label=page.tab_title)
+                mi.tab_id = tab_id
                 mi.set_active(tab_id not in hidden)
                 mi.connect("toggled", lambda w, t=tab_id: self.show_tab(t, w.get_active()))
                 self.tab_items[tab_id] = mi
@@ -8725,8 +8801,77 @@ def run_gui(update=False, tab=None):
             for tab_id in self.hidden_at_start:
                 if tab_id in self.page_of:
                     self.page_of[tab_id].hide()
-                    self.cat_rows[tab_id].hide()
+            self.update_rows()
             self.select_category(self.current_id())
+
+        def update_rows(self):
+            """Show the lines of the Categories list that belong there: a
+            category that isn't hidden, in a group that is open; and a group
+            with at least one category that isn't hidden."""
+            for gid, name, ids in self.GROUPS:
+                group_row = self.group_rows.get(gid)
+                if group_row is None:
+                    continue
+                shown = [t for t in ids if t in self.cat_rows and self.page_of[t].get_visible()]
+                is_open = gid in self.open_groups
+                for tab_id in ids:
+                    if tab_id in self.cat_rows:
+                        self.cat_rows[tab_id].set_visible(tab_id in shown and is_open)
+                        self.group_buttons[tab_id].set_visible(tab_id in shown)
+                group_row.set_visible(bool(shown))
+                count = "1 category" if len(shown) == 1 else f"{len(shown)} categories"
+                group_row.get_accessible().set_name(
+                    f"{name}, {count}, {'open' if is_open else 'closed'}")
+                group_row.label.set_markup(("\u25be " if is_open else "\u25b8 ") + "<b>"
+                                           + GLib.markup_escape_text(name) + "</b>")
+
+        def set_group_open(self, gid, is_open, announce=False):
+            if (gid in self.open_groups) == is_open:
+                return
+            (self.open_groups.add if is_open else self.open_groups.discard)(gid)
+            self.update_rows()
+            prefs = load_json(self.PREFS, {})
+            prefs["open_groups"] = sorted(self.open_groups)
+            os.makedirs(os.path.dirname(self.PREFS), exist_ok=True)
+            save_json(self.PREFS, prefs)
+            if announce:
+                name = self.group_pages[gid].tab_title
+                self.say(f"{name} {'open' if is_open else 'closed'}.")
+
+        def on_cats_activated(self, lb, row):
+            """Enter, Space or a click on a group's line opens or closes it."""
+            if row.tab_id is None:
+                self.set_group_open(row.group_id, row.group_id not in self.open_groups,
+                                    announce=True)
+
+        def on_cats_key(self, widget, event):
+            """Right arrow opens a group, or goes into an open one; Left
+            arrow closes it, or goes from a category to its group."""
+            key = Gdk.keyval_name(event.keyval)
+            if key not in ("Left", "Right", "KP_Left", "KP_Right") or not self.plain(event):
+                return False
+            row = self.cats.get_selected_row()
+            if row is None:
+                return False
+            right = key in ("Right", "KP_Right")
+            if row.tab_id is not None:
+                if right:
+                    return False
+                group_row = self.group_rows[self.group_of[row.tab_id]]
+                self.cats.select_row(group_row)
+                group_row.grab_focus()
+            elif not right:
+                self.set_group_open(row.group_id, False, announce=True)
+            elif row.group_id not in self.open_groups:
+                self.set_group_open(row.group_id, True, announce=True)
+            else:
+                first = next((self.cat_rows[t] for t in self.TAB_ORDER
+                              if self.group_of.get(t) == row.group_id
+                              and self.cat_rows[t].get_visible()), None)
+                if first is not None:
+                    self.cats.select_row(first)
+                    first.grab_focus()
+            return True
 
         def show_tab(self, tab_id, show):
             page = self.page_of[tab_id]
@@ -8736,7 +8881,7 @@ def run_gui(update=False, tab=None):
                 self.tab_items[tab_id].set_active(True)
                 return
             page.set_visible(show)
-            self.cat_rows[tab_id].set_visible(show)
+            self.update_rows()
             if self.tab_items[tab_id].get_active() != show:
                 self.tab_items[tab_id].set_active(show)
             prefs = load_json(self.PREFS, {})

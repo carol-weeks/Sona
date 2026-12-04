@@ -305,7 +305,11 @@ Sona Manager: adding programs, updating, undoing
 
 Sona Manager does the everyday upkeep for you. Open it from the menu:
 System, Administration, Sona Manager. The categories are in a list down
-the left side. Control+Page Down goes to the next category, Control+Page Up to the
+the left side, in six groups: Software, Sound and Speech, Devices, Network
+and Accounts, System, and Updates and Help. On a group, the Right arrow
+key (or Enter) opens it and its categories appear under it; the Left
+arrow key closes it again. Tab from a group reaches a button for each of
+its categories. Control+Page Down goes to the next category, Control+Page Up to the
 one before, and Alt with a letter goes straight to one (F1 lists them).
 Tab moves around inside the category you are on; in a list, the arrow keys
 move and Tab leaves the list. The Categories menu (F10, then Right

@@ -10,6 +10,15 @@ says.
 December 3, 2026
 ----------------
 
+- Sona Manager's list of categories is shorter. The categories are now
+  in six groups: Software, Sound and Speech, Devices, Network and
+  Accounts, System, and Updates and Help. On a group, press the Right
+  arrow key (or Enter) to open it, and its categories appear under it.
+  The Left arrow key closes it again. Groups you open stay open.
+  - Nothing was removed, and every shortcut works as before:
+    Control+Page Down and Control+Page Up still step through every
+    category, and Alt with a letter still goes straight to one.
+
 - New program: Talking Maps, in the Main Menu (or type talking-maps).
   It gives the weather where you are, a rain outlook, places nearby
   with how far away and which direction they are, turn-by-turn
