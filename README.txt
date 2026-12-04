@@ -306,6 +306,40 @@ In a terminal: sona teamtalk-sounds (list, add FILE-OR-FOLDER, remove
 NAME, folder).
 
 
+Zoom meetings with Linda
+------------------------
+
+Linda comes with Zoom Enhancements, an add-on like the Zoom Accessibility
+Enhancements add-on for NVDA on Windows. In a Zoom meeting it says who
+enters the waiting room, who is admitted, joins and leaves, who leaves
+the waiting room without being admitted, when someone mutes, unmutes or
+starts or stops video, host and co-host changes, recording, screen
+sharing, raised hands and chat messages. You hear these even when you
+are in another window. It also says when the Participants panel
+(Alt+U) or the Chat panel (Alt+H) opens or closes, and puts you in the
+participant list when it opens. On a person in the list, Linda reads
+their state after their name, such as "phone, muted, video off". Zoom
+itself is in Sona Manager's Popular Software.
+
+Keep the Participants panel open for the most: Zoom for Linux only shows
+names, mute and video in that list. With it closed you still hear who
+joins and leaves, but not their state, and not someone giving up in the
+waiting room.
+
+- Linda+Shift+A: go to the Admit button for someone in the waiting room.
+- Linda+Shift+Z: switch between speaking all Zoom alerts, speaking only
+  the kinds you chose, a beep, and off.
+- Linda+Alt+Z: the last Zoom alert. Pressed twice, the recent ones in a
+  window you can read with the arrow keys.
+- Linda+Control+Shift+Z: the Zoom Enhancements settings, also in Linda's
+  Preferences. Choose there which kinds of alert are spoken.
+
+If something is not said that should be, turn on "Log Zoom events for
+tuning" in the settings, have a meeting, and send the file
+.local/state/linda/zoom-events.log from your home folder to Sona's
+developer. It holds what Zoom said, including chat, so read it first.
+
+
 Sona Manager: adding programs, updating, undoing
 ------------------------------------------------
 

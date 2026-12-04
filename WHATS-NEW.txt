@@ -7,6 +7,22 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 4, 2026
+----------------
+
+- Linda speaks what happens in Zoom meetings. A new Linda add-on, Zoom
+  Enhancements, says who enters the waiting room, is admitted, joins and
+  leaves, who mutes, unmutes or starts or stops video, host and co-host
+  changes, recording, screen sharing, raised hands and chat messages,
+  even when you are in another window. It says when the Participants or
+  Chat panel opens or closes, and reads each person's state in the
+  participant list. Linda+Shift+A goes to the Admit button. Linda+Shift+Z
+  switches between speaking all of it, only the kinds you chose, a beep,
+  or off. Linda+Alt+Z repeats the last one. Linda+Control+Shift+Z opens
+  its settings. Restart Linda after the update to start it. See "Zoom
+  meetings with Linda" in the Sona README.
+
+
 December 3, 2026
 ----------------
 
