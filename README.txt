@@ -195,6 +195,12 @@ hear, the computer seems dead.
   name through it. Press it until you hear speech.
 - Sona Manager's Sound category has the same outputs in a list, with
   volume, mute and test buttons.
+- Sona Manager's Headset category (in the Devices group) is for USB and
+  wireless gaming headsets from Logitech, SteelSeries, HyperX, Corsair,
+  Sony, Audeze and others. It tells you the battery level and changes
+  what your headset allows: sidetone (hearing your own voice), the
+  microphone noise filter, lights, voice prompts and more. In a
+  terminal, the same is done by the headsetcontrol command.
 
 
 The Sona Main Menu
