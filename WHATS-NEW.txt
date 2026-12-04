@@ -10,6 +10,14 @@ says.
 December 4, 2026
 ----------------
 
+- Linda no longer reads the spinning circles Claude Code shows while it
+  is thinking ("circle left half filled", "circle right half filled").
+  They are only left out in terminals; anywhere else they are read as
+  before. To hear them again, give a key to "Switches whether the
+  spinning circles AI helpers show while they work are read in
+  terminals" in Linda's Input gestures, under AI helper speech. Restart
+  Linda after the update.
+
 - Linda speaks what happens in Zoom meetings. A new Linda add-on, Zoom
   Enhancements, says who enters the waiting room, is admitted, joins and
   leaves, who mutes, unmutes or starts or stops video, host and co-host
