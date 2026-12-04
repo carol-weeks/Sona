@@ -179,25 +179,8 @@
         "linda": "linda",
         "nixpkgs": "nixpkgs_2",
         "postroom": "postroom",
-        "sona-media-center": "sona-media-center",
         "station": "station",
         "talking-maps": "talking-maps"
-      }
-    },
-    "sona-media-center": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1796352814,
-        "narHash": "sha256-+6NUd6hve37XTVo2sGcXJgvozaY8Xq0Ia5yCgdCTdzw=",
-        "owner": "jhdrummer3",
-        "repo": "sona-media-center",
-        "rev": "977649b7f60cf5deb485b921c3879037df39d4ae",
-        "type": "github"
-      },
-      "original": {
-        "owner": "jhdrummer3",
-        "repo": "sona-media-center",
-        "type": "github"
       }
     },
     "station": {

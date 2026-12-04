@@ -41,7 +41,7 @@ stdenv.mkDerivation {
 
   meta = {
     description = "Radio, podcasts, music, audiobooks and CDs in one accessible window";
-    homepage = "https://github.com/jhdrummer3/sona-media-center";
+    homepage = "https://github.com/chasecichorz/Sona/tree/main/sona-media-center";
     mainProgram = "sona-media-center";
     license = lib.licenses.gpl3Plus;
     platforms = lib.platforms.linux;

@@ -70,7 +70,7 @@ FORMATS = "mp3,aac,ogg,hls"
 # Sent with every request. MusicBrainz asks for the program's name, version
 # and where to find it.
 VERSION = "2.0"
-AGENT = f"SonaMediaCenter/{VERSION} ( https://github.com/jhdrummer3/sona-media-center )"
+AGENT = f"SonaMediaCenter/{VERSION} ( https://github.com/chasecichorz/Sona )"
 # For testing: extra words for mpv, such as --ao=null to play to nowhere.
 MPV_EXTRA = os.environ.get("SONA_MEDIA_MPV_ARGS", "").split()
 VLC_EXTRA = os.environ.get("SONA_MEDIA_VLC_ARGS", "").split()
@@ -3950,7 +3950,7 @@ def run_gui():
                              "It isn't made by or connected with iHeartMedia, TuneIn "
                              "or Pandora.\n"
                              "iHeartRadio and TuneIn play with mpv; Pandora with "
-                             "pianobar.\nhttps://github.com/jhdrummer3/sona-media-center")
+                             "pianobar.\nhttps://github.com/chasecichorz/Sona/tree/main/sona-media-center")
 
         def text_dialog(self, title, text):
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)

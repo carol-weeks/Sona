@@ -44,15 +44,15 @@ Pandora.
 
 On Sona, or any NixOS computer with flakes, try it without installing:
 
-    nix run github:jhdrummer3/sona-media-center
+    nix run github:chasecichorz/Sona?dir=sona-media-center
 
 Install it for yourself:
 
-    nix profile install github:jhdrummer3/sona-media-center
+    nix profile install github:chasecichorz/Sona?dir=sona-media-center
 
 Or add it to your system. In /etc/nixos/flake.nix, add the input:
 
-    sona-media-center.url = "github:jhdrummer3/sona-media-center";
+    sona-media-center.url = "github:chasecichorz/Sona?dir=sona-media-center";
 
 Then add `inputs.sona-media-center.nixosModules.default` to your modules, and set:
 
