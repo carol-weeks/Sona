@@ -23,6 +23,7 @@ import struct
 import threading
 
 import api
+import braille
 import config
 import controlTypes
 import globalPluginHandler
@@ -46,6 +47,9 @@ config.conf.spec["agentSpeech"] = {
 # The circles Claude Code turns while it is thinking. Each new one would be
 # read out ("circle left half filled", "circle right half filled", ...).
 SPINNER = frozenset("◐◑◒◓◔◕◖◗")
+# What a terminal's title starts with while Claude Code works (a circle) and
+# when it has finished (✳), followed by the session name.
+TITLE_MARKS = SPINNER | {"✳"}
 
 
 def socketPath():
@@ -125,6 +129,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			log.debugWarning("agentSpeech: spinner filter failed", exc_info=True)
 			return sequence
+
+	def event_nameChange(self, obj, nextHandler):
+		"""Keeps quiet when a terminal's title is only the spinner turning.
+
+		While Claude Code thinks, it sets the terminal's title to a circle and
+		the session name ("◐ my-session"), and changes the circle many times a
+		second; when it finishes, the title becomes "✳ my-session". Each change
+		would read the session name again. Moving to the window still reads it.
+		"""
+		try:
+			if config.conf["agentSpeech"]["silenceSpinner"] and (obj.name or "").lstrip()[:1] in TITLE_MARKS:
+				braille.handler.handleUpdate(obj)
+				return
+		except Exception:
+			log.debugWarning("agentSpeech: title check failed", exc_info=True)
+		nextHandler()
 
 	def serve(self):
 		while True:
@@ -222,7 +242,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			ui.message("Replies in this window not read again")
 
 	@script(
-		description="Switches whether the spinning circles AI helpers show while they work are read in terminals.",
+		description="Switches whether the spinning circles AI helpers show while they work, and the session name in the title next to them and when they finish, are read.",
 	)
 	def script_toggleSpinner(self, gesture):
 		now = not config.conf["agentSpeech"]["silenceSpinner"]
