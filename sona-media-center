@@ -1136,13 +1136,18 @@ class Vlc:
         self.buf = b""
         self.asking = []          # questions sent, in order: their answers come back so
         self.stopping = False
+        # Kept off the desktop's message bus. A VLC started by opening a file
+        # in the file manager looks there for a VLC that is already running
+        # and hands it the file. It found this hidden one: no window opened,
+        # and the file cut off whatever was playing here.
+        env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS="disabled:")
         self.proc = subprocess.Popen(
             ["vlc", "-I", "oldrc", f"--rc-unix={self.path}", "--rc-fake-tty",
              "--no-video", "--play-and-exit", "--quiet", "--no-interact",
              f"--http-user-agent={AGENT}", f"--start-time={int(start or 0)}",
              *extra, *VLC_EXTRA, "--", url],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, start_new_session=True,
+            stderr=subprocess.DEVNULL, start_new_session=True, env=env,
             preexec_fn=lambda: die_with_us(self.parent))
         self.tries = 0
         glib.timeout_add(100, self.connect)
