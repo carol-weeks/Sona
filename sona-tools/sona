@@ -7717,12 +7717,12 @@ def run_gui(update=False, tab=None):
                 self.work("Undoing the last change.", self.as_root(["undo"]))
 
         def setup_fingerprint(self):
-            term = shutil.which("mate-terminal")
+            term = shutil.which("terminator")
             if not term:
                 self.say("Open a terminal and run: sona fingerprint")
                 return
             me = os.path.realpath(sys.argv[0])
-            subprocess.Popen([term, "--title", "Set up fingerprint", "--",
+            subprocess.Popen([term, "--title", "Set up fingerprint", "-x",
                               me, "fingerprint", "add", "--wait"],
                              start_new_session=True)
             self.say("The fingerprint setup opened in a terminal window.")

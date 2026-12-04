@@ -78,10 +78,17 @@ in
 
     # ===== Your MATE settings from Arch =====
 
-    # Control+Alt+T opens a terminal. Control+Alt+N starts the screen
-    # reader, as it starts NVDA on Windows: if it was closed it comes
-    # back, and if it is running it restarts. That is Linda, unless you
+    # Control+Alt+T opens a terminal, Terminator (below). Control+Alt+N
+    # starts the screen reader, as it starts NVDA on Windows: if it was
+    # closed it comes back, and if it is running it restarts. That is Linda, unless you
     # chose another (sona-reader, reader.nix).
+    # The terminal MATE opens: with Control+Alt+T, "Open in Terminal" in
+    # the file manager, and the menu. Terminator, not MATE Terminal
+    # (sona.nix). -x runs a command in it.
+    "org/mate/desktop/applications/terminal" = {
+      exec = "terminator";
+      exec-arg = "-x";
+    };
     "org/mate/marco/global-keybindings" = {
       run-command-terminal = "<Primary><Alt>t";
       run-command-1 = "<Primary><Alt>n";
