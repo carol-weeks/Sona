@@ -24,10 +24,12 @@ import threading
 
 import api
 import config
+import controlTypes
 import globalPluginHandler
 import queueHandler
 import scriptHandler
 import speech
+import speech.extensions
 import ui
 from logHandler import log
 from scriptHandler import script
@@ -38,7 +40,12 @@ CATEGORY = "AI helper speech"
 
 config.conf.spec["agentSpeech"] = {
 	"readFocusedReplies": "boolean(default=False)",
+	"silenceSpinner": "boolean(default=True)",
 }
+
+# The circles Claude Code turns while it is thinking. Each new one would be
+# read out ("circle left half filled", "circle right half filled", ...).
+SPINNER = frozenset("◐◑◒◓◔◕◖◗")
 
 
 def socketPath():
@@ -56,6 +63,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self.lastReply = None
 		self.lastSource = None
 		self.listener = None
+		speech.extensions.filter_speechSequence.register(self.dropSpinner)
 		self.path = socketPath()
 		if self.path is None:
 			log.warning("agentSpeech: no XDG_RUNTIME_DIR, so not listening")
@@ -80,6 +88,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		threading.Thread(target=self.serve, name="agentSpeech", daemon=True).start()
 
 	def terminate(self):
+		speech.extensions.filter_speechSequence.unregister(self.dropSpinner)
 		listener, self.listener = self.listener, None
 		if listener is not None:
 			try:
@@ -93,6 +102,29 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			except OSError:
 				pass
 		super().terminate()
+
+	def dropSpinner(self, sequence):
+		"""Leaves the spinning circles out of what is said in a terminal."""
+		try:
+			if not config.conf["agentSpeech"]["silenceSpinner"]:
+				return sequence
+			if not any(isinstance(item, str) and not SPINNER.isdisjoint(item) for item in sequence):
+				return sequence
+			if api.getFocusObject().role != controlTypes.Role.TERMINAL:
+				return sequence
+			kept = []
+			anyText = False
+			for item in sequence:
+				if isinstance(item, str):
+					item = "".join(c for c in item if c not in SPINNER)
+					if not item.strip():
+						continue
+					anyText = True
+				kept.append(item)
+			return kept if anyText else []
+		except Exception:
+			log.debugWarning("agentSpeech: spinner filter failed", exc_info=True)
+			return sequence
 
 	def serve(self):
 		while True:
@@ -188,3 +220,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			ui.message("Replies in this window read again at the end")
 		else:
 			ui.message("Replies in this window not read again")
+
+	@script(
+		description="Switches whether the spinning circles AI helpers show while they work are read in terminals.",
+	)
+	def script_toggleSpinner(self, gesture):
+		now = not config.conf["agentSpeech"]["silenceSpinner"]
+		config.conf["agentSpeech"]["silenceSpinner"] = now
+		if now:
+			ui.message("Spinner circles silenced")
+		else:
+			ui.message("Spinner circles read")
