@@ -1,0 +1,2958 @@
+#!/usr/bin/env python3
+# Talking Maps: weather, maps, places nearby, directions and alerts, in
+# one GTK 3 window made to work well with a screen reader.
+#
+# With a Google API key (Settings page) it uses Google Maps and Google
+# Weather. Without one it uses free services: OpenStreetMap for places,
+# maps and directions, Open-Meteo for weather, and the US National
+# Weather Service for severe weather alerts.
+#
+# Copyright (C) 2026 Josh. GPL-3.0-or-later.
+
+import datetime as dt
+import io
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+NAME = "Talking Maps"
+VERSION = "1.0"
+APP_ID = "io.github.jhdrummer3.TalkingMaps"
+UA = "TalkingMaps/1.0 (accessible maps and weather for Linux)"
+
+CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME")
+                          or os.path.expanduser("~/.config"), "talking-maps")
+CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME")
+                         or os.path.expanduser("~/.cache"), "talking-maps")
+SETTINGS = os.path.join(CONFIG_DIR, "settings.json")
+STATE = os.path.join(CONFIG_DIR, "state.json")
+AUTOSTART = os.path.join(os.environ.get("XDG_CONFIG_HOME")
+                         or os.path.expanduser("~/.config"),
+                         "autostart", "talking-maps.desktop")
+
+DEFAULTS = {
+    "google_key": "",
+    "metric": False,
+    "check_minutes": 15,
+    "alert_severe": True,
+    "alert_rain": True,
+    "alert_sunny": True,
+    "alert_traffic": True,
+    "nice_min_f": 65,
+    "nice_max_f": 85,
+    "traffic_minutes": 10,
+    "speak_alerts": True,
+    "notify": True,
+    "keep_watching": True,
+    "help_at_start": False,
+    "places": [],
+    "current": 0,
+    "routes": [],
+}
+
+# Kinds of places to look for nearby. Each has Google's place types and
+# the OpenStreetMap tags that mean the same thing.
+CATEGORIES = [
+    ("Everything", [], ['["amenity"]', '["shop"]', '["leisure"="park"]', '["tourism"]']),
+    ("Restaurants", ["restaurant", "fast_food_restaurant"],
+     ['["amenity"~"^(restaurant|fast_food|food_court)$"]']),
+    ("Coffee and donuts", ["cafe", "coffee_shop", "donut_shop"],
+     ['["amenity"="cafe"]', '["shop"~"^(coffee|bakery)$"]', '["cuisine"~"donut|coffee"]']),
+    ("Groceries", ["grocery_store", "supermarket", "convenience_store"],
+     ['["shop"~"^(supermarket|convenience|grocery|greengrocer)$"]']),
+    ("Gas stations", ["gas_station"], ['["amenity"="fuel"]']),
+    ("Pharmacies", ["pharmacy", "drugstore"], ['["amenity"="pharmacy"]', '["shop"="chemist"]']),
+    ("Hospitals and doctors", ["hospital", "doctor"],
+     ['["amenity"~"^(hospital|clinic|doctors)$"]']),
+    ("Banks and ATMs", ["bank", "atm"], ['["amenity"~"^(bank|atm)$"]']),
+    ("Parks", ["park"], ['["leisure"="park"]']),
+    ("Bus and train stops", ["bus_stop", "bus_station", "train_station", "transit_station",
+                             "subway_station"],
+     ['["highway"="bus_stop"]', '["railway"~"^(station|halt|tram_stop)$"]',
+      '["public_transport"="station"]']),
+    ("Hotels", ["lodging"], ['["tourism"~"^(hotel|motel|guest_house)$"]']),
+    ("Shopping", ["shopping_mall", "department_store", "clothing_store", "store"],
+     ['["shop"]']),
+    ("Libraries and post offices", ["library", "post_office"],
+     ['["amenity"~"^(library|post_office)$"]']),
+    ("Airports", ["airport"], ['["aeroway"="aerodrome"]["iata"]']),
+]
+
+RADII_MILES = [0.5, 1, 2, 5, 10, 25]
+
+TRAVEL_MODES = [("Driving", "DRIVE"), ("Walking", "WALK"), ("Bicycling", "BICYCLE"),
+                ("Bus and train (needs Google key)", "TRANSIT"),
+                ("Flying (estimate)", "FLY")]
+
+US_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+    "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia",
+    "HI": "Hawaii", "ID": "Idaho", "IL": "Illinois", "IN": "Indiana", "IA": "Iowa",
+    "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana", "ME": "Maine", "MD": "Maryland",
+    "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota", "MS": "Mississippi",
+    "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
+    "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York",
+    "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma",
+    "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina",
+    "SD": "South Dakota", "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont",
+    "VA": "Virginia", "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin",
+    "WY": "Wyoming", "DC": "District of Columbia", "PR": "Puerto Rico",
+}
+
+
+# ---------- small helpers ----------
+
+def load_json(path, default):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return data if isinstance(data, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(path, data):
+    """Write the file safely, readable only by you (it can hold your key)."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+def spd_say(text):
+    try:
+        subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+class NetError(Exception):
+    """A problem worth telling the user about, already in plain words."""
+
+
+_nominatim_lock = threading.Lock()
+_nominatim_last = [0.0]
+
+
+def http(url, params=None, data=None, headers=None, raw=False, timeout=25):
+    """Fetch a web address and return its JSON (or bytes if raw)."""
+    if params:
+        url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
+    head = {"User-Agent": UA}
+    head.update(headers or {})
+    body = None
+    if isinstance(data, (dict, list)):
+        body = json.dumps(data).encode()
+        head["Content-Type"] = "application/json"
+    elif isinstance(data, str):
+        body = data.encode()
+        head.setdefault("Content-Type", "application/x-www-form-urlencoded")
+    host = urllib.parse.urlparse(url).hostname or url
+    # OpenStreetMap's address search allows one request a second.
+    if "nominatim" in host:
+        with _nominatim_lock:
+            wait = _nominatim_last[0] + 1.1 - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            _nominatim_last[0] = time.time()
+    req = urllib.request.Request(url, data=body, headers=head)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            content = r.read()
+    except urllib.error.HTTPError as e:
+        msg = ""
+        try:
+            err = json.loads(e.read())
+            if isinstance(err, list) and err:
+                err = err[0]
+            if isinstance(err, dict):
+                inner = err.get("error", err)
+                msg = (inner.get("message") if isinstance(inner, dict) else str(inner)) \
+                    or err.get("detail") or err.get("title") or ""
+        except (ValueError, AttributeError, OSError):
+            pass
+        who = "Google" if "google" in host else host
+        raise NetError(f"{who} said: {msg or e.reason} (error {e.code})") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        reason = getattr(e, "reason", e)
+        raise NetError(f"Couldn't reach {host}: {reason}. Check the internet connection.") from None
+    if raw:
+        return content
+    try:
+        return json.loads(content)
+    except ValueError:
+        raise NetError(f"{host} sent something that isn't readable.") from None
+
+
+def why(err):
+    if isinstance(err, NetError):
+        return str(err)
+    return f"Something went wrong: {err}"
+
+
+def miles_between(a_lat, a_lon, b_lat, b_lon):
+    r = 3958.8
+    p1, p2 = math.radians(a_lat), math.radians(b_lat)
+    dp, dl = p2 - p1, math.radians(b_lon - a_lon)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(min(1, math.sqrt(h)))
+
+
+def bearing(a_lat, a_lon, b_lat, b_lon):
+    p1, p2 = math.radians(a_lat), math.radians(b_lat)
+    dl = math.radians(b_lon - a_lon)
+    x = math.sin(dl) * math.cos(p2)
+    y = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return (math.degrees(math.atan2(x, y)) + 360) % 360
+
+
+DIRS8 = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]
+DIRS16 = ["north", "north northeast", "northeast", "east northeast", "east",
+          "east southeast", "southeast", "south southeast", "south", "south southwest",
+          "southwest", "west southwest", "west", "west northwest", "northwest",
+          "north northwest"]
+
+
+def compass(deg, points=8):
+    names = DIRS8 if points == 8 else DIRS16
+    return names[int((deg % 360) / (360 / points) + 0.5) % points]
+
+
+def fmt_distance(miles, metric):
+    if metric:
+        km = miles * 1.609344
+        if km < 1:
+            return f"{int(round(km * 1000, -1))} meters"
+        return f"{km:,.1f} kilometers" if km < 100 else f"{km:,.0f} kilometers"
+    if miles < 0.1:
+        return f"{int(round(miles * 5280, -1))} feet"
+    if miles < 100:
+        n = f"{miles:.1f}"
+        return f"{n} mile" if n == "1.0" else f"{n} miles"
+    return f"{miles:,.0f} miles"
+
+
+def fmt_meters(m, metric):
+    return fmt_distance(m / 1609.344, metric)
+
+
+def fmt_duration(seconds):
+    minutes = int(round(seconds / 60))
+    if minutes < 1:
+        return "less than a minute"
+    h, m = divmod(minutes, 60)
+    parts = []
+    if h:
+        parts.append(f"{h} hour" + ("s" if h != 1 else ""))
+    if m:
+        parts.append(f"{m} minute" + ("s" if m != 1 else ""))
+    return " ".join(parts)
+
+
+def fmt_hour(h):
+    h = int(h)
+    return f"{(h % 12) or 12} {'AM' if h < 12 else 'PM'}"
+
+
+def fmt_local_time(iso):
+    """An ISO time from a server, as a time on this computer's clock."""
+    try:
+        t = dt.datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        if t.tzinfo:
+            t = t.astimezone()
+        return t.strftime("%A %-I:%M %p")
+    except (ValueError, AttributeError):
+        return iso or "unknown"
+
+
+def humanize(word):
+    return (word or "").replace("_", " ").replace(":", " ").strip().lower()
+
+
+def place_key(p):
+    return f"{p['lat']:.4f},{p['lon']:.4f}"
+
+
+def short_address(p):
+    bits = [p.get("city", ""), " ".join(x for x in (p.get("state", ""), p.get("zip", "")) if x)]
+    return ", ".join(b for b in bits if b)
+
+
+def state_name(p):
+    s = p.get("state", "")
+    if (p.get("country") or "").upper() in ("US", "") and s.upper() in US_STATES:
+        return US_STATES[s.upper()]
+    return s
+
+
+# ---------- finding addresses ----------
+
+def google_geocode(key, address=None, lat=None, lon=None):
+    params = {"key": key}
+    if address:
+        params["address"] = address
+    else:
+        params["latlng"] = f"{lat},{lon}"
+    d = http("https://maps.googleapis.com/maps/api/geocode/json", params)
+    status = d.get("status")
+    if status == "ZERO_RESULTS":
+        return []
+    if status != "OK":
+        raise NetError(f"Google said: {d.get('error_message') or status}")
+    out = []
+    for r in d.get("results", [])[:8]:
+        comps = {}
+        for c in r.get("address_components", []):
+            for t in c.get("types", []):
+                comps.setdefault(t, c)
+
+        def get(*types, short=False):
+            for t in types:
+                if t in comps:
+                    return comps[t]["short_name" if short else "long_name"]
+            return ""
+        loc = r["geometry"]["location"]
+        out.append({
+            "address": r.get("formatted_address", ""),
+            "lat": loc["lat"], "lon": loc["lng"],
+            "city": get("locality", "postal_town", "sublocality", "administrative_area_level_3",
+                        "administrative_area_level_2"),
+            "state": get("administrative_area_level_1", short=True),
+            "zip": get("postal_code"),
+            "country": get("country", short=True),
+        })
+    return out
+
+
+def osm_place(r):
+    a = r.get("address", {})
+    country = (a.get("country_code") or "").upper()
+    iso = a.get("ISO3166-2-lvl4", "")
+    state = iso.split("-", 1)[1] if country == "US" and "-" in iso else a.get("state", "")
+    city = (a.get("city") or a.get("town") or a.get("village") or a.get("hamlet")
+            or a.get("suburb") or a.get("municipality") or a.get("county") or "")
+    street = " ".join(x for x in (a.get("house_number", ""), a.get("road", "")) if x)
+    first = street or r.get("name") or ""
+    if first in (city, a.get("postcode")):
+        first = ""
+    parts = [first, city, " ".join(x for x in (state, a.get("postcode", "")) if x)]
+    address = ", ".join(p for p in parts if p) or r.get("display_name", "")
+    return {"address": address, "lat": float(r["lat"]), "lon": float(r["lon"]),
+            "city": city, "state": state, "zip": a.get("postcode", ""),
+            "country": country, "full": r.get("display_name", "")}
+
+
+def osm_geocode(address):
+    q = address.strip()
+    params = {"format": "jsonv2", "addressdetails": 1, "limit": 8}
+    if re.fullmatch(r"\d{5}(-\d{4})?", q):
+        params.update(postalcode=q[:5], countrycodes="us")
+    else:
+        params["q"] = q
+    d = http("https://nominatim.openstreetmap.org/search", params)
+    return [osm_place(r) for r in d]
+
+
+def osm_reverse(lat, lon, zoom=18):
+    d = http("https://nominatim.openstreetmap.org/reverse",
+             {"lat": lat, "lon": lon, "format": "jsonv2", "addressdetails": 1, "zoom": zoom})
+    if "error" in d:
+        raise NetError("No address is known for that spot.")
+    return osm_place(d)
+
+
+def geocode(settings, address):
+    key = settings.get("google_key")
+    if key:
+        try:
+            return google_geocode(key, address=address)
+        except NetError:
+            pass
+    return osm_geocode(address)
+
+
+def reverse(settings, lat, lon):
+    key = settings.get("google_key")
+    if key:
+        try:
+            got = google_geocode(key, lat=lat, lon=lon)
+            if got:
+                return got[0]
+        except NetError:
+            pass
+    return osm_reverse(lat, lon)
+
+
+def locate_me(settings):
+    """Where this computer is, roughly, from its internet address
+    (or from Google's location service when there is a key)."""
+    key = settings.get("google_key")
+    lat = lon = None
+    how = ""
+    if key:
+        try:
+            d = http(f"https://www.googleapis.com/geolocation/v1/geolocate?key={key}",
+                     data={"considerIp": True})
+            lat, lon = d["location"]["lat"], d["location"]["lng"]
+            how = f"Google found you to within about {fmt_meters(d.get('accuracy', 0), settings['metric'])}."
+        except (NetError, KeyError):
+            pass
+    if lat is None:
+        for url, la, lo in (("https://ipapi.co/json/", "latitude", "longitude"),
+                            ("https://ipwho.is/", "latitude", "longitude")):
+            try:
+                d = http(url)
+                if d.get(la) is not None:
+                    lat, lon = float(d[la]), float(d[lo])
+                    how = ("This is worked out from your internet connection, so it may "
+                           "only be your city. Type your street address for better results.")
+                    break
+            except (NetError, ValueError):
+                continue
+    if lat is None:
+        raise NetError("Couldn't find your location. Type your address instead.")
+    p = reverse(settings, lat, lon)
+    p["how"] = how
+    return p
+
+
+# ---------- weather ----------
+
+WMO = {
+    0: "clear sky", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "fog",
+    48: "freezing fog", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
+    56: "light freezing drizzle", 57: "freezing drizzle", 61: "light rain", 63: "rain",
+    65: "heavy rain", 66: "light freezing rain", 67: "freezing rain", 71: "light snow",
+    73: "snow", 75: "heavy snow", 77: "snow grains", 80: "light rain showers",
+    81: "rain showers", 82: "heavy rain showers", 85: "snow showers",
+    86: "heavy snow showers", 95: "thunderstorms", 96: "thunderstorms with hail",
+    99: "thunderstorms with heavy hail",
+}
+
+
+def wmo_kind(code):
+    if code in (0, 1):
+        return "clear"
+    if code in (2, 3):
+        return "cloudy"
+    if code in (45, 48):
+        return "fog"
+    if code in (71, 73, 75, 77, 85, 86):
+        return "snow"
+    if code in (95, 96, 99):
+        return "storm"
+    if code >= 51:
+        return "rain"
+    return "other"
+
+
+def google_kind(t):
+    t = (t or "").upper()
+    if "THUNDER" in t:
+        return "storm"
+    if "SNOW" in t or "FLURR" in t or "HAIL" in t:
+        return "snow"
+    if "RAIN" in t or "SHOWER" in t or "DRIZZLE" in t:
+        return "rain"
+    if t in ("CLEAR", "MOSTLY_CLEAR"):
+        return "clear"
+    if "CLOUD" in t:
+        return "cloudy"
+    if "FOG" in t or "HAZE" in t:
+        return "fog"
+    return "other"
+
+
+def google_weather(key, lat, lon, metric):
+    base = "https://weather.googleapis.com/v1/"
+    p = {"key": key, "location.latitude": lat, "location.longitude": lon,
+         "unitsSystem": "METRIC" if metric else "IMPERIAL"}
+    cur = http(base + "currentConditions:lookup", p)
+    hrs = http(base + "forecast/hours:lookup", dict(p, hours=24, pageSize=24))
+    days = http(base + "forecast/days:lookup", dict(p, days=7, pageSize=7))
+
+    def cond(c):
+        c = c or {}
+        return ((c.get("description") or {}).get("text") or humanize(c.get("type"))).lower(), \
+            google_kind(c.get("type"))
+
+    def deg(t):
+        return None if not t or t.get("degrees") is None else round(t["degrees"])
+
+    def chance(x):
+        return ((x or {}).get("probability") or {}).get("percent")
+
+    text, kind = cond(cur.get("weatherCondition"))
+    wind = cur.get("wind") or {}
+    speed = (wind.get("speed") or {}).get("value")
+    card = humanize((wind.get("direction") or {}).get("cardinal"))
+    unit = "kilometers an hour" if metric else "miles an hour"
+    now = {
+        "text": text, "kind": kind, "temp": deg(cur.get("temperature")),
+        "feels": deg(cur.get("feelsLikeTemperature")),
+        "humidity": cur.get("relativeHumidity"),
+        "wind": "calm" if not speed else f"from the {card} at {round(speed)} {unit}",
+        "rain_chance": chance(cur.get("precipitation")),
+        "uv": cur.get("uvIndex"), "is_day": cur.get("isDaytime", True),
+    }
+    hours = []
+    for h in hrs.get("forecastHours", []):
+        t, k = cond(h.get("weatherCondition"))
+        hours.append({"label": fmt_hour((h.get("displayDateTime") or {}).get("hours", 0)),
+                      "text": t, "kind": k, "temp": deg(h.get("temperature")),
+                      "rain_chance": chance(h.get("precipitation")) or 0})
+    out_days = []
+    for i, d in enumerate(days.get("forecastDays", [])):
+        dd = d.get("displayDate") or {}
+        try:
+            label = dt.date(dd["year"], dd["month"], dd["day"]).strftime("%A, %B %-d")
+        except (KeyError, ValueError):
+            label = f"Day {i + 1}"
+        day = d.get("daytimeForecast") or {}
+        night = d.get("nighttimeForecast") or {}
+        t, k = cond(day.get("weatherCondition"))
+        sun = d.get("sunEvents") or {}
+        out_days.append({
+            "label": label, "text": t, "kind": k,
+            "hi": deg(d.get("maxTemperature")), "lo": deg(d.get("minTemperature")),
+            "rain_chance": max(chance(day.get("precipitation")) or 0,
+                               chance(night.get("precipitation")) or 0),
+            "sunrise": fmt_local_time(sun.get("sunriseTime")).split(" ", 1)[-1]
+            if sun.get("sunriseTime") else "",
+            "sunset": fmt_local_time(sun.get("sunsetTime")).split(" ", 1)[-1]
+            if sun.get("sunsetTime") else "",
+        })
+    return {"now": now, "hours": hours, "days": out_days, "source": "Google Weather"}
+
+
+def open_meteo(lat, lon, metric):
+    params = {
+        "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 7,
+        "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,"
+                   "wind_speed_10m,wind_direction_10m,is_day,precipitation",
+        "hourly": "temperature_2m,precipitation_probability,weather_code",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
+                 "precipitation_probability_max,sunrise,sunset,uv_index_max",
+    }
+    if not metric:
+        params.update(temperature_unit="fahrenheit", wind_speed_unit="mph")
+    d = http("https://api.open-meteo.com/v1/forecast", params)
+    c = d["current"]
+    hourly = d["hourly"]
+    start = 0
+    here = c["time"][:13] + ":00"
+    for i, t in enumerate(hourly["time"]):
+        if t >= here:
+            start = i
+            break
+    unit = "kilometers an hour" if metric else "miles an hour"
+    speed = round(c.get("wind_speed_10m") or 0)
+    pc = hourly["precipitation_probability"]
+    now = {
+        "text": WMO.get(c["weather_code"], "unknown"), "kind": wmo_kind(c["weather_code"]),
+        "temp": round(c["temperature_2m"]), "feels": round(c["apparent_temperature"]),
+        "humidity": c.get("relative_humidity_2m"),
+        "wind": "calm" if not speed else
+        f"from the {compass(c.get('wind_direction_10m', 0), 16)} at {speed} {unit}",
+        "rain_chance": pc[start] if start < len(pc) else None,
+        "uv": d["daily"]["uv_index_max"][0], "is_day": bool(c.get("is_day", 1)),
+    }
+    hours = []
+    for i in range(start, min(start + 24, len(hourly["time"]))):
+        code = hourly["weather_code"][i]
+        hours.append({"label": fmt_hour(hourly["time"][i][11:13]), "text": WMO.get(code, ""),
+                      "kind": wmo_kind(code), "temp": round(hourly["temperature_2m"][i]),
+                      "rain_chance": pc[i] or 0})
+    days = []
+    dd = d["daily"]
+    for i, day in enumerate(dd["time"]):
+        code = dd["weather_code"][i]
+        days.append({
+            "label": dt.date.fromisoformat(day).strftime("%A, %B %-d"),
+            "text": WMO.get(code, ""), "kind": wmo_kind(code),
+            "hi": round(dd["temperature_2m_max"][i]), "lo": round(dd["temperature_2m_min"][i]),
+            "rain_chance": dd["precipitation_probability_max"][i] or 0,
+            "sunrise": fmt_hour(dd["sunrise"][i][11:13]).replace(" ", ":" + dd["sunrise"][i][14:16] + " "),
+            "sunset": fmt_hour(dd["sunset"][i][11:13]).replace(" ", ":" + dd["sunset"][i][14:16] + " "),
+        })
+    return {"now": now, "hours": hours, "days": days, "source": "Open-Meteo"}
+
+
+def get_weather(settings, lat, lon):
+    key, metric = settings.get("google_key"), settings.get("metric")
+    note = ""
+    if key:
+        try:
+            return google_weather(key, lat, lon, metric)
+        except (NetError, KeyError, TypeError) as e:
+            note = f"Google Weather didn't work ({why(e)}), so this is from Open-Meteo."
+    w = open_meteo(lat, lon, metric)
+    w["note"] = note
+    return w
+
+
+def google_alerts(key, lat, lon):
+    d = http("https://weather.googleapis.com/v1/publicAlerts:lookup",
+             {"key": key, "location.latitude": lat, "location.longitude": lon,
+              "languageCode": "en"})
+    out = []
+    for a in d.get("weatherAlerts", []):
+        instr = a.get("instruction") or []
+        out.append({
+            "id": a.get("alertId") or (a.get("alertTitle") or {}).get("text", ""),
+            "title": (a.get("alertTitle") or {}).get("text") or humanize(a.get("eventType")),
+            "severity": humanize(a.get("severity")), "area": a.get("areaName", ""),
+            "desc": a.get("description", ""),
+            "instruction": " ".join(instr) if isinstance(instr, list) else str(instr),
+            "ends": fmt_local_time(a.get("expirationTime")) if a.get("expirationTime") else "",
+        })
+    return out
+
+
+def nws_alerts(lat, lon):
+    d = http("https://api.weather.gov/alerts/active",
+             {"point": f"{lat:.4f},{lon:.4f}"}, headers={"Accept": "application/geo+json"})
+    out = []
+    for f in d.get("features", []):
+        p = f.get("properties", {})
+        out.append({
+            "id": p.get("id") or f.get("id", ""),
+            "title": p.get("headline") or p.get("event", "Weather alert"),
+            "event": p.get("event", ""),
+            "severity": (p.get("severity") or "").lower(), "area": p.get("areaDesc", ""),
+            "desc": (p.get("description") or "").replace("\n", " "),
+            "instruction": (p.get("instruction") or "").replace("\n", " "),
+            "ends": fmt_local_time(p.get("ends") or p.get("expires")) if (p.get("ends") or p.get("expires")) else "",
+        })
+    return out
+
+
+def get_alerts(settings, place):
+    key = settings.get("google_key")
+    if key:
+        try:
+            return google_alerts(key, place["lat"], place["lon"])
+        except (NetError, KeyError, TypeError):
+            pass
+    if (place.get("country") or "US").upper() != "US":
+        return []
+    return nws_alerts(place["lat"], place["lon"])
+
+
+# ---------- places nearby ----------
+
+def google_places(key, lat, lon, category, radius_m, query=None):
+    fields = ("places.displayName,places.formattedAddress,places.shortFormattedAddress,"
+              "places.location,places.primaryTypeDisplayName,places.rating,"
+              "places.currentOpeningHours.openNow,places.nationalPhoneNumber")
+    head = {"X-Goog-Api-Key": key, "X-Goog-FieldMask": fields}
+    circle = {"circle": {"center": {"latitude": lat, "longitude": lon},
+                         "radius": float(min(radius_m, 50000))}}
+    if query:
+        body = {"textQuery": query, "pageSize": 20, "locationBias": circle}
+        d = http("https://places.googleapis.com/v1/places:searchText", data=body, headers=head)
+    else:
+        body = {"maxResultCount": 20, "locationRestriction": circle, "rankPreference": "DISTANCE"}
+        types = dict((c[0], c[1]) for c in CATEGORIES).get(category) or []
+        if types:
+            body["includedTypes"] = types
+        d = http("https://places.googleapis.com/v1/places:searchNearby", data=body, headers=head)
+    out = []
+    for p in d.get("places", []):
+        loc = p.get("location", {})
+        out.append({
+            "name": (p.get("displayName") or {}).get("text", "Unnamed place"),
+            "kind": ((p.get("primaryTypeDisplayName") or {}).get("text") or "").lower(),
+            "address": p.get("shortFormattedAddress") or p.get("formattedAddress", ""),
+            "lat": loc.get("latitude"), "lon": loc.get("longitude"),
+            "open": (p.get("currentOpeningHours") or {}).get("openNow"),
+            "rating": p.get("rating"), "phone": p.get("nationalPhoneNumber", ""),
+        })
+    return [p for p in out if p["lat"] is not None]
+
+
+OVERPASS = ["https://overpass-api.de/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter"]
+
+
+# Words OpenStreetMap's search understands, for each kind of place.
+SEARCH_WORDS = {
+    "Everything": ["restaurant", "cafe", "supermarket", "pharmacy", "gas station", "park"],
+    "Restaurants": ["restaurant", "fast food"],
+    "Coffee and donuts": ["cafe", "donut", "bakery"],
+    "Groceries": ["supermarket", "convenience store"],
+    "Gas stations": ["gas station"],
+    "Pharmacies": ["pharmacy"],
+    "Hospitals and doctors": ["hospital", "clinic", "doctor"],
+    "Banks and ATMs": ["bank", "atm"],
+    "Parks": ["park"],
+    "Bus and train stops": ["bus stop", "train station"],
+    "Hotels": ["hotel", "motel"],
+    "Shopping": ["mall", "department store", "shop"],
+    "Libraries and post offices": ["library", "post office"],
+    "Airports": ["airport"],
+}
+
+
+def nominatim_places(lat, lon, category, radius_m, query=None):
+    dlat = radius_m / 111320
+    dlon = radius_m / (111320 * max(0.1, math.cos(math.radians(lat))))
+    box = f"{lon - dlon},{lat + dlat},{lon + dlon},{lat - dlat}"
+    words = [query] if query else SEARCH_WORDS.get(category, SEARCH_WORDS["Everything"])
+    out = []
+    for w in words:
+        d = http("https://nominatim.openstreetmap.org/search",
+                 {"q": w, "format": "jsonv2", "addressdetails": 1, "extratags": 1,
+                  "limit": 40, "bounded": 1, "viewbox": box})
+        for r in d:
+            if not r.get("name"):
+                continue
+            a = r.get("address", {})
+            x = r.get("extratags") or {}
+            street = " ".join(v for v in (a.get("house_number", ""), a.get("road", "")) if v)
+            city = a.get("city") or a.get("town") or a.get("village") or ""
+            name = r["name"]
+            if x.get("iata"):
+                name += f" ({x['iata']})"
+            kind = humanize(r.get("type"))
+            if kind in ("aerodrome", "yes"):
+                kind = "airport" if r.get("type") == "aerodrome" else humanize(r.get("category"))
+            out.append({"name": name, "kind": kind,
+                        "address": ", ".join(v for v in (street, city) if v),
+                        "lat": float(r["lat"]), "lon": float(r["lon"]), "open": None,
+                        "rating": None, "phone": x.get("phone", ""),
+                        "hours": x.get("opening_hours", ""), "iata": x.get("iata", "")})
+    return out
+
+
+def osm_places(lat, lon, category, radius_m, query=None):
+    """OpenStreetMap's search first (quick); the Overpass map database if
+    that fails."""
+    try:
+        return nominatim_places(lat, lon, category, radius_m, query)
+    except NetError:
+        return overpass_places(lat, lon, category, radius_m, query)
+
+
+def overpass_places(lat, lon, category, radius_m, query=None):
+    r = int(min(radius_m, 50000))
+    if query:
+        words = re.sub(r"[^\w\s'&-]", " ", query).strip()
+        # Match "Dunkin" to "Dunkin'" and "Dunkin' Donuts", in any case.
+        pattern = re.sub(r"\s+", ".*", re.sub(r"'", "", words))
+        filters = [f'["name"~"{pattern}",i]', f'["brand"~"{pattern}",i]']
+        parts = "".join(f"nwr{f}(around:{r},{lat},{lon});" for f in filters)
+    else:
+        filters = dict((c[0], c[2]) for c in CATEGORIES).get(category) or CATEGORIES[0][2]
+        parts = "".join(f'nwr{f}["name"](around:{r},{lat},{lon});' for f in filters)
+    q = f"[out:json][timeout:25];({parts});out center tags 200;"
+    last = None
+    for url in OVERPASS:
+        try:
+            d = http(url, data=urllib.parse.urlencode({"data": q}), timeout=40)
+            break
+        except NetError as e:
+            last = e
+    else:
+        raise last
+    out = []
+    for el in d.get("elements", []):
+        t = el.get("tags", {})
+        la = el.get("lat") or (el.get("center") or {}).get("lat")
+        lo = el.get("lon") or (el.get("center") or {}).get("lon")
+        if la is None or not t.get("name"):
+            continue
+        kind = ""
+        for k in ("amenity", "shop", "cuisine", "leisure", "tourism", "railway", "highway",
+                  "public_transport", "aeroway"):
+            if t.get(k) and t[k] not in ("yes",):
+                kind = humanize(t[k]).replace(";", ", ")
+                break
+        if kind == "aerodrome":
+            kind = "airport"
+        street = " ".join(x for x in (t.get("addr:housenumber", ""), t.get("addr:street", "")) if x)
+        addr = ", ".join(x for x in (street, t.get("addr:city", "")) if x)
+        name = t["name"]
+        if t.get("iata"):
+            name += f" ({t['iata']})"
+        out.append({"name": name, "kind": kind, "address": addr, "lat": la, "lon": lo,
+                    "open": None, "rating": None, "phone": t.get("phone", ""),
+                    "hours": t.get("opening_hours", ""), "iata": t.get("iata", "")})
+    return out
+
+
+def find_places(settings, lat, lon, category, radius_m, query=None):
+    """Places near a point, nearest first, each with its distance and direction."""
+    key = settings.get("google_key")
+    found, note = None, ""
+    if key:
+        try:
+            found = google_places(key, lat, lon, category, radius_m, query)
+            source = "Google Places"
+        except NetError as e:
+            note = f"Google Places didn't work ({e}), so these are from OpenStreetMap."
+    if found is None:
+        found = osm_places(lat, lon, category, radius_m, query)
+        source = "OpenStreetMap"
+    seen = set()
+    out = []
+    for p in found:
+        p["miles"] = miles_between(lat, lon, p["lat"], p["lon"])
+        p["dir"] = compass(bearing(lat, lon, p["lat"], p["lon"]))
+        k = (p["name"].lower(), round(p["lat"], 3), round(p["lon"], 3))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(p)
+    out.sort(key=lambda p: p["miles"])
+    if query:
+        # A text search may reach well past the circle; keep what's close.
+        out = [p for p in out if p["miles"] * 1609.344 <= radius_m * 1.5] or out
+    return out[:60], source, note
+
+
+AIRPORTS_URL = "https://davidmegginson.github.io/ourairports-data/airports.csv"
+_airports = []
+
+
+def airport_list():
+    """Airports with passenger flights, from OurAirports (public domain).
+    Downloaded once, kept for 90 days."""
+    import csv
+    if _airports:
+        return _airports
+    path = os.path.join(CACHE_DIR, "airports.csv")
+    try:
+        fresh = time.time() - os.path.getmtime(path) < 90 * 86400
+    except OSError:
+        fresh = False
+    if not fresh:
+        data = http(AIRPORTS_URL, raw=True, timeout=90)
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(path + ".new", "wb") as f:
+            f.write(data)
+        os.replace(path + ".new", path)
+    with open(path, encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            if r.get("scheduled_service") == "yes" and r.get("iata_code") \
+                    and r.get("type") in ("large_airport", "medium_airport", "small_airport"):
+                try:
+                    _airports.append({"name": f"{r['name']} ({r['iata_code']})",
+                                      "iata": r["iata_code"], "big": r["type"] == "large_airport",
+                                      "lat": float(r["latitude_deg"]),
+                                      "lon": float(r["longitude_deg"]),
+                                      "city": r.get("municipality", ""), "kind": "airport"})
+                except ValueError:
+                    continue
+    return _airports
+
+
+def nearest_airports(settings, lat, lon):
+    """The three nearest airports with passenger flights, plus the nearest
+    big one if it isn't among them."""
+    try:
+        ports = airport_list()
+    except (NetError, OSError):
+        ports = []
+    if ports:
+        near = sorted(ports, key=lambda p: miles_between(lat, lon, p["lat"], p["lon"]))
+        out = near[:3]
+        big = next((p for p in near if p["big"]), None)
+        if big and big not in out and miles_between(lat, lon, big["lat"], big["lon"]) < 250:
+            out.append(big)
+        return out
+    for miles in (60, 120, 250):
+        try:
+            got, _, _ = find_places(settings, lat, lon, "Airports", miles * 1609.344)
+        except NetError:
+            got = []
+        big = [p for p in got if p.get("iata") or "airport" in (p["kind"] + p["name"]).lower()]
+        # Airports with an airline code (like SPI or DEN) have passenger flights.
+        coded = [p for p in big if p.get("iata") or re.search(r"\([A-Z]{3}\)", p["name"])]
+        big = coded or big
+        if big:
+            return big[:3]
+    return []
+
+
+# ---------- directions ----------
+
+def google_route(key, origin, dest, mode, metric):
+    def where(p):
+        if p.get("lat") is not None:
+            return {"location": {"latLng": {"latitude": p["lat"], "longitude": p["lon"]}}}
+        return {"address": p["address"]}
+    body = {"origin": where(origin), "destination": where(dest), "travelMode": mode,
+            "units": "METRIC" if metric else "IMPERIAL", "languageCode": "en-US"}
+    if mode == "DRIVE":
+        body["routingPreference"] = "TRAFFIC_AWARE"
+    fields = ("routes.duration,routes.staticDuration,routes.distanceMeters,routes.description,"
+              "routes.warnings,routes.legs.steps.navigationInstruction,"
+              "routes.legs.steps.distanceMeters,routes.legs.steps.transitDetails")
+    d = http("https://routes.googleapis.com/directions/v2:computeRoutes", data=body,
+             headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": fields})
+    routes = d.get("routes") or []
+    if not routes:
+        raise NetError("Google found no route between those places.")
+    r = routes[0]
+    secs = lambda s: int(float(str(s or "0").rstrip("s")))  # noqa: E731
+    steps = []
+    for leg in r.get("legs", []):
+        for s in leg.get("steps", []):
+            text = (s.get("navigationInstruction") or {}).get("instructions", "")
+            td = s.get("transitDetails")
+            if td:
+                line = (td.get("transitLine") or {})
+                name = line.get("nameShort") or line.get("name") or "the bus or train"
+                stops = td.get("stopDetails") or {}
+                a = (stops.get("departureStop") or {}).get("name", "")
+                b = (stops.get("arrivalStop") or {}).get("name", "")
+                text = f"Take {name} from {a} to {b}, {td.get('stopCount', '')} stops. {text}".strip()
+            if text:
+                steps.append((text.replace("\n", ". "), s.get("distanceMeters", 0)))
+    return {"duration": secs(r.get("duration")), "normal": secs(r.get("staticDuration")),
+            "meters": r.get("distanceMeters", 0), "summary": r.get("description", ""),
+            "warnings": r.get("warnings", []), "steps": steps, "source": "Google Maps"}
+
+
+def osrm_step_text(step):
+    m = step.get("maneuver", {})
+    kind, mod = m.get("type", ""), m.get("modifier", "")
+    name = step.get("name") or step.get("ref") or ""
+    onto = f" onto {name}" if name else ""
+    if kind == "depart":
+        return f"Head {compass(m.get('bearing_after', 0))}" + (f" on {name}" if name else "")
+    if kind == "arrive":
+        side = f". It's on the {mod}" if mod in ("left", "right") else ""
+        return "Arrive at your destination" + side
+    if kind in ("roundabout", "rotary", "roundabout turn"):
+        ex = m.get("exit")
+        return f"At the roundabout, take exit {ex}{onto}" if ex else f"Go around the roundabout{onto}"
+    if kind == "merge":
+        return f"Merge {mod}{onto}".replace("  ", " ")
+    if kind == "on ramp":
+        return f"Take the ramp on the {mod}{onto}" if mod else f"Take the ramp{onto}"
+    if kind == "off ramp":
+        return f"Take the exit on the {mod}{onto}" if mod else f"Take the exit{onto}"
+    if kind == "fork":
+        return f"Keep {mod} at the fork{onto}"
+    if kind == "end of road":
+        return f"At the end of the road, turn {mod}{onto}"
+    if kind in ("continue", "new name"):
+        return f"Continue{(' ' + mod) if mod and mod != 'straight' else ''}{onto}"
+    if mod == "uturn":
+        return f"Make a U-turn{onto}"
+    if mod == "straight":
+        return f"Go straight{onto}"
+    return f"Turn {mod}{onto}" if mod else f"Continue{onto}"
+
+
+def osrm_route(origin, dest, mode):
+    profile = {"DRIVE": "routed-car", "WALK": "routed-foot", "BICYCLE": "routed-bike"}[mode]
+    url = (f"https://routing.openstreetmap.de/{profile}/route/v1/driving/"
+           f"{origin['lon']},{origin['lat']};{dest['lon']},{dest['lat']}")
+    d = http(url, {"overview": "false", "steps": "true"})
+    if d.get("code") != "Ok" or not d.get("routes"):
+        raise NetError("No route was found between those places.")
+    r = d["routes"][0]
+    steps = []
+    for leg in r.get("legs", []):
+        for s in leg.get("steps", []):
+            steps.append((osrm_step_text(s), s.get("distance", 0)))
+    names = [s.get("name") for leg in r.get("legs", []) for s in leg.get("steps", [])
+             if s.get("name") and s.get("distance", 0) > 1000]
+    summary = ", ".join(dict.fromkeys(names[:3]))
+    return {"duration": r.get("duration", 0), "normal": None, "meters": r.get("distance", 0),
+            "summary": summary, "warnings": [], "steps": steps, "source": "OpenStreetMap"}
+
+
+def route(settings, origin, dest, mode):
+    key, metric = settings.get("google_key"), settings.get("metric")
+    if key:
+        try:
+            return google_route(key, origin, dest, mode, metric)
+        except NetError as e:
+            if mode == "TRANSIT":
+                raise
+            note = f"Google directions didn't work ({e}), so these are from OpenStreetMap."
+            r = osrm_route(origin, dest, mode)
+            r["note"] = note
+            return r
+    if mode == "TRANSIT":
+        raise NetError("Bus and train directions need a Google key. Add one on the Settings page.")
+    return osrm_route(origin, dest, mode)
+
+
+def flight_estimate(miles):
+    """Rough time in the air: about 500 miles an hour, plus half an hour
+    for taking off, climbing and landing."""
+    return (miles / 500 + 0.5) * 3600
+
+
+# ---------- map pictures ----------
+
+MAP_W, MAP_H = 640, 420
+
+
+def meters_per_pixel(lat, zoom):
+    return 156543.03392 * math.cos(math.radians(lat)) / (2 ** zoom)
+
+
+def world_px(lat, lon, zoom):
+    n = 256 * 2 ** zoom
+    x = (lon + 180) / 360 * n
+    lat = max(-85.05, min(85.05, lat))
+    y = (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n
+    return x, y
+
+
+def google_static_map(key, lat, lon, zoom, marks):
+    params = [("center", f"{lat},{lon}"), ("zoom", zoom), ("size", f"{MAP_W}x{MAP_H}"),
+              ("key", key)]
+    for m in marks:
+        params.append(("markers", f"color:{m['color']}|label:{m['label']}|{m['lat']},{m['lon']}"))
+    url = "https://maps.googleapis.com/maps/api/staticmap?" + urllib.parse.urlencode(params)
+    data = http(url, raw=True)
+    if not data.startswith(b"\x89PNG") and not data.startswith(b"\xff\xd8"):
+        raise NetError("Google Static Maps didn't send a picture.")
+    return data
+
+
+def osm_tile(z, x, y):
+    path = os.path.join(CACHE_DIR, "tiles", str(z), str(x), f"{y}.png")
+    try:
+        if time.time() - os.path.getmtime(path) < 14 * 86400:
+            with open(path, "rb") as f:
+                return f.read()
+    except OSError:
+        pass
+    data = http(f"https://tile.openstreetmap.org/{z}/{x}/{y}.png", raw=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+    return data
+
+
+def osm_static_map(lat, lon, zoom, marks, center_mark):
+    import cairo
+    cx, cy = world_px(lat, lon, zoom)
+    left, top = cx - MAP_W / 2, cy - MAP_H / 2
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, MAP_W, MAP_H)
+    cr = cairo.Context(surf)
+    cr.set_source_rgb(0.9, 0.9, 0.9)
+    cr.paint()
+    n = 2 ** zoom
+    for tx in range(int(left // 256), int((left + MAP_W) // 256) + 1):
+        for ty in range(int(top // 256), int((top + MAP_H) // 256) + 1):
+            if not 0 <= ty < n:
+                continue
+            try:
+                png = osm_tile(zoom, tx % n, ty)
+            except NetError:
+                continue
+            tile = cairo.ImageSurface.create_from_png(io.BytesIO(png))
+            cr.set_source_surface(tile, tx * 256 - left, ty * 256 - top)
+            cr.paint()
+    cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(11)
+    colors = {"red": (0.85, 0.1, 0.1), "blue": (0.1, 0.3, 0.85)}
+    for m in marks:
+        x, y = world_px(m["lat"], m["lon"], zoom)
+        x, y = x - left, y - top
+        if not (-10 < x < MAP_W + 10 and -10 < y < MAP_H + 10):
+            continue
+        cr.arc(x, y, 9, 0, 2 * math.pi)
+        cr.set_source_rgb(*colors.get(m["color"], (0.1, 0.3, 0.85)))
+        cr.fill_preserve()
+        cr.set_source_rgb(1, 1, 1)
+        cr.set_line_width(2)
+        cr.stroke()
+        ext = cr.text_extents(m["label"])
+        cr.move_to(x - ext.width / 2 - ext.x_bearing, y - ext.height / 2 - ext.y_bearing)
+        cr.show_text(m["label"])
+    if center_mark:
+        cr.set_source_rgb(0, 0, 0)
+        cr.set_line_width(2)
+        cr.arc(MAP_W / 2, MAP_H / 2, 14, 0, 2 * math.pi)
+        cr.stroke()
+    cr.set_font_size(10)
+    cr.set_source_rgba(1, 1, 1, 0.8)
+    cr.rectangle(MAP_W - 185, MAP_H - 16, 185, 16)
+    cr.fill()
+    cr.set_source_rgb(0, 0, 0)
+    cr.move_to(MAP_W - 180, MAP_H - 4)
+    cr.show_text("© OpenStreetMap contributors")
+    out = io.BytesIO()
+    surf.write_to_png(out)
+    return out.getvalue()
+
+
+def make_map(settings, lat, lon, zoom, marks, center_mark):
+    key = settings.get("google_key")
+    if key:
+        try:
+            return google_static_map(key, lat, lon, zoom, marks), "Google Maps"
+        except NetError:
+            pass
+    return osm_static_map(lat, lon, zoom, marks, center_mark), "OpenStreetMap"
+
+
+# ---------- the program ----------
+
+HELP = """Talking Maps help
+
+Read this with the Up and Down arrow keys. Press Escape to close it. You can open it again any time with F1, or from the Help section.
+
+Getting around
+The window has a list of sections on the left: Weather, Alerts, Map, Nearby, Directions, Places, Settings and Help.
+Up and Down arrows: pick a section. It shows right away.
+Right arrow or Enter: go into the section you picked.
+Escape: come back to the list of sections.
+Inside a section, Up and Down arrows move to the previous and next control. On buttons and check boxes, Left and Right arrows do the same.
+Tab and Shift+Tab also move to the next and previous control, everywhere in the window.
+Text boxes, lists, choice boxes and the map keep their own arrow keys. For example, in a list the arrows move through the list, and Tab leaves it.
+
+The settings menu
+Press Alt by itself, then let go, to open the settings menu. F10 opens it too.
+Up and Down arrows move through it. Enter or Space turns a setting on or off. Escape closes it.
+It has units, the kinds of alerts, notifications, speaking alerts aloud, and showing this help every time Talking Maps starts. All Settings takes you to the Settings section, for the Google key and the rest.
+
+Other keys
+Control+1 to Control+8: go straight into a section.
+Control+Page Down and Control+Page Up: next and previous section.
+Alt+L: the Location list at the top, to switch between your saved places.
+F5: get the weather and alerts again.
+F2: say the weather for this place.
+F3: say where you are.
+F4: say the alerts for this place.
+F1: this help.
+Control+Q: quit. Closing the window leaves Talking Maps watching for alerts, unless you turn that off in the settings menu.
+
+Getting started
+First save a place. Go to Places, type your address, a city and state, or a zip code, and press Enter. Or press Use My Location. Pick the right address in the list with the arrows, type a name such as Home, and press Enter to save it. Then the Weather section fills in.
+
+Weather: read it with the arrow keys. It has the weather now, the rain outlook, the next 12 hours and 7 days.
+
+Alerts: weather alerts for this place, and your recent notifications.
+
+Map: go in, and the map itself has the keyboard. The arrow keys move the map north, south, east and west, and say where you moved to. Plus and minus zoom in and out. Enter says the address at the middle of the map. Home goes back to your place. N finds places near the middle of the map. Tab moves on to the buttons.
+
+Nearby: pick a kind of place, or type a name such as Dunkin or Krispy Kreme, then press Enter. The list is nearest first, with the distance and direction. Press Enter on a place for turn-by-turn directions to it.
+
+Directions: type where to go, pick how to travel, then press Get Directions. Directions to Nearest finds the nearest place with that name, such as the nearest Dunkin, and gives directions there. For a city in another state, choose Flying to hear the straight-line distance, the nearest airports and about how long the flight takes. Watch This Route sends traffic alerts when the drive is slower than usual (needs a Google key).
+
+Places: find and save places. Each saved place gets weather, rain, sunny day and severe weather alerts.
+"""
+
+
+def run():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import Gtk, Gdk, GdkPixbuf, Gio, GLib
+
+    def bg(work, done):
+        """Run work() away from the window; then done(result, error) in it."""
+        def go():
+            try:
+                res, err = work(), None
+            except Exception as e:  # noqa: BLE001
+                res, err = None, e
+            GLib.idle_add(lambda: done(res, err) and False)
+        threading.Thread(target=go, daemon=True).start()
+
+    def reader(name):
+        """A read-only text area the arrow keys can read through."""
+        tv = Gtk.TextView(editable=False, cursor_visible=True, wrap_mode=Gtk.WrapMode.WORD)
+        tv.set_left_margin(6)
+        tv.set_right_margin(6)
+        tv.get_accessible().set_name(name)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.add(tv)
+        sw.set_vexpand(True)
+        return tv, sw
+
+    def set_text(tv, text):
+        buf = tv.get_buffer()
+        buf.set_text(text)
+        buf.place_cursor(buf.get_start_iter())
+
+    def labeled(text, widget, expand=True):
+        box = Gtk.Box(spacing=6)
+        lab = Gtk.Label.new_with_mnemonic(text)
+        lab.set_mnemonic_widget(widget)
+        widget.get_accessible().set_name(text.replace("_", "").rstrip(":"))
+        box.pack_start(lab, False, False, 0)
+        box.pack_start(widget, expand, expand, 0)
+        return box
+
+    def button(text, handler, name=None):
+        b = Gtk.Button.new_with_mnemonic(text)
+        b.connect("clicked", lambda *_: handler())
+        if name:
+            b.get_accessible().set_name(name)
+        return b
+
+    def listbox(name):
+        lb = Gtk.ListBox()
+        lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
+        lb.get_accessible().set_name(name)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.add(lb)
+        sw.set_vexpand(True)
+        return lb, sw
+
+    def fill_list(lb, items, empty):
+        for row in lb.get_children():
+            lb.remove(row)
+        if not items:
+            items = [(empty, None)]
+        for text, data in items:
+            row = Gtk.ListBoxRow()
+            lab = Gtk.Label(label=text, xalign=0)
+            lab.set_line_wrap(True)
+            lab.set_margin_start(6)
+            lab.set_margin_top(3)
+            lab.set_margin_bottom(3)
+            row.add(lab)
+            row.get_accessible().set_name(text)
+            row.data = data
+            lb.add(row)
+        lb.show_all()
+        first = lb.get_row_at_index(0)
+        if first:
+            lb.select_row(first)
+
+    def selected(lb):
+        row = lb.get_selected_row()
+        return getattr(row, "data", None) if row else None
+
+    def page_box():
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_border_width(8)
+        return box
+
+    # ----- the application: settings, the alert checks, notifications -----
+
+    class App(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id=APP_ID,
+                             flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+            s = dict(DEFAULTS)
+            s.update(load_json(SETTINGS, {}))
+            self.settings = s
+            self.state = load_json(STATE, {})
+            for k in ("seen_alerts", "rain", "sunny", "traffic"):
+                self.state.setdefault(k, {})
+            self.state.setdefault("history", [])
+            self.win = None
+            self.held = False
+            self.timer = None
+            self.checking = False
+            self.cache = {}        # place key: {"weather", "alerts", "when"}
+            self.traffic_now = {}  # route name: what the traffic is like
+
+        def save(self):
+            save_json(SETTINGS, self.settings)
+
+        def save_state(self):
+            self.state["history"] = self.state["history"][-200:]
+            save_json(STATE, self.state)
+
+        def do_command_line(self, cmd):
+            args = cmd.get_arguments()[1:]
+            if "--help" in args or "-h" in args:
+                cmd.print_literal(f"{NAME} {VERSION}\n  talking-maps               open the window\n"
+                                  "  talking-maps --background  only watch for alerts\n")
+                return 0
+            if "--background" in args and self.win is None:
+                if not self.held:
+                    self.hold()
+                    self.held = True
+                self.start_checks()
+            else:
+                self.activate()
+            return 0
+
+        def do_activate(self):
+            if self.win is None:
+                self.win = Window(self)
+            self.win.show_all()
+            self.win.present()
+            self.start_checks()
+
+        def start_checks(self, first_in=5):
+            if self.timer:
+                GLib.source_remove(self.timer)
+            minutes = max(5, int(self.settings.get("check_minutes", 15)))
+            self.timer = GLib.timeout_add_seconds(minutes * 60, self.on_timer)
+            GLib.timeout_add_seconds(first_in, lambda: self.check_all() and False)
+
+        def on_timer(self):
+            self.check_all()
+            return True
+
+        def check_all(self, manual=False):
+            """Look at every saved place and watched route, away from the
+            window, then decide what to tell the user."""
+            if self.checking:
+                return
+            s = json.loads(json.dumps(self.settings))
+            if not s["places"] and not s["routes"]:
+                return
+            self.checking = True
+
+            def work():
+                places, routes = {}, {}
+                for p in s["places"]:
+                    w = a = err = None
+                    try:
+                        w = get_weather(s, p["lat"], p["lon"])
+                        if s["alert_severe"]:
+                            a = get_alerts(s, p)
+                    except Exception as e:  # noqa: BLE001
+                        err = why(e)
+                    places[place_key(p)] = (p, w, a, err)
+                if s["google_key"] and s["alert_traffic"]:
+                    for r in s["routes"]:
+                        try:
+                            routes[r["name"]] = (r, route(s, r["from"], r["to"], "DRIVE"), None)
+                        except Exception as e:  # noqa: BLE001
+                            routes[r["name"]] = (r, None, why(e))
+                return places, routes
+
+            def done(res, err):
+                self.checking = False
+                if err:
+                    if manual and self.win:
+                        self.win.say(f"Checking failed: {why(err)}")
+                    return
+                self.evaluate(*res, manual=manual)
+            bg(work, done)
+
+        def evaluate(self, places, routes, manual=False):
+            s, st = self.settings, self.state
+            now = time.time()
+            today = dt.date.today().isoformat()
+            unit = "°C" if s["metric"] else "°F"
+            told = 0
+            for k, (p, w, alerts, err) in places.items():
+                name = p.get("name") or p.get("city") or "your place"
+                if err:
+                    continue
+                self.cache[k] = {"weather": w, "alerts": alerts, "when": now}
+                # Severe weather: tell about each alert once.
+                if alerts is not None:
+                    seen = set(st["seen_alerts"].get(k, []))
+                    for a in alerts:
+                        if a["id"] not in seen:
+                            body = a["title"]
+                            if a.get("ends"):
+                                body += f" Until {a['ends']}."
+                            if a.get("instruction"):
+                                body += " " + a["instruction"][:300]
+                            urgent = a.get("severity") in ("severe", "extreme")
+                            self.notify(f"Weather alert for {name}", body, urgent)
+                            told += 1
+                    st["seen_alerts"][k] = [a["id"] for a in alerts]
+                if not w:
+                    continue
+                n = w["now"]
+                # Rain: tell when it starts, or is likely within 2 hours.
+                if s["alert_rain"]:
+                    r = st["rain"].setdefault(k, {"active": False, "at": 0})
+                    raining = n["kind"] in ("rain", "storm")
+                    soon = next((h for h in w["hours"][1:3]
+                                 if h["kind"] in ("rain", "storm") or h["rain_chance"] >= 60), None)
+                    if raining or soon:
+                        if not r["active"] and now - r["at"] > 3 * 3600:
+                            if raining:
+                                body = f"It's raining at {name} now: {n['text']}, {n['temp']}{unit}."
+                            else:
+                                body = (f"Rain is likely at {name} around {soon['label']}, "
+                                        f"{soon['rain_chance']} percent chance, about "
+                                        f"{soon['temp']}{unit}. Now it's {n['temp']}{unit}.")
+                            self.notify(f"Rain at {name}", body)
+                            told += 1
+                            r.update(active=True, at=now)
+                    else:
+                        r["active"] = False
+                # Sunny: once a day, when it's nice out.
+                if s["alert_sunny"] and st["sunny"].get(k) != today:
+                    lo, hi = s["nice_min_f"], s["nice_max_f"]
+                    if s["metric"]:
+                        lo, hi = (lo - 32) * 5 / 9, (hi - 32) * 5 / 9
+                    dry = all(h["rain_chance"] < 20 for h in w["hours"][:3])
+                    hour = dt.datetime.now().hour
+                    if (n["is_day"] and n["kind"] == "clear" and n["temp"] is not None
+                            and lo <= n["temp"] <= hi and dry and 8 <= hour <= 18):
+                        self.notify(f"Nice day at {name}",
+                                    f"It's nice outside at {name}: {n['text']} and "
+                                    f"{n['temp']}{unit}. No rain expected soon.")
+                        told += 1
+                        st["sunny"][k] = today
+            # Traffic on watched routes.
+            for rname, (r, res, err) in routes.items():
+                if err or not res:
+                    self.traffic_now[rname] = f"Couldn't check: {err}"
+                    continue
+                delay = max(0, res["duration"] - (res["normal"] or res["duration"]))
+                self.traffic_now[rname] = (
+                    f"{fmt_duration(res['duration'])} now"
+                    + (f", {fmt_duration(delay)} slower than usual" if delay >= 60 else ", traffic is normal"))
+                t = st["traffic"].setdefault(rname, {"at": 0, "delay": 0})
+                if delay >= s["traffic_minutes"] * 60:
+                    if now - t["at"] > 45 * 60 or delay > t["delay"] + 600:
+                        self.notify(f"Traffic on {rname}",
+                                    f"The drive is {fmt_duration(delay)} slower than usual. "
+                                    f"It takes {fmt_duration(res['duration'])} now"
+                                    + (f", via {res['summary']}" if res["summary"] else "") + ".",
+                                    delay >= 20 * 60)
+                        told += 1
+                        t.update(at=now, delay=delay)
+                elif delay < 300:
+                    t.update(at=0, delay=0)
+            self.save_state()
+            if self.win:
+                self.win.after_check(places)
+                if manual:
+                    self.win.say(f"Checked every place. {told} new alert"
+                                 + ("" if told == 1 else "s") + ".")
+
+        def notify(self, title, body, urgent=False):
+            stamp = dt.datetime.now().strftime("%A %-I:%M %p")
+            self.state["history"].append({"when": stamp, "title": title, "body": body})
+            if self.settings["notify"]:
+                n = Gio.Notification.new(title)
+                n.set_body(body)
+                if urgent:
+                    n.set_priority(Gio.NotificationPriority.URGENT)
+                self.send_notification(None, n)
+            if self.settings["speak_alerts"]:
+                if self.win and self.win.get_visible():
+                    self.win.speak(f"{title}. {body}")
+                else:
+                    spd_say(f"{title}. {body}")
+            if self.win:
+                self.win.show_history()
+
+    # ----- the window -----
+
+    class Window(Gtk.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title=NAME)
+            self.app = app
+            self.s = app.settings
+            self.set_default_size(900, 680)
+            self.weather = None
+            self.alerts = []
+            self.found = []          # places found on the Places page
+            self.near = []           # places on the Nearby page
+            self.map_center = None
+            self.map_zoom = 15
+            self.map_timer = None
+            self.where_timer = None
+            self.map_shown_for = None
+            self.dest_pick = None    # (text, place) chosen from Nearby
+            self.from_auto = ""
+            self.filling = False
+            self.announce_ok = self.check_announce()
+
+            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.add(outer)
+            top = Gtk.Box(spacing=6)
+            top.set_border_width(6)
+            self.loc = Gtk.ComboBoxText()
+            self.loc.connect("changed", self.on_location)
+            top.pack_start(labeled("_Location:", self.loc), True, True, 0)
+            top.pack_start(button("_Refresh", self.refresh, "Refresh, F5"), False, False, 0)
+            outer.pack_start(top, False, False, 0)
+
+            # The section list on the left: Up and Down arrows pick a
+            # section, and it shows at once on the right. Right arrow,
+            # Enter or Tab goes into it; Escape comes back to the list.
+            middle = Gtk.Box(spacing=6)
+            middle.set_border_width(6)
+            outer.pack_start(middle, True, True, 0)
+            side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            side_label = Gtk.Label(label="Sections", xalign=0)
+            side.pack_start(side_label, False, False, 0)
+            self.sections = Gtk.ListBox()
+            self.sections.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            self.sections.get_accessible().set_name("Sections")
+            self.sections.get_accessible().set_description(
+                "Up and Down arrows pick a section. Right arrow or Enter goes into it. "
+                "Escape comes back here. Alt opens the settings menu.")
+            self.sections.set_size_request(170, -1)
+            self.sections.connect("row-selected", self.on_section)
+            self.sections.connect("row-activated", lambda *_: self.enter_page())
+            side.pack_start(self.sections, True, True, 0)
+            middle.pack_start(side, False, False, 0)
+            middle.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+            self.stack = Gtk.Stack()
+            self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
+            middle.pack_start(self.stack, True, True, 0)
+            self.book = self.Book(self)
+            self.pages = []
+            self.build_weather()
+            self.build_alerts()
+            self.build_map()
+            self.build_nearby()
+            self.build_directions()
+            self.build_places()
+            self.build_settings()
+            self.build_help()
+            self.menu = None
+            self.alt_alone = False
+
+            self.status = Gtk.Label(xalign=0, label="")
+            self.status.set_line_wrap(True)
+            self.status.set_margin_start(6)
+            self.status.set_margin_bottom(4)
+            outer.pack_start(self.status, False, False, 0)
+
+            self.connect("key-press-event", self.on_key)
+            self.connect("key-release-event", self.on_key_up)
+            self.connect("focus-out-event", lambda *_: setattr(self, "alt_alone", False))
+            self.connect("delete-event", self.on_close)
+            self.fill_locations()
+            self.show_history()
+            self.fill_routes()
+            if self.s["places"]:
+                self.from_auto = self.place()["address"]
+                self.from_entry.set_text(self.from_auto)
+                self.book.set_current_page(0)
+                self.refresh()
+            else:
+                self.book.set_current_page(5)
+            first_time = not self.app.state.get("seen_help")
+            if first_time or self.s.get("help_at_start"):
+                GLib.timeout_add(600, lambda: self.first_help(first_time) and False)
+            else:
+                GLib.idle_add(lambda: self.start_focus() and False)
+
+        def start_focus(self):
+            """Where the keyboard starts: the Weather section, or the address
+            box when no place is saved yet. Says what to do next."""
+            if self.s["places"]:
+                self.book.set_current_page(0)
+                self.sections.get_row_at_index(0).grab_focus()
+                self.say(f"{NAME}. Up and Down arrows pick a section, Right arrow goes in. "
+                         "Alt for settings, F1 for help.")
+            else:
+                self.book.set_current_page(5)
+                self.find_entry.grab_focus()
+                self.say("Let's save your first place. Type your address, city and state, "
+                         "or zip code, then press Enter. Down arrow moves on to the Search "
+                         "and Use My Location buttons.")
+
+        def first_help(self, first_time):
+            if first_time:
+                self.app.state["seen_help"] = True
+                self.app.save_state()
+            self.show_help()
+            self.start_focus()
+
+        class Book:
+            """Picks which section shows. Same calls as the old tabs."""
+            def __init__(self, win):
+                self.win = win
+
+            def get_current_page(self):
+                row = self.win.sections.get_selected_row()
+                return row.get_index() if row else 0
+
+            def set_current_page(self, n):
+                row = self.win.sections.get_row_at_index(n)
+                if row:
+                    self.win.sections.select_row(row)
+
+        def add_page(self, title, widget, first_focus):
+            widget.show_all()  # the stack only shows children that are shown
+            self.stack.add_named(widget, title)
+            row = Gtk.ListBoxRow()
+            lab = Gtk.Label(label=title, xalign=0)
+            lab.set_margin_start(6)
+            lab.set_margin_top(4)
+            lab.set_margin_bottom(4)
+            row.add(lab)
+            row.get_accessible().set_name(title)
+            row.get_accessible().set_description("Right arrow or Enter goes in.")
+            self.sections.add(row)
+            self.pages.append((title, first_focus))
+
+        def on_section(self, _lb, row):
+            if row is None:
+                return
+            num = row.get_index()
+            title, first = self.pages[num]
+            # If the keyboard was inside the old section, move it into the
+            # new one, so it is never left on something hidden.
+            focus = self.get_focus()
+            inside = focus is not None and focus.is_ancestor(self.stack)
+            self.stack.set_visible_child_name(title)
+            self.on_switch_page(None, None, num)
+            if inside:
+                GLib.idle_add(lambda: first.grab_focus() and False)
+
+        def enter_page(self):
+            _title, first = self.pages[self.book.get_current_page()]
+            first.grab_focus()
+
+        def back_to_sections(self):
+            row = self.sections.get_selected_row()
+            if row:
+                row.grab_focus()
+
+        def step_focus(self, forward):
+            """Move to the next or previous control in this section (or in
+            the top bar). Stays put at the first and last one."""
+            focus = self.get_focus()
+            page = self.stack.get_visible_child()
+            area = page if focus is not None and focus.is_ancestor(page) else self
+            d = Gtk.DirectionType.TAB_FORWARD if forward else Gtk.DirectionType.TAB_BACKWARD
+            if area is self:
+                self.child_focus(d)
+            elif not area.child_focus(d):
+                if focus:
+                    focus.grab_focus()
+                self.speak("Last item. Escape goes back to the sections."
+                           if forward else "First item. Escape goes back to the sections.")
+
+        # ----- speech and status -----
+
+        def check_announce(self):
+            try:
+                from gi.repository import Atk, GObject
+                return "announcement" in GObject.signal_list_names(Atk.Object)
+            except (ImportError, ValueError):
+                return False
+
+        def speak(self, text):
+            if self.announce_ok and self.is_active():
+                try:
+                    self.get_accessible().emit("announcement", text)
+                    return
+                except Exception:  # noqa: BLE001
+                    pass
+            spd_say(text)
+
+        def say(self, text, speak=True):
+            self.status.set_text(text)
+            if speak:
+                self.speak(text)
+
+        def on_key(self, _w, event):
+            key = Gdk.keyval_name(event.keyval)
+            mods = event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+                                  | Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SUPER_MASK)
+            ctrl = event.state & Gdk.ModifierType.CONTROL_MASK
+            # A tap of Alt by itself opens the settings menu (on release).
+            self.alt_alone = key in ("Alt_L", "Alt_R") and not mods
+            if ctrl and key in [str(i) for i in range(1, len(self.pages) + 1)]:
+                self.book.set_current_page(int(key) - 1)
+                GLib.idle_add(lambda: self.enter_page() and False)
+                return True
+            if ctrl and key in ("Page_Down", "Page_Up"):
+                n = self.book.get_current_page() + (1 if key == "Page_Down" else -1)
+                self.book.set_current_page(n % len(self.pages))
+                self.back_to_sections()
+                return True
+            if ctrl and key in ("q", "Q"):
+                self.app.quit()
+                return True
+            if not mods and self.arrow_key(key):
+                return True
+            if key == "F10" and not mods:
+                self.open_menu(event)
+            elif key == "F1":
+                self.show_help()
+            elif key == "F2":
+                self.speak(self.weather_summary())
+            elif key == "F3":
+                self.speak(self.where_am_i())
+            elif key == "F4":
+                self.speak(self.alerts_summary())
+            elif key == "F5":
+                self.refresh()
+            else:
+                return False
+            return True
+
+        def arrow_key(self, key):
+            """Arrow keys, Escape and Enter, for moving around. Text, lists,
+            choice boxes, number boxes and the map keep their own arrows."""
+            focus = self.get_focus()
+            if focus is None:
+                return False
+            in_page = focus.is_ancestor(self.stack)
+            if key == "Escape" and in_page:
+                self.back_to_sections()
+                return True
+            if isinstance(focus, Gtk.ListBoxRow) and focus.is_ancestor(self.sections):
+                if key in ("Right", "KP_Right"):
+                    self.enter_page()
+                    return True
+                return False
+            # A choice box's inside button keeps Up and Down for its choices.
+            in_combo = focus.get_ancestor(Gtk.ComboBox) is not None
+            buttons = isinstance(focus, (Gtk.Button, Gtk.Switch)) and not in_combo
+            if isinstance(focus, Gtk.Entry) and not isinstance(focus, Gtk.SpinButton):
+                moves = {"Up": False, "Down": True}
+            elif buttons:
+                moves = {"Up": False, "Down": True, "Left": False, "Right": True}
+            else:
+                return False
+            key = key.replace("KP_", "")
+            if key not in moves:
+                return False
+            self.step_focus(moves[key])
+            return True
+
+        def on_key_up(self, _w, event):
+            key = Gdk.keyval_name(event.keyval)
+            if key in ("Alt_L", "Alt_R") and self.alt_alone:
+                self.alt_alone = False
+                self.open_menu(event)
+                return True
+            return False
+
+        # ----- the settings menu (Alt or F10) -----
+
+        def open_menu(self, event=None):
+            if self.menu:
+                self.menu.destroy()
+            m = Gtk.Menu()
+            m.get_accessible().set_name("Settings menu")
+            self.menu = m
+
+            def item(text, fn):
+                it = Gtk.MenuItem.new_with_mnemonic(text)
+                it.connect("activate", lambda *_: GLib.idle_add(lambda: fn() and False))
+                m.append(it)
+
+            def check(text, on, fn):
+                it = Gtk.CheckMenuItem.new_with_mnemonic(text)
+                it.set_active(bool(on))
+                it.connect("toggled", lambda w: fn(w.get_active()))
+                m.append(it)
+
+            def opt(key):
+                return lambda on: self.opt_checks[key].set_active(on)
+
+            check("_Metric units (°C and kilometers)", self.s["metric"],
+                  lambda on: self.units.set_active(1 if on else 0))
+            check("Severe _weather alerts", self.s["alert_severe"], opt("alert_severe"))
+            check("R_ain alerts", self.s["alert_rain"], opt("alert_rain"))
+            check("Sunn_y day alerts", self.s["alert_sunny"], opt("alert_sunny"))
+            check("Tra_ffic alerts", self.s["alert_traffic"], opt("alert_traffic"))
+            check("Show desktop _notifications", self.s["notify"], opt("notify"))
+            check("S_peak alerts aloud", self.s["speak_alerts"], opt("speak_alerts"))
+            check("_Keep watching for alerts when the window is closed",
+                  self.s["keep_watching"], opt("keep_watching"))
+            check("Show _help every time Talking Maps starts", self.s.get("help_at_start"),
+                  lambda on: self.set_opt("help_at_start", on))
+            m.append(Gtk.SeparatorMenuItem())
+            item("All _settings and Google key...", lambda: (
+                self.book.set_current_page(6), self.enter_page()))
+            item("_Check all places for alerts now", lambda: (
+                self.say("Checking every place..."), self.app.check_all(manual=True)))
+            item("Keyboard _help (F1)", self.show_help)
+            item("_Quit (Control Q)", self.app.quit)
+            m.show_all()
+            m.popup_at_widget(self.loc, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, event)
+            m.select_first(True)
+
+        def on_close(self, *_):
+            if self.s["keep_watching"]:
+                self.hide()
+                spd_say(f"{NAME} is still watching for alerts. Open it again to see them, "
+                        "or press Control Q in it to quit.")
+                return True
+            self.app.quit()
+            return False
+
+        def on_switch_page(self, _book, _page, num):
+            if num == 2 and self.place() and self.map_shown_for != place_key(self.place()):
+                self.map_home(say=False)
+            if num == 3 and not self.near and self.place():
+                GLib.idle_add(lambda: self.find_nearby(say=False) and False)
+
+        def show_help(self):
+            d = Gtk.Dialog(title=f"{NAME} help", transient_for=self, modal=True)
+            d.add_button("_Close", Gtk.ResponseType.CLOSE)
+            d.set_default_size(620, 520)
+            tv, sw = reader("Help. Read it with the arrow keys. Escape closes it.")
+            set_text(tv, HELP)
+            d.get_content_area().pack_start(sw, True, True, 0)
+            d.show_all()
+            tv.grab_focus()
+            d.run()
+            d.destroy()
+
+        # ----- the location list -----
+
+        def place(self):
+            pl = self.s["places"]
+            if not pl:
+                return None
+            i = min(max(0, self.s.get("current", 0)), len(pl) - 1)
+            return pl[i]
+
+        def fill_locations(self):
+            self.filling = True
+            self.loc.remove_all()
+            for p in self.s["places"]:
+                self.loc.append_text(f"{p['name']}: {p['address']}")
+            if self.s["places"]:
+                self.loc.set_active(min(self.s.get("current", 0), len(self.s["places"]) - 1))
+            self.filling = False
+            self.fill_saved()
+
+        def on_location(self, combo):
+            if self.filling or combo.get_active() < 0:
+                return
+            self.s["current"] = combo.get_active()
+            self.app.save()
+            self.near = []
+            fill_list(self.near_list, [], "Press Find to look for places near here.")
+            p = self.place()
+            frm = self.from_entry.get_text()
+            if not frm or frm == self.from_auto:
+                self.from_auto = p["address"]
+                self.from_entry.set_text(self.from_auto)
+            if self.book.get_current_page() == 2:
+                self.map_home(say=False)
+            self.refresh()
+
+        def refresh(self):
+            p = self.place()
+            if not p:
+                self.say("Save a place first, on the Places page.")
+                return
+            self.say(f"Getting the weather for {p['name']}...", speak=False)
+            s = self.s
+
+            def work():
+                w = get_weather(s, p["lat"], p["lon"])
+                try:
+                    a, aerr = get_alerts(s, p), None
+                except NetError as e:
+                    a, aerr = [], str(e)
+                return w, a, aerr
+
+            def done(res, err):
+                if err:
+                    set_text(self.weather_view, f"Couldn't get the weather. {why(err)}")
+                    self.say(why(err))
+                    return
+                self.weather, self.alerts, aerr = res
+                self.show_weather(p)
+                self.show_alerts(p, aerr)
+                n = len(self.alerts)
+                self.say(f"Weather for {p['name']}: {self.weather['now']['text']}, "
+                         f"{self.weather['now']['temp']} degrees."
+                         + (f" {n} weather alert{'s' if n != 1 else ''}." if n else ""),
+                         speak=self.is_active())
+            bg(work, done)
+
+        def after_check(self, places):
+            p = self.place()
+            if p and place_key(p) in places:
+                _, w, a, err = places[place_key(p)]
+                if w and not err:
+                    self.weather = w
+                    self.show_weather(p)
+                if a is not None and not err:
+                    self.alerts = a
+                    self.show_alerts(p, None)
+            self.fill_routes()
+
+        # ----- Weather page -----
+
+        def build_weather(self):
+            box = page_box()
+            self.weather_view, sw = reader("Weather")
+            box.pack_start(sw, True, True, 0)
+            row = Gtk.Box(spacing=6)
+            row.pack_start(button("_Speak Weather", lambda: self.speak(self.weather_summary()),
+                                  "Speak weather, F2"), False, False, 0)
+            row.pack_start(button("_Where Am I", lambda: self.speak(self.where_am_i()),
+                                  "Where am I, F3"), False, False, 0)
+            box.pack_start(row, False, False, 0)
+            set_text(self.weather_view, "No weather yet. Save a place on the Places page.")
+            self.add_page("Weather", box, self.weather_view)
+
+        def unit(self):
+            return "°C" if self.s["metric"] else "°F"
+
+        def rain_outlook(self):
+            w = self.weather
+            if not w:
+                return ""
+            n = w["now"]
+            if n["kind"] in ("rain", "storm"):
+                dry = next((h for h in w["hours"][1:13]
+                            if h["kind"] not in ("rain", "storm") and h["rain_chance"] < 40), None)
+                return (f"It's raining now, {n['temp']}{self.unit()}."
+                        + (f" It should stop around {dry['label']}." if dry else
+                           " It looks like it will keep raining for a while."))
+            wet = next((h for h in w["hours"][1:13]
+                        if h["kind"] in ("rain", "storm") or h["rain_chance"] >= 50), None)
+            if wet:
+                return (f"Rain is likely around {wet['label']}, {wet['rain_chance']} percent "
+                        f"chance, at about {wet['temp']}{self.unit()}.")
+            day = next((d for d in w["days"][1:] if d["rain_chance"] >= 50), None)
+            if day:
+                return (f"No rain expected in the next 12 hours. The next rainy day looks like "
+                        f"{day['label']}, {day['rain_chance']} percent chance.")
+            return "No rain expected in the next 12 hours or the coming days."
+
+        def show_weather(self, p):
+            w, u = self.weather, self.unit()
+            n = w["now"]
+            lines = [f"Weather for {p['name']}", p["address"], ""]
+            now = f"Now: {n['text']}, {n['temp']}{u}."
+            if n["feels"] is not None and n["feels"] != n["temp"]:
+                now += f" Feels like {n['feels']}{u}."
+            if n["humidity"] is not None:
+                now += f" Humidity {n['humidity']} percent."
+            now += f" Wind {n['wind']}."
+            if n["rain_chance"] is not None:
+                now += f" Chance of rain {n['rain_chance']} percent."
+            if n["uv"] is not None:
+                now += f" UV index {round(n['uv'])}."
+            lines.append(now)
+            if n["kind"] == "clear" and n["is_day"]:
+                lines.append("It's sunny right now.")
+            lines.append("Rain outlook: " + self.rain_outlook())
+            if self.alerts:
+                lines.append(f"Weather alerts: {len(self.alerts)}. See the Alerts page.")
+            lines.append("")
+            lines.append("Next 12 hours:")
+            for h in w["hours"][:12]:
+                lines.append(f"{h['label']}: {h['temp']}{u}, {h['text']}, "
+                             f"{h['rain_chance']} percent chance of rain.")
+            lines.append("")
+            lines.append("Next 7 days:")
+            for i, d in enumerate(w["days"]):
+                label = "Today" if i == 0 else ("Tomorrow" if i == 1 else d["label"])
+                line = (f"{label}: {d['text']}. High {d['hi']}{u}, low {d['lo']}{u}. "
+                        f"{d['rain_chance']} percent chance of rain.")
+                if i == 0 and d.get("sunrise"):
+                    line += f" Sunrise {d['sunrise']}, sunset {d['sunset']}."
+                lines.append(line)
+            lines.append("")
+            lines.append(f"From {w['source']}, at {dt.datetime.now().strftime('%-I:%M %p')}.")
+            if w.get("note"):
+                lines.append(w["note"])
+            set_text(self.weather_view, "\n".join(lines))
+
+        def weather_summary(self):
+            p, w = self.place(), self.weather
+            if not p or not w:
+                return "No weather yet."
+            n, u = w["now"], " degrees"
+            text = f"{p['name']}: {n['text']}, {n['temp']}{u}."
+            if w["days"]:
+                d = w["days"][0]
+                text += f" High {d['hi']}, low {d['lo']}."
+            text += " " + self.rain_outlook()
+            if self.alerts:
+                text += f" {len(self.alerts)} weather alert{'s' if len(self.alerts) != 1 else ''}: " \
+                        + "; ".join(a["title"] for a in self.alerts[:3]) + "."
+            return text
+
+        def where_am_i(self):
+            p = self.place()
+            if not p:
+                return "No place saved yet."
+            text = f"You are at {p['name']}: {p['address']}."
+            if p.get("city"):
+                text += f" City: {p['city']}."
+            if p.get("state"):
+                text += f" State: {state_name(p)}."
+            if p.get("zip"):
+                text += f" Zip code: {p['zip']}."
+            return text
+
+        # ----- Alerts page -----
+
+        def build_alerts(self):
+            box = page_box()
+            box.pack_start(Gtk.Label(label="Weather alerts for this place:", xalign=0),
+                           False, False, 0)
+            self.alerts_view, sw = reader("Weather alerts for this place")
+            box.pack_start(sw, True, True, 0)
+            box.pack_start(Gtk.Label(label="Recent notifications, newest first:", xalign=0),
+                           False, False, 0)
+            self.history_view, sw2 = reader("Recent notifications")
+            box.pack_start(sw2, True, True, 0)
+            row = Gtk.Box(spacing=6)
+            row.pack_start(button("_Check All Places Now",
+                                  lambda: (self.say("Checking every place..."),
+                                           self.app.check_all(manual=True))), False, False, 0)
+            row.pack_start(button("Clear _History", self.clear_history), False, False, 0)
+            box.pack_start(row, False, False, 0)
+            set_text(self.alerts_view, "No alerts yet.")
+            self.add_page("Alerts", box, self.alerts_view)
+
+        def show_alerts(self, p, err):
+            if err:
+                set_text(self.alerts_view, f"Couldn't get weather alerts. {err}")
+                return
+            if not self.alerts:
+                extra = ""
+                if not self.s["google_key"] and (p.get("country") or "US") != "US":
+                    extra = " Outside the United States, severe weather alerts need a Google key."
+                set_text(self.alerts_view, f"No weather alerts for {p['name']} right now.{extra}")
+                return
+            parts = []
+            for a in self.alerts:
+                t = a["title"]
+                info = []
+                if a.get("severity"):
+                    info.append(f"Severity: {a['severity']}.")
+                if a.get("ends"):
+                    info.append(f"Until {a['ends']}.")
+                if a.get("area"):
+                    info.append(f"Area: {a['area']}.")
+                parts.append("\n".join(x for x in (t, " ".join(info), a.get("desc", ""),
+                                                   ("What to do: " + a["instruction"])
+                                                   if a.get("instruction") else "") if x))
+            set_text(self.alerts_view, "\n\n".join(parts))
+
+        def alerts_summary(self):
+            p = self.place()
+            if not p:
+                return "No place saved yet."
+            if not self.alerts:
+                return f"No weather alerts for {p['name']}."
+            return (f"{len(self.alerts)} weather alert{'s' if len(self.alerts) != 1 else ''} for "
+                    f"{p['name']}: " + "; ".join(a["title"] for a in self.alerts) + ".")
+
+        def show_history(self):
+            h = self.app.state["history"]
+            if not h:
+                set_text(self.history_view, "No notifications yet. Talking Maps tells you about "
+                         "severe weather, rain, sunny days and traffic for your saved places.")
+                return
+            set_text(self.history_view, "\n".join(
+                f"{e['when']}: {e['title']}. {e['body']}" for e in reversed(h)))
+
+        def clear_history(self):
+            self.app.state["history"] = []
+            self.app.save_state()
+            self.show_history()
+            self.say("History cleared.")
+
+        # ----- Map page -----
+
+        def build_map(self):
+            box = page_box()
+            self.map_image = Gtk.Image()
+            self.map_image.set_size_request(MAP_W, MAP_H)
+            self.map_box = Gtk.EventBox()
+            self.map_box.set_can_focus(True)
+            self.map_box.add(self.map_image)
+            self.map_box.get_accessible().set_name(
+                "Map. Arrow keys move around, plus and minus zoom, Enter says what's here, "
+                "Home goes back to your place, N finds places near here")
+            self.map_box.connect("key-press-event", self.on_map_key)
+            self.map_box.connect("button-press-event", lambda w, e: w.grab_focus())
+            frame = Gtk.Frame()
+            frame.add(self.map_box)
+            box.pack_start(frame, False, False, 0)
+            row = Gtk.Box(spacing=4)
+            for text, fn in (("_North", lambda: self.map_move(0, -1)),
+                             ("_South", lambda: self.map_move(0, 1)),
+                             ("_East", lambda: self.map_move(1, 0)),
+                             ("_West", lambda: self.map_move(-1, 0)),
+                             ("Zoom _In", lambda: self.map_zoom_by(1)),
+                             ("Zoom _Out", lambda: self.map_zoom_by(-1)),
+                             ("What's _Here", self.map_whats_here),
+                             ("_Back to My Place", lambda: self.map_home(say=True)),
+                             ("_Find Places Here", self.map_find_here)):
+                row.pack_start(button(text, fn), False, False, 0)
+            box.pack_start(row, False, False, 0)
+            self.map_view, sw = reader("About the map")
+            box.pack_start(sw, True, True, 0)
+            set_text(self.map_view, "Save a place to see a map.")
+            self.add_page("Map", box, self.map_box)
+
+        def on_map_key(self, _w, event):
+            key = Gdk.keyval_name(event.keyval)
+            moves = {"Up": (0, -1), "Down": (0, 1), "Left": (-1, 0), "Right": (1, 0)}
+            if key in moves:
+                self.map_move(*moves[key])
+            elif key in ("plus", "equal", "KP_Add"):
+                self.map_zoom_by(1)
+            elif key in ("minus", "KP_Subtract"):
+                self.map_zoom_by(-1)
+            elif key in ("Return", "KP_Enter", "space"):
+                self.map_whats_here()
+            elif key == "Home":
+                self.map_home(say=True)
+            elif key in ("n", "N"):
+                self.map_find_here()
+            else:
+                return False
+            return True
+
+        def map_home(self, say):
+            p = self.place()
+            if not p:
+                return
+            self.map_center = (p["lat"], p["lon"])
+            self.map_zoom = 15
+            self.map_shown_for = place_key(p)
+            self.map_where = p["address"]
+            self.load_map()
+            if say:
+                self.say(f"Back at {p['name']}, {p['address']}.")
+
+        def map_move(self, dx, dy):
+            if not self.map_center:
+                self.map_home(say=False)
+                return
+            lat, lon = self.map_center
+            mpp = meters_per_pixel(lat, self.map_zoom)
+            step_m = mpp * MAP_H / 3
+            lat -= dy * step_m / 111320
+            lon += dx * step_m / (111320 * math.cos(math.radians(lat)))
+            self.map_center = (lat, lon)
+            direction = {(0, -1): "north", (0, 1): "south", (1, 0): "east", (-1, 0): "west"}[(dx, dy)]
+            self.say(f"{direction}, {fmt_meters(step_m, self.s['metric'])}.")
+            self.schedule_map(where=True)
+
+        def map_zoom_by(self, d):
+            if not self.map_center:
+                return
+            z = max(3, min(19, self.map_zoom + d))
+            if z == self.map_zoom:
+                self.say("Can't zoom further.")
+                return
+            self.map_zoom = z
+            across = meters_per_pixel(self.map_center[0], z) * MAP_W
+            self.say(f"Zoom {z}. The map shows about {fmt_meters(across, self.s['metric'])} across.")
+            self.schedule_map(where=False)
+
+        def schedule_map(self, where):
+            if self.map_timer:
+                GLib.source_remove(self.map_timer)
+            self.map_timer = GLib.timeout_add(500, self.map_timer_fired)
+            if where:
+                if self.where_timer:
+                    GLib.source_remove(self.where_timer)
+                self.where_timer = GLib.timeout_add(1200, self.where_timer_fired)
+
+        def map_timer_fired(self):
+            self.map_timer = None
+            self.load_map()
+            return False
+
+        def where_timer_fired(self):
+            self.where_timer = None
+            self.map_whats_here(short=True)
+            return False
+
+        def map_marks(self):
+            marks = []
+            p = self.place()
+            if p:
+                marks.append({"lat": p["lat"], "lon": p["lon"], "color": "red", "label": "P"})
+            for i, n in enumerate(self.near[:9]):
+                marks.append({"lat": n["lat"], "lon": n["lon"], "color": "blue",
+                              "label": "ABCDEFGHI"[i]})
+            return marks
+
+        def load_map(self):
+            if not self.map_center:
+                return
+            lat, lon = self.map_center
+            zoom, marks, s = self.map_zoom, self.map_marks(), self.s
+            p = self.place()
+            off_home = bool(p) and miles_between(lat, lon, p["lat"], p["lon"]) > 0.01
+
+            def done(res, err):
+                if err:
+                    self.say(f"Couldn't draw the map. {why(err)}", speak=False)
+                    return
+                data, source = res
+                loader = GdkPixbuf.PixbufLoader()
+                try:
+                    loader.write(data)
+                    loader.close()
+                    self.map_image.set_from_pixbuf(loader.get_pixbuf())
+                except GLib.Error:
+                    pass
+                self.describe_map(source)
+            bg(lambda: make_map(s, lat, lon, zoom, marks, off_home), done)
+
+        def describe_map(self, source):
+            lat, lon = self.map_center
+            m = self.s["metric"]
+            across = meters_per_pixel(lat, self.map_zoom) * MAP_W
+            lines = [f"Middle of the map: {getattr(self, 'map_where', '') or 'somewhere'}.",
+                     f"Zoom {self.map_zoom}; the map is about {fmt_meters(across, m)} across."]
+            p = self.place()
+            if p:
+                d = miles_between(lat, lon, p["lat"], p["lon"])
+                if d > 0.01:
+                    lines.append(f"{p['name']} (marked P) is {fmt_distance(d, m)} "
+                                 f"{compass(bearing(lat, lon, p['lat'], p['lon']))} of the middle.")
+                else:
+                    lines.append(f"{p['name']} (marked P) is in the middle.")
+            if self.near:
+                lines.append("")
+                lines.append("Marked places:")
+                for i, n in enumerate(self.near[:9]):
+                    d = miles_between(lat, lon, n["lat"], n["lon"])
+                    lines.append(f"{'ABCDEFGHI'[i]}: {n['name']}, {fmt_distance(d, m)} "
+                                 f"{compass(bearing(lat, lon, n['lat'], n['lon']))} of the middle.")
+            lines.append("")
+            lines.append(f"Map from {source}.")
+            text = "\n".join(lines)
+            set_text(self.map_view, text)
+            self.map_image.get_accessible().set_description(text)
+
+        def map_whats_here(self, short=False):
+            if not self.map_center:
+                return
+            lat, lon = self.map_center
+            s = self.s
+
+            def done(res, err):
+                if err:
+                    self.say(f"Couldn't tell what's here. {why(err)}")
+                    return
+                self.map_where = res["address"]
+                self.describe_map("the map service")
+                if short:
+                    self.say(f"Near {res['address']}.")
+                else:
+                    p = self.place()
+                    extra = ""
+                    if p:
+                        d = miles_between(p["lat"], p["lon"], lat, lon)
+                        if d > 0.01:
+                            extra = (f" That's {fmt_distance(d, s['metric'])} "
+                                     f"{compass(bearing(p['lat'], p['lon'], lat, lon))} of {p['name']}.")
+                    self.say(f"Here: {res['address']}.{extra}")
+            bg(lambda: reverse(s, lat, lon), done)
+
+        def map_find_here(self):
+            if not self.map_center:
+                return
+            self.near_center = (self.map_center[0], self.map_center[1],
+                                getattr(self, "map_where", "") or "the middle of the map")
+            self.book.set_current_page(3)
+            self.find_nearby(keep_center=True)
+
+        # ----- Nearby page -----
+
+        def build_nearby(self):
+            box = page_box()
+            self.near_kind = Gtk.ComboBoxText()
+            for c in CATEGORIES:
+                self.near_kind.append_text(c[0])
+            self.near_kind.set_active(1)
+            self.near_query = Gtk.Entry()
+            self.near_query.set_placeholder_text("For example Dunkin, Krispy Kreme, pizza")
+            self.near_query.connect("activate", lambda *_: self.find_nearby())
+            self.near_radius = Gtk.ComboBoxText()
+            for r in RADII_MILES:
+                self.near_radius.append_text(fmt_distance(r, self.s["metric"]))
+            self.near_radius.set_active(2)
+            row = Gtk.Box(spacing=8)
+            row.pack_start(labeled("_Kind of place:", self.near_kind, False), False, False, 0)
+            row.pack_start(labeled("_Within:", self.near_radius, False), False, False, 0)
+            box.pack_start(row, False, False, 0)
+            row2 = Gtk.Box(spacing=8)
+            row2.pack_start(labeled("Or _type a name:", self.near_query), True, True, 0)
+            row2.pack_start(button("_Find", self.find_nearby), False, False, 0)
+            box.pack_start(row2, False, False, 0)
+            self.near_list, sw = listbox("Places found, nearest first")
+            self.near_list.connect("row-activated", lambda *_: self.directions_to_selected())
+            self.near_list.connect("row-selected", lambda *_: self.near_detail())
+            box.pack_start(sw, True, True, 0)
+            self.near_info = Gtk.Label(xalign=0, label="", selectable=False)
+            self.near_info.set_line_wrap(True)
+            box.pack_start(self.near_info, False, False, 0)
+            row3 = Gtk.Box(spacing=6)
+            row3.pack_start(button("_Directions to This Place", self.directions_to_selected),
+                            False, False, 0)
+            row3.pack_start(button("Show on _Map", self.show_selected_on_map), False, False, 0)
+            row3.pack_start(button("Sa_ve as a Place", self.save_selected_place), False, False, 0)
+            box.pack_start(row3, False, False, 0)
+            fill_list(self.near_list, [], "Press Find to look for places near here.")
+            self.add_page("Nearby", box, self.near_query)
+
+        def find_nearby(self, say=True, keep_center=False):
+            p = self.place()
+            if not keep_center:
+                if not p:
+                    self.say("Save a place first, on the Places page.")
+                    return
+                self.near_center = (p["lat"], p["lon"], p["name"])
+            lat, lon, label = self.near_center
+            kind = self.near_kind.get_active_text()
+            query = self.near_query.get_text().strip() or None
+            radius = RADII_MILES[max(0, self.near_radius.get_active())] * 1609.344
+            what = query or kind.lower()
+            self.say(f"Looking for {what} near {label}...", speak=say)
+            s = self.s
+
+            def done(res, err):
+                if err:
+                    self.say(f"Couldn't search. {why(err)}")
+                    return
+                self.near, source, note = res
+                m = s["metric"]
+                rows = [(self.place_line(n, m), n) for n in self.near]
+                fill_list(self.near_list, rows,
+                          f"Nothing found for {what} within {fmt_meters(radius, m)}. "
+                          "Try a bigger distance.")
+                msg = (f"Found {len(self.near)} for {what} near {label}, nearest first, from {source}."
+                       if self.near else f"Nothing found for {what}.")
+                if note:
+                    msg += " " + note
+                self.say(msg, speak=say)
+                if self.near and say:
+                    row = self.near_list.get_row_at_index(0)
+                    row.grab_focus()
+                if self.map_center:
+                    self.load_map()
+            bg(lambda: find_places(s, lat, lon, kind, radius, query), done)
+
+        def place_line(self, n, metric):
+            text = f"{n['name']}, {fmt_distance(n['miles'], metric)} {n['dir']}"
+            if n.get("kind"):
+                text += f", {n['kind']}"
+            if n.get("address"):
+                text += f", {n['address']}"
+            if n.get("open") is True:
+                text += ", open now"
+            elif n.get("open") is False:
+                text += ", closed now"
+            if n.get("rating"):
+                text += f", rated {n['rating']}"
+            return text
+
+        def near_detail(self):
+            n = selected(self.near_list)
+            if not n:
+                self.near_info.set_text("")
+                return
+            bits = []
+            if n.get("phone"):
+                bits.append(f"Phone {n['phone']}.")
+            if n.get("hours"):
+                bits.append(f"Hours: {n['hours']}.")
+            self.near_info.set_text(" ".join(bits))
+
+        def directions_to_selected(self):
+            n = selected(self.near_list)
+            if not n:
+                return
+            text = n["name"] + (f", {n['address']}" if n.get("address") else "")
+            self.dest_pick = (text, {"address": text, "lat": n["lat"], "lon": n["lon"]})
+            self.to_entry.set_text(text)
+            p = self.place()
+            if p and self.near_center[:2] != (p["lat"], p["lon"]):
+                self.from_entry.set_text(self.near_center[2])
+            self.book.set_current_page(4)
+            self.mode.set_active(1 if n["miles"] < 0.7 else 0)
+            self.get_directions()
+
+        def show_selected_on_map(self):
+            n = selected(self.near_list)
+            if not n:
+                return
+            self.map_center = (n["lat"], n["lon"])
+            self.map_zoom = 17
+            self.map_where = n["name"]
+            self.map_shown_for = place_key(self.place()) if self.place() else None
+            self.book.set_current_page(2)
+            self.load_map()
+            self.map_box.grab_focus()
+            self.say(f"Map centered on {n['name']}.")
+
+        def save_selected_place(self):
+            n = selected(self.near_list)
+            if not n:
+                return
+            s = self.s
+
+            def done(res, err):
+                p = res if not err else {"address": n.get("address") or n["name"],
+                                         "lat": n["lat"], "lon": n["lon"], "city": "",
+                                         "state": "", "zip": "", "country": ""}
+                p["lat"], p["lon"] = n["lat"], n["lon"]
+                self.add_place(n["name"], p)
+            bg(lambda: reverse(s, n["lat"], n["lon"]), done)
+
+        # ----- Directions page -----
+
+        def build_directions(self):
+            box = page_box()
+            self.from_entry = Gtk.Entry()
+            self.to_entry = Gtk.Entry()
+            self.to_entry.set_placeholder_text("An address, a city and state, or a name like Dunkin")
+            self.to_entry.connect("activate", lambda *_: self.get_directions())
+            self.mode = Gtk.ComboBoxText()
+            for label, _ in TRAVEL_MODES:
+                self.mode.append_text(label)
+            self.mode.set_active(0)
+            box.pack_start(labeled("Fr_om:", self.from_entry), False, False, 0)
+            box.pack_start(labeled("_To:", self.to_entry), False, False, 0)
+            row = Gtk.Box(spacing=6)
+            row.pack_start(labeled("Travel _by:", self.mode, False), False, False, 0)
+            row.pack_start(button("_Get Directions", self.get_directions), False, False, 0)
+            row.pack_start(button("Directions to _Nearest", self.directions_to_nearest,
+                                  "Directions to the nearest place with this name"),
+                           False, False, 0)
+            box.pack_start(row, False, False, 0)
+            self.dir_view, sw = reader("Directions")
+            box.pack_start(sw, True, True, 0)
+            set_text(self.dir_view, "Type where you want to go, then press Enter. To find "
+                     "the nearest store of a chain, type its name, such as Dunkin, and press "
+                     "Directions to Nearest.")
+            row2 = Gtk.Box(spacing=6)
+            self.route_name = Gtk.Entry()
+            row2.pack_start(labeled("Route n_ame:", self.route_name), True, True, 0)
+            row2.pack_start(button("_Watch This Route for Traffic", self.watch_route),
+                            False, False, 0)
+            box.pack_start(row2, False, False, 0)
+            self.route_list, sw2 = listbox("Routes watched for traffic")
+            sw2.set_min_content_height(80)
+            box.pack_start(sw2, False, True, 0)
+            row3 = Gtk.Box(spacing=6)
+            row3.pack_start(button("Stop Watching Route", self.unwatch_route), False, False, 0)
+            row3.pack_start(button("Check Traffic Now",
+                                   lambda: (self.say("Checking traffic..."),
+                                            self.app.check_all(manual=True))), False, False, 0)
+            box.pack_start(row3, False, False, 0)
+            self.add_page("Directions", box, self.to_entry)
+
+        def resolve(self, text, near=None):
+            """Turn typed text into a place with a position."""
+            if self.dest_pick and text == self.dest_pick[0]:
+                return self.dest_pick[1]
+            p = self.place()
+            if p and text == p["address"]:
+                return p
+            for sp in self.s["places"]:
+                if text.lower() in (sp["name"].lower(), sp["address"].lower()):
+                    return sp
+            got = geocode(self.s, text)
+            if not got:
+                raise NetError(f"Couldn't find {text}.")
+            if near:
+                got.sort(key=lambda g: miles_between(near["lat"], near["lon"], g["lat"], g["lon"]))
+            return got[0]
+
+        def get_directions(self, nearest=False):
+            frm = self.from_entry.get_text().strip()
+            to = self.to_entry.get_text().strip()
+            if not frm:
+                p = self.place()
+                frm = p["address"] if p else ""
+            if not frm or not to:
+                self.say("Type where you're starting from and where you want to go.")
+                return
+            mode = TRAVEL_MODES[max(0, self.mode.get_active())][1]
+            s, m = self.s, self.s["metric"]
+            self.say(f"Getting directions to {to}...")
+            set_text(self.dir_view, "Working...")
+
+            def work():
+                a = self.resolve(frm)
+                if nearest:
+                    found, _, _ = find_places(s, a["lat"], a["lon"], "Everything", 40000, to)
+                    if not found:
+                        raise NetError(f"No {to} found within 25 miles.")
+                    n = found[0]
+                    b = {"address": n["name"] + (f", {n['address']}" if n["address"] else ""),
+                         "lat": n["lat"], "lon": n["lon"]}
+                    others = found[1:3]
+                else:
+                    b, others = self.resolve(to, near=a), []
+                straight = miles_between(a["lat"], a["lon"], b["lat"], b["lon"])
+                if mode == "FLY":
+                    return a, b, straight, None, others, (nearest_airports(s, a["lat"], a["lon"]),
+                                                          nearest_airports(s, b["lat"], b["lon"]))
+                r = route(s, a, b, mode)
+                return a, b, straight, r, others, None
+
+            def done(res, err):
+                if err:
+                    set_text(self.dir_view, f"Couldn't get directions. {why(err)}")
+                    self.say(why(err))
+                    return
+                a, b, straight, r, others, airports = res
+                self.route_name.set_text(f"To {b['address'].split(',')[0]}")
+                self.last_route = (a, b)
+                if airports is not None:
+                    text = self.flight_text(a, b, straight, *airports)
+                else:
+                    text = self.route_text(a, b, straight, r, mode, others)
+                set_text(self.dir_view, text)
+                self.say(text.split("\n")[0] + (" Read more in the directions box." if airports
+                                                 is not None else " Read the steps in the directions box."))
+                self.dir_view.grab_focus()
+            bg(work, done)
+
+        def directions_to_nearest(self):
+            if not self.to_entry.get_text().strip():
+                self.say("Type a name in the To box first, such as Dunkin.")
+                return
+            self.get_directions(nearest=True)
+
+        def where_text(self, p):
+            bits = []
+            if p.get("city"):
+                bits.append(p["city"])
+            if p.get("state"):
+                bits.append(state_name(p))
+            return ", ".join(bits)
+
+        def route_text(self, a, b, straight, r, mode, others):
+            m = self.s["metric"]
+            verb = {"DRIVE": "Driving", "WALK": "Walking", "BICYCLE": "Bicycling",
+                    "TRANSIT": "By bus and train"}[mode]
+            head = (f"{verb} to {b['address']}: {fmt_meters(r['meters'], m)}, "
+                    f"about {fmt_duration(r['duration'])}.")
+            lines = [head]
+            if r.get("normal") and mode == "DRIVE":
+                delay = r["duration"] - r["normal"]
+                if delay >= 120:
+                    lines.append(f"Traffic is adding {fmt_duration(delay)}. "
+                                 f"Without traffic it takes {fmt_duration(r['normal'])}.")
+                else:
+                    lines.append("Traffic is light.")
+            if r.get("summary"):
+                lines.append(f"Main roads: {r['summary']}.")
+            lines.append(f"Straight-line distance: {fmt_distance(straight, m)} "
+                         f"{compass(bearing(a['lat'], a['lon'], b['lat'], b['lon']))}.")
+            if a.get("state") and b.get("state") and a["state"] != b["state"]:
+                lines.append(f"{b['address']} is in {state_name(b)}.")
+            if straight > 250:
+                lines.append(f"Flying would take about {fmt_duration(flight_estimate(straight))} "
+                             "in the air. Choose Flying to hear about airports.")
+            for w in r.get("warnings", []):
+                lines.append(f"Note: {w}")
+            lines.append("")
+            lines.append(f"From: {a['address']}")
+            lines.append(f"To: {b['address']}")
+            lines.append("")
+            lines.append("Turn-by-turn directions:")
+            for i, (text, meters) in enumerate(r["steps"], 1):
+                line = f"{i}. {text.rstrip('.')}."
+                if meters and i < len(r["steps"]):
+                    line += f" Go {fmt_meters(meters, m)}."
+                lines.append(line)
+            if others:
+                lines.append("")
+                lines.append("Other ones nearby:")
+                for n in others:
+                    lines.append(f"{n['name']}, {fmt_distance(n['miles'], m)} {n['dir']}"
+                                 + (f", {n['address']}" if n.get("address") else ""))
+            lines.append("")
+            lines.append(f"Directions from {r['source']}. Always check signs and the road "
+                         "around you; directions can be wrong.")
+            if r.get("note"):
+                lines.append(r["note"])
+            return "\n".join(lines)
+
+        def flight_text(self, a, b, straight, from_ports, to_ports):
+            m = self.s["metric"]
+            lines = [f"Flying to {b['address']}: {fmt_distance(straight, m)} in a straight line, "
+                     f"about {fmt_duration(flight_estimate(straight))} in the air."]
+            where = self.where_text(b)
+            if where:
+                lines.append(f"{b['address']} is in {where}, "
+                             f"{compass(bearing(a['lat'], a['lon'], b['lat'], b['lon']))} of you.")
+            lines.append("This is an estimate from the distance, not a real flight schedule. "
+                         "Add time for getting to the airport, security and any change of planes.")
+            lines.append("")
+            for title, here, ports in (("Airports near you", a, from_ports),
+                                       ("Airports near where you're going", b, to_ports)):
+                lines.append(f"{title}:")
+                if not ports:
+                    lines.append("None found within 250 miles.")
+                for p in ports:
+                    d = miles_between(here["lat"], here["lon"], p["lat"], p["lon"])
+                    lines.append(f"{p['name']}, {fmt_distance(d, m)} "
+                                 f"{compass(bearing(here['lat'], here['lon'], p['lat'], p['lon']))}.")
+                lines.append("")
+            if straight < 300:
+                lines.append("This trip is short; driving may be quicker than flying. "
+                             "Choose Driving to compare.")
+            return "\n".join(lines)
+
+        def watch_route(self):
+            if not getattr(self, "last_route", None):
+                self.say("Get driving directions first, then watch the route.")
+                return
+            a, b = self.last_route
+            name = self.route_name.get_text().strip() or f"To {b['address']}"
+            keep = lambda p: {k: p.get(k) for k in ("address", "lat", "lon")}  # noqa: E731
+            self.s["routes"] = [r for r in self.s["routes"] if r["name"] != name]
+            self.s["routes"].append({"name": name, "from": keep(a), "to": keep(b)})
+            self.app.save()
+            self.fill_routes()
+            if self.s["google_key"]:
+                self.say(f"Watching {name} for traffic.")
+            else:
+                self.say(f"Saved {name}. Traffic alerts need a Google key; add one in Settings.")
+
+        def unwatch_route(self):
+            r = selected(self.route_list)
+            if not r:
+                return
+            self.s["routes"] = [x for x in self.s["routes"] if x["name"] != r["name"]]
+            self.app.save()
+            self.fill_routes()
+            self.say(f"Stopped watching {r['name']}.")
+
+        def fill_routes(self):
+            rows = []
+            for r in self.s["routes"]:
+                text = f"{r['name']}: {r['from']['address']} to {r['to']['address']}"
+                now = self.app.traffic_now.get(r["name"])
+                if now:
+                    text += f". {now}"
+                rows.append((text, r))
+            fill_list(self.route_list, rows, "No routes watched yet.")
+
+        # ----- Places page -----
+
+        def build_places(self):
+            box = page_box()
+            self.find_entry = Gtk.Entry()
+            self.find_entry.set_placeholder_text("For example 123 Main St, Springfield, IL or 62701")
+            self.find_entry.connect("activate", lambda *_: self.find_address())
+            row = Gtk.Box(spacing=6)
+            row.pack_start(labeled("Address, city and state, or _zip code:", self.find_entry),
+                           True, True, 0)
+            row.pack_start(button("Searc_h", self.find_address), False, False, 0)
+            row.pack_start(button("Use _My Location", self.use_my_location), False, False, 0)
+            box.pack_start(row, False, False, 0)
+            self.found_list, sw = listbox("Addresses found")
+            self.found_list.connect("row-activated", lambda *_: self.save_found())
+            box.pack_start(sw, True, True, 0)
+            row2 = Gtk.Box(spacing=6)
+            self.place_name = Gtk.Entry()
+            self.place_name.set_placeholder_text("For example Home or Work")
+            self.place_name.connect("activate", lambda *_: self.save_found())
+            row2.pack_start(labeled("_Name for this place:", self.place_name), True, True, 0)
+            row2.pack_start(button("_Save Place", self.save_found), False, False, 0)
+            row2.pack_start(button("Get Directions _There", self.directions_to_found),
+                            False, False, 0)
+            box.pack_start(row2, False, False, 0)
+            box.pack_start(Gtk.Label(label="Your saved places:", xalign=0), False, False, 0)
+            self.saved_list, sw2 = listbox("Your saved places")
+            self.saved_list.connect("row-activated", lambda *_: self.use_saved())
+            box.pack_start(sw2, True, True, 0)
+            row3 = Gtk.Box(spacing=6)
+            row3.pack_start(button("Use This _Place", self.use_saved), False, False, 0)
+            row3.pack_start(button("Remo_ve Place", self.remove_saved), False, False, 0)
+            box.pack_start(row3, False, False, 0)
+            fill_list(self.found_list, [], "Search for an address to see it here.")
+            self.add_page("Places", box, self.find_entry)
+
+        def found_line(self, f):
+            m = self.s["metric"]
+            text = f["address"]
+            extra = []
+            if f.get("city"):
+                extra.append(f"city {f['city']}")
+            if f.get("state"):
+                extra.append(f"state {state_name(f)}")
+            if f.get("zip"):
+                extra.append(f"zip {f['zip']}")
+            if extra:
+                text += ". " + ", ".join(extra)
+            p = self.place()
+            if p:
+                d = miles_between(p["lat"], p["lon"], f["lat"], f["lon"])
+                if d > 0.05:
+                    text += (f". {fmt_distance(d, m)} "
+                             f"{compass(bearing(p['lat'], p['lon'], f['lat'], f['lon']))} of {p['name']}")
+                    if d > 250:
+                        text += f", about {fmt_duration(flight_estimate(d))} by plane"
+            return text
+
+        def find_address(self):
+            q = self.find_entry.get_text().strip()
+            if not q:
+                self.say("Type an address, a city and state, or a zip code.")
+                return
+            self.say(f"Looking for {q}...")
+            s = self.s
+
+            def done(res, err):
+                if err:
+                    self.say(f"Couldn't search. {why(err)}")
+                    return
+                self.found = res
+                fill_list(self.found_list, [(self.found_line(f), f) for f in res],
+                          f"Nothing found for {q}.")
+                if res:
+                    self.say(f"Found {len(res)}. First: {self.found_line(res[0])}.")
+                    self.found_list.get_row_at_index(0).grab_focus()
+                else:
+                    self.say(f"Nothing found for {q}. Try adding the city and state.")
+            bg(lambda: geocode(s, q), done)
+
+        def use_my_location(self):
+            self.say("Finding your location...")
+            s = self.s
+
+            def done(res, err):
+                if err:
+                    self.say(why(err))
+                    return
+                self.found = [res]
+                fill_list(self.found_list, [(self.found_line(res), res)], "")
+                if not self.place_name.get_text().strip():
+                    self.place_name.set_text("My location" if self.s["places"] else "Home")
+                self.say(f"You seem to be near {res['address']}. {res.get('how', '')} "
+                         "Press Save Place to keep it.")
+                self.found_list.get_row_at_index(0).grab_focus()
+            bg(lambda: locate_me(s), done)
+
+        def save_found(self):
+            f = selected(self.found_list)
+            if not f:
+                self.say("Search for an address first.")
+                return
+            name = self.place_name.get_text().strip() or f.get("city") or f["address"].split(",")[0]
+            self.add_place(name, f)
+            self.place_name.set_text("")
+
+        def add_place(self, name, f):
+            p = {k: f.get(k, "") for k in ("address", "lat", "lon", "city", "state", "zip",
+                                           "country")}
+            p["name"] = name
+            self.s["places"] = [x for x in self.s["places"] if x["name"] != name]
+            self.s["places"].append(p)
+            self.s["current"] = len(self.s["places"]) - 1
+            self.app.save()
+            self.fill_locations()
+            self.say(f"Saved {name}: {p['address']}. Getting its weather.")
+            self.app.check_all()
+
+        def directions_to_found(self):
+            f = selected(self.found_list)
+            if not f:
+                return
+            self.dest_pick = (f["address"], f)
+            self.to_entry.set_text(f["address"])
+            self.book.set_current_page(4)
+            self.mode.set_active(0)
+            self.get_directions()
+
+        def fill_saved(self):
+            rows = [(f"{p['name']}: {p['address']}" +
+                     (f". {short_address(p)}" if short_address(p) and short_address(p) not in p["address"] else ""), i)
+                    for i, p in enumerate(self.s["places"])]
+            fill_list(self.saved_list, rows, "No places saved yet.")
+
+        def use_saved(self):
+            i = selected(self.saved_list)
+            if i is None:
+                return
+            self.loc.set_active(i)
+            self.book.set_current_page(0)
+            self.weather_view.grab_focus()
+
+        def remove_saved(self):
+            i = selected(self.saved_list)
+            if i is None:
+                return
+            p = self.s["places"].pop(i)
+            self.app.state["seen_alerts"].pop(place_key(p), None)
+            self.s["current"] = 0
+            self.app.save()
+            self.fill_locations()
+            self.say(f"Removed {p['name']}.")
+
+        # ----- Settings page -----
+
+        def build_settings(self):
+            box = page_box()
+            s = self.s
+            intro = Gtk.Label(xalign=0, label=(
+                "Google key (optional). With a key, Talking Maps uses Google Maps, Google "
+                "Weather and Google traffic. Make one at console.cloud.google.com: turn on "
+                "Geocoding, Places (New), Routes, Maps Static, Weather and Geolocation. "
+                "Google charges past its free monthly amount. Without a key, free services "
+                "are used and traffic alerts are off."))
+            intro.set_line_wrap(True)
+            intro.set_selectable(True)
+            box.pack_start(intro, False, False, 0)
+            self.opt_checks = {}
+            self.key_entry = Gtk.Entry(visibility=False)
+            self.key_entry.set_text(s["google_key"])
+            row = Gtk.Box(spacing=6)
+            row.pack_start(labeled("_Google key:", self.key_entry), True, True, 0)
+            show = Gtk.CheckButton.new_with_mnemonic("Show _key")
+            show.connect("toggled", lambda b: self.key_entry.set_visibility(b.get_active()))
+            row.pack_start(show, False, False, 0)
+            row.pack_start(button("Save and _Test Key", self.save_key), False, False, 0)
+            box.pack_start(row, False, False, 0)
+
+            self.units = Gtk.ComboBoxText()
+            self.units.append_text("United States: °F, miles")
+            self.units.append_text("Metric: °C, kilometers")
+            self.units.set_active(1 if s["metric"] else 0)
+            self.units.connect("changed", self.on_units)
+            box.pack_start(labeled("_Units:", self.units, False), False, False, 0)
+
+            self.every = Gtk.ComboBoxText()
+            choices = [5, 10, 15, 30, 60]
+            for c in choices:
+                self.every.append_text(f"{c} minutes")
+            self.every.set_active(choices.index(s["check_minutes"])
+                                  if s["check_minutes"] in choices else 2)
+            self.every.connect("changed", lambda c: self.set_opt(
+                "check_minutes", choices[c.get_active()], restart=True))
+            box.pack_start(labeled("Check for alerts _every:", self.every, False), False, False, 0)
+
+            for key, text in (("alert_severe", "Severe _weather alerts"),
+                              ("alert_rain", "R_ain alerts"),
+                              ("alert_sunny", "Sunn_y day alerts, when it's nice outside"),
+                              ("alert_traffic", "Tra_ffic alerts for watched routes"),
+                              ("notify", "Show desktop _notifications"),
+                              ("speak_alerts", "S_peak alerts aloud"),
+                              ("keep_watching", "Keep watching for alerts when the window is "
+                                                "_closed")):
+                cb = Gtk.CheckButton.new_with_mnemonic(text)
+                self.opt_checks[key] = cb
+                cb.set_active(bool(s[key]))
+                cb.connect("toggled", lambda b, k=key: self.set_opt(k, b.get_active()))
+                box.pack_start(cb, False, False, 0)
+            login = Gtk.CheckButton.new_with_mnemonic("Start watching for alerts when I l_og in")
+            login.set_active(os.path.exists(AUTOSTART))
+            login.connect("toggled", lambda b: self.set_autostart(b.get_active()))
+            box.pack_start(login, False, False, 0)
+
+            row2 = Gtk.Box(spacing=8)
+            self.nice_lo = Gtk.SpinButton.new_with_range(30, 110, 1)
+            self.nice_lo.set_value(s["nice_min_f"])
+            self.nice_hi = Gtk.SpinButton.new_with_range(30, 110, 1)
+            self.nice_hi.set_value(s["nice_max_f"])
+            self.nice_lo.connect("value-changed", lambda b: self.set_opt("nice_min_f", int(b.get_value())))
+            self.nice_hi.connect("value-changed", lambda b: self.set_opt("nice_max_f", int(b.get_value())))
+            row2.pack_start(labeled("Nice weather from (°F):", self.nice_lo, False), False, False, 0)
+            row2.pack_start(labeled("to (°F):", self.nice_hi, False), False, False, 0)
+            box.pack_start(row2, False, False, 0)
+            self.delay = Gtk.SpinButton.new_with_range(3, 90, 1)
+            self.delay.set_value(s["traffic_minutes"])
+            self.delay.connect("value-changed", lambda b: self.set_opt("traffic_minutes", int(b.get_value())))
+            box.pack_start(labeled("Traffic alert when a route is this many minutes _slower:",
+                                   self.delay, False), False, False, 0)
+            self.key_result = Gtk.Label(xalign=0, label="")
+            self.key_result.set_line_wrap(True)
+            self.key_result.set_selectable(True)
+            box.pack_start(self.key_result, False, False, 0)
+            sw = Gtk.ScrolledWindow()
+            sw.add(box)
+            self.add_page("Settings", sw, self.key_entry)
+
+        def build_help(self):
+            box = page_box()
+            self.help_view, sw = reader("Help")
+            set_text(self.help_view, HELP)
+            box.pack_start(sw, True, True, 0)
+            self.add_page("Help", box, self.help_view)
+
+        def set_opt(self, key, value, restart=False):
+            self.s[key] = value
+            self.app.save()
+            if restart:
+                self.app.start_checks(first_in=60)
+
+        def on_units(self, combo):
+            self.set_opt("metric", combo.get_active() == 1)
+            act = self.near_radius.get_active()
+            self.near_radius.remove_all()
+            for r in RADII_MILES:
+                self.near_radius.append_text(fmt_distance(r, self.s["metric"]))
+            self.near_radius.set_active(act)
+            self.refresh()
+
+        def set_autostart(self, on):
+            if on:
+                os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
+                with open(AUTOSTART, "w") as f:
+                    f.write("[Desktop Entry]\nType=Application\nName=Talking Maps alerts\n"
+                            "Comment=Watches for weather and traffic alerts\n"
+                            "Exec=talking-maps --background\nNoDisplay=true\n"
+                            "X-GNOME-Autostart-enabled=true\n")
+                self.say("Talking Maps will watch for alerts from when you log in.")
+            else:
+                try:
+                    os.remove(AUTOSTART)
+                except OSError:
+                    pass
+                self.say("Talking Maps won't start when you log in.")
+
+        def save_key(self):
+            key = self.key_entry.get_text().strip()
+            self.set_opt("google_key", key)
+            if not key:
+                self.key_result.set_text("No key. Free services will be used.")
+                self.say("Key removed. Free services will be used.")
+                return
+            self.say("Key saved. Testing each Google service...")
+            p = self.place() or {"lat": 40.7128, "lon": -74.006, "address": "New York, NY"}
+
+            def test():
+                out = []
+                checks = [
+                    ("Geocoding", lambda: google_geocode(key, address="Chicago, IL")),
+                    ("Weather", lambda: google_weather(key, p["lat"], p["lon"], False)),
+                    ("Places", lambda: google_places(key, p["lat"], p["lon"], "Restaurants", 2000)),
+                    ("Routes and traffic", lambda: google_route(
+                        key, p, {"address": "Chicago, IL", "lat": 41.8781, "lon": -87.6298},
+                        "DRIVE", False)),
+                    ("Static maps", lambda: google_static_map(key, p["lat"], p["lon"], 14, [])),
+                ]
+                for name, fn in checks:
+                    try:
+                        fn()
+                        out.append(f"{name}: works.")
+                    except Exception as e:  # noqa: BLE001
+                        out.append(f"{name}: not working. {why(e)}")
+                return " ".join(out)
+
+            def done(res, err):
+                text = res if not err else why(err)
+                self.key_result.set_text(text)
+                self.say(text)
+                self.refresh()
+            bg(test, done)
+
+    app = App()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(run())
