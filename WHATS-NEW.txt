@@ -10,6 +10,13 @@ says.
 December 3, 2026
 ----------------
 
+- Sona Media Center has a YouTube category (Alt+Y). Search YouTube or
+  YouTube Music, or paste the address of a video, playlist or channel.
+  Enter plays a video as sound only; in a playlist the next ones follow.
+  Download saves a video, or a whole list, as MP3, M4A or Opus sound in
+  the YouTube folder in Music, or as an MP4 video in the YouTube folder
+  in Videos.
+
 - Sona Media Center no longer gets in the way of VLC. Before, while
   the media center was playing through VLC (an audio CD, for example),
   opening a song or video from the file manager opened no window, and

@@ -1,8 +1,9 @@
 # Sona Media Center: the window (Python and GTK 3). mpv plays radio,
 # podcasts and music; VLC plays audio CDs, and anything mpv can't;
-# pianobar plays Pandora; cdparanoia and ffmpeg rip CDs; spd-say speaks.
+# pianobar plays Pandora; cdparanoia and ffmpeg rip CDs; yt-dlp finds and
+# downloads YouTube; spd-say speaks.
 { lib, stdenv, python3, gtk3, gobject-introspection, wrapGAppsHook3
-, mpv, vlc, pianobar, cdparanoia, ffmpeg-headless, util-linux, speechd-minimal }:
+, mpv, vlc, pianobar, cdparanoia, ffmpeg-headless, yt-dlp, util-linux, speechd-minimal }:
 
 let
   # discid reads a CD's table of contents for MusicBrainz; mutagen reads
@@ -31,7 +32,7 @@ stdenv.mkDerivation {
 
   postFixup = ''
     wrapProgram $out/bin/sona-media-center "''${gappsWrapperArgs[@]}" \
-      --prefix PATH : ${lib.makeBinPath [ mpv vlc pianobar cdparanoia ffmpeg-headless ]} \
+      --prefix PATH : ${lib.makeBinPath [ mpv vlc pianobar cdparanoia ffmpeg-headless yt-dlp ]} \
       --suffix PATH : ${lib.makeBinPath [ util-linux speechd-minimal ]} \
       --set SONA_MEDIA_EVENT_HELPER $out/bin/sona-media-center-pandora-event
     # Sona Radio's command, for anyone (or any keyboard shortcut) still
@@ -40,7 +41,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "Radio, podcasts, music, audiobooks and CDs in one accessible window";
+    description = "Radio, podcasts, YouTube, music, audiobooks and CDs in one accessible window";
     homepage = "https://github.com/chasecichorz/Sona/tree/main/sona-media-center";
     mainProgram = "sona-media-center";
     license = lib.licenses.gpl3Plus;

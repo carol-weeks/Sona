@@ -15,7 +15,8 @@ brought in from an OPML file, and are kept in
 ~/.config/sona-media-center/podcasts.json; downloaded episodes go in
 ~/Podcasts. Favorites are kept in ~/.config/sona-media-center/favorites.json. The
 Pandora sign in is kept in ~/.config/sona-media-center/pianobar/config, which
-only you can read.
+only you can read. YouTube is searched and downloaded with yt-dlp, and
+played with mpv; downloads go in the YouTube folder in Music or Videos.
 
     sona-media-center            the window
     sona-media-center --help     this text
@@ -78,8 +79,8 @@ END = "@@sona-media-center-end@@"
 
 HELP = """Sona Media Center keyboard help
 
-Radio (iHeartRadio, TuneIn, Pandora), podcasts, your music, audiobooks
-and CDs, in one window.
+Radio (iHeartRadio, TuneIn, Pandora), podcasts, YouTube, your music,
+audiobooks and CDs, in one window.
 
 The window has a list of categories on the left and a page for each.
 Tab and Shift+Tab move around the page you are on.
@@ -87,8 +88,8 @@ Control+Page Down and Control+Page Up: the next and previous category.
 Alt and a category's underlined letter goes straight to it:
   Alt+F Favorites, Alt+I iHeartRadio, Alt+T TuneIn search,
   Alt+B Browse TuneIn, Alt+P Pandora, Alt+O Podcasts,
-  Alt+E Episodes, Alt+S Podcast Search, Alt+M Music Library,
-  Alt+A Audiobooks, Alt+C CD, Alt+L Log.
+  Alt+E Episodes, Alt+S Podcast Search, Alt+Y YouTube,
+  Alt+M Music Library, Alt+A Audiobooks, Alt+C CD, Alt+L Log.
 F10: the menus.
 
 In a list of stations:
@@ -107,6 +108,22 @@ While something plays, from anywhere in the window:
   Control+B: back a track or part.
   Control+T: the sleep timer.
   Control+L likes the song, and Control+K dislikes it (Pandora only).
+
+YouTube:
+  Type what to look for and press Enter. Search in chooses YouTube or
+  YouTube Music. You can also paste the address of a video, a playlist
+  or a channel. Enter plays the selected video, sound only. In a
+  playlist or a channel the videos after it follow, and Control+N and
+  Control+B move between them. Backspace goes back to the list before.
+  Alt+Right and Alt+Left skip; Control+Shift+Up and Down change the
+  speed.
+  Download saves the selected video, and Download the whole list saves
+  every video in the list, in the format chosen in Download as: MP3,
+  M4A or Opus for the sound only, or the video as MP4. Sound goes in
+  the YouTube folder in your Music folder, so the Music Library finds
+  it; videos go in the YouTube folder in Videos. A playlist gets a
+  folder of its own. You are told when a download starts and when it
+  ends. Stop downloading ends the downloads that are running.
 
 Music Library:
   The music in the Music folder in your home folder, by artist, then
@@ -843,6 +860,128 @@ def rip_track(device, cd, track, fmt, should_stop):
         return out
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+# ---------- YouTube ----------
+#
+# yt-dlp does the searching and the downloading, and mpv asks it for the
+# sound of a video when it plays one. The ideas (search, play a list one
+# after another, download as sound or video) come from StreamerBot, the
+# TeamTalk streaming bot (MIT license, https://github.com/kcrpine/StreamerBot).
+
+YT_PLACES = {"youtube": "YouTube", "music": "YouTube Music"}
+YT_MOST = 30       # search results
+YT_LIST_MOST = 200  # videos shown of a playlist or channel
+YT_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+            "youtu.be", "www.youtu.be"}
+YT_FORMATS = {
+    "mp3": ("MP3: sound only, plays everywhere",
+            ["-x", "--audio-format", "mp3", "--audio-quality", "2"]),
+    "m4a": ("M4A: sound only", ["-x", "--audio-format", "m4a"]),
+    "opus": ("Opus: sound only, small files", ["-x", "--audio-format", "opus"]),
+    "video": ("Video, as MP4",
+              ["-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+               "--merge-output-format", "mp4"]),
+}
+
+
+def youtube_link(words):
+    """words, if it is the address of a YouTube video, playlist or
+    channel; else None."""
+    if not words.startswith(("http://", "https://")) or " " in words:
+        return None
+    try:
+        host = (urllib.parse.urlsplit(words).hostname or "").lower()
+    except ValueError:
+        return None
+    return words if host in YT_HOSTS else None
+
+
+def youtube_target(words, place):
+    """What to hand yt-dlp for these words: the address itself, or a search."""
+    link = youtube_link(words)
+    if link:
+        return link, False
+    if place == "music":
+        return ("https://music.youtube.com/search?q="
+                + urllib.parse.quote_plus(words) + "#songs"), True
+    return f"ytsearch{YT_MOST}:{words}", True
+
+
+def youtube_error(text):
+    """The last thing yt-dlp said went wrong, without its own labels."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    errors = [ln for ln in lines if ln.startswith("ERROR:")] or lines
+    if not errors:
+        return "yt-dlp didn't say why."
+    line = errors[-1].removeprefix("ERROR:").strip()
+    return re.sub(r"^\[[^\]]+\]\s*[\w-]+:\s*", "", line)
+
+
+def youtube_item(e):
+    """One row of a list, from one of yt-dlp's entries; None for one that
+    can't be played (private, deleted)."""
+    # Some titles have line breaks in them; a row is one line.
+    title = " ".join((e.get("title") or "").split())
+    url = e.get("url") or e.get("webpage_url")
+    if not title or not url or title in ("[Private video]", "[Deleted video]"):
+        return None
+    if e.get("_type") in ("url", "playlist") and e.get("ie_key") not in (None, "Youtube"):
+        # A playlist, or a channel's list of videos, inside a list.
+        return {"name": title, "url": url, "folder": True}
+    by = e.get("channel") or e.get("uploader") or ""
+    bits = [by, "live" if e.get("live_status") == "is_live" else
+            (e.get("duration") and how_long(e["duration"])) or ""]
+    return {"name": title, "url": url, "by": by, "about": ", ".join(b for b in bits if b)}
+
+
+def youtube_list(target, most=YT_LIST_MOST):
+    """(title, rows) for a search, a playlist, a channel or one video."""
+    done = subprocess.run(
+        ["yt-dlp", "--flat-playlist", "--playlist-end", str(most), "-J", "--no-warnings",
+         "--", target],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
+    if done.returncode != 0 or not done.stdout.strip():
+        raise RuntimeError(youtube_error(done.stderr))
+    data = json.loads(done.stdout)
+    if "entries" not in data:
+        item = youtube_item(data)
+        return data.get("title") or "", [item] if item else []
+    items = [youtube_item(e) for e in data["entries"] if e]
+    return data.get("title") or "", [i for i in items if i]
+
+
+def user_dir(kind, default):
+    """The Music or Videos folder, as the desktop names it."""
+    try:
+        with open(os.path.join(os.path.dirname(CONFIG_DIR), "user-dirs.dirs")) as f:
+            for line in f:
+                if line.startswith(f"XDG_{kind}_DIR="):
+                    value = line.split("=", 1)[1].strip().strip('"')
+                    path = os.path.expandvars(
+                        value.replace("$HOME", os.path.expanduser("~")))
+                    if os.path.realpath(path) != os.path.realpath(os.path.expanduser("~")):
+                        return path
+    except OSError:
+        pass
+    return os.path.expanduser(default)
+
+
+def youtube_folder(fmt):
+    """Where downloads go: sound in Music (so the Music Library finds it),
+    videos in Videos, each in a YouTube folder."""
+    if fmt == "video":
+        return os.path.join(user_dir("VIDEOS", "~/Videos"), "YouTube")
+    return os.path.join(user_dir("MUSIC", "~/Music"), "YouTube")
+
+
+def youtube_download_command(urls, fmt, folder, partial):
+    """yt-dlp's command for downloading urls into folder. It prints the
+    path of each file as it is finished, and nothing else."""
+    return ["yt-dlp", "--no-playlist", "--no-warnings", "--no-progress", "--no-overwrites",
+            "--embed-metadata", "--print", "after_move:filepath",
+            "-P", folder, "-P", "temp:" + partial, "-o", "%(title)s.%(ext)s",
+            *YT_FORMATS[fmt][1], "--", *urls]
 
 
 # ---------- temporary folders ----------
@@ -1607,6 +1746,9 @@ def run_gui():
             self.books = []
             self.cd = None            # the CD's tracks and names, once read
             self.ripping = None       # a list holding True while ripping; set to stop
+            self.yt_trail = []        # YouTube lists opened: (title, rows, is a search)
+            self.yt_wanted = None     # the YouTube list being fetched
+            self.yt_jobs = []         # YouTube downloads running
             GLib.timeout_add_seconds(15, self.keep_position)
             self.page_of = {}
             self.cat_rows = {}
@@ -1681,6 +1823,7 @@ def run_gui():
             self.build_podcasts()
             self.build_episodes()
             self.build_podsearch()
+            self.build_youtube()
             self.build_library()
             self.build_audiobooks()
             self.build_cd()
@@ -2044,7 +2187,7 @@ def run_gui():
                     "tunein": self.ti_list, "browse": self.br_list,
                     "pandora": self.pd_list, "podcasts": self.pc_list,
                     "episodes": self.ep_list, "podsearch": self.ps_list,
-                    "music": self.lib_list, "audiobooks": self.ab_list,
+                    "youtube": self.yt_list, "music": self.lib_list, "audiobooks": self.ab_list,
                     "cd": self.cd_list}.get(self.current_id())
 
         def selected_item(self):
@@ -2160,7 +2303,7 @@ def run_gui():
             if self.current_id() in ("podcasts", "episodes", "podsearch"):
                 self.say("Podcasts aren't kept in Favorites. Subscribe to them instead.")
                 return
-            if self.current_id() in ("music", "audiobooks", "cd"):
+            if self.current_id() in ("music", "audiobooks", "cd", "youtube"):
                 self.say("Favorites are for radio stations.")
                 return
             item = self.selected_item()
@@ -2245,6 +2388,9 @@ def run_gui():
             if page == "cd":
                 self.cd_play()
                 return
+            if page == "youtube":
+                self.youtube_enter()
+                return
             item = self.selected_item()
             if item is None:
                 self.say("Select a station first.")
@@ -2307,13 +2453,18 @@ def run_gui():
             use_vlc = vlc or self.prefs.get("use_vlc") or not shutil.which("mpv")
             if use_vlc and not shutil.which("vlc"):
                 use_vlc = False
+            # Only mpv can ask yt-dlp for a YouTube video's sound.
+            youtube = (playing or {}).get("service") == "youtube"
+            if youtube:
+                use_vlc = False
             kind = Vlc if use_vlc else Mpv
             self.playing = playing
             self.now = None
             self.asked = None
             self.player = kind(GLib, source, title, self.on_mpv, start=start,
                                volume=self.prefs.get("volume", 80), extra=extra)
-            self.player.retry = None if use_vlc else (source, title, playing, start, extra)
+            self.player.retry = None if use_vlc or youtube else (
+                source, title, playing, start, extra)
 
         def on_mpv(self, player, kind, data):
             if kind == "finished":
@@ -2334,6 +2485,9 @@ def run_gui():
                     self.player = None
                     self.start_player(source, title, playing, start, extra, vlc=True)
                     return
+                if data and (self.playing or {}).get("service") == "youtube":
+                    data = ("YouTube wouldn't play it. It may be private, for adults "
+                            "only, or not there any more.")
                 if data:
                     self.say(data)
                 self.player = None
@@ -2685,6 +2839,271 @@ def run_gui():
                                        ("Subscribe", self.podsearch_subscribe)])
             self.add_tab(page, "Podcast _Search", [self.ps_where, self.ps_find,
                                                    self.ps_list] + btns, "podsearch")
+
+        # ----- YouTube -----
+        def build_youtube(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Type what to look for and press Enter, or paste the address "
+                      "of a video, playlist or channel. Enter plays a video; in a "
+                      "playlist, the ones after it follow. Backspace goes back. "
+                      "Downloads go in the YouTube folder in Music, or in Videos.")
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Search in:")
+            self.yt_where = Gtk.ComboBoxText()
+            for key, name in YT_PLACES.items():
+                self.yt_where.append(key, name)
+            self.yt_where.set_active_id(self.prefs.get("youtube_place", "youtube"))
+            if self.yt_where.get_active_id() is None:
+                self.yt_where.set_active_id("youtube")
+            self.yt_where.connect("changed", lambda c: self.keep_pref(
+                "youtube_place", c.get_active_id()))
+            self.name_combo(self.yt_where, "Search in")
+            lab.set_mnemonic_widget(self.yt_where)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.yt_where, True, True, 0)
+            page.pack_start(box, False, False, 0)
+            self.yt_find = self.search_box(page, "Search YouTube:", "Search YouTube",
+                                           self.youtube_search)
+            self.yt_list = self.make_list("YouTube", "Type in the search box and press Enter.",
+                                          self.on_youtube_key)
+            self.yt_frame = self.titled("YouTube", self.yt_list)
+            page.pack_start(self.yt_frame, True, True, 0)
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Download as:")
+            self.yt_format = Gtk.ComboBoxText()
+            for key, (text, _args) in YT_FORMATS.items():
+                self.yt_format.append(key, text)
+            self.yt_format.set_active_id(self.prefs.get("youtube_format", "mp3"))
+            if self.yt_format.get_active_id() is None:
+                self.yt_format.set_active_id("mp3")
+            self.yt_format.connect("changed", lambda c: self.keep_pref(
+                "youtube_format", c.get_active_id()))
+            self.name_combo(self.yt_format, "Download as")
+            lab.set_mnemonic_widget(self.yt_format)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.yt_format, True, True, 0)
+            page.pack_start(box, False, False, 0)
+            btns = self.buttons(page, [("Play", self.youtube_enter),
+                                       ("Download", lambda: self.youtube_download(False)),
+                                       ("Download the whole list",
+                                        lambda: self.youtube_download(True)),
+                                       ("Stop downloading", self.youtube_download_stop),
+                                       ("Back", self.youtube_back)])
+            self.add_tab(page, "_YouTube", [self.yt_where, self.yt_find, self.yt_list,
+                                            self.yt_format] + btns, "youtube")
+            page.search_widget = self.yt_find
+
+        def keep_pref(self, name, value):
+            self.prefs[name] = value
+            save_json(PREFS, self.prefs)
+
+        def youtube_ready(self):
+            if not shutil.which("yt-dlp"):
+                self.say("yt-dlp isn't installed, so YouTube doesn't work.")
+                return False
+            return True
+
+        def youtube_search(self):
+            words = self.yt_find.get_text().strip()
+            if not words:
+                self.say("Type something to search for first.")
+                return
+            if not self.youtube_ready():
+                return
+            place = self.yt_where.get_active_id() or "youtube"
+            target, search = youtube_target(words, place)
+            if search:
+                self.say(f"Searching {YT_PLACES[place]} for {words}.")
+            else:
+                self.say("Opening that address.")
+            self.yt_trail = []
+            self.youtube_open(target, words if search else None, search)
+
+        def youtube_open(self, target, title, search=False):
+            """Fetch a search, playlist or channel and show it as a new list
+            on top of the ones already opened."""
+            self.fill(self.yt_list, [], "Searching." if search else "Opening.")
+            self.yt_wanted = target
+
+            def work():
+                try:
+                    found, error = youtube_list(target, YT_MOST if search else YT_LIST_MOST), None
+                except subprocess.TimeoutExpired:
+                    found, error = None, "YouTube took too long to answer."
+                except RuntimeError as e:  # what yt-dlp said went wrong
+                    found, error = None, str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    found, error = None, plain_error(e)
+                GLib.idle_add(done, found, error)
+
+            def done(found, error):
+                if self.yt_wanted != target:
+                    return False
+                self.yt_wanted = None
+                if error is not None:
+                    self.say(f"Problem with YouTube: {error}")
+                    self.youtube_show("Couldn't open it.")
+                    return False
+                name, items = found
+                if not items:
+                    self.say("Nothing found. Try other words." if search
+                             else "There is nothing there to play.")
+                    self.youtube_show("Nothing found. Try other words.")
+                    return False
+                shown = f"Search: {title}" if search else (title or name or "YouTube")
+                self.yt_trail.append((shown, items, search))
+                self.yt_list.want_focus = True
+                self.youtube_show()
+                if search:
+                    self.say(f"{len(items)} found.")
+                else:
+                    self.say(f"{shown}: {len(items)} video{'s' * (len(items) != 1)}.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def youtube_show(self, placeholder=None):
+            """Show the list on top of the trail, or nothing with a reason."""
+            if placeholder or not self.yt_trail:
+                self.fill(self.yt_list, [],
+                          placeholder or "Type in the search box and press Enter.")
+                if not placeholder:
+                    self.yt_frame.set_label("YouTube")
+                return
+            title, items, _search = self.yt_trail[-1]
+            self.yt_frame.set_label(title)
+            self.fill(self.yt_list, items)
+
+        def youtube_back(self):
+            if self.yt_wanted is not None:
+                # Still fetching: give up on it, and show what was there.
+                self.yt_wanted = None
+            elif len(self.yt_trail) > 1:
+                self.yt_trail.pop()
+            else:
+                self.say("This is the first list.")
+                return
+            self.yt_list.want_focus = True
+            self.youtube_show()
+            if self.yt_trail:
+                self.say(self.yt_trail[-1][0])
+
+        def on_youtube_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) == "BackSpace" and plain(event):
+                self.youtube_back()
+                return True
+            return False
+
+        def youtube_enter(self):
+            row = self.yt_list.get_selected_row()
+            item = getattr(row, "item", None) if row else None
+            if item is None:
+                self.say("Select a video first.")
+                return
+            if not self.youtube_ready():
+                return
+            if item.get("folder"):
+                self.say(f"Opening {item['name']}.")
+                self.youtube_open(item["url"], item["name"])
+                return
+            if not shutil.which("mpv"):
+                self.say("mpv isn't installed, so YouTube can't play.")
+                return
+            title, items, search = self.yt_trail[-1]
+            # A search's results are separate things: one plays. A playlist
+            # or a channel carries on with the videos after this one.
+            videos = [item] if search else [i for i in items if not i.get("folder")]
+            self.play_queue([{
+                "source": v["url"], "title": v["name"],
+                "playing": {"name": v["name"], "service": "youtube",
+                            "about": v.get("by") or ("" if search else title)},
+                "extra": ("--ytdl-format=bestaudio/best",)} for v in videos],
+                videos.index(item))
+
+        def youtube_download(self, whole):
+            if not self.yt_trail:
+                self.say("Find a video first.")
+                return
+            if not self.youtube_ready():
+                return
+            title, items, search = self.yt_trail[-1]
+            if whole:
+                videos = [i for i in items if not i.get("folder")]
+            else:
+                row = self.yt_list.get_selected_row()
+                item = getattr(row, "item", None) if row else None
+                if item is None:
+                    self.say("Select a video first.")
+                    return
+                if item.get("folder"):
+                    self.say("Open it first, then Download the whole list.")
+                    return
+                videos = [item]
+            if not videos:
+                self.say("There are no videos in this list.")
+                return
+            fmt = self.yt_format.get_active_id() or "mp3"
+            folder = youtube_folder(fmt)
+            if whole and not search:
+                # A playlist or a channel gets a folder of its own.
+                folder = os.path.join(folder, safe_name(title))
+            what = videos[0]["name"] if len(videos) == 1 else f"{len(videos)} videos"
+            kind = "video" if fmt == "video" else fmt.upper()
+            try:
+                os.makedirs(folder, exist_ok=True)
+                partial = tempfile.mkdtemp(prefix=".unfinished-", dir=folder)
+                proc = subprocess.Popen(
+                    youtube_download_command([v["url"] for v in videos], fmt, folder, partial),
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, start_new_session=True,
+                    preexec_fn=lambda parent=os.getpid(): die_with_us(parent))
+            except OSError as e:
+                self.say(f"Couldn't start the download: {e}")
+                return
+            job = {"proc": proc, "partial": partial, "stopped": False}
+            self.yt_jobs.append(job)
+            self.say(f"Downloading {what} as {kind}. You can carry on meanwhile.")
+
+            def work():
+                out, err = proc.communicate()
+                shutil.rmtree(partial, ignore_errors=True)
+                GLib.idle_add(done, [ln for ln in out.splitlines() if ln.strip()], err)
+
+            def done(files, err):
+                if job in self.yt_jobs:
+                    self.yt_jobs.remove(job)
+                where = f"the {os.path.basename(folder)} folder in " \
+                        f"{os.path.basename(os.path.dirname(folder))}"
+                if job["stopped"]:
+                    self.say(f"Stopped downloading {what}."
+                             + (f" {len(files)} finished first." if files else ""))
+                elif len(files) >= len(videos):
+                    self.say(f"Downloaded {what} to {where}.")
+                elif files:
+                    self.say(f"Downloaded {len(files)} of {len(videos)} videos to {where}. "
+                             f"The last problem was: {youtube_error(err)}")
+                elif proc.returncode == 0:
+                    self.say(f"{what}: already downloaded, in {where}.")
+                else:
+                    self.say(f"Couldn't download {what}: {youtube_error(err)}")
+                if files and fmt != "video":
+                    # The Music Library looks again next time it is opened.
+                    self.library = None
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def youtube_download_stop(self):
+            jobs = [j for j in self.yt_jobs if not j["stopped"]]
+            if not jobs:
+                self.say("Nothing is downloading from YouTube.")
+                return
+            for job in jobs:
+                job["stopped"] = True
+                try:
+                    job["proc"].terminate()
+                except OSError:
+                    pass
 
         # ----- podcasts: the list -----
         def podcast_key(self, feed, ep_id):
@@ -3237,7 +3656,8 @@ def run_gui():
 
         # ----- the queue: albums, CDs and books play one file after another -----
         def queue_word(self):
-            return {"audiobook": "part", "cd": "track", "music": "song"}.get(
+            return {"audiobook": "part", "cd": "track", "music": "song",
+                    "youtube": "video"}.get(
                 (self.playing or {}).get("service"), "track")
 
         def play_queue(self, items, index=0, start=0):
@@ -3281,11 +3701,14 @@ def run_gui():
             if self.queue and self.qpos + 1 < len(self.queue):
                 self.play_queue_at(self.qpos + 1)
                 return
+            several = len(self.queue) > 1
             self.playing = None
             self.queue = []
             self.status.set_text("Nothing is playing.")
             ends = {"audiobook": "The end of the book.", "cd": "The end of the CD.",
-                    "music": "That's the end of the list."}
+                    "music": "That's the end of the list.",
+                    "youtube": "That's the end of the list."
+                    if several else f"Finished {(done or {}).get('name', '')}."}
             self.say(ends.get((done or {}).get("service"), "Finished."))
             if done and done.get("service") == "audiobook":
                 self.refresh_books()
@@ -3946,11 +4369,12 @@ def run_gui():
 
         def about(self):
             self.text_dialog("About Sona Media Center",
-                             "Sona Media Center plays iHeartRadio, TuneIn, Pandora and podcasts.\n"
-                             "It isn't made by or connected with iHeartMedia, TuneIn "
-                             "or Pandora.\n"
+                             "Sona Media Center plays iHeartRadio, TuneIn, Pandora, podcasts "
+                             "and YouTube.\n"
+                             "It isn't made by or connected with iHeartMedia, TuneIn, "
+                             "Pandora, YouTube or Google.\n"
                              "iHeartRadio and TuneIn play with mpv; Pandora with "
-                             "pianobar.\nhttps://github.com/chasecichorz/Sona/tree/main/sona-media-center")
+                             "pianobar; YouTube with mpv and yt-dlp.\nhttps://github.com/chasecichorz/Sona/tree/main/sona-media-center")
 
         def text_dialog(self, title, text):
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
@@ -3980,6 +4404,10 @@ def run_gui():
                     os.remove(part)
                 except OSError:
                     pass
+            for job in self.yt_jobs:
+                job["stopped"] = True
+                end_now(job["proc"])
+                shutil.rmtree(job["partial"], ignore_errors=True)
             for player in {self.player, self.pandora} - {None}:
                 player.stop(now=True)
             self.player = self.pandora = None
