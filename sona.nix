@@ -7,7 +7,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, postroom, station, sona-media-center, github-notifier, talking-maps, ... }:
+{ config, lib, pkgs, linda, postroom, station, github-notifier, talking-maps, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -129,10 +129,9 @@ let
   # Postroom, the email program; its source is the flake's postroom input.
   postroom-mail = pkgs.callPackage ./postroom.nix { src = postroom; };
   # Sona Media Center (once Sona Radio): radio, podcasts, music,
-  # audiobooks and CDs. Its source, and how it is built (package.nix), come
-  # from the flake's sona-media-center input. To bring a new version into
-  # Sona: nix flake update sona-media-center
-  sona-media-center-app = pkgs.callPackage "${sona-media-center}/package.nix" { };
+  # audiobooks and CDs. Its code lives in Sona, in the sona-media-center
+  # folder; package.nix there says how it is built.
+  sona-media-center-app = pkgs.callPackage ./sona-media-center/package.nix { };
   # Talking Maps: weather, maps, places nearby, directions and alerts. It
   # comes from the flake's talking-maps input. To bring a new version into
   # Sona: nix flake update talking-maps
@@ -570,7 +569,7 @@ in
     # even when the screen reader isn't talking (assist.nix).
     sona-assist
     # Sona Media Center: radio, podcasts, music, audiobooks and CDs in one
-    # window, laid out like Sona Manager (github.com/jhdrummer3/sona-media-center).
+    # window, laid out like Sona Manager (the sona-media-center folder).
     # Its sona-radio command still works.
     sona-media-center-app
     # Talking Maps: weather, maps, nearby places, directions, and alerts for
