@@ -10,14 +10,13 @@ says.
 December 4, 2026
 ----------------
 
-<<<<<<< HEAD
 - The Claude desktop app is installed: Anthropic's own app for Claude,
   with Chat and Claude Code in a window. It is "Claude" in the menu, or
   type claude-desktop in a terminal, then sign in with your Claude
   account. It is Anthropic's official Linux app, which is a beta. Cowork,
   the part that runs long tasks in a virtual machine, doesn't work on
   Sona yet. Claude Code in the terminal (claude) is still there.
-=======
+
 - Linda no longer reads the spinning circles Claude Code shows while it
   is thinking ("circle left half filled", "circle right half filled").
   They are only left out in terminals; anywhere else they are read as
@@ -25,7 +24,6 @@ December 4, 2026
   spinning circles AI helpers show while they work are read in
   terminals" in Linda's Input gestures, under AI helper speech. Restart
   Linda after the update.
->>>>>>> origin/main
 
 - Linda speaks what happens in Zoom meetings. A new Linda add-on, Zoom
   Enhancements, says who enters the waiting room, is admitted, joins and
