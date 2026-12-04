@@ -185,11 +185,11 @@
     "station": {
       "flake": false,
       "locked": {
-        "lastModified": 1796174434,
-        "narHash": "sha256-UwLF7sYpSH14+L5LWSbGtH7ijLU+2B7uMGeyVPJtwHo=",
+        "lastModified": 1796325847,
+        "narHash": "sha256-TJmE/Qt/t4rlaGdOMV1Kmq318+Q5hQp5lJ8FperZmbM=",
         "owner": "chasecichorz",
         "repo": "station",
-        "rev": "ef9d6b6e95db0c966520cd9d6354e9cbdddbca85",
+        "rev": "61e06a8cbf815aab2c8f767a625ed61ffcdd5f7d",
         "type": "github"
       },
       "original": {
