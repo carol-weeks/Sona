@@ -10,6 +10,12 @@ says.
 December 3, 2026
 ----------------
 
+- Sona Media Center no longer gets in the way of VLC. Before, while
+  the media center was playing through VLC (an audio CD, for example),
+  opening a song or video from the file manager opened no window, and
+  the file cut off what the media center was playing. Now the file
+  opens in its own VLC window and the media center keeps playing.
+
 - Sona Manager has a Headset category, in the Devices group. For USB
   and wireless gaming headsets (Logitech, SteelSeries, HyperX, Corsair,
   Sony, Audeze and others), it tells you the battery level and changes
