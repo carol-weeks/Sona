@@ -1504,14 +1504,18 @@ def pandora_save(user, password):
                 # Stations are listed by name, as Sona Media Center's list is.
                 "sort = name_az\n"
                 # The window shows all this itself; pianobar's own messages
-                # would only be noise in the Log.
+                # would only be noise in the Log. Its errors are wanted,
+                # though: they are marked, for read_output to pick out.
+                # (pianobar only takes a format with %s in it. The empty
+                # ones leave its other messages as they were, and
+                # read_output drops those.)
                 "format_msg_time = \n"
                 "format_msg_list = \n"
                 "format_msg_question = \n"
                 "format_msg_playing = \n"
                 "format_msg_info = \n"
                 "format_msg_none = \n"
-                "format_msg_err = Pandora: \n"
+                "format_msg_err = Pandora: %s\n"
                 "format_nowplaying_song = \n"
                 "format_nowplaying_station = \n")
     os.chmod(PIANOBAR_CONFIG, 0o600)
@@ -1569,8 +1573,12 @@ class Pianobar:
         """Point pianobar's eventcmd at the helper, keeping the rest."""
         with open(PIANOBAR_CONFIG) as f:
             lines = [ln for ln in f.read().splitlines()
-                     if ln.partition("=")[0].strip() != "event_command"]
+                     if ln.partition("=")[0].strip() not in ("event_command", "format_msg_err")]
         lines.append(f"event_command = {EVENT_HELPER}")
+        # Set again each time, so a sign in saved by an older version gets
+        # it too: that one had no %s, pianobar ignored it, and none of
+        # pianobar's errors ever reached the window.
+        lines.append("format_msg_err = Pandora: %s")
         fd = os.open(PIANOBAR_CONFIG, os.O_WRONLY | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write("\n".join(lines) + "\n")
