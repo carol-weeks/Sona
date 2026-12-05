@@ -250,7 +250,7 @@ def play(path, wait=True):
         if wait:
             subprocess.run(["paplay", path], timeout=60)
         else:
-            subprocess.Popen(["paplay", path])
+            return subprocess.Popen(["paplay", path])
     except (OSError, subprocess.TimeoutExpired):
         pass
 
@@ -430,14 +430,22 @@ def ring_window(kind, ident, label):
     started = time.monotonic()
     speak(f"{label}. It's {time_words(now, data['hour24'])}.")
 
+    players = []
+
+    def play_alarm():
+        players[:] = [player for player in players if player.poll() is None]
+        player = play(sound, wait=False)
+        if player is not None:
+            players.append(player)
+
     def again():
         if time.monotonic() - started > 600:
             d.response(2)
-            return False
-        play(sound, wait=False)
+            return True  # Removed when the dialog closes.
+        play_alarm()
         return True
-    play(sound, wait=False)
-    GLib.timeout_add_seconds(5, again)
+    play_alarm()
+    repeat = GLib.timeout_add_seconds(5, again)
 
     opened = []
 
@@ -471,8 +479,9 @@ def ring_window(kind, ident, label):
     opened.append(time.monotonic())
     answer = d.run()
     d.destroy()
-    subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "^paplay .*" +
-                    os.path.basename(sound or "none")], capture_output=True)
+    GLib.source_remove(repeat)
+    for player in players:
+        player.terminate()
     if answer == 1:
         with changing():
             data = load()
