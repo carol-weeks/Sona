@@ -4553,7 +4553,9 @@ def backup_files(dest, log):
     for name in HOME_FOLDERS:
         src = os.path.join(home, name)
         if os.path.isdir(src):
-            log(f"Copying {name}.")
+            # A "Progress:" line is said aloud in Sona Manager's window: a
+            # big folder takes a long time, and it used to pass in silence.
+            log(f"Progress: Copying {name}.")
             # --copy-links: what a link points to is copied, not the link:
             # a USB stick can't hold links at all. Sona's own links (the
             # README and What's new on every Sona Desktop) are left out.
@@ -4637,6 +4639,7 @@ def restore_files(source, log):
     home = os.path.expanduser("~")
     done, partly, failed, links = [], [], [], []
     for name in sorted(os.listdir(folder)):
+        log(f"Progress: Copying {name} back.")
         # Each folder of the backup by itself, never the backup folder as a
         # whole: rsync would then give the home folder itself the backup
         # folder's permissions, and those of a folder on a USB stick let
@@ -4836,6 +4839,7 @@ def restore_user(source, log):
                 log(f"Skipped {app!r} in flatpaks.txt: that isn't a program's name.")
                 continue
             try:
+                log(f"Progress: Installing {app} from Flathub.")
                 flatpak_add(app, log)
             except RuntimeError as e:
                 # One program that has left Flathub shouldn't cost the rest.
