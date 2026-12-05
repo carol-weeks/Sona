@@ -2396,17 +2396,21 @@ def read(path, default=""):
         return default
 
 
-def run_text(cmd):
-    """What a command prints, or "" if it couldn't be run or took too long.
+def run_text(cmd, timeout=10, late=""):
+    """What a command prints, or "" if it couldn't be run. A command still
+    going after timeout seconds is stopped and late is given back: "" too,
+    unless whoever asks has to tell "took too long" from "printed nothing".
     The command is asked for plain English, whatever language this computer
     is set to: what it prints is picked apart here, not shown, and lpstat,
     lpinfo and others otherwise answer in German, Spanish and so on, where
     nothing here finds the words it looks for. (C.UTF-8 and not C: with C,
     CUPS still follows an LC_MESSAGES that is set.)"""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=10,
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
                               env=dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C")).stdout
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        return late
+    except OSError:
         return ""
 
 
@@ -2882,7 +2886,12 @@ def printers():
 def find_printers():
     """(uri, description) for printers that can be added (run as root)."""
     out = []
-    text = run_text(["lpinfo", "-l", "-v"])
+    # The search asks the network and waits for answers. Given up on after
+    # ten seconds, it came back as "no printers" when it had only not been
+    # waited for.
+    text = run_text(["lpinfo", "-l", "-v"], timeout=60, late=None)
+    if text is None:
+        raise RuntimeError("The search for printers didn't finish. Try again.")
     uri = None
     info = make = ""
     for line in text.splitlines() + ["Device:"]:
@@ -2944,8 +2953,18 @@ def printer_test(name):
 
 
 def scanners():
+    # Looking for scanners asks every kind of scanner in turn, on USB and on
+    # the network. That takes seven seconds on a fast computer with no
+    # scanner at all, and longer with one. Given up on after ten seconds,
+    # it came back as "No scanners found."
+    found = run_text(["scanimage", "-f", "%d\t%v %m%n"], timeout=60, late=None)
+    if found is None:
+        # One line in the list, where it is read out. It has no scanner
+        # behind it, so it can't be scanned from.
+        return [("", "The search for scanners didn't finish. Press Look for scanners "
+                     "again.")]
     out = []
-    for line in run_text(["scanimage", "-f", "%d\t%v %m%n"]).splitlines():
+    for line in found.splitlines():
         dev, _, name = line.partition("\t")
         if dev and not dev.startswith("v4l:"):  # cameras aren't scanners
             out.append((dev, name.strip() or dev))
