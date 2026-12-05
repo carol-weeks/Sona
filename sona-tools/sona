@@ -509,6 +509,10 @@ def parts_changed(old, new):
     between two flake.lock "nodes"."""
     changed = []
     for key in old:
+        if key not in new:
+            # A part that is no longer its own part (it moved into Sona,
+            # say) has no new version of its own to announce.
+            continue
         a = old[key].get("locked", {})
         b = new.get(key, {}).get("locked", {})
         if a.get("narHash") != b.get("narHash"):
