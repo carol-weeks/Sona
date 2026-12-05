@@ -29,7 +29,7 @@ permissions:
 
 on:
   push:
-    branches: [ main, ready-built-parts ]   # TEMPORARY: one trial run from this branch
+    branches: [ main ]
   # The daily refresh merges with GitHub's own token, and a merge made
   # that way starts no "push" job. So this job also starts when that one
   # ends.

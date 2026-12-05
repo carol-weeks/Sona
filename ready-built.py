@@ -235,7 +235,8 @@ def main():
         shutil.copy2(os.path.join(cache, packed), os.path.join(upload, packed))
         shutil.copy2(info, os.path.join(upload, os.path.basename(info)))
     shutil.copy2(os.path.join(cache, "nix-cache-info"), os.path.join(upload, "nix-cache-info"))
-    say(f"Packed and signed {len(new)} parts, {size / 1e6:.0f} MB.")
+    say(f"Packed and signed {len(new)} part{'' if len(new) == 1 else 's'}, "
+        f"{size / 1e6:.1f} MB.")
 
     if not args.to:
         say(f"Not uploaded (no --to). The files are in {upload}.")
