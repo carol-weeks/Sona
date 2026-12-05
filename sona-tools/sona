@@ -3623,10 +3623,20 @@ def health_check():
         ok(f"Sound is on: {default[2] if default else outs[0][2]}"
            f"{f', volume {default[3]}%' if default else ''}.")
 
-    if linda_running():
-        ok("Linda is running.")
+    # The screen reader this person chose (sona-reader keeps the choice, and
+    # looks for Orca the same way).
+    orca = read_word(READER_FILE, READERS, "linda") == "orca"
+    try:
+        running = (subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "orca"],
+                                  capture_output=True, timeout=10).returncode == 0
+                   if orca else linda_running())
+    except (OSError, subprocess.TimeoutExpired):
+        running = False
+    reader = "Orca" if orca else "Linda"
+    if running:
+        ok(f"{reader} is running.")
     else:
-        bad("Linda isn't running.", "Press Control+Alt+N, or log out and back in.")
+        bad(f"{reader} isn't running.", "Press Control+Alt+N, or log out and back in.")
     modules = run_text(["timeout", "10", "spd-say", "-O"])
     if "espeak" in modules:
         ok("Speech Dispatcher works.")
