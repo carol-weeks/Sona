@@ -1061,9 +1061,10 @@ def run_gui():
         def slider_moved(self, which):
             sc = self.app_vol if which == "app" else self.dev_vol
             t = self.vol_target(which)
-            if not t:
-                return
-            pct = int(round(sc.get_value()))
+            if t:
+                self.set_volume(which, t, int(round(sc.get_value())))
+
+        def set_volume(self, which, t, pct):
             if pct == t.get("vol"):
                 return
             r = subprocess.run(["pactl", f"set-{t['vcmd']}-volume", t["vid"], f"{pct}%"],
@@ -1091,9 +1092,12 @@ def run_gui():
             t = self.vol_target(which)
             if not t or t.get("vol") is None:
                 return
-            sc = self.app_vol if which == "app" else self.dev_vol
+            # Not by moving the slider: it stops at 100, so a volume boosted
+            # above that could never be turned down. Going up stops at 100,
+            # or where a boost already is, so the keys never raise a boost.
+            top = max(100, t["vol"])
+            self.set_volume(which, t, max(0, min(top, t["vol"] + delta)))
             self.sync_slider(which, force=True)
-            sc.set_value(max(0, min(100, t["vol"] + delta)))  # runs slider_moved
 
         def toggle_mute(self, which):
             t = self.vol_target(which)
