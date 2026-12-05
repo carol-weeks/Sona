@@ -2781,13 +2781,22 @@ def sound_volume(kind, name, change):
         subprocess.run(["pactl", f"set-{what}-volume", name, change])
 
 
+def own_temp_folder():
+    """A folder for short-lived files that only this person can get at
+    (/run/user/NUMBER). In /tmp, which everyone on the computer shares, a
+    file with a fixed name can be put there first by someone else, and then
+    the test sound can't be written and stays silent; and the recording of
+    the microphone test could be read by anyone while it was there."""
+    import tempfile
+    return os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+
+
 def test_tone_file():
     """A short, friendly two-note chime, as a WAV file."""
     import math
     import struct
-    import tempfile
     import wave
-    path = os.path.join(tempfile.gettempdir(), f"sona-test-{os.getuid()}.wav")
+    path = os.path.join(own_temp_folder(), f"sona-test-{os.getuid()}.wav")
     rate = 44100
     frames = bytearray()
     for freq, length in ((660, 0.25), (880, 0.35)):
@@ -2808,8 +2817,7 @@ def sound_test(name):
 
 
 def mic_test(name, seconds=4):
-    import tempfile
-    path = os.path.join(tempfile.gettempdir(), f"sona-mic-{os.getuid()}.wav")
+    path = os.path.join(own_temp_folder(), f"sona-mic-{os.getuid()}.wav")
     subprocess.run(["timeout", str(seconds), "parecord", f"--device={name}",
                     "--file-format=wav", path])
     subprocess.run(["paplay", path])
