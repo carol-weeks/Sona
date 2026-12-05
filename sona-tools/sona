@@ -111,6 +111,13 @@ def save_apps(apps, path=APPS_FILE):
     write_file(path, json.dumps(sorted(set(apps)), indent=2) + "\n")
 
 
+# Groups in NixOS's package list that hold programs for people: every KDE
+# program is in kdePackages (kdePackages.okular), and so on. They are found
+# and added by that full name.
+PROGRAM_GROUPS = ("kdePackages", "lxqt", "pantheon", "enlightenment", "CuboCore",
+                  "eclipses", "jetbrains", "xfce", "mate")
+
+
 def search(words):
     """Programs matching all the words, best matches first, as a list of
     (name, version, description)."""
@@ -119,18 +126,26 @@ def search(words):
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip().splitlines()[-1] if out.stderr.strip()
                            else "the search failed")
-    found = []
+    found, grouped = [], []
     for key, info in json.loads(out.stdout or "{}").items():
         name = key.split(".", 2)[-1]
-        if "." in name:
-            # Skip programming libraries (pythonPackages.x and so on).
-            continue
-        found.append((name, info.get("version", ""), info.get("description", "")))
+        item = (name, info.get("version", ""), info.get("description", ""))
+        if "." not in name:
+            found.append(item)
+        elif name.count(".") == 1 and name.split(".")[0] in PROGRAM_GROUPS:
+            grouped.append(item)
+        # Other names with a dot are skipped: programming libraries
+        # (pythonPackages.x and so on).
+    # A program that is listed by its own name as well is shown once, by that.
+    own = {name for name, _, _ in found}
+    found += [item for item in grouped if item[0].split(".")[1] not in own]
     first = words[0].lower() if words else ""
 
     def rank(item):
         name = item[0].lower()
-        return (name != first, not name.startswith(first), first not in name, name)
+        # kdePackages.kate is ranked as kate.
+        short = name.rsplit(".", 1)[-1]
+        return (short != first, not short.startswith(first), first not in name, name)
     found.sort(key=rank)
     return found
 
