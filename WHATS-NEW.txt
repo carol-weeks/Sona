@@ -10,6 +10,10 @@ says.
 December 5, 2026
 ----------------
 
+- The Wi-Fi speed test now finishes on fast uploads. The connection
+  check tells you when Wi-Fi has yet to come back or when your account
+  cannot read the connection history.
+
 - Sona Media Center got 21 fixes, from a review of all of its code.
   The ones you are most likely to notice:
   - A podcast episode or radio recording that stops because the
