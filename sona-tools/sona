@@ -2987,6 +2987,17 @@ def find_printers():
 def printer_add(uri, description, log):
     import re
     name = re.sub(r"[^A-Za-z0-9_-]+", "-", description).strip("-")[:40] or "Printer"
+    # A printer of this name that is already there, at another address, is
+    # a second printer of the same kind. lpadmin would change that one
+    # instead of adding this one, so this one gets a number. (The same
+    # printer added again keeps its name.)
+    taken = set(run_text(["lpstat", "-e"]).split())
+    base, number = name, 1
+    while name in taken and run_text(["lpstat", "-v", name]).partition(": ")[2].strip() != uri:
+        number += 1
+        name = f"{base}-{number}"
+    if number > 1:
+        description = f"{description} ({number})"
     for model in ("everywhere", "driverless:" + uri, "raw"):
         if model == "raw" and not uri.startswith("socket"):
             continue
