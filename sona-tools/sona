@@ -6940,6 +6940,7 @@ def run_gui(update=False, tab=None):
                     b.connect("clicked", lambda w, f=cb: f())
                 page.pack_start(b, False, False, 0)
                 buttons.append(b)
+            self.check_btn = buttons[0]
             self.refresh_pending()
             page.on_show = self.refresh_pending
             self.speak_check = Gtk.CheckButton.new_with_label(
@@ -7241,6 +7242,20 @@ def run_gui(update=False, tab=None):
             if row and lb.get_focus_child() is None and (
                     now is None or now is lb or now.is_ancestor(lb)):
                 row.grab_focus()
+            elif row is None and now is None and top is self:
+                # The list is empty now (its only line was removed, or
+                # nothing matches any more), so the focus can't go back
+                # into it, and the window was left with none. It goes to
+                # the first thing on the page that isn't a list, often the
+                # search box; failing that, to the Categories list.
+                page = self.tabs.get_nth_page(self.tabs.get_current_page())
+                stop = next((w for w in getattr(page, "tab_stops", [])
+                             if not isinstance(w, Gtk.ListBox)
+                             and w.get_visible() and w.get_sensitive()), None)
+                if stop is not None and lb.is_ancestor(page):
+                    stop.grab_focus()
+                else:
+                    self.keep_focus()
             return False
 
         def selected(self, lb):
@@ -7611,6 +7626,10 @@ def run_gui(update=False, tab=None):
             self.pending_btn.set_label(
                 "Install pending updates: " + ", ".join(waiting) if waiting
                 else "Install pending updates")
+            if not waiting and self.pending_btn.is_focus():
+                # The update was started with this button, and hiding the
+                # button that has the focus leaves the window with none.
+                self.check_btn.grab_focus()
             self.pending_btn.set_visible(bool(waiting))
 
         def install_pending(self):
