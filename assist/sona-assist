@@ -934,33 +934,40 @@ def window(speak_itself):
                 return
             self.child = child
             failed = None
-            for line in child.stdout:
-                word, _, rest = line.strip().partition(" ")
-                if word == "FAILED":
-                    failed = rest
-                    GLib.idle_add(self.say, rest)
-                elif word == "WAITING":
-                    GLib.idle_add(self.now_waiting)
-                elif word == "ENDED":
-                    break
-                elif word in WORDS:
-                    text = WORDS[word].format(rest or "A helper")
-                    GLib.idle_add(self.say, text.replace(
-                        "Press Enter to end the session", "Press End the help session to end it"))
-                    if word in ("LOST", "TIMEUP"):
+            try:
+                # Until it says it has cleared up (ENDED), or is gone. After
+                # "connection lost" and "four hours" it ends by itself.
+                for line in child.stdout:
+                    word, _, rest = line.strip().partition(" ")
+                    if word == "FAILED":
+                        failed = rest
+                        GLib.idle_add(self.say, rest)
+                    elif word == "WAITING":
+                        GLib.idle_add(self.now_waiting)
+                    elif word == "ENDED":
                         break
-            try:
-                child.stdin.close()
-            except OSError:
-                pass
-            try:
-                child.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                child.terminate()
-            self.child = None
-            GLib.idle_add(self.finished, None if failed else
-                          ("The help session has ended. The tunnel is closed and nobody can "
-                           "connect." if self.waiting else "Nothing was started."), False)
+                    elif word in WORDS:
+                        text = WORDS[word].format(rest or "A helper")
+                        GLib.idle_add(self.say, text.replace(
+                            "Press Enter to end the session",
+                            "Press End the help session to end it"))
+                try:
+                    child.stdin.close()
+                except OSError:
+                    pass
+                # It is never stopped from here: it belongs to root, so it
+                # can't be, and it must be left to finish clearing up.
+                try:
+                    child.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    pass
+            finally:
+                # Whatever happened, the window comes back to life.
+                self.child = None
+                GLib.idle_add(self.finished, None if failed else
+                              ("The help session has ended. The tunnel is closed and nobody "
+                               "can connect." if self.waiting else "Nothing was started."),
+                              False)
 
         def now_waiting(self):
             self.waiting = True
@@ -1148,10 +1155,13 @@ def terminal():
         child.stdin.close()
     except OSError:
         pass
+    # The administrator's part is left to finish clearing up. It is never
+    # stopped from here: it belongs to root, so it can't be, and stopping
+    # it would leave the clearing up half done.
     try:
-        child.wait(timeout=20)
+        child.wait(timeout=240)
     except subprocess.TimeoutExpired:
-        child.terminate()
+        pass
     if waiting:
         tell("The help session has ended. The tunnel is closed and nobody can connect.",
              wait=True)
