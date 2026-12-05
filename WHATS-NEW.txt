@@ -21,6 +21,18 @@ December 5, 2026
   sounds", or "Chime sound" and "Alarm sound" one at a time. "Play the
   alarm sound for 5 seconds" lets you hear the alarm first.
 
+- New way to install Sona: a small network-install image, next to the
+  usual one. It is text-only, with no desktop, and about 1.6 gigabytes.
+  It starts talking straight away with Fenrir and asks its questions one
+  at a time. If the computer has more than one sound card, it tries each
+  in turn by itself until you press Enter on the one you can hear. Then
+  you choose a voice, hearing each one. It connects to Wi-Fi if there is
+  no network cable, and asks your time zone, keyboard, name and disk. It
+  then downloads Sona from the internet as it installs, and tells you
+  once a minute how far it is. This image is small because it keeps
+  nothing on it; the usual installer, which works without the internet,
+  is unchanged. Build it with: nix build .#sona-netinst-iso
+
 - Sona Assist handles interrupted connections and closed terminals more
   reliably. If a help session leaves Linda Remote on, Sona tries to
   switch it off again at your next desktop login.
