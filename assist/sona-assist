@@ -239,6 +239,59 @@ def read_line(prompt):
         sys.stdout.flush()
 
 
+# ---------- hearing from the other programs ----------
+
+class Lines:
+    """Whole lines from a pipe, as they come, to use with select().
+    (readline() after select() can hold a line back: it takes in everything
+    that has arrived and hands over one line, and select() then sees
+    nothing more to read. And it waits for ever for a line that never
+    ends.)"""
+
+    def __init__(self, pipe):
+        self.fd, self.part, self.whole, self.ended = pipe.fileno(), b"", [], False
+        os.set_blocking(self.fd, False)
+
+    def fileno(self):
+        return self.fd
+
+    def fill(self):
+        try:
+            data = os.read(self.fd, 65536)
+        except BlockingIOError:
+            return
+        except OSError:
+            data = b""
+        # The end; or a line too long to be anything of ours.
+        if not data or len(self.part) > 65536:
+            self.ended = True
+            return
+        *lines, self.part = (self.part + data).split(b"\n")
+        self.whole += [line.decode("utf-8", "replace") for line in lines]
+
+    def read(self):
+        """The lines that have arrived whole: perhaps none."""
+        self.fill()
+        lines, self.whole = self.whole, []
+        return lines
+
+    def first(self, seconds):
+        """The next whole line, waiting this long for it at most; or ""."""
+        end = time.monotonic() + seconds
+        while not self.whole and not self.ended:
+            left = end - time.monotonic()
+            if left <= 0 or not select.select([self], [], [], left)[0]:
+                break
+            self.fill()
+        return self.whole.pop(0) if self.whole else ""
+
+
+def plain(text, most=40):
+    """Something the help server sent, made fit to show and to say: one
+    line, nothing unprintable, and no longer than a name or a few words."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:most]
+
+
 # ---------- the administrator's part: the login service and the tunnel ----------
 
 def free_port():
@@ -474,11 +527,10 @@ def session():
                 tunnel.stdin.flush()
             except OSError:
                 pass
-            first = ""
-            if select.select([tunnel.stdout], [], [], 45)[0]:
-                first = tunnel.stdout.readline().strip()
+            relay = Lines(tunnel.stdout)
+            first = relay.first(45).strip()
             if first.startswith("queued "):
-                ident = first.split()[1]
+                ident = plain(first.split()[1])
                 break
             error = ""
             if tunnel.poll() is not None:
@@ -490,7 +542,7 @@ def session():
             if first == "error busy":
                 reason = "too many people are waiting for help just now. Try again later."
             elif first.startswith("error"):
-                reason = "the help server didn't accept the request (" + first[6:] + ")."
+                reason = "the help server didn't accept the request (" + plain(first[6:]) + ")."
             break
         else:
             reason = "all the help lines are in use just now. Try again in a little while."
@@ -514,16 +566,15 @@ def session():
         # Stay until told to end, the tunnel drops, or time is up.
         end = time.time() + MAX_SECONDS
         while time.time() < end:
-            ready = select.select([sys.stdin, tunnel.stdout], [], [], 2)[0]
-            if sys.stdin in ready and not sys.stdin.readline():
+            ready = select.select([sys.stdin, relay], [], [], 2)[0]
+            if sys.stdin in ready and not os.read(sys.stdin.fileno(), 4096):
                 break
-            if tunnel.stdout in ready:
-                line = tunnel.stdout.readline()
-                if not line:
-                    out("LOST")
-                    break
+            for line in relay.read():
                 if line.startswith("accepted "):
-                    out("ACCEPTED " + line.split(None, 1)[1].strip())
+                    out("ACCEPTED " + plain(line[9:]))
+            if relay.ended:
+                out("LOST")
+                break
             # Whole lines only: the end of a line still being written waits
             # for the next look.
             *lines, part = (part + said.read()).split(b"\n")
@@ -1219,14 +1270,12 @@ def terminal():
     child.stdin.write(json.dumps(request) + "\n")
     child.stdin.flush()
     tell("Contacting help, please wait.")
-    waiting = remote_on = False
+    said = Lines(child.stdout)
+    waiting = remote_on = over = False
     try:
-        while True:
-            ready = select.select([sys.stdin, child.stdout], [], [], 1)[0]
-            if child.stdout in ready:
-                line = child.stdout.readline()
-                if not line:
-                    break
+        while not over and not said.ended:
+            ready = select.select([sys.stdin, said], [], [], 1)[0]
+            for line in said.read():
                 word, _, rest = line.strip().partition(" ")
                 if word == "FAILED":
                     tell(rest)
@@ -1238,15 +1287,12 @@ def terminal():
                 elif word == "REMOTEON":
                     remote_on = True
                 elif word == "ENDED":
-                    break
+                    over = True
                 elif word in WORDS:
                     tell(WORDS[word].format(rest or "A helper"))
-                    if word in ("LOST", "TIMEUP"):
-                        break
+                    over = over or word in ("LOST", "TIMEUP")
             if sys.stdin in ready:
                 sys.stdin.readline()
-                break
-            if child.poll() is not None and not select.select([child.stdout], [], [], 0)[0]:
                 break
     except KeyboardInterrupt:
         pass
@@ -1259,10 +1305,12 @@ def terminal():
     # it would leave the clearing up half done.
     try:
         # What it still says while it clears up.
-        for line in child.stdout:
-            if line.strip() == "REMOTEON":
-                remote_on = True
-        child.wait(timeout=240)
+        end = time.monotonic() + 240
+        while not said.ended and time.monotonic() < end:
+            select.select([said], [], [], 1)
+            for line in said.read():
+                remote_on = remote_on or line.strip() == "REMOTEON"
+        child.wait(timeout=10)
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
         pass
     if waiting or remote_on:
