@@ -45,6 +45,81 @@ December 5, 2026
   - A fault while looking at the computer's graphics can no longer stop
     an installation.
 
+- Talking Maps no longer gives wrong information with a straight face.
+  From a full review of the program:
+  - Weather and alerts are never read under another place's name. This
+    could happen after removing a place, after moving quickly through
+    the Location list, or with the internet down.
+  - A check for weather alerts that failed is no longer spoken as "No
+    weather alerts". It says the alerts couldn't be checked, and why.
+    Outside the United States without a Google key it says alerts aren't
+    available, instead of "none".
+  - A weather service being down can no longer hide a severe weather
+    alert, and "Check All Places Now" says which places couldn't be
+    checked instead of "Checked every place". If the background checks
+    keep failing for half an hour, one notification says so, and one
+    more when they work again.
+  - Find Places Here on the map searches around the middle of the map,
+    as it says, and directions from those places start from there. The
+    first line of every route now says where it starts.
+  - Watched routes no longer say "traffic is normal" when the traffic
+    could not be checked.
+  - Snow is called snow, not rain. The setting is now "Rain and snow
+    alerts"; your choice for it is kept.
+  - Sunrise, sunset and alert end times are given on the clock of the
+    place they are about, and say so when that is not your clock, as in
+    "Friday 6:15 PM Chicago time".
+  - The keyboard stays where it was when a list is filled again, and
+    someone reading the weather is no longer thrown back to the top of
+    it at every check.
+  - Phone numbers and opening hours are read with each place in the
+    Nearby list. Saving a place with a name already in use keeps both.
+    Leaving a roundabout is no longer read as one more turn.
+
+- The look of your desktop, the screensaver and screen lock settings,
+  and Num Lock are now yours to keep. Until now every update put them
+  back to Sona's own: the Windows XP look, no screensaver, no screen
+  lock, and Num Lock off. Someone who had chosen a high-contrast look
+  in the Control Center's Appearance lost it at each update. From now
+  on Sona only sets these for a new account and then leaves them alone.
+  Nothing on your desktop changes with this update; whatever they are
+  now, they stay, and so does what you choose later.
+
+- Sona Media Center got 21 fixes, from a review of all of its code.
+  The ones you are most likely to notice:
+  - A podcast episode or radio recording that stops because the
+    internet connection was lost is no longer marked as played. It says
+    "It stopped before the end", keeps your place, and carries on from
+    there when you play it again.
+  - An episode whose download stopped half way is no longer kept as if
+    it were whole.
+  - Pandora: with no internet connection your sign in is kept. Before,
+    it was thrown away as if the password were wrong.
+  - It asks before unsubscribing from a podcast you have listened to,
+    before deleting a downloaded episode, and before starting an
+    audiobook again from the beginning. Enter on those questions
+    changes nothing; the answer that does it has to be chosen.
+  - The speed you chose (Control+Shift+Up and Control+Shift+Down)
+    carries on to the next part of a book, the next track and the next
+    video of the same list.
+  - Going down the list of categories no longer sets each one off on
+    the way: the CD is not read, and Pandora is not signed in to, until
+    you have stayed on that category for a moment.
+  - Ripping a CD asks before it replaces tracks that are already in the
+    Music folder. A disc that is one of a set gets file names that
+    start with the disc's number, as in "2-01", so the discs no longer
+    land on each other. Type the names has a box for the disc number.
+  - Eject no longer holds the window still while the drive opens.
+  - The first look through a big Music folder says that it can take a
+    while, and the list of audiobooks opens much faster.
+  - A list that is being fetched keeps the focus on a line that says
+    "Loading." When Browse TuneIn or YouTube can't open something, the
+    list you were in comes back, on the line you chose.
+  - A Music Library search that finds nothing says so and leaves the
+    list as it was, with the focus still in the search box.
+  - While you read back through the Log, new lines no longer pull you
+    to the end of it.
+
 - Starting the computer no longer sometimes sits silent for five
   minutes. Now and then Sona waited five minutes before logging in, with
   no desktop and no speech for all that time. In our tests it happened
