@@ -9,6 +9,7 @@ screen reader user with a computer that seems dead.
                             (Control+Alt+S)
     sona-sound pick         go through the outputs one at a time, saying
                             "Press Enter to use this sound card" on each
+                            (Escape leaves the sound as it was)
     sona-sound pick --once  the same, but only when it is needed (this runs
                             when you log in): there is more than one output,
                             and either you haven't chosen yet, a sound
@@ -35,6 +36,15 @@ STATE = os.path.expanduser("~/.config/sona/sound.json")
 CHIME = "/run/current-system/sw/share/sounds/freedesktop/stereo/complete.oga"
 SECONDS_EACH = 7      # how long each output waits for Enter
 ROUNDS = 3            # how many times the chooser goes through the outputs
+# An Enter that comes this many seconds or less after the chooser has moved
+# on was meant for the output before: nobody answers a new sound that fast.
+# Not longer, or an Enter pressed at the first sound of an output that can
+# be heard would choose the silent one before it.
+LATE = 0.5
+# Said once before the first output, through the output in use: whoever
+# can hear that one learns that Escape keeps it.
+INTRO = "Choose a sound card. Escape leaves the sound as it was."
+INTRO_LONGEST = 8     # seconds the first output waits for that to be said
 
 
 def pactl(*args):
@@ -45,14 +55,60 @@ def pactl(*args):
         return ""
 
 
+def plain_descriptions():
+    """Each output's description by name, as pactl prints it in plain text.
+    Its JSON says "(null)" for a description with any letter outside plain
+    English in it, such as the curly apostrophe in "Anna’s AirPods"."""
+    try:
+        text = subprocess.run(["pactl", "list", "sinks"], capture_output=True, text=True,
+                              errors="replace", timeout=10,
+                              env=dict(os.environ, LC_ALL="C")).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    found, name = {}, None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("Name: "):
+            name = line[len("Name: "):]
+        elif line.startswith("Description: ") and name:
+            found[name] = line[len("Description: "):]
+    return found
+
+
 def outputs():
-    """The sound outputs: a list of {"name", "description"}."""
+    """The sound outputs: a list of {"name", "description"}.
+
+    Only sound cards: an output a program makes for itself, such as a
+    virtual cable, is left out, because nothing is heard through it. pactl
+    marks the real ones HARDWARE (or NETWORK, a speaker on the network).
+    The output in use now stays in whatever it is. When pactl marks none
+    at all, every output stays in: better a cable among the choices than
+    no choices."""
     try:
         sinks = json.loads(pactl("-f", "json", "list", "sinks") or "[]")
     except ValueError:
         return []
-    return [{"name": s["name"], "description": s.get("description") or s["name"]}
-            for s in sinks if s.get("name")]
+    sinks = [s for s in sinks if isinstance(s, dict) and s.get("name")]
+
+    def marks(s):
+        flags = s.get("flags") or []
+        try:
+            return set(flags.split() if isinstance(flags, str) else flags)
+        except TypeError:
+            return set()
+
+    cards = [s["name"] for s in sinks if {"HARDWARE", "NETWORK"} & marks(s)]
+    if cards:
+        here = current()
+        sinks = [s for s in sinks if s["name"] in cards or s["name"] == here]
+    found = [{"name": s["name"], "description": s.get("description") or s["name"]}
+             for s in sinks]
+    if any(o["description"] == "(null)" for o in found):
+        plain = plain_descriptions()
+        for o in found:
+            if o["description"] == "(null)":
+                o["description"] = plain.get(o["name"]) or o["name"]
+    return found
 
 
 def wait_for_sound(longest=20):
@@ -178,10 +234,21 @@ def next_output():
 def pick(once):
     if once and load_state().get("ask") is False:
         return 0
-    wait_for_sound()
+    if once:
+        wait_for_sound()
     found = outputs()
-    if len(found) < 2 or (once and not should_ask(found)):
+    if once and (len(found) < 2 or not should_ask(found)):
         return 0
+    if len(found) < 2:
+        # Asked for by hand (the button in Sona Manager): with nothing to
+        # choose between, say so. Silence would look like a broken button.
+        if not found:
+            text = "No sound outputs found."
+        else:
+            text = f"This computer has one sound output: {found[0]['description']}."
+        print(text)
+        speak(text)
+        return 0 if found else 1
     before = current()
 
     import gi
@@ -189,7 +256,9 @@ def pick(once):
     gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk
 
-    state = {"at": -1, "round": 0, "chosen": None, "timer": 0}
+    # "last" is the output the chooser was on before "at", and "since" when
+    # it moved on: for an Enter that comes just too late (on_key).
+    state = {"at": -1, "round": 0, "chosen": None, "timer": 0, "last": -1, "since": 0.0}
 
     win = Gtk.Window(title="Choose a sound card")
     win.set_default_size(520, 160)
@@ -211,6 +280,7 @@ def pick(once):
 
     def step():
         state["timer"] = 0
+        state["last"] = state["at"]
         state["at"] += 1
         if state["at"] >= len(found):
             state["at"] = 0
@@ -227,15 +297,42 @@ def pick(once):
                        "Escape leaves the sound as it was.")
         use(out["name"])
         chime(out["name"])
+        state["since"] = time.monotonic()
         GLib.timeout_add(700, lambda: speak(
             f"Sound card {number}. Press Enter to use this sound card.", out["name"]) and False)
         state["timer"] = GLib.timeout_add_seconds(SECONDS_EACH, step)
         return False
 
+    def intro():
+        # The outputs start once the words about Escape have been said, or
+        # after INTRO_LONGEST seconds if speech does not say when it is done.
+        state["timer"] = 0
+        try:
+            said = subprocess.Popen(["spd-say", "-w", "-P", "important", "--", INTRO],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return step()
+        end = time.monotonic() + INTRO_LONGEST
+
+        def wait():
+            if said.poll() is None and time.monotonic() < end:
+                return True
+            return step()
+
+        state["timer"] = GLib.timeout_add(200, wait)
+        return False
+
     def on_key(widget, event):
         if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
             if state["at"] >= 0:
-                state["chosen"] = found[state["at"]]
+                at = state["at"]
+                # The chooser moved on a moment ago, before anything could be
+                # heard from the new output and answered: this Enter was for
+                # the output that was speaking. Taking it for the new one
+                # could choose an output nobody can hear.
+                if state["last"] >= 0 and time.monotonic() - state["since"] < LATE:
+                    at = state["last"]
+                state["chosen"] = found[at]
                 finish()
             return True
         if event.keyval == Gdk.KEY_Escape:
@@ -261,7 +358,7 @@ def pick(once):
     win.connect("map-event", lambda *a: GLib.timeout_add(300, grab) and False)
     win.show_all()
     win.present()
-    GLib.timeout_add(500, step)
+    state["timer"] = GLib.timeout_add(500, intro)
     Gtk.main()
     try:
         Gdk.Display.get_default().get_default_seat().ungrab()

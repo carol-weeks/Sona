@@ -2,6 +2,8 @@
 starts or stops video and becomes host, which Zoom for Linux never says in words, and prints each as one
 line of JSON for the add-on:
     {"category": "joinLeave", "text": "Bob joined the meeting, unmuted, video off"}
+Two categories are not meeting events: "status" is an answer to a command, always spoken, and
+"admitFocused" is what to say after focus-admit when Zoom is not the window the person is in.
 
 It runs in a process of its own, with its own connection to the accessibility bus, so that reading
 Zoom's participant list never holds up Linda. Lines it reads on stdin are commands:
@@ -18,7 +20,9 @@ What Zoom shows, as heard on Zoom 7.2 for Linux:
 - when a muted person's audio button is renamed "Ask to unmute" for a moment, then to nothing.
 
 With the panel open, the list is read every second, and what changed between two readings that agree is
-told. With it closed, only the count and video tiles are there: a join or leave is told with the name a
+told. Who came and went is only told from the rows while the rows on show are as many as the count: in a
+long list that is scrolled, rows come and go without anybody joining or leaving. With the panel closed,
+or with rows missing, only the count and video tiles are there: a join or leave is told with the name a
 tile gives, or as "Someone".
 """
 
@@ -51,6 +55,14 @@ NAME_WAIT = 3.0
 #: Seconds after the list changes in which an audio button's rename is the redraw, not a mute.
 REDRAW_QUIET = 3.0
 NODE_LIMIT = 4000
+#: Seconds the rows on show may be fewer or more than the count before the count tells who came and went
+#: instead of the rows: Zoom changes the two a moment apart.
+ROWS_WAIT = 5.0
+#: Readings in a row with no "Participants (N)" after which the meeting is taken to be over.
+COUNT_GONE_POLLS = 5
+#: Seconds someone stays known as waiting after they were last seen to: with the panel closed nobody is
+#: seen to give up in the waiting room.
+WAITING_KEPT = 600.0
 
 _out_lock = threading.Lock()
 
@@ -154,6 +166,14 @@ def describe(person, info):
 	return parts
 
 
+def someone(number, afterNames, verb):
+	"""The words for people who joined or left (verb) and could not be named: "Someone joined",
+	"2 people left", or after names that were told, "Someone else joined", "2 more people left"."""
+	if number == 1:
+		return f"Someone else {verb}" if afterNames else f"Someone {verb}"
+	return f"{number} more people {verb}" if afterNames else f"{number} people {verb}"
+
+
 class Snapshot:
 	def __init__(self):
 		self.panelOpen = False
@@ -162,11 +182,19 @@ class Snapshot:
 		self.joined = {}  # person -> readRow
 		self.waiting = {}
 		self.count = None
+		self.time = time.monotonic()
+		# Two people can bear one name, so the rows are counted too: person -> rows of theirs on show.
+		self.rows = {}
+		self.waitingRows = 0
+		self.joinedCount = None  # the N of the list's "Joined (N)" and "Waiting room (N)" rows, when it has them
+		self.waitingCount = None
 
 	def sameAs(self, other):
 		if other is None or self.panelOpen != other.panelOpen or self.chatOpen != other.chatOpen:
 			return False
 		if set(self.joined) != set(other.joined) or set(self.waiting) != set(other.waiting):
+			return False
+		if self.rows != other.rows:
 			return False
 		for person, info in self.joined.items():
 			o = other.joined[person]
@@ -180,16 +208,36 @@ class Watcher:
 		self.previous = None  # the last reading
 		self.confirmed = None  # the last reading that the one after it agreed with
 		self.panelTold = None
-		self.count = None
+		self.count = None  # the count up to which who came and went has been told, by it or by the rows
 		self.waitingNames = []  # from "X entered the waiting room", oldest first
 		self.audio = {}  # person -> "muted" or "unmuted", as last told
 		self.lastRosterChange = 0.0
 		self.recentlyCome = []  # (time, person) from tiles
 		self.recentlyGone = []
-		self.pendingCounts = []  # [deadline, change], with the panel closed
+		# [deadline, change, names found for it so far], with the panel closed or rows missing
+		self.pendingCounts = []
 		self.members = set()  # everyone known to be in the meeting, but you
 		self.panelCheck = None  # the GLib source of a quick look at the panel
 		self.panelSeen = None
+		self.waitingSince = {}  # person -> when they were last seen, or first known, to be waiting
+		self.countGone = 0  # readings in a row with no "Participants (N)"
+		# The last reading, with the panel open, whose rows were as many as the count: who came and went is
+		# told against it. None while the rows cannot be trusted, and then the count tells instead.
+		self.rowsBase = None
+
+	def forget(self):
+		"""Drops what was known of a meeting that is over, so that none of it is told of the next one: its
+		count against the next meeting's would be people joining or leaving, and its people the ones who
+		did."""
+		self.count = None
+		self.waitingNames = []
+		self.waitingSince = {}
+		self.audio = {}
+		self.recentlyCome = []
+		self.recentlyGone = []
+		self.pendingCounts = []
+		self.members = set()
+		self.rowsBase = None
 
 	def findApp(self):
 		desktop = Atspi.get_desktop(0)
@@ -223,11 +271,15 @@ class Watcher:
 					snapshot.chatOpen = True
 				return
 			if r == "label":
-				if WAITING_RE.match(n):
+				m = WAITING_RE.match(n)
+				if m:
 					section[0] = "waiting"
+					snapshot.waitingCount = int(m.group(1))
 					return
-				if JOINED_RE.match(n):
+				m = JOINED_RE.match(n)
+				if m:
 					section[0] = "joined"
+					snapshot.joinedCount = int(m.group(1))
 					return
 				m = COUNT_RE.match(n)
 				if m:
@@ -242,8 +294,12 @@ class Watcher:
 							parent = safe(filler.get_parent) if filler is not None else None
 							if parent is not None and role(parent) == "list":
 								snapshot.participantList = parent
-						target = snapshot.waiting if section[0] == "waiting" else snapshot.joined
-						target[person] = readRow(node, person)
+						if section[0] == "waiting":
+							snapshot.waiting[person] = readRow(node, person)
+							snapshot.waitingRows += 1
+						else:
+							snapshot.joined[person] = readRow(node, person)
+							snapshot.rows[person] = snapshot.rows.get(person, 0) + 1
 					return
 			for child in children(node):
 				walk(child, depth + 1)
@@ -273,11 +329,23 @@ class Watcher:
 		if snapshot is None:
 			self.previous = self.confirmed = None
 			self.panelTold = None
+			self.forget()
 			return
 		if snapshot.count is not None:
-			if self.count is not None and snapshot.count != self.count and not snapshot.panelOpen:
-				self.pendingCounts.append([time.monotonic() + NAME_WAIT, snapshot.count - self.count])
-			self.count = snapshot.count
+			self.countGone = 0
+			if self.count is None:
+				self.count = snapshot.count
+			elif snapshot.count != self.count and (not snapshot.panelOpen or self.rowsBase is None):
+				# The count tells who came and went while the rows cannot: with the panel closed, or with
+				# rows missing. While the rows can (rowsBase), it is left to them, and self.count stays
+				# where it was until they have told, so that nothing is told twice or not at all.
+				self.pendingCounts.append([time.monotonic() + NAME_WAIT, snapshot.count - self.count, []])
+				self.count = snapshot.count
+		else:
+			self.countGone += 1
+			if self.countGone == COUNT_GONE_POLLS:
+				self.forget()
+		self.forgetOldWaiting(snapshot)
 		agreed = snapshot.sameAs(self.previous)
 		self.previous = snapshot
 		self.tellCounts()
@@ -286,20 +354,60 @@ class Watcher:
 		self.tellPanels(snapshot)
 		old, self.confirmed = self.confirmed, snapshot
 		if not snapshot.panelOpen:
+			self.rowsBase = None
 			return
-		self.members = {p for p, info in snapshot.joined.items() if "me" not in info["roles"].replace(" ", "").split(",")}
-		if old is None or not old.panelOpen:
+		opened = old is None or not old.panelOpen
+		if opened:
 			# The panel has just opened: what is in it now is where things start from.
 			for person, info in snapshot.joined.items():
 				if info["audio"]:
 					self.audio[person] = info["audio"]
-			return
-		self.compare(old, snapshot)
+		base = self.rowsBase
+		if base is not None and snapshot.time - base.time > ROWS_WAIT:
+			# Too long since the rows were all there to wait for them (a long list, scrolled): from here
+			# the count tells who comes and goes, starting with what it has changed by since then.
+			self.rowsBase = None
+			if self.count is not None and snapshot.count is not None and snapshot.count != self.count:
+				self.pendingCounts.append([base.time + NAME_WAIT, snapshot.count - self.count, []])
+				self.count = snapshot.count
+			base = None
+		if self.addsUp(snapshot):
+			self.members = {p for p, info in snapshot.joined.items() if "me" not in info["roles"].replace(" ", "").split(",")}
+			self.rowsBase = snapshot
+			if base is not None:
+				self.compare(base, snapshot)
+				# What the count was set to tell of since then, the rows have now told.
+				self.pendingCounts = [p for p in self.pendingCounts if p[0] - NAME_WAIT <= base.time]
+			if snapshot.count is not None:
+				self.count = snapshot.count
+		if not opened:
+			self.compareStates(old, snapshot)
+
+	def addsUp(self, snapshot):
+		"""Whether everyone has a row on show: the rows are as many as the counts Zoom gives. When they are
+		not, rows that come and go are not people who come and go. With no count to hold the rows against,
+		the rows are taken as they are."""
+		joined = snapshot.joinedCount if snapshot.joinedCount is not None else snapshot.count
+		if joined is not None and sum(snapshot.rows.values()) != joined:
+			return False
+		return snapshot.waitingCount is None or snapshot.waitingRows == snapshot.waitingCount
+
+	def forgetOldWaiting(self, snapshot):
+		"""Drops the names of people who entered the waiting room long ago and were not seen in it since.
+		With the panel closed nobody is seen to give up waiting, and a name left behind would be given to
+		the next person to join, as the one who was admitted."""
+		now = time.monotonic()
+		for person in self.waitingNames:
+			if person in snapshot.waiting or person not in self.waitingSince:
+				self.waitingSince[person] = now
+		self.waitingNames = [p for p in self.waitingNames if now - self.waitingSince[p] < WAITING_KEPT]
+		self.waitingSince = {p: self.waitingSince[p] for p in self.waitingNames}
 
 	def compare(self, old, new):
+		"""Tells who came and went between two readings that each had every row on show."""
 		changed = False
 		for person, info in new.joined.items():
-			if person in old.joined:
+			if new.rows.get(person, 1) <= old.rows.get(person, 0):
 				continue
 			changed = True
 			admitted = person in old.waiting or person in self.waitingNames
@@ -310,9 +418,10 @@ class Watcher:
 				self.audio[person] = info["audio"]
 			emit("joinLeave", ", ".join([f"{person} {verb}"] + describe(person, info)))
 		for person in old.joined:
-			if person not in new.joined:
+			if new.rows.get(person, 0) < old.rows.get(person, 1):
 				changed = True
-				self.audio.pop(person, None)
+				if person not in new.joined:
+					self.audio.pop(person, None)
 				emit("joinLeave", f"{person} left the meeting")
 		for person in old.waiting:
 			if person not in new.waiting and person not in new.joined:
@@ -326,9 +435,19 @@ class Watcher:
 				self.waitingNames.append(person)
 		if changed:
 			self.lastRosterChange = time.monotonic()
+
+	def compareStates(self, old, new):
+		"""Tells who muted, unmuted, started or stopped video or changed role between two readings, of the
+		people with a row in both."""
+		if new.rows != old.rows:
+			# The rows on show changed, if only by scrolling: Zoom redraws them, as when someone joins.
+			self.lastRosterChange = time.monotonic()
 		for person, info in new.joined.items():
 			before = old.joined.get(person)
 			if before is None:
+				# A row that has only now come on show: how it is now is where it starts from.
+				if info["audio"]:
+					self.audio[person] = info["audio"]
 				continue
 			if info["audio"] and info["audio"] != self.audio.get(person):
 				self.audio[person] = info["audio"]
@@ -342,37 +461,55 @@ class Watcher:
 					emit("hostChange", f"{person} is now {info['role']}")
 
 	def tellCounts(self):
-		"""Joins and leaves with the panel closed, named by a video tile when one came or went."""
+		"""Joins and leaves with the panel closed, named by a video tile when one came or went. The count
+		can move by more than one at once (the host admits everyone waiting): then as many names are looked
+		for, and those who cannot be named are told as a number."""
 		now = time.monotonic()
 		for pending in list(self.pendingCounts):
-			deadline, change = pending
+			deadline, change, names = pending
 			recent = self.recentlyCome if change > 0 else self.recentlyGone
-			person = None
 			for i in range(len(recent) - 1, -1, -1):
+				if len(names) >= abs(change):
+					break
 				if recent[i][0] >= deadline - NAME_WAIT - 3:
 					person = recent.pop(i)[1]
-					break
-			if person is None and now < deadline:
+					if person not in names:
+						names.append(person)
+			if len(names) < abs(change) and now < deadline:
 				continue
 			self.pendingCounts.remove(pending)
+			unnamed = abs(change) - len(names)
 			if change > 0:
-				admitted = person in self.waitingNames
-				if admitted:
-					self.waitingNames.remove(person)
-				if person is None and len(self.waitingNames) == 1:
-					person, admitted = self.waitingNames.pop(), True
-				verb = "was admitted to the meeting" if admitted else "joined the meeting"
-				text = f"{person} {verb}" if person else "Someone joined"
-				if person:
+				for person in names:
+					admitted = person in self.waitingNames
+					if admitted:
+						self.waitingNames.remove(person)
 					self.members.add(person)
+					emit("joinLeave", f"{person} was admitted to the meeting" if admitted else f"{person} joined the meeting")
+				if unnamed and unnamed == len(self.waitingNames):
+					# Just so many were waiting: they are who was admitted.
+					for person in self.waitingNames:
+						self.members.add(person)
+						emit("joinLeave", f"{person} was admitted to the meeting")
+					self.waitingNames = []
+					unnamed = 0
+				if unnamed:
+					emit("joinLeave", someone(unnamed, names, "joined"))
 			else:
-				if person is None and len(self.members) == -change:
+				for person in names:
+					self.members.discard(person)
+					self.audio.pop(person, None)
+					emit("joinLeave", f"{person} left the meeting")
+				if unnamed and unnamed == len(self.members):
 					# Only so many others were known to be here: they are who left.
-					person = ", ".join(sorted(self.members))
-				self.members.discard(person)
-				self.audio.pop(person, None)
-				text = f"{person} left the meeting" if person else "Someone left"
-			emit("joinLeave", text)
+					left = sorted(self.members)
+					self.members = set()
+					for person in left:
+						self.audio.pop(person, None)
+					emit("joinLeave", f"{', '.join(left)} left the meeting")
+					unnamed = 0
+				if unnamed:
+					emit("joinLeave", someone(unnamed, names, "left"))
 		self.recentlyCome = [(w, p) for w, p in self.recentlyCome if now - w < 15]
 		self.recentlyGone = [(w, p) for w, p in self.recentlyGone if now - w < 15]
 
@@ -505,6 +642,10 @@ class Watcher:
 		if button is not None:
 			component = safe(button.get_component_iface)
 			if component is not None and safe(component.grab_focus, default=False):
+				# From Zoom's own window Linda reads the button as the focus lands on it. From another
+				# program's window the focus moves inside Zoom, Zoom stays behind and nothing is heard:
+				# the add-on says this then, so the key is never met with silence.
+				emit("admitFocused", "Admit button ready. Go to the Zoom window and press Space")
 				return
 		if self.waitingNames:
 			emit("status", "No Admit button showing. Open Participants with Alt+U")

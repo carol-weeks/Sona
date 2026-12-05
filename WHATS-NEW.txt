@@ -14,6 +14,196 @@ December 5, 2026
   cannot reach it. This helps a new account get its keyring if the
   keyring program is slow to start or stops during login.
 
+- Sona Manager now tells you which desktop sounds are on but silenced
+  by the Event sounds switch. If you press T to try a sound while Event
+  sounds is off, Sona Manager tells you why the preview is silent.
+
+- Sona Manager got about ninety fixes, from a review of all of its code.
+  The ones you are most likely to notice:
+  - Restore My Files no longer puts old copies in place of the two
+    documents on the Desktop (after which your Sona settings stopped
+    being refreshed), no longer opens your home folder to other
+    accounts, and says so when only part came back. Links in your home
+    folder are left as they are, and named in the result.
+  - Back Up My Files says which folders in your home folder it did not
+    back up. Backing up and restoring say which folder they are on.
+  - Restore My Setup keeps this computer's own name and automatic-login
+    person, and switches Get Help off if it was on when the setup was
+    saved.
+  - Clear the cache no longer deletes files that are waiting to be
+    uploaded to a cloud account, and Disk Space no longer goes through
+    your cloud accounts to measure them.
+  - Two changes to the system can't run at once any more. Closing a
+    terminal, or shutting down, in the middle of a change no longer
+    leaves a program listed as installed that isn't. A change that
+    finishes after its window was closed is still in Recent Changes.
+  - Closing Sona Manager while it is working asks first.
+  - Someone who is not an administrator can change their own password
+    (Sign-in and Security, Change my password). It asks for the password
+    they have now. Before, it wanted an administrator's password.
+  - The question about updates at login opens on "Not now", ignores keys
+    for its first moment, and waits while the welcome tour is open.
+  - When work finishes while you are in another program, the result is
+    spoken, instead of waiting unseen behind your window.
+  - With Orca as your screen reader, progress is spoken too, and Health
+    Check looks at Orca, not Linda.
+  - Try it works for programs that are not free software (Zoom, Discord,
+    Spotify, Chrome), and says so when a program can't be had.
+  - Find New Software finds KDE's programs, such as Kdenlive and Okular.
+  - Printers are found whatever language the computer is set to. A
+    second printer of the same model no longer takes the first one's
+    place. The searches for printers and scanners are given time to
+    finish, and the page says when printing or scanning is switched
+    off, instead of "No printers were found".
+  - Buttons no longer stay silent when there is nothing for them to work
+    on: they say why. Empty lists have a line that says they are empty.
+    The focus is no longer lost when a list empties, when the category
+    you are on is hidden, or in the Change a setting window.
+  - Opening a category from the desktop's menu (Sound, Network and the
+    others) starts on the category's name, not on an unnamed pane.
+  - Bluetooth pairing looks for the device again when Bluetooth has
+    forgotten it, and says plainly when a device can't be found.
+  - After a display change, Enter in the question now goes back to how
+    it was. Alt+K keeps the change.
+  - Get Help writes the whole connection to Sona's help server, so it
+    works after Linda Remote was pointed at another server or Linda's
+    settings were reset. A speech-dispatcher settings file of your own
+    is left alone.
+  - A few keys changed, where two buttons shared a letter and neither
+    was pressed. Typing a Wi-Fi password: Connect is Alt+N. Change my
+    password: Change is Alt+G. Add a person: Password again is Alt+G and
+    Administrator is Alt+M. Choose, in the lists you pick from, is
+    Alt+H. Control+U empties a search box again, as in a terminal;
+    elsewhere it still checks for updates. M and T in the Sound and
+    Display lists work with Caps Lock on.
+
+- Zoom Enhancements: two of its keys have changed, and it tells who
+  came and went more truly.
+  - Linda+Alt+Shift+A now goes to the Admit button, and
+    Linda+Alt+Shift+Z switches what is done with Zoom alerts. The old
+    keys, Linda+Shift+A and Linda+Shift+Z, are Linda's own "say all
+    from the review cursor" and "sleep mode" on the laptop keyboard
+    layout, which is the one Sona starts Linda with, and the add-on had
+    taken them away in every program. Both work again. Linda+Alt+Z and
+    Linda+Control+Shift+Z are as they were.
+  - The Admit key is never met with silence. From another program's
+    window it says "Admit button ready. Go to the Zoom window and press
+    Space".
+  - In a long participant list that is scrolled, lines coming into view
+    and going out of it are no longer told as people joining and
+    leaving. When the host admits several people at once, each is told.
+    Two people with the same name are told apart. What was known of one
+    meeting is no longer told of the next.
+  - Someone in the waiting room is read as "waiting", not as "video
+    off".
+  - Zoom's own "Raise hand" button changing its name is no longer told
+    as someone raising a hand, and "9:59 left" is no longer told as
+    someone leaving.
+  - The add-on can no longer take Linda's own handling of other
+    programs down with it if something in it goes wrong.
+  These changes could only be tried with made-up meetings, not in a
+  real one. If Zoom alerts are wrong after this update, turn on "Log
+  Zoom events for tuning" in its settings and send the log, as the
+  Sona README describes.
+
+- Virtual Cables got eleven fixes, from a review of its code:
+  - What it has to say is now spoken by the screen reader ("Added
+    Virtual Cable", "Could not start", and the rest). Before, messages
+    were only written in the Messages box, and heard by nobody who did
+    not go and look there.
+  - A list with nothing in it can be reached and says so: "No cables.
+    Press Control+N to add one." Control+N adds a cable from anywhere
+    in the window.
+  - The focus is no longer lost when the program or device you are on
+    stops or is unplugged. It moves to the next line and says what
+    went, for example "Firefox stopped."
+  - Refresh leaves the focus where it is.
+  - The volume keys work on a volume that was boosted above 100
+    percent. Before, such a volume could not be turned down.
+  - If the sound system or systemd stops answering, the window no
+    longer freezes: it waits a few seconds and says what did not
+    answer.
+  - A damaged cables file no longer stops the window opening, and is
+    not thrown away: it is kept beside the new one, and the window
+    says so.
+  - Deleting a cable no longer leaves its unit being started again
+    every two seconds for ever.
+
+- Claude Code and Codex replies: a reply in another tab, split or window
+  of the terminal is now read. Before, a reply was kept quiet whenever
+  any terminal of the same program had the focus, so a helper that
+  finished in a tab you were not in said nothing. A reply is now only
+  kept quiet when its end is on the screen of the terminal you are in,
+  which is when the screen reader has already read it. A reply that is
+  nothing but code says "The reply is only code." instead of nothing.
+
+- Choosing a sound card by listening:
+  - It first says "Choose a sound card. Escape leaves the sound as it
+    was."
+  - Virtual cables are no longer offered as sound cards. Choosing one
+    left the computer silent.
+  - An output is no longer called "(null)" when its name has a letter
+    outside plain English in it, such as the apostrophe in some
+    Bluetooth headphones' names.
+  - Enter pressed just after it has moved on chooses the card that was
+    speaking, not the next one.
+  - The button "Choose a sound card by listening" in Sona Manager now
+    answers when there is only one output. It used to do nothing.
+
+- The Sona Main Menu no longer lists MATE's screen savers as if they
+  were programs. "Pictures folder" among them started a silent slide
+  show, not the folder.
+
+- Installing Sona:
+  - If the installation fails, that is now said aloud: "The installation
+    failed. The installer's window says why." Before, the last thing
+    heard was a percentage, and then "Finishing up."
+  - With two NVIDIA graphics cards, the newer one decides the driver.
+    An old card in the first slot used to leave a new card beside it on
+    a driver that stops responding on new cards.
+  - A fault while looking at the computer's graphics can no longer stop
+    an installation.
+
+- Talking Maps no longer gives wrong information with a straight face.
+  From a full review of the program:
+  - Weather and alerts are never read under another place's name. This
+    could happen after removing a place, after moving quickly through
+    the Location list, or with the internet down.
+  - A check for weather alerts that failed is no longer spoken as "No
+    weather alerts". It says the alerts couldn't be checked, and why.
+    Outside the United States without a Google key it says alerts aren't
+    available, instead of "none".
+  - A weather service being down can no longer hide a severe weather
+    alert, and "Check All Places Now" says which places couldn't be
+    checked instead of "Checked every place". If the background checks
+    keep failing for half an hour, one notification says so, and one
+    more when they work again.
+  - Find Places Here on the map searches around the middle of the map,
+    as it says, and directions from those places start from there. The
+    first line of every route now says where it starts.
+  - Watched routes no longer say "traffic is normal" when the traffic
+    could not be checked.
+  - Snow is called snow, not rain. The setting is now "Rain and snow
+    alerts"; your choice for it is kept.
+  - Sunrise, sunset and alert end times are given on the clock of the
+    place they are about, and say so when that is not your clock, as in
+    "Friday 6:15 PM Chicago time".
+  - The keyboard stays where it was when a list is filled again, and
+    someone reading the weather is no longer thrown back to the top of
+    it at every check.
+  - Phone numbers and opening hours are read with each place in the
+    Nearby list. Saving a place with a name already in use keeps both.
+    Leaving a roundabout is no longer read as one more turn.
+
+- The look of your desktop, the screensaver and screen lock settings,
+  and Num Lock are now yours to keep. Until now every update put them
+  back to Sona's own: the Windows XP look, no screensaver, no screen
+  lock, and Num Lock off. Someone who had chosen a high-contrast look
+  in the Control Center's Appearance lost it at each update. From now
+  on Sona only sets these for a new account and then leaves them alone.
+  Nothing on your desktop changes with this update; whatever they are
+  now, they stay, and so does what you choose later.
+
 - Sona Media Center got 21 fixes, from a review of all of its code.
   The ones you are most likely to notice:
   - A podcast episode or radio recording that stops because the
