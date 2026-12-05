@@ -740,8 +740,11 @@ def run_gui():
             old_info = getattr(self, "stream_info", {})
             self.stream_info = {st["key"]: st for st in streams}
             # is_focus, not has_focus: a line can go away while a dialog or
-            # another program is in front, and the focus must not be lost then
-            had_focus = any(r.is_focus() for r in self.apps.get_children())
+            # another program is in front, and the focus must not be lost then.
+            # Someone on the Volume slider counts as on the selected line: the
+            # slider is switched off when that line goes, and drops the focus.
+            on_slider = self.app_vol.is_focus()
+            had_focus = on_slider or any(r.is_focus() for r in self.apps.get_children())
             sel = self.apps.get_selected_row()
             sel_key = getattr(sel, "stream_key", None) if sel else None
             old_order = list(self.app_rows.keys())
@@ -751,7 +754,7 @@ def run_gui():
             for key in old_order:
                 if key not in self.stream_info:
                     row, _ = self.app_rows.pop(key)
-                    if row.is_focus():
+                    if row.is_focus() or (on_slider and key == sel_key):
                         gone = old_info[key]["label"]
                     self.apps.remove(row)
             # add new rows / update text in place
@@ -840,14 +843,15 @@ def run_gui():
             cables = load_cables()
             old_info = getattr(self, "dev_info", {})
             self.dev_info = {d["source"]: d for d in devs}
-            had_focus = any(r.is_focus() for r, _ in self.dev_rows.values())
+            on_slider = self.dev_vol.is_focus()  # as in poll_apps
+            had_focus = on_slider or any(r.is_focus() for r, _ in self.dev_rows.values())
             sel = self.devlist.get_selected_row()
             sel_key = getattr(sel, "source", None) if sel else None
             gone = None  # the device whose line had the focus, if it went
             for key in list(self.dev_rows):
                 if key not in self.dev_info:
                     row, _ = self.dev_rows.pop(key)
-                    if row.is_focus():
+                    if row.is_focus() or (on_slider and key == sel_key):
                         gone = old_info[key]["label"]
                     self.devlist.remove(row)
             for d in devs:
