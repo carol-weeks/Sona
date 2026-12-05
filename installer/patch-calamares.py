@@ -107,5 +107,8 @@ assert s.count(old) == 1
 s = s.replace(old, """    libcalamares.utils.debug("SONA-SAY: Sona is installed.")
 """ + old, 1)
 
+# The result must still be a program Python can read. A mistake here would
+# otherwise only show when someone presses Install.
+compile(s, py, "exec")
 open(py, "w").write(s)
 print("Sona added to the installer")

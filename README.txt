@@ -26,27 +26,70 @@ What you get
 
 - The MATE desktop, with the Windows XP look.
 - Sound packs to choose from: Oxygen (the default), Windows XP, Ocean, Yaru
-  and freedesktop. Pick one in System, Preferences, Sound, under Sound
-  Theme. The log in, log out and USB plug-in sounds follow your choice. To
+  and freedesktop. Pick one in Sona Manager's Sound category, under Sound
+  pack. The log in, log out and USB plug-in sounds follow your choice. To
   add your own pack, put a sound theme folder in ~/.local/share/sounds.
 - Linda, the screen reader. Linda is NVDA made to run on Linux, with the
-  openevv voice. It starts by itself when you log in. Linda is the only
-  screen reader on Sona.
+  openevv voice. It starts by itself when you log in. If you would rather
+  use Orca, choose it in Sona Manager's Speech category, under Screen
+  reader; if Orca ever fails to start, Linda starts in its place. On the
+  text consoles (Control+Alt+F2 to F6) a third screen reader, Fenrir,
+  talks, so there is speech even if the desktop doesn't start.
 - Linda Remote, already set up for Sona support (see below).
 - Braille display support (BRLTTY).
-- Programs: Brave (web browser), Postroom (email, made for screen
-  readers), Evolution (email, contacts and calendar), Thunderbird
-  (email), Spotify, TeamTalk 5,
-  RS Games (accessible online games, under Games in the menu),
-  VLC, Wine with Wine Access (so Windows programs talk with Linda), Steam,
-  VMware Workstation, Virtual Cables, Syncthing, the Onboard on-screen
-  keyboard, and many command line tools (git, yt-dlp, sox, wormhole and
-  more).
+- Dictation: press Alt+Shift+D, talk, and press Alt+Shift+D again. What
+  you said is typed where you are. It runs on this computer; nothing you
+  say is sent anywhere.
+- Programs made for Sona: Sona Manager (everything about the computer,
+  see below), the Sona Main Menu, Sona Media Center (radio, podcasts,
+  YouTube, music, audiobooks and CDs), Talking Maps (weather, places
+  nearby, directions and weather alerts), the Talking Clock (chimes,
+  alarms and timers), Postroom (email, made for screen readers), Virtual
+  Cables, and Sona Assist (help from a person, see below).
+- More programs: Brave (web browser), Evolution (email, contacts and
+  calendar), Thunderbird (email), Spotify, TeamTalk 5, RS Games
+  (accessible online games, under Games in the menu), VLC, Wine with Wine
+  Access (so Windows programs talk with Linda), Steam, VMware
+  Workstation, Syncthing, the Terminator terminal, the Onboard on-screen
+  keyboard, Claude (Anthropic's app) and the AI coding helpers Claude
+  Code and Codex, which read their replies aloud, and many command line
+  tools (git, yt-dlp, sox, wormhole and more).
 - Automatic login, so Linda can start talking straight away.
 - A welcome window the first time you log in.
 - The boot menu beeps when it appears, so you know the computer is about
   to start (on computers with a PC speaker or a sound chip that passes the
   beep on).
+
+
+Keys worth knowing
+------------------
+
+These work anywhere on the desktop.
+
+- Super (the Windows key), tapped and let go, or Super+Space: the Sona
+  Main Menu.
+- Control+Alt+N: start the screen reader, or start it again if it has
+  stopped talking.
+- Control+Alt+S: go to the next sound output and say its name through it.
+  Press it until you hear speech.
+- Control+Alt+H: get help from a person (Sona Manager's Get Support).
+  Pressed twice, or when no screen reader is running: Sona Assist, which
+  speaks by itself.
+- Control+Alt+K: the time and date.
+- Alt+Shift+D: dictation. Press it, talk, press it again.
+- Control+Alt+T: a terminal.
+- Control+Alt+E: email. Control+Alt+W: the web browser.
+  Control+Shift+Alt+H: your home folder.
+- Super+D: the desktop, where this README and What's new in Sona are.
+- Alt+Tab: the next window. Alt+F4: close the window. Alt+F2: run a
+  command.
+- Shift+F10: the context menu (the right-click menu), in every program,
+  for keyboards with no Applications key.
+- Control+Alt+F2: a text console, where Fenrir talks. Control+Alt+F1 goes
+  back to the desktop.
+- When the computer starts, the boot menu beeps. Down Arrow and then
+  Enter right after the beep starts the system as it was before the last
+  change (see "How Sona is put together").
 
 
 Linda keys
@@ -60,6 +103,8 @@ Insert. Most NVDA commands work the same, for example:
 - Control: stop speaking.
 - Linda+1: input help. While it is on, pressing a key tells you what it
   does instead of doing it. Press Linda+1 again to turn it off.
+- Linda+Alt+A: say the last reply of Claude Code or Codex again. Pressed
+  twice, it opens in a window you can read with the arrow keys.
 
 
 Getting help with Linda Remote
@@ -114,7 +159,7 @@ the screen reader is not talking. It speaks by itself.
 
 Nothing is left behind afterwards: no account, no password, no setting.
 It also ends by itself after four hours, or when you restart. How it works
-is written out in /etc/sona, in the Sona Assist README. The idea comes from
+is written out in the file /etc/sona/sona-assist.txt. The idea comes from
 SAS, by Storm Dragon.
 
 Getting help from a sighted helper
@@ -160,11 +205,15 @@ Security. F12 picks the USB stick to start from.
 The installer finds your hardware by itself: disks, Wi-Fi, sound,
 graphics and so on.
 - AMD and Intel graphics work as they are.
-- NVIDIA graphics get NVIDIA's own driver. On a laptop that also has
-  Intel or AMD graphics, the installer sets up PRIME offload: the built-in
-  graphics run the desktop, which saves battery, and a program started
-  with nvidia-offload (for example "nvidia-offload steam") runs on the
-  NVIDIA card. NVIDIA cards older than the GTX 900 series keep the free
+- NVIDIA graphics from the GTX 16 series, RTX and newer get NVIDIA's own
+  driver. On a laptop that also has Intel or AMD graphics, the installer
+  sets up PRIME offload: the built-in graphics run the desktop, which
+  saves battery, and a program started with nvidia-offload (for example
+  "nvidia-offload steam") runs on the NVIDIA card.
+- GTX 900 and GTX 1000 cards start on the free driver. They need an
+  older NVIDIA driver that is not on the USB stick: Sona Manager's
+  Hardware category sets it up after installing, when the internet is
+  connected. NVIDIA cards older than the GTX 900 series stay on the free
   driver.
 - In a virtual machine (VMware, VirtualBox, QEMU/KVM or Hyper-V), Sona gets
   that machine's guest tools: shared clipboard and screen resizing.
