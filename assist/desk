@@ -148,6 +148,25 @@ def waiting():
     return [i for i in idents if os.path.exists(os.path.join(REQUESTS, i + ".json"))]
 
 
+def admission(seconds=45):
+    """The lock that lets one newcomer at a time be checked, as an open
+    file to close when done; None if it could not be had in time."""
+    try:
+        fd = os.open(os.path.join(HOME, "admission.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return None
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            if time.monotonic() > end:
+                os.close(fd)
+                return None
+            time.sleep(0.2)
+
+
 def first_line():
     """The request: one line, all of it within a minute; None if it takes
     longer. (A minute for its first byte alone let a line that never
@@ -192,6 +211,15 @@ def client():
         return 1
     if not isinstance(hostkey, str) or not HOSTKEY.fullmatch(hostkey):
         say("error bad key")
+        return 1
+    # One newcomer at a time from here until its request is in place: two
+    # asking at once must not both pass the checks below and so go past
+    # MAX_WAITING, or take the same line. Not waited on for ever: the
+    # checks can take some seconds each, and someone holding this up is
+    # told the desk is busy. (Let go when this program ends, or below.)
+    gate = admission()
+    if gate is None:
+        say("error busy")
         return 1
     idents = waiting()
     if len(idents) >= MAX_WAITING:
@@ -246,6 +274,7 @@ def client():
         fcntl.flock(fd, fcntl.LOCK_EX)
         os.write(fd, json.dumps(dict(request, held=True, address="".join(address))).encode())
         os.replace(path + ".new", path)
+        os.close(gate)
         say("queued " + ident)
         told = False
         end = time.monotonic() + MAX_SECONDS

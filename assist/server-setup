@@ -88,6 +88,13 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
   if systemctl daemon-reload 2>/dev/null; then limits=yes; fi
 fi
 
+# What is there now, to be put back if sshd turns the new settings down
+# (see put_back): the program and the keys are in use by the help desk
+# as it runs today, and must not be left half new.
+had_desk=no; had_keys=no
+[ -f "$desk" ] && { cp -p "$desk" "$work/desk.before"; had_desk=yes; }
+[ -f "$keys" ] && { cp -p "$keys" "$work/keys.before"; had_keys=yes; }
+
 # The program.
 install -D -o root -g root -m 755 "$here/desk" "$desk"
 
@@ -161,6 +168,8 @@ had_conf=no
 # Never leave sshd with settings it cannot read, or does not use.
 put_back() {
   if [ "$had_conf" = yes ]; then install -o root -g root -m 644 "$work/conf.before" "$conf"; else rm -f "$conf"; fi
+  if [ "$had_keys" = yes ]; then install -o root -g root -m 644 "$work/keys.before" "$keys"; else rm -f "$keys"; fi
+  if [ "$had_desk" = yes ]; then install -o root -g root -m 755 "$work/desk.before" "$desk"; else rm -f "$desk"; fi
 }
 # UnusedConnectionTimeout closes a connection that holds tunnel ports but
 # runs no program and has nothing passing through: someone keeping the
@@ -174,7 +183,7 @@ if ! "$sshd" -t 2>/dev/null; then
   write_conf ""
   if ! "$sshd" -t; then
     put_back
-    echo "sshd did not accept the new settings, so I took them out again. Nothing was reloaded."
+    echo "sshd did not accept the new settings, so I put back what was there before (the sshd settings, the keys and the help desk program). Nothing was reloaded."
     exit 1
   fi
 fi
@@ -207,7 +216,7 @@ if now=$("$sshd" -T -C "user=$user,host=localhost,addr=127.0.0.1" 2>/dev/null); 
 "; fi
   if [ -n "$wrong" ]; then
     put_back
-    echo "sshd would not use these settings for $user as they are written, so I took them out again. Nothing was reloaded."
+    echo "sshd would not use these settings for $user as they are written, so I put back what was there before (the sshd settings, the keys and the help desk program). Nothing was reloaded."
     printf '%s' "$wrong"
     echo "Something else in /etc/ssh/sshd_config, or in /etc/ssh/sshd_config.d, is read first and wins. Look there for the words above."
     exit 1
