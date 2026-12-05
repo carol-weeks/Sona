@@ -10,6 +10,35 @@ says.
 December 5, 2026
 ----------------
 
+- Zoom Enhancements: two of its keys have changed, and it tells who
+  came and went more truly.
+  - Linda+Alt+Shift+A now goes to the Admit button, and
+    Linda+Alt+Shift+Z switches what is done with Zoom alerts. The old
+    keys, Linda+Shift+A and Linda+Shift+Z, are Linda's own "say all
+    from the review cursor" and "sleep mode" on the laptop keyboard
+    layout, which is the one Sona starts Linda with, and the add-on had
+    taken them away in every program. Both work again. Linda+Alt+Z and
+    Linda+Control+Shift+Z are as they were.
+  - The Admit key is never met with silence. From another program's
+    window it says "Admit button ready. Go to the Zoom window and press
+    Space".
+  - In a long participant list that is scrolled, lines coming into view
+    and going out of it are no longer told as people joining and
+    leaving. When the host admits several people at once, each is told.
+    Two people with the same name are told apart. What was known of one
+    meeting is no longer told of the next.
+  - Someone in the waiting room is read as "waiting", not as "video
+    off".
+  - Zoom's own "Raise hand" button changing its name is no longer told
+    as someone raising a hand, and "9:59 left" is no longer told as
+    someone leaving.
+  - The add-on can no longer take Linda's own handling of other
+    programs down with it if something in it goes wrong.
+  These changes could only be tried with made-up meetings, not in a
+  real one. If Zoom alerts are wrong after this update, turn on "Log
+  Zoom events for tuning" in its settings and send the log, as the
+  Sona README describes.
+
 - Starting the computer no longer sometimes sits silent for five
   minutes. Now and then Sona waited five minutes before logging in, with
   no desktop and no speech for all that time. In our tests it happened
