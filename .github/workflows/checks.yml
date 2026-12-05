@@ -5,7 +5,10 @@
 #      parses and uses no name that isn't there, the shell scripts pass
 #      shellcheck, the JSON files are valid, and no merge markers were left
 #      in a file.
-#   2. That a Sona system and the install disc still "add up" (Nix can
+#   2. The installer's hardware detection, tried on made-up computers:
+#      laptops and desktops, old and new NVIDIA cards, virtual machines
+#      (checks/hardware-test.py).
+#   3. That a Sona system and the install disc still "add up" (Nix can
 #      work out what they are made of), and that the installer still takes
 #      Sona's changes.
 #

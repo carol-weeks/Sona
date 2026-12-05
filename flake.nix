@@ -217,6 +217,18 @@
               bash ${./checks/programs.sh} ${self}
               touch $out
             '';
+          # The installer's hardware detection, tried on made-up computers:
+          # laptops and desktops with one or two graphics chips, old and
+          # new NVIDIA cards, virtual machines. What it writes for each
+          # must be right, and must be Nix (checks/hardware-test.py).
+          hardware = pkgs.runCommand "sona-hardware-check"
+            { nativeBuildInputs = [ pkgs.python3 pkgs.nix ]; }
+            ''
+              export NIX_STATE_DIR=$TMPDIR/nix-state NIX_STORE_DIR=$TMPDIR/nix-store
+              export NIX_LOG_DIR=$TMPDIR/nix-log NIX_CONF_DIR=$TMPDIR/nix-conf HOME=$TMPDIR
+              python3 ${./checks/hardware-test.py} ${self} --nix
+              touch $out
+            '';
           # The installer still takes Sona's changes (installer.nix). Each
           # one is fitted to a line of the NixOS installer and stops this
           # build if that line has moved, and the installer that comes out
