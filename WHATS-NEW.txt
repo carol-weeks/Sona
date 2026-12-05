@@ -30,6 +30,9 @@ December 5, 2026
     leaves a program listed as installed that isn't. A change that
     finishes after its window was closed is still in Recent Changes.
   - Closing Sona Manager while it is working asks first.
+  - Someone who is not an administrator can change their own password
+    (Sign-in and Security, Change my password). It asks for the password
+    they have now. Before, it wanted an administrator's password.
   - The question about updates at login opens on "Not now", ignores keys
     for its first moment, and waits while the welcome tour is open.
   - When work finishes while you are in another program, the result is
