@@ -634,6 +634,24 @@ def update_report(old_nodes, new_nodes, old_system, new_system, log):
     return " ".join(said)
 
 
+# GitHub, where Sona and its parts are looked up, answers only 60 requests
+# an hour from one internet address that has not signed in. An address
+# shared with other people (many home connections are) can have none left
+# without this computer having done anything. Nix then says "HTTP error
+# 403", which tells nobody what to do.
+GITHUB_LIMIT = ("GitHub, where Sona's parts are fetched from, answers only so many "
+                "requests an hour from one internet address, and this address has used "
+                "them up. Many home connections share their address with other people, "
+                "so it need not have been you. Nothing is wrong with this computer. "
+                "Try again in an hour.")
+
+
+def github_limit(said):
+    """Whether what Nix said means that GitHub's hourly limit was reached."""
+    return any("api.github.com" in line and re.search(r"HTTP error (403|429)\b", line)
+               for line in said.splitlines())
+
+
 def do_update(log):
     need_flake()
     directory = flake().split("#")[0]
@@ -641,8 +659,16 @@ def do_update(log):
     old_system = os.path.realpath("/run/current-system")
     log("Downloading the newest versions.")
     log("Progress: Downloading the newest versions.")
-    if not run_logged(["nix", "flake", "update", "--refresh", "--flake", directory], log,
+    said = []
+
+    def heard(line):
+        said.append(line)
+        log(line)
+    if not run_logged(["nix", "flake", "update", "--refresh", "--flake", directory], heard,
                       timeout=900):
+        if github_limit("\n".join(said)):
+            raise RuntimeError("Couldn't download the updates just now. " + GITHUB_LIMIT
+                               + " Your system is unchanged.")
         raise RuntimeError("Couldn't download the updates. Is the internet connected?")
     if not rebuild(log):
         # Put the old version list back too, or the next change (adding a
@@ -5509,6 +5535,8 @@ def check_updates():
                 elif name.startswith("tarball-cache") and not os.path.islink(path):
                     shutil.rmtree(path, ignore_errors=True)
             out = look()
+        if out.returncode != 0 and github_limit(out.stderr):
+            raise RuntimeError("Couldn't check for updates just now. " + GITHUB_LIMIT)
         if out.returncode != 0:
             # Say what Nix said, so the real reason isn't hidden.
             errors = [l.strip() for l in out.stderr.splitlines() if "error:" in l]
