@@ -795,6 +795,10 @@ def cd_lookup(cd):
         cd["guess"] = medium is None
         medium = medium or next((m for m in media if len(m.get("tracks") or []) == len(tracks)),
                                 media[0] if media else {})
+        # One disc of a set: its number goes in the file names and tags,
+        # so the discs' tracks don't land on each other.
+        if len(media) > 1 and medium.get("position"):
+            cd.update(disc=number(medium["position"]), discs=len(media))
         artist = credit(release.get("artist-credit"))
         for i, t in enumerate(medium.get("tracks") or []):
             if i < len(tracks):
@@ -827,15 +831,22 @@ RIP_FORMATS = {
 def rip_path(cd, track, fmt):
     artist = safe_name(cd.get("artist") or "Unknown artist")
     album = safe_name(cd.get("album") or f"Unknown album {cd['id'][:6]}")
-    name = safe_name(f"{track['number']:02d} {track['title']}")
+    # A disc of a set is named "2-01 Title": its tracks come after the
+    # first disc's, and never share a name with them.
+    disc = f"{cd['disc']}-" if cd.get("disc") else ""
+    name = safe_name(f"{disc}{track['number']:02d} {track['title']}")
     return os.path.join(music_dirs()[0] if music_dirs() else os.path.expanduser("~/Music"),
                         artist, album, name + RIP_FORMATS[fmt][1])
 
 
-def rip_track(device, cd, track, fmt, should_stop):
+def rip_track(device, cd, track, fmt, should_stop, replace=False):
     """Copy one track off the CD (cdparanoia, which corrects scratches) and
-    save it with its names (ffmpeg). Returns the file's path."""
+    save it with its names (ffmpeg). Returns the file's path. A file
+    already there is only written over with replace."""
     out = rip_path(cd, track, fmt)
+    if os.path.exists(out) and not replace:
+        raise OSError(f"{os.path.basename(out)} is already in the Music folder. It was left "
+                      "as it is")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     work = temp_folder("rip")
     try:
@@ -854,6 +865,8 @@ def rip_track(device, cd, track, fmt, should_stop):
         meta = {"title": track["title"], "artist": track.get("artist") or cd.get("artist", ""),
                 "album_artist": cd.get("artist", ""), "album": cd.get("album", ""),
                 "track": f"{track['number']}/{len(cd['tracks'])}", "date": cd.get("year", "")}
+        if cd.get("disc"):
+            meta["disc"] = f"{cd['disc']}/{cd['discs']}" if cd.get("discs") else str(cd["disc"])
         args = ["ffmpeg", "-y", "-loglevel", "error", "-i", wav, *RIP_FORMATS[fmt][2]]
         for k, v in meta.items():
             if v:
@@ -4303,8 +4316,9 @@ def run_gui():
                     guess = (" MusicBrainz doesn't know this exact CD; these names are its "
                              "closest match, so check them, or use Type the names."
                              if cd.get("guess") else "")
-                    self.say(f"{cd['album']}, by {cd['artist']}. {len(cd['tracks'])} tracks, "
-                             f"{total}.{guess}")
+                    disc = f", disc {cd['disc']} of {cd['discs']}" if cd.get("disc") else ""
+                    self.say(f"{cd['album']}, by {cd['artist']}{disc}. {len(cd['tracks'])} "
+                             f"tracks, {total}.{guess}")
                 else:
                     why = (f" MusicBrainz couldn't be reached: {problem}." if problem
                            else " MusicBrainz doesn't know this CD.")
@@ -4320,6 +4334,7 @@ def run_gui():
             if cd is None:
                 return
             head = (f"{cd['album']}, by {cd['artist']}" + (f", {cd['year']}" if cd["year"] else "")
+                    + (f", disc {cd['disc']}" if cd.get("disc") else "")
                     if cd["album"] else "Audio CD, names not known")
             self.cd_frame.set_label(head)
             self.cd_list.get_accessible().set_name(head)
@@ -4408,8 +4423,11 @@ def run_gui():
             artist = field(0, "Artist:", cd["artist"])
             album = field(1, "Album:", cd["album"])
             year = field(2, "Year:", cd["year"])
+            # 2 for the second disc of a set: its files are then named
+            # 2-01, 2-02, and don't land on the first disc's.
+            disc = field(3, "Disc number, if it is one of a set:", str(cd.get("disc") or ""))
             for i, t in enumerate(cd["tracks"]):
-                entries.append(field(3 + i, f"Track {t['number']}:", t["title"]))
+                entries.append(field(4 + i, f"Track {t['number']}:", t["title"]))
             sc = Gtk.ScrolledWindow()
             sc.set_min_content_height(360)
             sc.add(grid)
@@ -4422,6 +4440,9 @@ def run_gui():
                 cd["artist"] = artist.get_text().strip()
                 cd["album"] = album.get_text().strip()
                 cd["year"] = year.get_text().strip()
+                cd["disc"] = number(disc.get_text())
+                if cd["disc"] > cd.get("discs", 0):
+                    cd["discs"] = 0   # how many discs the set has isn't known
                 for t, e in zip(cd["tracks"], entries):
                     t["title"] = e.get_text().strip() or f"Track {t['number']}"
                     if not t["artist"] or t["artist"] == "":
@@ -4450,10 +4471,20 @@ def run_gui():
                     self.say("Select a track first.")
                     return
                 tracks = [item["track"]]
-            if self.playing and self.playing.get("service") == "cd":
-                self.stop(quiet=True)
             fmt = self.cd_format.get_active_id() or "flac"
             cd = self.cd
+            # Files already there (this CD ripped before, or another disc
+            # given the same names) are only written over if you say so.
+            there = [t for t in tracks if os.path.exists(rip_path(cd, t, fmt))]
+            if there:
+                what = ("This track is" if len(tracks) == 1 else
+                        f"{len(there)} of the {len(tracks)} tracks "
+                        f"{'is' if len(there) == 1 else 'are'}")
+                if not self.confirm(f"{what} already in the Music folder. Rip again, and "
+                                    "replace what is there?", "Replace"):
+                    return
+            if self.playing and self.playing.get("service") == "cd":
+                self.stop(quiet=True)
             flag = [True]
             self.ripping = flag
             self.say(f"Ripping {len(tracks)} track{'s' * (len(tracks) != 1)} as "
@@ -4466,7 +4497,8 @@ def run_gui():
                     if not flag[0]:
                         break
                     try:
-                        done_paths.append(rip_track(cd["device"], cd, t, fmt, lambda: not flag[0]))
+                        done_paths.append(rip_track(cd["device"], cd, t, fmt, lambda: not flag[0],
+                                                    bool(there)))
                         t["ripped"] = True
                         GLib.idle_add(step, n, t)
                     except InterruptedError:
