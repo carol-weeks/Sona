@@ -9220,7 +9220,10 @@ def run_gui(update=False, tab=None):
                                    f"{'muted' if muted else f'volume {vol}%'}")
                             for k, name, desc, vol, muted, default in devices if k == kind]
                     focus = lb.get_focus_child() is not None
-                    self.fill(lb, rows)
+                    # An empty list gets one line that says why, here and in
+                    # the lists below: Tab skips a list with no lines, so
+                    # what was written in its place was never read out.
+                    self.fill(lb, rows or [("", "None found.")])
                     if keep:
                         self.reselect(lb, keep)
                     else:
@@ -9247,9 +9250,8 @@ def run_gui(update=False, tab=None):
                 self.refresh_sound()
 
         def sound_test_selected(self, kind, lb):
-            name = self.selected(lb)
+            name = self.need(lb, "Pick one in the list first.")
             if not name:
-                self.say("Pick one in the list first.")
                 return
             if kind == "output":
                 self.background(lambda: sound_test(name), lambda r, e: e and self.say(
@@ -9325,7 +9327,9 @@ def run_gui(update=False, tab=None):
 
             def done(dev, error):
                 self.headset = None if error else dev
-                self.fill(self.headset_list, self.headset_lines(dev) if self.headset else [])
+                self.fill(self.headset_list, self.headset_lines(dev) if self.headset else [
+                    ("", "No headset that Sona can change settings for is connected. "
+                         "Plug it in or switch it on, then choose Look again.")])
                 if keep:
                     self.reselect(self.headset_list, keep)
                 if announce:
@@ -9436,7 +9440,8 @@ def run_gui(update=False, tab=None):
                 keep = self.selected(self.power_modes)
                 self.fill(self.power_modes, [
                     (m, POWER_MODE_NAMES.get(m, m) + (", in use" if m == current else ""))
-                    for m in modes])
+                    for m in modes]
+                    or [("", "Power modes aren't available on this computer.")])
                 self.reselect(self.power_modes, keep or current)
                 keep = self.selected(self.power_info)
                 self.fill(self.power_info, [(str(i), t) for i, t in enumerate(battery)])
@@ -9564,7 +9569,8 @@ def run_gui(update=False, tab=None):
                     self.say("Couldn't read the list: " + str(items))
                     return
                 keep = self.selected(self.adv_list)
-                self.fill(self.adv_list, [(n, f"{n}, {w}") for n, w in items])
+                self.fill(self.adv_list, [(n, f"{n}, {w}") for n, w in items]
+                          or [("", "Nothing installed here yet.")])
                 self.reselect(self.adv_list, keep)
             self.background(profile_items, done)
 
@@ -9657,7 +9663,8 @@ def run_gui(update=False, tab=None):
         def refresh_teamtalk(self):
             keep = self.selected(self.tt_list)
             self.fill(self.tt_list, [(name, f"{name}, {count} sound{'' if count == 1 else 's'}")
-                                     for name, count in tt_sound_packs()])
+                                     for name, count in tt_sound_packs()]
+                      or [("", "No sound packs yet. Use Add sound packs.")])
             if keep:
                 self.reselect(self.tt_list, keep)
 
@@ -9698,9 +9705,8 @@ def run_gui(update=False, tab=None):
             self.work("Looking for sound packs.", lambda log: tt_packs_in(path, lambda line: None), done)
 
         def tt_delete(self):
-            name = self.selected(self.tt_list)
+            name = self.need(self.tt_list, "Pick a sound pack first.")
             if not name:
-                self.say("Pick a sound pack first.")
                 return
             if self.ask(f"Remove the TeamTalk sound pack {name}? Its sounds are deleted."):
                 self.work(f"Removing {name}.", lambda log: tt_sound_remove(name),
@@ -9742,7 +9748,8 @@ def run_gui(update=False, tab=None):
 
         def refresh_games(self):
             keep = self.selected(self.games_list)
-            self.fill(self.games_list, [(slug, name) for slug, name in games()])
+            self.fill(self.games_list, [(slug, name) for slug, name in games()]
+                      or [("", "No games yet. Use Set up a game.")])
             if keep:
                 self.reselect(self.games_list, keep)
 
@@ -9801,9 +9808,8 @@ def run_gui(update=False, tab=None):
         def game_fixes(self):
             """Things to try when a game doesn't work. Each changes only the
             selected game: every game has its own Windows folder."""
-            slug = self.selected(self.games_list)
+            slug = self.need(self.games_list, "Pick a game first.")
             if not slug:
-                self.say("Pick a game first.")
                 return
             info = load_game(slug)
             name = info.get("name", slug)
@@ -10131,7 +10137,8 @@ def run_gui(update=False, tab=None):
                 self.screen_state = found
                 keep = self.selected(self.screen_list)
                 self.fill(self.screen_list, [(s["name"], self.describe_screen(s, found))
-                                             for s in found if s["connected"]])
+                                             for s in found if s["connected"]]
+                          or [("", "No screens found.")])
                 if keep:
                     self.reselect(self.screen_list, keep)
             self.background(screens, done)
@@ -10532,7 +10539,8 @@ def run_gui(update=False, tab=None):
             self.fill(self.vmware_list, [
                 (name, f"{guests}, {mb} megabytes, "
                        + ("downloaded" if here else "not downloaded"))
-                for name, guests, mb, usual, here in discs])
+                for name, guests, mb, usual, here in discs]
+                or [("", "VMware is switched off on this computer.")])
             if keep:
                 self.reselect(self.vmware_list, keep)
             if announce:
@@ -10564,9 +10572,8 @@ def run_gui(update=False, tab=None):
                       lambda r, e: (self.refresh_vmware(), self.tell(r, e)))
 
         def vmware_download_selected(self):
-            name = self.selected(self.vmware_list)
+            name = self.need(self.vmware_list, "Pick a disc in the list first.")
             if not name:
-                self.say("Pick a disc in the list first.")
                 return
             self.vmware_download([name])
 
@@ -10616,7 +10623,8 @@ def run_gui(update=False, tab=None):
                                             else "not showing as a folder yet")
                         + (", slow to show its files at first, and may stop "
                            "working one day" if kind == GOOGLE_DRIVE else ""))
-                    for n, kind, shown in found])
+                    for n, kind, shown in found]
+                    or [("", "No accounts yet. Use Add a cloud account.")])
                 if keep:
                     self.reselect(self.cloud_list, keep)
             self.background(cloud_accounts, done)
@@ -10846,6 +10854,8 @@ def run_gui(update=False, tab=None):
                     rows.append((address, f"{name}{', ' + kind if kind else ''}, {state}"))
                 if not self.bt_on:
                     rows.insert(0, ("", "Bluetooth is off. Turn Bluetooth on is below."))
+                elif not rows:
+                    rows = [("", "No devices yet. Use Search for devices.")]
                 self.fill(self.bt_list, rows)
                 if keep:
                     self.reselect(self.bt_list, keep)
@@ -11196,7 +11206,8 @@ def run_gui(update=False, tab=None):
                 # because the lists were read again in between.
                 keep = self.selected(self.saved)
                 self.fill(self.saved, [(n, f"{n}, {k}{', in use' if dev else ''}")
-                                       for n, k, dev in saved])
+                                       for n, k, dev in saved]
+                          or [("", "None saved.")])
                 self.reselect(self.saved, keep)
                 # It may have been changed elsewhere (sona wifi ask off).
                 self.wifi_ask_show()
@@ -11380,7 +11391,9 @@ def run_gui(update=False, tab=None):
                 keep = self.selected(self.printers)
                 self.fill(self.printers,
                           [(n, f"{d}{', prints by default' if dflt else ''}, {st}")
-                           for n, d, dflt, st in found])
+                           for n, d, dflt, st in found]
+                          or [("", self.switched_off("printing")
+                               or "No printers set up yet.")])
                 self.reselect(self.printers, keep)
             # Asking CUPS can take a while; the window must not wait for it.
             self.background(printers, done)
@@ -11400,7 +11413,8 @@ def run_gui(update=False, tab=None):
                 self.say("Looking for scanners. This takes a few seconds.")
 
             def done(found, e):
-                self.fill(self.scanners, [] if e else [(dev, name) for dev, name in found])
+                self.fill(self.scanners, ([] if e else [(dev, name) for dev, name in found])
+                          or [("", "No scanners found.")])
                 if announce and e:
                     self.say("Couldn't look for scanners: " + found)
                 elif announce:
@@ -11446,10 +11460,8 @@ def run_gui(update=False, tab=None):
             self.work("Looking for printers. This takes about half a minute.", fn, done)
 
         def printer_selected(self):
-            name = self.selected(self.printers)
-            if not name:
-                self.say(self.switched_off("printing") or "Pick a printer first.")
-            return name
+            return self.need(self.printers, self.switched_off("printing")
+                             or "Pick a printer first.")
 
         def printer_test(self):
             name = self.printer_selected()
@@ -11473,8 +11485,8 @@ def run_gui(update=False, tab=None):
             dev = self.selected(self.scanners)
             if not dev:
                 self.say(self.switched_off("scanning") or
-                         "Pick a scanner first. If the list is empty, press Look for "
-                         "scanners again.")
+                         "Pick a scanner first. If there is none in the list, press Look "
+                         "for scanners again.")
                 return
             self.work("Scanning. Leave the paper in until it's done.",
                       lambda log: scan_page(dev), lambda r, e: self.tell(r, e))
@@ -11735,7 +11747,8 @@ def run_gui(update=False, tab=None):
             import time
             self.fill(self.changes, [
                 (h["id"], time.strftime("%A %d %B, %H:%M", time.localtime(h["time"])) +
-                 f": {h['text']}") for h in recent_changes()])
+                 f": {h['text']}") for h in recent_changes()]
+                or [("", "No changes yet.")])
 
         def revert(self):
             change_id = self.need(self.changes, "No changes yet.")
