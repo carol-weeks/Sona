@@ -186,9 +186,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				pass
 		handler = self.handler
 		if handler is not None:
-			if handler._shouldAccept is self.shouldAccept:
+			# "==", not "is": each look at self.shouldAccept makes a new method object, so "is" was never true
+			# and Linda's own functions were never put back.
+			if handler._shouldAccept == self.shouldAccept:
 				handler._shouldAccept = self.originalShouldAccept
-			if handler._speakAnnouncement is self.speakAnnouncement:
+			if handler._speakAnnouncement == self.speakAnnouncement:
 				handler._speakAnnouncement = self.originalSpeakAnnouncement
 			self.handler = None
 		try:
@@ -283,28 +285,43 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			return False
 
-	def shouldAccept(self, nvdaEvent, node):
-		if self.originalShouldAccept(nvdaEvent, node):
-			return True
-		return (
-			nvdaEvent in BACKGROUND_EVENTS
-			and _settings()["mode"] != "off"
-			and self.isZoomBus(node.busName)
-		)
+	# These two stand in for functions of Linda's own, and shouldAccept runs inside Linda's event pump,
+	# where an error loses that moment's events and key presses. So each takes whatever arguments Linda
+	# gives (a later Linda may give more), hands them to Linda's function unchanged, and nothing this
+	# add-on does on top can raise: when it cannot do its part, Linda's own answer stands.
 
-	def speakAnnouncement(self, text, node):
+	def shouldAccept(self, *args, **kwargs):
+		accepted = self.originalShouldAccept(*args, **kwargs)
+		if accepted:
+			return accepted
 		try:
+			nvdaEvent, node = args[0], args[1]
+			return (
+				nvdaEvent in BACKGROUND_EVENTS
+				and _settings()["mode"] != "off"
+				and self.isZoomBus(node.busName)
+			)
+		except Exception:
+			return accepted
+
+	def speakAnnouncement(self, *args, **kwargs):
+		try:
+			text, node = args[0], args[1]
 			fromZoom = self.isZoomBus(node.busName)
 		except Exception:
 			fromZoom = False
 		if not fromZoom:
-			return self.originalSpeakAnnouncement(text, node)
+			return self.originalSpeakAnnouncement(*args, **kwargs)
 		try:
 			if self.handler._isWithheldWhileLocked(node):
 				return
 		except Exception:
 			pass
-		self.handle(_clean(text), "announcement", None, sure=True)
+		try:
+			self.handle(_clean(text), "announcement", None, sure=True)
+		except Exception:
+			log.debugWarning("zoomEnhancements: could not present an announcement", exc_info=True)
+			return self.originalSpeakAnnouncement(*args, **kwargs)
 
 	# --- Events from Zoom's objects ---
 
