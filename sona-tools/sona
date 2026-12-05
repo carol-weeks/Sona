@@ -1243,10 +1243,22 @@ def menu_save(key, value):
     os.replace(MENU_CONFIG + ".new", MENU_CONFIG)
 
 
+def run_quick(cmd):
+    """Run a command that is over at once: True if it worked. For what the
+    window does itself, with nothing else going while it waits. A sound
+    server or settings service that doesn't answer gets ten seconds, not
+    for ever, and counts as not having worked."""
+    try:
+        return subprocess.run(cmd, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def dconf_read(path):
-    """A dconf value as Python (a string, a list...), or None if unset."""
+    """A dconf value as Python (a string, a list...), or None if unset, or
+    if it couldn't be read (run_text gives it ten seconds)."""
     import ast
-    out = subprocess.run(["dconf", "read", path], capture_output=True, text=True).stdout.strip()
+    out = run_text(["dconf", "read", path]).strip()
     if not out:
         return None
     try:
@@ -1259,12 +1271,12 @@ def dconf_write(path, value):
     """Set a dconf value (a string or a list of strings); None puts back
     the default."""
     if value is None:
-        subprocess.run(["dconf", "reset", path])
+        run_quick(["dconf", "reset", path])
     elif isinstance(value, str):
-        subprocess.run(["dconf", "write", path, "'" + value.replace("'", "\\'") + "'"])
+        run_quick(["dconf", "write", path, "'" + value.replace("'", "\\'") + "'"])
     else:
         text = "[" + ", ".join("'" + v + "'" for v in value) + "]"
-        subprocess.run(["dconf", "write", path, text if value else "@as []"])
+        run_quick(["dconf", "write", path, text if value else "@as []"])
 
 
 PANEL_OBJECTS = "/org/mate/panel/general/object-id-list"
@@ -1290,20 +1302,24 @@ def mate_menu_switch(on):
     """Takes MATE's own menu off the panel and gives its key, Alt+F1, to
     the Sona Main Menu; or puts both back. What was taken off is kept in
     menu.json, so it goes back in the same place."""
-    objects = dconf_read(PANEL_OBJECTS) or []
+    objects = dconf_read(PANEL_OBJECTS)
     if on:
         removed = menu_settings().get("mate_menu_removed") or []
-        for position, oid in sorted(removed):
-            if oid not in objects:
-                objects.insert(min(position, len(objects)), oid)
-        dconf_write(PANEL_OBJECTS, objects)
+        # Only with the panel's own list in hand. When it couldn't be read
+        # (the settings service didn't answer), a list made from nothing
+        # would take everything else off the panel.
+        if objects is not None:
+            for position, oid in sorted(removed):
+                if oid not in objects:
+                    objects.insert(min(position, len(objects)), oid)
+            dconf_write(PANEL_OBJECTS, objects)
+            menu_save("mate_menu_removed", [])
         dconf_write(MARCO_KEYS + "panel-main-menu", None)
         dconf_write(MARCO_KEYS + "run-command-5", None)
         dconf_write(MARCO_COMMANDS + "command-5", None)
-        menu_save("mate_menu_removed", [])
     else:
         menus = mate_menus_on_panel()
-        if menus:
+        if menus and objects:
             menu_save("mate_menu_removed", [[objects.index(m), m] for m in menus])
             dconf_write(PANEL_OBJECTS, [o for o in objects if o not in menus])
         dconf_write(MARCO_KEYS + "panel-main-menu", "disabled")
@@ -1333,7 +1349,9 @@ def screens():
     name, connected, primary, on, mode (WxH), rate (Hz, float), x, y, rotation,
     reflect ("", "X", "Y", "XY"), modes [(WxH, rate, mate_rate, preferred)] and
     edid (bytes)."""
-    out = subprocess.run(["xrandr", "--verbose"], capture_output=True, text=True).stdout
+    # run_text gives it ten seconds: the window asks this itself, and a
+    # screen that doesn't answer gave no screens before, too.
+    out = run_text(["xrandr", "--verbose"])
     found, cur, mode, in_edid = [], None, None, False
     for line in out.splitlines():
         m = re.match(r"^(\S+) (connected|disconnected)( primary)?"
@@ -2763,22 +2781,22 @@ def sound_devices():
 
 def sound_set_default(kind, name):
     if kind == "output":
-        subprocess.run(["pactl", "set-default-sink", name])
+        run_quick(["pactl", "set-default-sink", name])
         for stream in pactl_json("list", "sink-inputs"):
-            subprocess.run(["pactl", "move-sink-input", str(stream["index"]), name])
+            run_quick(["pactl", "move-sink-input", str(stream["index"]), name])
     else:
-        subprocess.run(["pactl", "set-default-source", name])
+        run_quick(["pactl", "set-default-source", name])
         for stream in pactl_json("list", "source-outputs"):
-            subprocess.run(["pactl", "move-source-output", str(stream["index"]), name])
+            run_quick(["pactl", "move-source-output", str(stream["index"]), name])
 
 
 def sound_volume(kind, name, change):
     """change: "+5%", "-5%", "50%" or "toggle" (mute)."""
     what = "sink" if kind == "output" else "source"
     if change == "toggle":
-        subprocess.run(["pactl", f"set-{what}-mute", name, "toggle"])
+        run_quick(["pactl", f"set-{what}-mute", name, "toggle"])
     else:
-        subprocess.run(["pactl", f"set-{what}-volume", name, change])
+        run_quick(["pactl", f"set-{what}-volume", name, change])
 
 
 def own_temp_folder():
