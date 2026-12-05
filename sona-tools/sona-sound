@@ -35,6 +35,11 @@ STATE = os.path.expanduser("~/.config/sona/sound.json")
 CHIME = "/run/current-system/sw/share/sounds/freedesktop/stereo/complete.oga"
 SECONDS_EACH = 7      # how long each output waits for Enter
 ROUNDS = 3            # how many times the chooser goes through the outputs
+# An Enter that comes this many seconds or less after the chooser has moved
+# on was meant for the output before: nobody answers a new sound that fast.
+# Not longer, or an Enter pressed at the first sound of an output that can
+# be heard would choose the silent one before it.
+LATE = 0.5
 
 
 def pactl(*args):
@@ -246,7 +251,9 @@ def pick(once):
     gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, GLib, Gtk
 
-    state = {"at": -1, "round": 0, "chosen": None, "timer": 0}
+    # "last" is the output the chooser was on before "at", and "since" when
+    # it moved on: for an Enter that comes just too late (on_key).
+    state = {"at": -1, "round": 0, "chosen": None, "timer": 0, "last": -1, "since": 0.0}
 
     win = Gtk.Window(title="Choose a sound card")
     win.set_default_size(520, 160)
@@ -268,6 +275,7 @@ def pick(once):
 
     def step():
         state["timer"] = 0
+        state["last"] = state["at"]
         state["at"] += 1
         if state["at"] >= len(found):
             state["at"] = 0
@@ -284,6 +292,7 @@ def pick(once):
                        "Escape leaves the sound as it was.")
         use(out["name"])
         chime(out["name"])
+        state["since"] = time.monotonic()
         GLib.timeout_add(700, lambda: speak(
             f"Sound card {number}. Press Enter to use this sound card.", out["name"]) and False)
         state["timer"] = GLib.timeout_add_seconds(SECONDS_EACH, step)
@@ -292,7 +301,14 @@ def pick(once):
     def on_key(widget, event):
         if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
             if state["at"] >= 0:
-                state["chosen"] = found[state["at"]]
+                at = state["at"]
+                # The chooser moved on a moment ago, before anything could be
+                # heard from the new output and answered: this Enter was for
+                # the output that was speaking. Taking it for the new one
+                # could choose an output nobody can hear.
+                if state["last"] >= 0 and time.monotonic() - state["since"] < LATE:
+                    at = state["last"]
+                state["chosen"] = found[at]
                 finish()
             return True
         if event.keyval == Gdk.KEY_Escape:
