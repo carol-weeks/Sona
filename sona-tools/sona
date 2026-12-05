@@ -2283,7 +2283,9 @@ def do_autologin(name, log):
             and s.get("services.displayManager.autoLogin.user") == name)):
         return f"{name} is already logged in automatically."
     return (f"{name} is logged in automatically, from the next time the computer "
-            "starts. The new system is ready, so you can restart the computer now."
+            "starts. The new system is ready, so you can restart the computer now. "
+            "If the keyring asks for a password after that, type it once in the "
+            "window Sona opens, and it won't ask again."
             + (RESTART_SOON if login_change_waiting() else ""))
 
 
@@ -6819,6 +6821,7 @@ def run_gui(update=False, tab=None):
                               ("Change pass_word...", self.change_password),
                               ("Ma_ke administrator, or not", self.toggle_admin),
                               ("Au_tomatic login...", self.autologin),
+                              ("Keyring _password question...", self.keyring_blank),
                               ("Password for s_ystem changes...", self.admin_password),
                               ("Re_move person...", self.remove_person)):
                 b = Gtk.Button.new_with_label(nm(label))
@@ -8198,6 +8201,12 @@ def run_gui(update=False, tab=None):
             elif answer == 2:
                 self.work("Turning automatic login off.",
                           self.as_root(["autologin", "off"]), self.after_people)
+
+        def keyring_blank(self):
+            # With automatic login, a keyring with a password asks for it at
+            # every login. sona-keyring asks for it once and blanks it, in its
+            # own window, as you (the keyring is yours, not root's).
+            subprocess.Popen(["sona-keyring", "blank"], start_new_session=True)
 
         def admin_password(self):
             if not self.need_installed():

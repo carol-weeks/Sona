@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""The keyring without a password question at every login.
+
+    sona-keyring login    runs at login when automatic login is on (see
+                          sona-tools.nix): makes a new login keyring with a
+                          blank password, or offers once to blank the
+                          password of one that has one
+    sona-keyring blank    the same offer, at any time (Sona Manager, Accounts)
+
+Programs keep saved passwords and sign-ins in the login keyring (GNOME
+Keyring). It is normally opened with the password typed at login. With
+automatic login nothing is typed, so a keyring with a password asks for it
+every time a program needs it, at every login. A keyring with a blank
+password opens by itself. That is what Ubuntu does for automatic login too.
+The keyring file is then not encrypted on disk: anyone who can read your
+home folder can read what is in it.
+
+All of it goes through gnome-keyring's own D-Bus calls, so a password is
+never on a command line or in a file.
+"""
+
+import os
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
+
+BUS_NAME = "org.freedesktop.secrets"
+SERVICE = "/org/freedesktop/secrets"
+SERVICE_IFACE = "org.freedesktop.Secret.Service"
+INTERNAL = "org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface"
+LOGIN = "/org/freedesktop/secrets/collection/login"
+
+DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+LOGIN_FILE = os.path.join(DATA, "keyrings", "login.keyring")
+STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+DECLINED = os.path.join(STATE, "sona", "keyring-declined")
+# How a keyring file with a password begins. One with a blank password is
+# plain text instead.
+ENCRYPTED = b"GnomeKeyring\n\r\0\n"
+
+TITLE = "Keyring password"
+
+
+class Keyring:
+    def __init__(self):
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.session = self.call(SERVICE, SERVICE_IFACE, "OpenSession",
+                                 GLib.Variant("(sv)", ("plain", GLib.Variant("s", ""))))[1]
+
+    def call(self, path, iface, method, args, timeout=30000):
+        return self.bus.call_sync(BUS_NAME, path, iface, method, args, None,
+                                  Gio.DBusCallFlags.NONE, timeout, None).unpack()
+
+    def secret(self, password):
+        return (self.session, b"", password.encode(), "text/plain")
+
+    def collections(self):
+        return self.call(SERVICE, "org.freedesktop.DBus.Properties", "Get",
+                         GLib.Variant("(ss)", (SERVICE_IFACE, "Collections")))[0]
+
+    def create_blank_login(self):
+        path = self.call(SERVICE, INTERNAL, "CreateWithMasterPassword", GLib.Variant(
+            "(a{sv}(oayays))",
+            ({"org.freedesktop.Secret.Collection.Label": GLib.Variant("s", "Login")},
+             self.secret(""))))[0]
+        self.call(SERVICE, SERVICE_IFACE, "SetAlias", GLib.Variant("(so)", ("default", path)))
+
+    def blank_password(self, old):
+        """Raises GLib.Error if old is not the keyring's password."""
+        self.call(SERVICE, INTERNAL, "ChangeWithMasterPassword", GLib.Variant(
+            "(o(oayays)(oayays))", (LOGIN, self.secret(old), self.secret(""))))
+
+
+def has_password():
+    try:
+        with open(LOGIN_FILE, "rb") as f:
+            return f.read(len(ENCRYPTED)) == ENCRYPTED
+    except OSError:
+        return False
+
+
+def message(kind, text, detail=""):
+    d = Gtk.MessageDialog(modal=True, message_type=kind, buttons=Gtk.ButtonsType.OK,
+                          text=text, title=TITLE)
+    if detail:
+        d.format_secondary_text(detail)
+    d.run()
+    d.destroy()
+
+
+def offer(keyring, at_login):
+    """Ask for the keyring's password once and make it blank. Returns 0 when
+    done or not needed."""
+    d = Gtk.Dialog(title=TITLE, modal=True)
+    d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+    d.add_button("_Stop asking", Gtk.ResponseType.OK)
+    d.set_default_response(Gtk.ResponseType.OK)
+    box = d.get_content_area()
+    box.set_spacing(8)
+    box.set_border_width(12)
+    intro = Gtk.Label(xalign=0, wrap=True, max_width_chars=60, label=(
+        "Sona logs you in automatically, so no password is typed at login, and your "
+        "keyring asks for its password every time. Type your keyring password once "
+        "(usually the password you had when it was made) and it won't ask again.\n\n"
+        "After this the keyring has no password, like on Ubuntu with automatic login: "
+        "anyone who can read your home folder can read the passwords saved in it."))
+    box.pack_start(intro, False, False, 0)
+    prompt = Gtk.Label(xalign=0, use_underline=True, label="Keyring _password:")
+    entry = Gtk.Entry(visibility=False, activates_default=True)
+    prompt.set_mnemonic_widget(entry)
+    box.pack_start(prompt, False, False, 0)
+    box.pack_start(entry, False, False, 0)
+    never = None
+    if at_login:
+        never = Gtk.CheckButton.new_with_mnemonic(
+            "_Don't ask again (Sona Manager, Accounts, can still do it)")
+        box.pack_start(never, False, False, 0)
+    d.get_accessible().set_description(intro.get_text())
+    d.show_all()
+    entry.grab_focus()
+    try:
+        while True:
+            answer = d.run()
+            if answer != Gtk.ResponseType.OK:
+                if never is not None and never.get_active():
+                    os.makedirs(os.path.dirname(DECLINED), exist_ok=True)
+                    open(DECLINED, "w").close()
+                return 1
+            try:
+                keyring.blank_password(entry.get_text())
+            except GLib.Error:
+                message(Gtk.MessageType.ERROR, "That isn't the keyring's password.",
+                        "Try again, or choose Cancel.")
+                entry.set_text("")
+                entry.grab_focus()
+                continue
+            try:
+                os.remove(DECLINED)
+            except OSError:
+                pass
+            d.hide()
+            message(Gtk.MessageType.INFO,
+                    "Done. The keyring won't ask for its password any more.")
+            return 0
+    finally:
+        d.destroy()
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    if mode not in ("login", "blank"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        keyring = Keyring()
+        if LOGIN not in keyring.collections():
+            # A new account: make the login keyring now, with a blank
+            # password, before a program asks you to choose one.
+            keyring.create_blank_login()
+            return 0
+    except GLib.Error as e:
+        print(f"sona-keyring: the keyring isn't reachable: {e.message}", file=sys.stderr)
+        if mode == "blank":
+            message(Gtk.MessageType.ERROR, "The keyring isn't running.", e.message)
+        return 1
+    if not has_password():
+        if mode == "blank":
+            message(Gtk.MessageType.INFO, "The keyring already has no password, so it "
+                    "doesn't ask for one.")
+        return 0
+    if mode == "login" and os.path.exists(DECLINED):
+        return 0
+    return offer(keyring, mode == "login")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -32,7 +32,8 @@
 #     package list to apt) and isn't run. The one useful thing it does,
 #     telling the desktop about .mcpb, .dxt and .skill files, is done here.
 # The app saves your sign-in in the desktop's keyring (GNOME Keyring, which
-# Sona has).
+# Sona has). With automatic login the keyring has a blank password, so it
+# opens without asking (sona-keyring, in sona-tools).
 #
 # The app doesn't update itself on Linux. A new version arrives when the
 # version and hash below change.

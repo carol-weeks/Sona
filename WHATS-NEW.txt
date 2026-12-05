@@ -10,6 +10,24 @@ says.
 December 4, 2026
 ----------------
 
+- The keyring no longer asks for its password at every login. Sona logs
+  you in automatically, so no password is typed, and a keyring with a
+  password asked for it each time. A new keyring now has a blank
+  password and opens by itself, as on Ubuntu with automatic login. If
+  yours has a password, Sona asks for it once after login and then
+  blanks it; choose "Don't ask again" to keep it. Sona Manager, Accounts,
+  "Keyring password question", does it later. The keyring file is then
+  not encrypted: anyone who can read your home folder can read it.
+
+- Claude Code (claude in a terminal) starts in its Screen Reader Mode,
+  with flat text and no borders or animations. It no longer shows a
+  progress bar, or puts the spinning circles and the session name in
+  the terminal's title, where Linda read them while it was thinking.
+  These are added to your own ~/.claude/settings.json once; change them
+  there ("axScreenReader", "terminalProgressBarEnabled", and
+  CLAUDE_CODE_DISABLE_TERMINAL_TITLE under "env") and Sona leaves your
+  choice alone.
+
 - Fenrir, the screen reader for the text consoles, no longer fails over
   and over when no keyboard is plugged in, for example when a wireless
   keyboard's receiver is out. It now waits quietly, and starts by itself
