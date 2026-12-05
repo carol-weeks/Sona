@@ -1,7 +1,8 @@
 # sona.nix: Sona, the part every Sona computer shares.
 #
-# This is the accessible desktop itself: MATE, Linda as the only screen
-# reader, sound, and the programs. Chase's own computers use it through
+# This is the accessible desktop itself: MATE, the screen readers (Linda,
+# Orca for those who choose it, and Fenrir on the text consoles), sound,
+# and the programs. Chase's own computers use it through
 # configuration.nix, and the Sona live ISO uses it through iso.nix.
 #
 # Things that only fit Chase (his account and password-free sudo) are in
@@ -396,8 +397,9 @@ in
 
   # ===== Fenrir, the screen reader for the text consoles =====
 
-  # Linda reads the desktop. Fenrir reads the text consoles (Control+Alt+F1
-  # to F6), so there is still speech if the desktop doesn't start. It lets go
+  # Linda reads the desktop. Fenrir reads the text consoles (Control+Alt+F2
+  # to F6; F1 is the desktop), so there is still speech if the desktop
+  # doesn't start. It lets go
   # of the keyboard by itself whenever the desktop is on the screen, so it
   # never gets in Linda's way. Sona Manager's Services list can switch it off.
   #
@@ -707,8 +709,10 @@ in
     umu-launcher
   ]);
 
-  # The Sona README, at /etc/sona/README.txt.
+  # The Sona README, at /etc/sona/README.txt, and how Sona Assist works,
+  # at /etc/sona/sona-assist.txt (the README points there).
   environment.etc."sona/README.txt".source = ./README.txt;
+  environment.etc."sona/sona-assist.txt".source = ./assist/README.txt;
 
   # Turns on flakes, the way this setup is organized.
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
