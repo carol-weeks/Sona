@@ -10,6 +10,10 @@ says.
 December 5, 2026
 ----------------
 
+- The Wi-Fi speed test now finishes on fast uploads. The connection
+  check tells you when Wi-Fi has yet to come back or when your account
+  cannot read the connection history.
+
 - At login, Sona waits briefly for the keyring and tries again if it
   cannot reach it. This helps a new account get its keyring if the
   keyring program is slow to start or stops during login.
