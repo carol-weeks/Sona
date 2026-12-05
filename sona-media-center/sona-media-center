@@ -4465,16 +4465,31 @@ def run_gui():
             if device is None:
                 self.say("No CD drive was found.")
                 return
-            r = subprocess.run(["eject", device], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.PIPE)
-            if r.returncode == 0:
-                self.cd = None
-                self.fill(self.cd_list, [], "No CD read yet.")
-                self.cd_frame.set_label("CD")
-                self.say("Ejected.")
-            else:
-                self.say("The drive didn't open: "
-                         + (r.stderr.decode(errors="replace").strip() or "eject failed"))
+            # Not in the window's own thread: a drive takes seconds to open,
+            # and one that is stuck would freeze the window with it.
+            def work():
+                try:
+                    r = subprocess.run(["eject", device], stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.PIPE, timeout=30)
+                    problem = None if r.returncode == 0 else (
+                        r.stderr.decode(errors="replace").strip() or "eject failed")
+                except subprocess.TimeoutExpired:
+                    problem = "the drive didn't answer"
+                except OSError as e:
+                    problem = str(e)
+                GLib.idle_add(done, problem)
+
+            def done(problem):
+                if problem is None:
+                    self.cd = None
+                    self.fill(self.cd_list, [], "No CD read yet.")
+                    self.cd_frame.set_label("CD")
+                    self.say("Ejected.")
+                else:
+                    self.say("The drive didn't open: " + problem)
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
 
         def cd_type_names(self):
             if self.cd is None:
