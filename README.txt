@@ -230,10 +230,12 @@ hear, the computer seems dead.
 
 - When the live USB starts on a computer with more than one output, and
   the first time you log in on one after installing, Sona goes through
-  the outputs one at a time. On each it plays a chime and says "Press
-  Enter to use this sound card", and waits a few seconds. Press Enter
-  when you hear it, or Escape to keep the sound as it was. It goes round
-  three times, then leaves things as they were.
+  the outputs one at a time. It first says "Choose a sound card. Escape
+  leaves the sound as it was." Then, on each output, it plays a chime
+  and says "Press Enter to use this sound card", and waits a few
+  seconds. Press Enter when you hear it, or Escape to keep the sound as
+  it was. It goes round three times, then leaves things as they were.
+  Only sound cards are offered: a virtual cable is not one of them.
 - After you have chosen, it does not ask again at every log in. It asks
   only when a sound output appears that was never there before (a new
   USB headset, say), or when the one you chose is gone. To stop it asking
