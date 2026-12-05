@@ -652,6 +652,13 @@ def do_update(log):
                            os.path.realpath(SYSTEM_PROFILE), log)
     start = ("The update is done. " + report if report else
              "Everything was already up to date, so nothing changed.")
+    if WAITS_FOR_RESTART:
+        # Built for the next start only (see login_change_waiting): nothing
+        # of it is in use yet, so "No restart is needed" would be wrong.
+        return start + (" It is used after the computer is restarted, because a "
+                        "change to how it logs in is waiting for a restart." if report
+                        else " The change to how this computer logs in still waits "
+                             "for a restart.")
     later = restart_needed()
     if later:
         return (f"{start} Restart the computer to finish: {later} "
