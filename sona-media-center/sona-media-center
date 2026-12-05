@@ -1506,9 +1506,9 @@ def pandora_forget():
 class Pianobar:
     """pianobar running Pandora, with its keys typed into it by this
     window and its events read back through a pipe. on_event is called with
-    ("stations", [names]), ("login", error or None), ("song", dict),
-    ("paused", bool), ("message", text), ("rated", text) and ("ended",
-    message or None)."""
+    ("stations", [names]), ("login", error or None), ("offline", why) when
+    Pandora can't be reached to sign in, ("song", dict), ("paused", bool),
+    ("message", text), ("rated", text) and ("ended", message or None)."""
 
     def __init__(self, glib, on_event):
         self.glib = glib
@@ -1614,7 +1614,12 @@ class Pianobar:
             info.get("wRetStr") if info.get("wRet") not in (None, "0") else info.get("pRetStr"))
         if kind == "userlogin":
             self.login_seen = True
-            self.on_event(self, "login", problem)
+            if info.get("wRet") not in (None, "0"):
+                # Pandora never answered (no internet, say): that says
+                # nothing about the email address or the password.
+                self.on_event(self, "offline", problem)
+            else:
+                self.on_event(self, "login", problem)
         elif kind == "usergetstations":
             try:
                 count = int(info.get("stationCount", "0"))
@@ -2789,7 +2794,15 @@ def run_gui():
                 return
             if bar is not self.pandora:
                 return
-            if kind == "login":
+            if kind == "offline":
+                # The network's fault, not the password's: the sign in is
+                # kept, to be tried again when Pandora is next opened.
+                self.pandora_end(False)
+                if not self.pandora_stations:
+                    self.fill(self.pd_list, [], "Pandora couldn't be reached.")
+                self.say(f"Pandora couldn't be reached: {data}. Check the internet "
+                         "connection. To try again, leave Pandora and come back.")
+            elif kind == "login":
                 if data:
                     user = pandora_account() or ""
                     self.pandora_end(True)
