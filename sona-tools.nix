@@ -18,7 +18,7 @@ let
   # it, and Wine's happens to. This one does the timing itself and passes
   # every other call to Wine's own winmm. Sona Manager's Audio Games puts
   # it in a game's folder when asked (Fixes for the selected game).
-  winmm-proxy = pkgs.pkgsCross.mingwW64.stdenv.mkDerivation {
+  winmm-proxy = pkgs.pkgsCross.mingw-msvcrt-x86_64.stdenv.mkDerivation {
     pname = "sona-winmm-proxy";
     version = "1";
     src = ./sona-tools/winmm-proxy;
@@ -38,7 +38,7 @@ let
     # MATE's keyboard, mouse and touchpad settings, for the Keyboard and
     # Mouse category (they are only in mate-settings-daemon's own folder).
     preFixup = ''
-      gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : "${pkgs.mate.mate-settings-daemon}/share/gsettings-schemas/${pkgs.mate.mate-settings-daemon.name}")
+      gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : "${pkgs.mate-settings-daemon}/share/gsettings-schemas/${pkgs.mate-settings-daemon.name}")
     '';
     installPhase = ''
       install -Dm755 sona $out/bin/sona
