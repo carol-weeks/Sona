@@ -146,6 +146,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			log.debugWarning("agentSpeech: title check failed", exc_info=True)
 		nextHandler()
 
+	def event_descriptionChange(self, obj, nextHandler):
+		"""The same title, as a terminal gives it again: VTE, the terminal in
+		Terminator, MATE Terminal and others, makes the window's title its own
+		description, so each turn of the spinner is a description change too.
+		"""
+		try:
+			if config.conf["agentSpeech"]["silenceSpinner"] and (obj.description or "").lstrip()[:1] in TITLE_MARKS:
+				braille.handler.handleUpdate(obj)
+				return
+		except Exception:
+			log.debugWarning("agentSpeech: description check failed", exc_info=True)
+		nextHandler()
+
 	def serve(self):
 		while True:
 			listener = self.listener

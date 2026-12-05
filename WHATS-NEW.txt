@@ -32,12 +32,14 @@ December 4, 2026
 - Linda no longer reads the spinning circles Claude Code shows while it
   is thinking ("circle left half filled", "circle right half filled"),
   or the session name in the terminal's title that turns with them, or
-  the session name again when Claude Code finishes. The circles are only
-  left out in terminals; anywhere else they are read as before. To hear
-  them again, give a key to "Switches whether the spinning circles AI
-  helpers show while they work, and the session name in the title next
-  to them and when they finish, are read" in Linda's Input gestures,
-  under AI helper speech. Restart Linda after the update.
+  the session name again when Claude Code finishes. This now also works
+  in Terminator, where the session name was still read every second
+  while Claude Code worked. The circles are only left out in terminals;
+  anywhere else they are read as before. To hear them again, give a key
+  to "Switches whether the spinning circles AI helpers show while they
+  work, and the session name in the title next to them and when they
+  finish, are read" in Linda's Input gestures, under AI helper speech.
+  Restart Linda after the update.
 
 - Linda speaks what happens in Zoom meetings. A new Linda add-on, Zoom
   Enhancements, says who enters the waiting room, is admitted, joins and
