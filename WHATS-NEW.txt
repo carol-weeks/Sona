@@ -10,6 +10,41 @@ says.
 December 5, 2026
 ----------------
 
+- Claude Code and Codex replies: a reply in another tab, split or window
+  of the terminal is now read. Before, a reply was kept quiet whenever
+  any terminal of the same program had the focus, so a helper that
+  finished in a tab you were not in said nothing. A reply is now only
+  kept quiet when its end is on the screen of the terminal you are in,
+  which is when the screen reader has already read it. A reply that is
+  nothing but code says "The reply is only code." instead of nothing.
+
+- Choosing a sound card by listening:
+  - It first says "Choose a sound card. Escape leaves the sound as it
+    was."
+  - Virtual cables are no longer offered as sound cards. Choosing one
+    left the computer silent.
+  - An output is no longer called "(null)" when its name has a letter
+    outside plain English in it, such as the apostrophe in some
+    Bluetooth headphones' names.
+  - Enter pressed just after it has moved on chooses the card that was
+    speaking, not the next one.
+  - The button "Choose a sound card by listening" in Sona Manager now
+    answers when there is only one output. It used to do nothing.
+
+- The Sona Main Menu no longer lists MATE's screen savers as if they
+  were programs. "Pictures folder" among them started a silent slide
+  show, not the folder.
+
+- Installing Sona:
+  - If the installation fails, that is now said aloud: "The installation
+    failed. The installer's window says why." Before, the last thing
+    heard was a percentage, and then "Finishing up."
+  - With two NVIDIA graphics cards, the newer one decides the driver.
+    An old card in the first slot used to leave a new card beside it on
+    a driver that stops responding on new cards.
+  - A fault while looking at the computer's graphics can no longer stop
+    an installation.
+
 - Talking Maps no longer gives wrong information with a straight face.
   From a full review of the program:
   - Weather and alerts are never read under another place's name. This
