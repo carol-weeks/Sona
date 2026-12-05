@@ -313,6 +313,21 @@ def helper_lines(expires):
     return out
 
 
+def put_keys(path, keys):
+    """Writes the file of keys the login service lets in, all at once, so
+    that it never finds half a file there."""
+    with open(path + ".new", "w") as f:
+        f.write("\n".join(keys) + "\n")
+    os.chmod(path + ".new", 0o600)
+    os.replace(path + ".new", path)
+
+
+def clock():
+    """Seconds on a clock that goes on while the computer sleeps, and does
+    not jump when the computer's time is set."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
 def stop(process):
     if process is None or process.poll() is not None:
         return
@@ -450,6 +465,10 @@ def session():
                         "-f", host_key], check=True, stdin=subprocess.DEVNULL)
         with open(host_key + ".pub") as f:
             request["hostkey"] = " ".join(f.read().split()[:2])
+        # The four hours start here. They are counted on a clock that a
+        # helper putting the computer's time right does not move: counted
+        # by the time of day, that very repair ended the session.
+        end = clock() + MAX_SECONDS
         expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
             seconds=MAX_SECONDS)
         keys = helper_lines(expires)
@@ -457,9 +476,7 @@ def session():
             out("FAILED This Sona has no helpers' keys, so nobody could connect.")
             return 1
         keys_file = os.path.join(RUN, "authorized_keys")
-        with open(keys_file, "w") as f:
-            f.write("\n".join(keys) + "\n")
-        os.chmod(keys_file, 0o600)
+        put_keys(keys_file, keys)
 
         # The login service: this computer only, the helpers' keys only.
         port = free_port()
@@ -564,8 +581,7 @@ def session():
         ports, part = set(), b""
 
         # Stay until told to end, the tunnel drops, or time is up.
-        end = time.time() + MAX_SECONDS
-        while time.time() < end:
+        while clock() < end:
             ready = select.select([sys.stdin, relay], [], [], 2)[0]
             if sys.stdin in ready and not os.read(sys.stdin.fileno(), 4096):
                 break
@@ -575,6 +591,15 @@ def session():
             if relay.ended:
                 out("LOST")
                 break
+            # The login service reads the end of the helpers' keys off the
+            # computer's time of day. If that is set during the session,
+            # the keys' end is moved with it, so that they stay good for
+            # as long as the session and no longer.
+            due = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
+                seconds=end - clock())
+            if abs((due - expires).total_seconds()) > 60:
+                expires = due
+                put_keys(keys_file, helper_lines(expires))
             # Whole lines only: the end of a line still being written waits
             # for the next look.
             *lines, part = (part + said.read()).split(b"\n")

@@ -39,7 +39,11 @@ HOME = os.path.expanduser("~/sona-assist")
 REQUESTS = os.path.join(HOME, "requests")
 PORTS = range(42200, 42220)     # the tunnel ports a Sona computer may use
 MAX_WAITING = 8                 # requests at once; more are turned away
-MAX_SECONDS = 4 * 3600          # no request or session lasts longer
+# No request or session lasts longer than four hours. The Sona computer
+# counts them too; the two minutes more here leave it to that computer to
+# end it, and to say "four hours have passed" and not "the connection to
+# the help server was lost".
+MAX_SECONDS = 4 * 3600 + 120
 LIMITS = {"need": 500, "contact": 200, "name": 60, "sona": 80}
 HOSTKEY = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]{60,100}={0,2}$")
 ID = re.compile(r"^[0-9a-f]{8}$")
@@ -120,8 +124,8 @@ def client():
         os.replace(path + ".new", path)
         say("queued " + ident)
         told = False
-        end = time.time() + MAX_SECONDS
-        while time.time() < end:
+        end = time.monotonic() + MAX_SECONDS
+        while time.monotonic() < end:
             # The person's computer keeps this connection open. When it
             # closes (they stopped, or the network went), the request goes.
             ready, _, _ = select.select([sys.stdin], [], [], 2)
