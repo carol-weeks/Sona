@@ -200,7 +200,7 @@ In the cable list:
   Enter: turn the cable on or off.
   L: turn listening on or off (hear the cable on your default output).
   F2: rename the cable.
-  Insert or Control+N: add a cable.
+  Control+N: add a cable. This works anywhere in the window.
   Delete: delete the cable.
   Shift+F10 or the Menu key: actions for this cable.
 
@@ -265,7 +265,7 @@ def run_gui():
             menubar = Gtk.MenuBar()
             vbox.pack_start(menubar, False, False, 0)
             self.actions = [
-                ("_Add Cable", self.add_cable, "Insert", None),
+                ("_Add Cable", self.add_cable, "<Control>n", None),
                 ("Turn _On or Off", self.toggle_cable, "Return", None),
                 ("_Listen On or Off", self.toggle_listen, "l", None),
                 ("Re_name", self.rename_cable, "F2", None),
@@ -298,12 +298,12 @@ def run_gui():
 
             # View 2: running apps (playback and recording streams).
             self.app_rows = {}  # (kind, index) -> (row, label)
+            self.no_apps = None  # the line shown while no program is listed
             self.apps = Gtk.ListBox()
             self.apps.set_selection_mode(Gtk.SelectionMode.BROWSE)
             self.apps.connect("key-press-event", self.on_apps_key)
             self.apps.connect("popup-menu", lambda w: self.move_app_menu() or True)
             self.apps.get_accessible().set_name("Apps")
-            self.apps.set_placeholder(Gtk.Label(label="No programs are playing or recording."))
             ascroll = Gtk.ScrolledWindow()
             ascroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             ascroll.add(self.apps)
@@ -393,13 +393,26 @@ def run_gui():
             label.set_text(text)
             row.get_accessible().set_name(text)
 
+        def hint_row(self, text):
+            """A line for a list with nothing in it. An empty list cannot
+            take the focus, so Tab would skip it and nothing would be read.
+            This line can be reached, and has no cable or program behind it."""
+            row = Gtk.ListBoxRow()
+            lab = Gtk.Label(xalign=0)
+            lab.set_margin_top(3)
+            lab.set_margin_bottom(3)
+            lab.set_margin_start(6)
+            row.add(lab)
+            self.set_row(row, lab, text)
+            return row
+
         def refresh(self, focus_id=None, focus_index=None, take_focus=False):
             """Rebuild rows, keeping the selected cable (like Barnard's
             RebuildPreservingSelection). The focus goes to the selected cable
             only if the cable list had it, or the caller asks: a refresh
             must not pull someone out of the Devices list."""
             had_focus = self.listbox.has_focus() or any(
-                r.has_focus() for r, _ in self.rows.values())
+                r.has_focus() for r in self.listbox.get_children())
             if focus_id is None:
                 focus_id = self.selected_id()
             for child in self.listbox.get_children():
@@ -417,10 +430,9 @@ def run_gui():
                 self.set_row(row, lab, self.row_text(c))
                 self.listbox.add(row)
                 self.rows[c["id"]] = (row, lab)
-            self.listbox.show_all()
             if not cables:
-                self.say("No cables. Press Insert to add one.")
-                return
+                self.listbox.add(self.hint_row("No cables. Press Control+N to add one."))
+            self.listbox.show_all()
             target = None
             if focus_id in self.rows:
                 target = self.rows[focus_id][0]
@@ -726,7 +738,7 @@ def run_gui():
                 for d in self.pactl_json(what):
                     names[(kind, d["index"])] = d.get("description") or d["name"]
             self.stream_info = {st["key"]: st for st in streams}
-            focused = [k for k, (r, _) in self.app_rows.items() if r.has_focus()]
+            had_focus = any(r.has_focus() for r in self.apps.get_children())
             sel = self.apps.get_selected_row()
             sel_key = getattr(sel, "stream_key", None) if sel else None
             old_order = list(self.app_rows.keys())
@@ -755,13 +767,21 @@ def run_gui():
                     self.apps.add(row)
                     row.show_all()
                     self.app_rows[st["key"]] = (row, lab)
+            # while nothing is listed, one line says so (see hint_row)
+            if streams and self.no_apps is not None:
+                self.apps.remove(self.no_apps)
+                self.no_apps = None
+            elif not streams and self.no_apps is None:
+                self.no_apps = self.hint_row("No programs are playing or recording.")
+                self.apps.add(self.no_apps)
+                self.no_apps.show_all()
 
             # keep a sensible selection/focus if the focused app went away
             if sel_key not in self.app_rows:
                 first = self.apps.get_row_at_index(0)
                 if first:
                     self.apps.select_row(first)
-                    if focused:
+                    if had_focus:
                         first.grab_focus()
             self.sync_slider("app")
             self.poll_devices()
