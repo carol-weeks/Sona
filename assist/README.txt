@@ -59,6 +59,13 @@ administrator can change, and each key can do one thing:
   "I am coming", and reach those tunnels. Nothing else on the server.
 So a helper needs no login on the help server, only their own key.
 
+Because client_key is public, the account is also kept within limits. A
+connection that holds tunnel ports without asking the help desk anything
+is closed after a minute, one whose other end has gone after two. The
+account as a whole may run 200 processes and use 1 GB of memory, and no
+more. The help desk takes one waiting request for each address, and
+clears away requests whose owner has gone.
+
 Setting up the help server
 Copy this folder to the server (a Debian or Ubuntu server with python3)
 and run, there:
@@ -66,9 +73,10 @@ and run, there:
     sudo ./server-setup
 
 It makes the account, puts the help desk in /opt/sona-assist/desk, writes
-the keys to /etc/ssh/sona-assist.keys and adds sshd settings for that one
-account. Run it again whenever helpers.pub, desk or relay.json changes.
-The top of server-setup says exactly what it does.
+the keys to /etc/ssh/sona-assist.keys, adds sshd settings for that one
+account and sets its limits. Run it again whenever helpers.pub, desk,
+relay.json or server-setup itself changes. The top of server-setup says
+exactly what it does.
 
 Becoming a helper
 Helpers are people Sona's developer trusts with other people's computers,

@@ -20,6 +20,11 @@
 #       accepts requests, and reach those tunnels. Nothing else.
 # - A piece of sshd configuration for that account alone, in
 #   /etc/ssh/sshd_config.d/sona-assist.conf. Other accounts are not touched.
+# - Limits on that account, because anyone can hold the key that reaches
+#   it: a connection that goes quiet, or never asks the help desk anything,
+#   is closed, and the account as a whole may only run so many processes
+#   and use so much memory (a systemd drop-in for its slice, in
+#   /etc/systemd/system/user-NUMBER.slice.d/sona-assist.conf).
 #
 # It needs a server with OpenSSH, python3 and useradd, whose sshd_config
 # includes /etc/ssh/sshd_config.d/*.conf (Debian and Ubuntu do).
@@ -50,6 +55,9 @@ ports=$(python3 -c 'import json, sys
 print(" ".join(str(int(p)) for p in json.load(open(sys.argv[1]))["ports"]))' "$here/relay.json")
 [ -n "$ports" ] || { echo "relay.json has no ports."; exit 1; }
 
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
 # The account. No password, and a home it cannot write to, so it cannot
 # keep keys or settings of its own.
 if ! getent passwd "$user" >/dev/null; then
@@ -61,12 +69,25 @@ install -d -o root -g root -m 755 "$home"
 # The one folder it may write: the requests that are waiting.
 install -d -o "$user" -g "$user" -m 700 "$home/sona-assist"
 
+# What the account may use at most, all its logins together. In ordinary
+# use it runs a few small programs for each person waiting, far below
+# this. It is for someone who uses the key every Sona computer has to
+# start programs without end. (systemd keeps the logins of one account
+# together in a "slice"; Debian and Ubuntu work that way.)
+limits=no
+if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
+  slice="/etc/systemd/system/user-$(id -u "$user").slice.d"
+  printf '%s\n' "# Made by Sona's assist/server-setup. Do not edit: run it again instead." \
+    "[Slice]" "TasksMax=200" "MemoryMax=1G" > "$work/limits"
+  install -d -o root -g root -m 755 "$slice"
+  install -o root -g root -m 644 "$work/limits" "$slice/sona-assist.conf"
+  if systemctl daemon-reload 2>/dev/null; then limits=yes; fi
+fi
+
 # The program.
 install -D -o root -g root -m 755 "$here/desk" "$desk"
 
 # The keys.
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 install -m 600 "$here/client_key" "$work/client_key"
 client_pub=$(ssh-keygen -y -f "$work/client_key")
 
@@ -90,10 +111,18 @@ helpers=$(grep -c 'desk helper' "$keys" || true)
 # sshd, for this account alone.
 open_list=""
 for p in $ports; do open_list="$open_list 127.0.0.1:$p"; done
-cat > "$work/conf" <<EOF
+# Puts the settings in place. $1: one more line for them, or nothing.
+write_conf() {
+  {
+    cat <<EOF
 # Made by Sona's assist/server-setup. Do not edit: run it again instead.
 # The Sona Assist help desk account. Nobody can log in to it. Its keys,
 # which only root can change, are each tied to one help desk command.
+#
+# A connection whose other end has gone is closed after two minutes
+# without an answer (ClientAlive), so that a request does not stay listed,
+# nor its port taken, for hours. One connection may run three programs at
+# once (MaxSessions); a Sona computer runs one.
 Match User $user
     AuthorizedKeysFile $keys
     PubkeyAuthentication yes
@@ -107,17 +136,37 @@ Match User $user
     PermitTunnel no
     GatewayPorts no
     AllowTcpForwarding yes
+    MaxSessions 3
+    ClientAliveInterval 30
+    ClientAliveCountMax 3
     PermitListen $ports
     PermitOpen$open_list
 EOF
+    [ -z "$1" ] || echo "    $1"
+  } > "$work/conf"
+  install -o root -g root -m 644 "$work/conf" "$conf"
+}
 had_conf=no
 [ -f "$conf" ] && { cp "$conf" "$work/conf.before"; had_conf=yes; }
-install -o root -g root -m 644 "$work/conf" "$conf"
-if ! "$sshd" -t; then
-  # Never leave sshd with settings it cannot read.
+# Never leave sshd with settings it cannot read.
+put_back() {
   if [ "$had_conf" = yes ]; then install -o root -g root -m 644 "$work/conf.before" "$conf"; else rm -f "$conf"; fi
-  echo "sshd did not accept the new settings, so I took them out again. Nothing was reloaded."
-  exit 1
+}
+# UnusedConnectionTimeout closes a connection that holds tunnel ports but
+# runs no program and has nothing passing through: someone keeping the
+# ports from everybody else. OpenSSH knows it from 9.2 on, and an older
+# sshd would refuse the whole file over it. So it is tried with that line
+# first, and then without.
+unused="UnusedConnectionTimeout 60"
+write_conf "$unused"
+if ! "$sshd" -t 2>/dev/null; then
+  unused=""
+  write_conf ""
+  if ! "$sshd" -t; then
+    put_back
+    echo "sshd did not accept the new settings, so I took them out again. Nothing was reloaded."
+    exit 1
+  fi
 fi
 if command -v systemctl >/dev/null 2>&1; then
   systemctl reload ssh 2>/dev/null || systemctl reload sshd
@@ -126,3 +175,5 @@ else
 fi
 
 echo "The help desk is set up: account $user, $helpers helper key(s), ports $(echo $ports | cut -d' ' -f1) to $(echo $ports | awk '{print $NF}')."
+[ -n "$unused" ] || echo "This server's sshd is older than OpenSSH 9.2, so it can't close connections that only hold ports (UnusedConnectionTimeout). Everything else is in place."
+[ "$limits" = yes ] || echo "The limit on the account's processes and memory was not set: there is no systemd here to set it with."
