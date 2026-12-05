@@ -224,10 +224,21 @@ def next_output():
 def pick(once):
     if once and load_state().get("ask") is False:
         return 0
-    wait_for_sound()
+    if once:
+        wait_for_sound()
     found = outputs()
-    if len(found) < 2 or (once and not should_ask(found)):
+    if once and (len(found) < 2 or not should_ask(found)):
         return 0
+    if len(found) < 2:
+        # Asked for by hand (the button in Sona Manager): with nothing to
+        # choose between, say so. Silence would look like a broken button.
+        if not found:
+            text = "No sound outputs found."
+        else:
+            text = f"This computer has one sound output: {found[0]['description']}."
+        print(text)
+        speak(text)
+        return 0 if found else 1
     before = current()
 
     import gi
