@@ -6788,7 +6788,7 @@ def run_gui(update=False, tab=None):
             page.pack_start(note, False, False, 4)
             self.inst_find = self.search_box(page, "_Search installed programs:",
                                              "Search installed programs",
-                                             lambda w: self.refresh_mine())
+                                             lambda w: self.refresh_mine(announce=True))
             self.inst_mine_only = Gtk.CheckButton.new_with_label(nm(
                 "Show only _my programs"))
             self.inst_mine_only.connect("toggled", lambda w: self.refresh_mine())
@@ -7810,7 +7810,7 @@ def run_gui(update=False, tab=None):
                              start_new_session=True)
             self.say("The fingerprint setup opened in a terminal window.")
 
-        def refresh_mine(self):
+        def refresh_mine(self, announce=False):
             words = self.inst_find.get_text().lower().split()
             items = [i for i in installed_programs()
                      if (i[2] or not self.inst_mine_only.get_active())
@@ -7819,7 +7819,18 @@ def run_gui(update=False, tab=None):
                                          f"{'added by you' if added else 'part of Sona'}"
                                          f"{': ' + desc if desc else ''}")
                                   for name, version, added, desc in items])
-            self.inst_count.set_text(f"{len(items)} programs found.")
+            count = "1 program found." if len(items) == 1 else f"{len(items)} programs found."
+            self.inst_count.set_text(count)
+            if announce:
+                # Enter in the search box: say what happened and go to the
+                # results, as Find New Software does. Otherwise nothing
+                # seems to happen, and a list with nothing in it can't even
+                # be reached to find that out.
+                if not items:
+                    self.say("No programs match. Try other words.")
+                else:
+                    self.say(count)
+                    self.mine.get_selected_row().grab_focus()
 
         def refresh_services(self):
             states = service_states()
@@ -7871,7 +7882,7 @@ def run_gui(update=False, tab=None):
             note.set_line_wrap(True)
             box.pack_start(note, False, False, 4)
             self.all_find = self.search_box(box, "_Search services:", "Search services",
-                                            lambda w: self.refill_all())
+                                            lambda w: self.refill_all(announce=True))
             self.all_only_on = Gtk.CheckButton.new_with_label(nm(
                 "Show only services that are _on"))
             box.pack_start(self.all_only_on, False, False, 0)
@@ -7883,7 +7894,7 @@ def run_gui(update=False, tab=None):
             self.all_only_on.connect("toggled", lambda w: self.refill_all())
             return box
 
-        def refill_all(self):
+        def refill_all(self, announce=False):
             def row_text(name, on, added, desc):
                 state = "on" if on else "off"
                 if on and added:
@@ -7898,7 +7909,16 @@ def run_gui(update=False, tab=None):
             for row in self.all_list.get_children():
                 if getattr(row, "app_name", None) == keep:
                     self.all_list.select_row(row)
-            self.all_count.set_text(f"{len(items)} services found.")
+            count = "1 service found." if len(items) == 1 else f"{len(items)} services found."
+            self.all_count.set_text(count)
+            if announce:
+                # Enter in the search box: said, and on to the results, as
+                # in Installed Programs.
+                if not items:
+                    self.say("No services match. Try other words.")
+                else:
+                    self.say(count)
+                    self.all_list.get_selected_row().grab_focus()
 
         def toggle_all(self):
             name = self.selected(self.all_list)
@@ -8572,6 +8592,8 @@ def run_gui(update=False, tab=None):
                 self.fill(self.settings, [])
                 self.set_count.set_text(f"{len(settings_list())} settings. Type in the "
                                         "search box and press Enter.")
+                if announce:
+                    self.say("Type what to look for first, for example sound.")
                 return
             found = find_settings(words, changed_only)
             shown = found[:300]
@@ -8781,17 +8803,26 @@ def run_gui(update=False, tab=None):
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
             d.add_button("_Choose", Gtk.ResponseType.OK)
             box = d.get_content_area()
-            entry = self.search_box(box, "_Search:", "Search", lambda w: refill())
+            entry = self.search_box(box, "_Search:", "Search", lambda w: refill(True))
             lb = self.make_list(title, None, "Nothing matches.")
             box.pack_start(self.titled(title, lb), True, True, 0)
 
-            def refill():
+            def refill(announce=False):
                 words = entry.get_text().lower().split()
-                self.fill(lb, [(c, labels.get(c, c) + (", now" if c == current else ""))
-                               for c in choices
-                               if all(w in labels.get(c, c).lower() for w in words)])
+                found = [(c, labels.get(c, c) + (", now" if c == current else ""))
+                         for c in choices
+                         if all(w in labels.get(c, c).lower() for w in words)]
+                self.fill(lb, found)
                 if current is not None:
                     self.reselect(lb, current)
+                if announce:
+                    # Enter in the search box: said, and on to the list, as
+                    # in the categories' own search boxes.
+                    if not found:
+                        self.speak("Nothing matches. Try other words.")
+                    else:
+                        self.speak(f"{len(found)} found.")
+                        (lb.get_selected_row() or lb.get_row_at_index(0)).grab_focus()
 
             def on_key(w, e):
                 if self.plain(e) and Gdk.keyval_name(e.keyval) in ("Return", "KP_Enter"):
