@@ -9062,6 +9062,19 @@ def run_gui(update=False, tab=None):
             d.destroy()
             return got
 
+        def need(self, lb, words):
+            """What is selected in a list, for a button or key that works on
+            the selected line. With nothing to work on, it says why and
+            gives None, so no button or key stays silent: a line that only
+            tells you something ("No problems found.") is said again, and
+            for an empty list words are said."""
+            row = lb.get_selected_row()
+            got = getattr(row, "app_name", None) if row else None
+            if not got:
+                self.say(getattr(row, "plain_text", None) or words)
+                return None
+            return got
+
         # ----- Sound category -----
         def build_sound(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -9193,6 +9206,8 @@ def run_gui(update=False, tab=None):
             if events:
                 subprocess.Popen(["sona-sounds", "play", *events], start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                self.say("This line has no sound to play.")
 
         def refresh_sound(self):
             def done(devices, error):
@@ -9217,14 +9232,16 @@ def run_gui(update=False, tab=None):
             self.background(sound_devices, done)
 
         def sound_use(self, kind, lb):
-            name = self.selected(lb)
+            name = self.need(lb, "No speakers or headphones found." if kind == "output"
+                             else "No microphones found.")
             if name:
                 sound_set_default(kind, name)
                 self.refresh_sound()
                 self.say("Using it now.")
 
         def sound_vol(self, kind, lb, change):
-            name = self.selected(lb)
+            name = self.need(lb, "No speakers or headphones found." if kind == "output"
+                             else "No microphones found.")
             if name:
                 sound_volume(kind, name, change)
                 self.refresh_sound()
@@ -9315,7 +9332,8 @@ def run_gui(update=False, tab=None):
             self.background(headset_status, done)
 
         def headset_change(self):
-            key = self.selected(self.headset_list)
+            key = self.need(self.headset_list, "No headset found. Plug it in or switch "
+                            "it on, then choose Look again.")
             if not key or not self.headset:
                 return
             setting = next((s for s in HEADSET_SETTINGS if s[0] == key), None)
@@ -9443,7 +9461,8 @@ def run_gui(update=False, tab=None):
                 self.reselect(self.power_opts, keep)
 
         def power_use_mode(self):
-            mode = self.selected(self.power_modes)
+            mode = self.need(self.power_modes, "Power modes aren't available on this "
+                             "computer.")
             if not mode:
                 return
             try:
@@ -9465,6 +9484,9 @@ def run_gui(update=False, tab=None):
                 return
             level = self.brightness()
             if level is None:
+                # A desktop computer's screen, for one: the buttons are
+                # there all the same, so say why nothing happens.
+                self.say("This screen's brightness can't be changed from here.")
                 return
             level = max(5, min(100, level + step))
             self.brightness(level)
@@ -9472,7 +9494,8 @@ def run_gui(update=False, tab=None):
             self.refresh_power_opts()
 
         def power_change(self):
-            key = self.selected(self.power_opts)
+            key = self.need(self.power_opts, "There are no power settings to change on "
+                            "this computer.")
             if not key:
                 return
             if key == "brightness":
@@ -9573,7 +9596,7 @@ def run_gui(update=False, tab=None):
             self.work("Updating what's installed here.", run, self.adv_after)
 
         def adv_remove(self):
-            name = self.selected(self.adv_list)
+            name = self.need(self.adv_list, "Nothing installed here yet.")
             if name and self.ask(f"Remove {name}?"):
                 def run(log):
                     r = subprocess.run(["nix", "profile", "remove", name],
@@ -9718,7 +9741,7 @@ def run_gui(update=False, tab=None):
                 self.reselect(self.games_list, keep)
 
         def game_play(self):
-            slug = self.selected(self.games_list)
+            slug = self.need(self.games_list, "No games yet. Use Set up a game.")
             if slug:
                 game_run(slug)
                 self.say("Starting the game.")
@@ -9818,7 +9841,7 @@ def run_gui(update=False, tab=None):
                               lambda r, e: self.tell(r, e))
 
         def game_delete(self):
-            slug = self.selected(self.games_list)
+            slug = self.need(self.games_list, "No games yet. Use Set up a game.")
             if not slug:
                 return
             name = dict(games()).get(slug, slug)
@@ -9871,7 +9894,7 @@ def run_gui(update=False, tab=None):
             self.work(f"Setting up {name}.", lambda log: game_setup(path, log, name), done)
 
         def game_pick_program(self, slug=None, found=None):
-            slug = slug or self.selected(self.games_list)
+            slug = slug or self.need(self.games_list, "No games yet. Use Set up a game.")
             if not slug:
                 return
             found = found or rank_programs(game_programs(os.path.join(GAMES_DIR, slug)),
@@ -9935,7 +9958,7 @@ def run_gui(update=False, tab=None):
                 self.reselect(self.input_list, keep)
 
         def input_change(self):
-            sel = self.selected(self.input_list)
+            sel = self.need(self.input_list, "These settings aren't available.")
             if not sel:
                 return
             schema, key = sel.rsplit("/", 1)
@@ -9995,7 +10018,7 @@ def run_gui(update=False, tab=None):
                 self.reselect(self.menu_list, keep)
 
         def menu_change(self):
-            sel = self.selected(self.menu_list)
+            sel = self.need(self.menu_list, "Pick a setting in the list first.")
             if sel == "mate":
                 on = not mate_menu_is_on()
                 mate_menu_switch(on)
@@ -10117,10 +10140,15 @@ def run_gui(update=False, tab=None):
 
         def display_change(self):
             import copy
-            name = self.selected(self.screen_list)
+            name = self.need(self.screen_list, "No screens found.")
+            if not name:
+                return
             state = screens()
             s = next((x for x in state if x["name"] == name), None)
             if not s:
+                # Unplugged since the list was read.
+                self.say(f"{name} isn't there any more.")
+                self.refresh_display()
                 return
             self.screen_old = copy.deepcopy(state)
             others = [o for o in state if o is not s and o["connected"]]
@@ -10143,6 +10171,7 @@ def run_gui(update=False, tab=None):
             elif s["modes"]:
                 jobs.append(("on", "Turn this screen on"))
             if not jobs:
+                self.say(f"{name} is off, and it can't be turned on from here.")
                 return
             job = self.choose_from(f"Change {name}", [j for j, _ in jobs], dict(jobs))
             if not job:
@@ -10265,7 +10294,7 @@ def run_gui(update=False, tab=None):
                 x["y"] -= dy
 
         def display_main(self):
-            name = self.selected(self.screen_list)
+            name = self.need(self.screen_list, "No screens found.")
             if not name:
                 return
             self.xrandr(["xrandr", "--output", name, "--primary"])
@@ -10317,7 +10346,7 @@ def run_gui(update=False, tab=None):
                 self.reselect(self.default_list, keep)
 
         def default_change(self):
-            what = self.selected(self.default_list)
+            what = self.need(self.default_list, "Pick one in the list first.")
             if not what:
                 return
             types = dict(DEFAULT_KINDS)[what]
@@ -10533,7 +10562,7 @@ def run_gui(update=False, tab=None):
             self.background(cloud_accounts, done)
 
         def cloud_open(self):
-            name = self.selected(self.cloud_list)
+            name = self.need(self.cloud_list, "No accounts yet. Use Add a cloud account.")
             if not name:
                 return
             path = os.path.join(CLOUD_DIR, name)
@@ -10550,7 +10579,7 @@ def run_gui(update=False, tab=None):
             subprocess.Popen(["xdg-open", path], start_new_session=True)
 
         def cloud_delete(self):
-            name = self.selected(self.cloud_list)
+            name = self.need(self.cloud_list, "No accounts yet. Use Add a cloud account.")
             if name and self.ask(f"Remove {name} from this computer? The files in the "
                                  "account itself are not deleted."):
                 self.work(f"Removing {name}.", lambda log: cloud_remove(name),
@@ -10657,7 +10686,8 @@ def run_gui(update=False, tab=None):
             self.background(read, done)
 
         def hw_fix(self):
-            fid = self.selected(self.hw_problems)
+            fid = self.need(self.hw_problems, "The hardware is still being checked. "
+                            "Try again in a moment.")
             f = getattr(self, "hw_found", {}).get(fid)
             if not f or not self.need_installed():
                 return
@@ -10743,7 +10773,7 @@ def run_gui(update=False, tab=None):
             self.background(run, done)
 
         def bt_selected(self):
-            address = self.selected(self.bt_list)
+            address = self.need(self.bt_list, "No devices yet. Use Search for devices.")
             if not address:
                 return None, None
             row = self.bt_list.get_selected_row()
@@ -10851,7 +10881,7 @@ def run_gui(update=False, tab=None):
             self.reselect(self.speech, keep)
 
         def edit_speech(self):
-            key = self.selected(self.speech)
+            key = self.need(self.speech, "Pick a setting in the list first.")
             if not key:
                 return
             if key in ("agent-speech", "dictate-readback"):
@@ -11045,7 +11075,8 @@ def run_gui(update=False, tab=None):
             self.background(look, done)
 
         def wifi_connect(self):
-            ssid = self.selected(self.wifi)
+            ssid = self.need(self.wifi, "No Wi-Fi networks in the list. Use Look for "
+                             "networks again.")
             if not ssid:
                 return
             nets = {n[0]: n for n in wifi_networks(False)}
@@ -11062,7 +11093,7 @@ def run_gui(update=False, tab=None):
                       lambda r, e: (self.refresh_network(False), self.tell(r, e)))
 
         def wifi_forget(self):
-            name = self.selected(self.saved)
+            name = self.need(self.saved, "There are no saved networks.")
             if name and self.ask(f"Forget {name}? You'll need its password to use it again."):
                 self.work(f"Forgetting {name}.", lambda log: wifi_forget(name),
                           lambda r, e: (self.refresh_network(False), self.tell(r, e)))
@@ -11304,7 +11335,7 @@ def run_gui(update=False, tab=None):
             self.reselect(self.startup, keep)
 
         def startup_toggle(self):
-            f = self.selected(self.startup)
+            f = self.need(self.startup, "No program starts at login.")
             if not f:
                 return
             item = {i[0]: i for i in startup_programs()}[f]
@@ -11333,7 +11364,7 @@ def run_gui(update=False, tab=None):
                 self.say(f"{labels[path].split(':')[0]} starts at login now.")
 
         def startup_remove(self):
-            f = self.selected(self.startup)
+            f = self.need(self.startup, "No program starts at login.")
             if not f:
                 return
             item = {i[0]: i for i in startup_programs()}[f]
@@ -11510,8 +11541,8 @@ def run_gui(update=False, tab=None):
                  f": {h['text']}") for h in recent_changes()])
 
         def revert(self):
-            change_id = self.selected(self.changes)
-            if change_id is None or not self.need_installed():
+            change_id = self.need(self.changes, "No changes yet.")
+            if not change_id or not self.need_installed():
                 return
             history = recent_changes()
             entry = next(h for h in history if h["id"] == change_id)
