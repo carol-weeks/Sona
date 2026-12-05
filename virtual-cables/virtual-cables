@@ -27,10 +27,16 @@ import sys
 CONFIG_DIR = os.path.expanduser("~/.config/virtual-cables")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "cables.json")
 
-# Seconds to wait for systemctl or pactl. They are run on the window's own
+# Seconds to wait for pactl and systemctl. They are run on the window's own
 # thread, so one that never answered would freeze the window, and the
-# screen reader would get nothing out of it.
+# screen reader would get nothing out of it. Questions (what is playing,
+# is this cable on) are asked often and answered at once, or not at all:
+# they get TIMEOUT. Changes to a cable get longer: turning one on makes
+# systemd read its units again, which takes a while on a slow or busy
+# computer, and stopping that half way would leave the cable switched on
+# for next time but not started now.
 TIMEOUT = 3
+CHANGE_TIMEOUT = 10
 
 
 # ---------- storage ----------
@@ -171,17 +177,18 @@ def feed_unit(cid, fid):
     return f"virtual-cable-feed@{cid}-{fid}.service"
 
 
-def run_cmd(cmd):
-    """Run a command and wait for it, but not for longer than TIMEOUT.
-    One that does not answer in time is stopped and counts as failed."""
+def run_cmd(cmd, limit=TIMEOUT):
+    """Run a command and wait for it, but not for longer than limit
+    seconds. One that does not answer in time is stopped and counts as
+    failed."""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(cmd, 1, "", f"{cmd[0]} did not answer.")
 
 
-def sysd(*args):
-    return run_cmd(["systemctl", "--user", *args])
+def sysd(*args, limit=CHANGE_TIMEOUT):
+    return run_cmd(["systemctl", "--user", *args], limit)
 
 
 def unit(cid, listen=False):
@@ -189,7 +196,7 @@ def unit(cid, listen=False):
 
 
 def is_active(u):
-    return sysd("is-active", "--quiet", u).returncode == 0
+    return sysd("is-active", "--quiet", u, limit=TIMEOUT).returncode == 0
 
 
 def turn_on(u):
@@ -300,8 +307,9 @@ def run_gui():
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, Gdk, GLib
 
-    # pick up unit files a package just installed
-    sysd("daemon-reload")
+    # pick up unit files a package just installed (not waited for long:
+    # the window is not open yet, and nothing has been said)
+    sysd("daemon-reload", limit=TIMEOUT)
 
     class CableWindow(Gtk.Window):
         def __init__(self):
