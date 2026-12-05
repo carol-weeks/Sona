@@ -894,13 +894,22 @@ def rip_track(device, cd, track, fmt, should_stop, replace=False):
         for k, v in meta.items():
             if v:
                 args += ["-metadata", f"{k}={v}"]
-        tmp = out + ".part" + RIP_FORMATS[fmt][1]
-        r = subprocess.run(args + [tmp], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                           preexec_fn=die_with_us)
-        if r.returncode != 0:
-            raise OSError("saving it failed: " + (r.stderr.decode(errors="replace").strip()
-                                                  .splitlines() or ["ffmpeg failed"])[-1])
-        os.replace(tmp, out)
+        # Made under a name that starts with a dot, which the Music Library
+        # passes over: a half-made file must never be taken for a song.
+        tmp = os.path.join(os.path.dirname(out),
+                           "." + os.path.basename(out) + ".part" + RIP_FORMATS[fmt][1])
+        try:
+            r = subprocess.run(args + [tmp], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                               preexec_fn=die_with_us)
+            if r.returncode != 0:
+                raise OSError("saving it failed: " + (r.stderr.decode(errors="replace").strip()
+                                                      .splitlines() or ["ffmpeg failed"])[-1])
+            os.replace(tmp, out)
+        finally:
+            try:
+                os.remove(tmp)   # still there only if saving it failed
+            except OSError:
+                pass
         return out
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -1059,6 +1068,36 @@ def tidy_temp():
         try:
             if os.stat(old).st_uid == os.getuid() and time.time() - os.path.getmtime(old) > 86400:
                 shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def tidy_leftovers():
+    """Remove what a run that was killed (or a computer switched off) left
+    half done: episodes part downloaded, YouTube downloads' work folders,
+    settings files part written. Closing the window removes its own; this
+    is for the times it never got the chance."""
+    import glob
+    left = glob.glob(os.path.join(glob.escape(DOWNLOADS), "*", "*.part"))
+    for folder in (youtube_folder("mp3"), youtube_folder("video")):
+        left += glob.glob(os.path.join(glob.escape(folder), ".unfinished-*"))
+        left += glob.glob(os.path.join(glob.escape(folder), "*", ".unfinished-*"))
+    for folder in (CONFIG_DIR, CACHE_DIR):
+        left += glob.glob(os.path.join(glob.escape(folder), "*.new"))
+    for path in left:
+        try:
+            times = [os.path.getmtime(path)]
+            if os.path.isdir(path):
+                times += [os.path.getmtime(os.path.join(path, n)) for n in os.listdir(path)]
+            # An hour with nothing written to it: nothing is still at work
+            # on it (a download running in another Sona Media Center
+            # window changes its file all the time).
+            if time.time() - max(times) < 3600:
+                continue
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.remove(path)
         except OSError:
             pass
 
@@ -4726,6 +4765,8 @@ def run_gui():
             Gtk.main_quit()
 
     tidy_temp()
+    # In the background: the folders it looks in may be on a slow disk.
+    threading.Thread(target=tidy_leftovers, daemon=True).start()
     win = Window()
     win.show_all()
     win.pandora_layout()
