@@ -109,7 +109,8 @@ def _personOfRow(text):
 def participantDetails(obj):
 	"""What Zoom's participant list shows of the person whose row obj is, or is the name label in:
 	"guest, phone, audio only, muted, video off". Zoom names a row only "NAME(Guest)"; the rest is in the
-	buttons and labels in it that are showing."""
+	buttons and labels in it that are showing. For someone in the waiting room it is "waiting". None for
+	anything that is not a person's row."""
 	if obj.role != controlTypes.Role.STATICTEXT:
 		return None
 	row = obj
@@ -125,20 +126,31 @@ def participantDetails(obj):
 	person, roles = found
 	inner = row is not obj
 	buttons, notes = [], []
+	hasButton = False
 	for child in row.children:
+		isButton = child.role == controlTypes.Role.BUTTON
+		hasButton = hasButton or isButton
 		if "showing" not in getattr(child, "atspiStates", ()):
 			continue
 		name = (child.name or "").strip()
 		if not name:
 			continue
-		if child.role == controlTypes.Role.BUTTON:
+		if isButton:
 			buttons.append(name)
 		elif child.role == controlTypes.Role.STATICTEXT and name != person:
 			notes.append(name)
+	if not hasButton:
+		# Other text of Zoom's can end in brackets too. A person's row has its buttons in it, shown or
+		# not; text with none is read as it is, with no "video off" after it.
+		return None
 	parts = []
 	if re.fullmatch(r"[\d\s()+\-.]{7,}", person):
 		parts.append("phone")
 	parts.extend(n for n in notes if n.lower() in ("audio only", "joining..."))
+	if "Admit" in buttons:
+		# Someone in the waiting room is not in the meeting: nothing is known of their sound or video.
+		parts.append("waiting")
+		return ", ".join(parts), row.name, inner
 	if "Mute" in buttons:
 		parts.append("unmuted")
 	elif "Ask to unmute" in buttons or "Unmute" in buttons:
