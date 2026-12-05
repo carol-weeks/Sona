@@ -352,7 +352,7 @@ def run_gui():
             self.connect("key-press-event", self.on_window_key)
             self.connect("destroy", Gtk.main_quit)
 
-            self.refresh()
+            self.refresh(take_focus=True)
             self.poll_apps()
             GLib.timeout_add_seconds(2, self.poll_apps)
             # Written but not spoken: the window is not on screen yet, and
@@ -393,9 +393,11 @@ def run_gui():
             label.set_text(text)
             row.get_accessible().set_name(text)
 
-        def refresh(self, focus_id=None, focus_index=None):
+        def refresh(self, focus_id=None, focus_index=None, take_focus=False):
             """Rebuild rows, keeping the selected cable (like Barnard's
-            RebuildPreservingSelection) and only moving focus when asked."""
+            RebuildPreservingSelection). The focus goes to the selected cable
+            only if the cable list had it, or the caller asks: a refresh
+            must not pull someone out of the Devices list."""
             had_focus = self.listbox.has_focus() or any(
                 r.has_focus() for r, _ in self.rows.values())
             if focus_id is None:
@@ -427,7 +429,7 @@ def run_gui():
             if target is None:
                 target = self.listbox.get_row_at_index(0)
             self.listbox.select_row(target)
-            if had_focus or not self.messages.has_focus():
+            if had_focus or take_focus:
                 target.grab_focus()
 
         def update_row(self, cid):
@@ -532,7 +534,7 @@ def run_gui():
             if not ok:
                 self.error(f"Could not start {name}: {err}")
             self.say(f"Added {name}. Play into {name} Input, record from {name} Output.")
-            self.refresh(focus_id=cid)
+            self.refresh(focus_id=cid, take_focus=True)
 
         def toggle_cable(self):
             cid = self.need_selection()
@@ -615,7 +617,7 @@ def run_gui():
             turn_off(unit(cid))
             save_cables([x for x in cables if x["id"] != cid])
             self.say(f"Deleted {c['name']}.")
-            self.refresh(focus_id="", focus_index=index)
+            self.refresh(focus_id="", focus_index=index, take_focus=True)
 
         def open_pavucontrol(self):
             try:
