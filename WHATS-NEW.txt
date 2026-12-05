@@ -7,6 +7,66 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 5, 2026
+----------------
+
+- Sona Manager got about ninety fixes, from a review of all of its code.
+  The ones you are most likely to notice:
+  - Restore My Files no longer puts old copies in place of the two
+    documents on the Desktop (after which your Sona settings stopped
+    being refreshed), no longer opens your home folder to other
+    accounts, and says so when only part came back. Links in your home
+    folder are left as they are, and named in the result.
+  - Back Up My Files says which folders in your home folder it did not
+    back up. Backing up and restoring say which folder they are on.
+  - Restore My Setup keeps this computer's own name and automatic-login
+    person, and switches Get Help off if it was on when the setup was
+    saved.
+  - Clear the cache no longer deletes files that are waiting to be
+    uploaded to a cloud account, and Disk Space no longer goes through
+    your cloud accounts to measure them.
+  - Two changes to the system can't run at once any more. Closing a
+    terminal, or shutting down, in the middle of a change no longer
+    leaves a program listed as installed that isn't. A change that
+    finishes after its window was closed is still in Recent Changes.
+  - Closing Sona Manager while it is working asks first.
+  - The question about updates at login opens on "Not now", ignores keys
+    for its first moment, and waits while the welcome tour is open.
+  - When work finishes while you are in another program, the result is
+    spoken, instead of waiting unseen behind your window.
+  - With Orca as your screen reader, progress is spoken too, and Health
+    Check looks at Orca, not Linda.
+  - Try it works for programs that are not free software (Zoom, Discord,
+    Spotify, Chrome), and says so when a program can't be had.
+  - Find New Software finds KDE's programs, such as Kdenlive and Okular.
+  - Printers are found whatever language the computer is set to. A
+    second printer of the same model no longer takes the first one's
+    place. The searches for printers and scanners are given time to
+    finish, and the page says when printing or scanning is switched
+    off, instead of "No printers were found".
+  - Buttons no longer stay silent when there is nothing for them to work
+    on: they say why. Empty lists have a line that says they are empty.
+    The focus is no longer lost when a list empties, when the category
+    you are on is hidden, or in the Change a setting window.
+  - Opening a category from the desktop's menu (Sound, Network and the
+    others) starts on the category's name, not on an unnamed pane.
+  - Bluetooth pairing looks for the device again when Bluetooth has
+    forgotten it, and says plainly when a device can't be found.
+  - After a display change, Enter in the question now goes back to how
+    it was. Alt+K keeps the change.
+  - Get Help writes the whole connection to Sona's help server, so it
+    works after Linda Remote was pointed at another server or Linda's
+    settings were reset. A speech-dispatcher settings file of your own
+    is left alone.
+  - A few keys changed, where two buttons shared a letter and neither
+    was pressed. Typing a Wi-Fi password: Connect is Alt+N. Change my
+    password: Change is Alt+G. Add a person: Password again is Alt+G and
+    Administrator is Alt+M. Choose, in the lists you pick from, is
+    Alt+H. Control+U empties a search box again, as in a terminal;
+    elsewhere it still checks for updates. M and T in the Sound and
+    Display lists work with Caps Lock on.
+
+
 December 4, 2026
 ----------------
 
