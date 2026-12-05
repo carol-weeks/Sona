@@ -3152,8 +3152,26 @@ def startup_remove(file):
 # ---------- Disk space ----------
 
 def folder_size(path):
+    """How much the files in a folder take up on its own drive. Folders
+    inside it that are another drive or a network place are not gone into:
+    they are not on this drive, and listing a cloud account in the Cloud
+    folder asks the service for every folder in it, which takes many
+    minutes."""
     total = 0
+    try:
+        drive = os.stat(path).st_dev
+    except OSError:
+        return 0
     for root, dirs, files in os.walk(path, onerror=lambda e: None):
+        # os.walk goes into what is left in dirs.
+        here = []
+        for d in dirs:
+            try:
+                if os.lstat(os.path.join(root, d)).st_dev == drive:
+                    here.append(d)
+            except OSError:
+                pass
+        dirs[:] = here
         for f in files:
             try:
                 total += os.lstat(os.path.join(root, f)).st_size
@@ -3205,7 +3223,10 @@ def disk_report():
     sizes = []
     for d in os.listdir(home):
         p = os.path.join(home, d)
-        if os.path.isdir(p) and not os.path.islink(p) and not d.startswith("."):
+        # The Cloud folder is left out: what is in it is in the cloud
+        # accounts, not on this computer.
+        if (os.path.isdir(p) and not os.path.islink(p) and not d.startswith(".")
+                and p != CLOUD_DIR):
             sizes.append((folder_size(p), d))
     for size, d in sorted(sizes, reverse=True)[:12]:
         if size:
