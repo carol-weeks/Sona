@@ -3582,7 +3582,6 @@ def clean_old_trash(days=CLEAN_OLDER_THAN):
     """Delete what has been in the trash more than days days. Returns how
     many things went."""
     import datetime
-    import urllib.parse
     trash = os.path.expanduser("~/.local/share/Trash")
     info = os.path.join(trash, "info")
     limit = datetime.datetime.now() - datetime.timedelta(days=days)
@@ -6946,6 +6945,13 @@ def cli(argv):
                     value = json.loads(args[1])
                 except ValueError:
                     value = args[1]  # a plain word, like a computer's name
+                # For a setting that takes text, what was typed is the
+                # value, also when it reads as a number: 25.10 must not
+                # become 25.1. (The window sends text marked as text.)
+                item = setting_info(args[0])
+                if (item and item["kind"].removeprefix("null-") == "text"
+                        and value is not None and not isinstance(value, (str, bool))):
+                    value = args[1]
                 result_out(do_set({args[0]: value}, log))
             elif cmd == "unset":
                 result_out(do_set({args[0]: REMOVE}, log))
@@ -12472,8 +12478,13 @@ def run_gui(update=False, tab=None):
                 if announce and e:
                     self.say("Couldn't look for scanners: " + found)
                 elif announce:
-                    self.say(f"Found {len(found)} scanner{'s' if len(found) != 1 else ''}."
-                             if found else "No scanners found. Check the scanner is on, "
+                    # A line with no scanner behind it is a message from the
+                    # search itself (it didn't finish), not a scanner.
+                    real = [dev for dev, _ in found if dev]
+                    notes = [name for dev, name in found if not dev]
+                    self.say(f"Found {len(real)} scanner{'s' if len(real) != 1 else ''}."
+                             if real else notes[0] if notes
+                             else "No scanners found. Check the scanner is on, "
                              "and plugged in or on the same network.")
             self.background(scanners, done)
 
@@ -12526,7 +12537,8 @@ def run_gui(update=False, tab=None):
         def printer_default(self):
             name = self.printer_selected()
             if name:
-                self.tell(printer_default(name))
+                said = printer_default(name)
+                self.tell(said, said.startswith("Couldn't"))
                 self.refresh_printers()
 
         def printer_remove(self):
