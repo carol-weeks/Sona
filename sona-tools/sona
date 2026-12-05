@@ -9037,7 +9037,16 @@ def run_gui(update=False, tab=None):
             box.pack_start(field, False, False, 4)
 
             def value():
-                return field.get_active_id() if choices else int(field.get_value())
+                if choices:
+                    return field.get_active_id()
+                # A typed number only counts once Enter is pressed or the box
+                # is left. Alt+P and Alt+O do neither, so take over what is
+                # in the box now; without this they used the number from
+                # before the typing. Anything that is not a number is left
+                # alone (GTK would make it 0), so the box keeps what it had.
+                if re.fullmatch(r"\s*[-+]?\d+(\.\d*)?\s*", field.get_text()):
+                    field.update()
+                return int(field.get_value())
 
             if preview:
                 # In the window itself, right after the box, so Tab goes
