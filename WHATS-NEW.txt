@@ -10,6 +10,10 @@ says.
 December 5, 2026
 ----------------
 
+- Sona Manager now tells you which desktop sounds are on but silenced
+  by the Event sounds switch. If you press T to try a sound while Event
+  sounds is off, Sona Manager tells you why the preview is silent.
+
 - Sona Manager got about ninety fixes, from a review of all of its code.
   The ones you are most likely to notice:
   - Restore My Files no longer puts old copies in place of the two

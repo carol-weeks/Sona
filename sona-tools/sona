@@ -10228,6 +10228,7 @@ def run_gui(update=False, tab=None):
             packs = dict(sound_packs())
             theme = st.get_string("theme-name") if st else ""
             rows = [("pack", "Sound pack: " + packs.get(theme, theme or "none"))]
+            event_sounds_off = st is not None and not st.get_boolean("event-sounds")
             for key, what, _ in SOUND_ROWS:
                 if key in ("event-sounds", "input-feedback-sounds"):
                     on = st.get_boolean(key) if st else False
@@ -10235,7 +10236,10 @@ def run_gui(update=False, tab=None):
                     on = switches.get(key, False) is True
                 else:
                     on = switches.get(key, True) is not False
-                rows.append((key, f"{what}: {'on' if on else 'off'}"))
+                state = "on" if on else "off"
+                if on and event_sounds_off and key not in ("event-sounds", "input-feedback-sounds"):
+                    state = "on, but not played while Event sounds is off"
+                rows.append((key, f"{what}: {state}"))
             # The sound card chooser that opens at login (sona-sound).
             ask = load_json(SOUND_CHOOSER, {}).get("ask") is not False
             rows.append(("ask-card", "Ask which sound card to use when a new one is "
@@ -10288,6 +10292,10 @@ def run_gui(update=False, tab=None):
             events = (["desktop-login", "service-login"] if key == "pack" else
                       dict((k, e) for k, _, e in SOUND_ROWS).get(key))
             if events:
+                st = self.mate_sound()
+                if st is not None and not st.get_boolean("event-sounds"):
+                    self.say("Sound previews are silent while Event sounds is off.")
+                    return
                 subprocess.Popen(["sona-sounds", "play", *events], start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             else:
