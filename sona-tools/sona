@@ -10605,48 +10605,71 @@ def run_gui(update=False, tab=None):
             if kind == "drive" and not self.ask(GOOGLE_SLOW + "\n\n" + GOOGLE_MAY_STOP
                                                 + "\n\nAdd Google Drive?"):
                 return
-            default = re.sub(r"[^A-Za-z0-9]+", "-", label.split(",")[0]).strip("-")
+            # The names in use, read once: the form checks the name against
+            # them, and a second account of the same kind is offered a name
+            # of its own (Google-Drive-2) instead of the one already taken.
+            try:
+                taken = [n for n, _, _ in cloud_accounts()]
+            except OSError:
+                taken = []
+            default = base = re.sub(r"[^A-Za-z0-9]+", "-", label.split(",")[0]).strip("-")
+            number = 2
+            while default in taken:
+                default, number = f"{base}-{number}", number + 1
             fields = [("Name for this account (a folder of this name appears in Cloud):",
                        "text", default)]
             if how != "browser":
                 fields += [(q, k, first[0] if first else "") for _, q, k, *first in how]
             keys = [] if how == "browser" else [h[0] for h in how]
 
-            def check(values):
-                if "port" not in keys:
-                    return None
-                typed = dict(zip(keys, values[1:]))
-                return port_problem(split_host_port(typed.get("host", ""), typed["port"])[1])
-            got = self.form(f"Add {label}", fields, ok="_Add", check=check)
-            if not got:
-                return
-            name = re.sub(r"[^A-Za-z0-9_-]+", "-", got[0].strip()).strip("-")
-            if not name:
-                self.say("Type a name for the account first.")
-                return
-            if name in [n for n, _, _ in cloud_accounts()]:
-                self.say(f"There is already an account called {name}.")
-                return
-            settings = {} if how == "browser" else {
-                key: value for key, value in zip(keys, got[1:]) if value}
-            if kind == "sftp":
-                settings["host"], settings["port"] = split_host_port(
-                    settings.get("host", ""), settings.get("port", "22"))
-            if settings.get("key_file"):
-                key = os.path.expanduser(settings["key_file"].strip())
+            def account_name(typed):
+                return re.sub(r"[^A-Za-z0-9_-]+", "-", typed.strip()).strip("-")
+
+            def key_file(typed):
+                """The private key file meant by what was typed, and what is
+                wrong with it, if anything."""
+                key = os.path.expanduser(typed.strip())
                 if key.endswith(".pub") and os.path.isfile(key[:-4]):
                     key = key[:-4]    # they picked the public half; use the private one
                 try:
                     with open(key, errors="replace") as f:
                         private = "PRIVATE KEY" in f.read(4096)
                 except OSError:
-                    self.say(f"There is no key file at {key}.")
-                    return
+                    return key, f"There is no key file at {key}."
                 if not private:
-                    self.say(f"{key} is not a private SSH key. Choose the key file "
-                             "whose name does not end in .pub.")
-                    return
-                settings["key_file"] = key
+                    return key, (f"{key} is not a private SSH key. Choose the key file "
+                                 "whose name does not end in .pub.")
+                return key, None
+
+            def check(values):
+                # All of it is checked while the form is still open, so a
+                # slip costs one correction and not typing everything, the
+                # password too, a second time.
+                name = account_name(values[0])
+                if not name:
+                    return "Type a name for the account."
+                if name in taken:
+                    return f"There is already an account called {name}. Type another name."
+                typed = dict(zip(keys, values[1:]))
+                if "port" in keys:
+                    problem = port_problem(
+                        split_host_port(typed.get("host", ""), typed["port"])[1])
+                    if problem:
+                        return problem
+                if typed.get("key_file"):
+                    return key_file(typed["key_file"])[1]
+                return None
+            got = self.form(f"Add {label}", fields, ok="_Add", check=check)
+            if not got:
+                return
+            name = account_name(got[0])
+            settings = {} if how == "browser" else {
+                key: value for key, value in zip(keys, got[1:]) if value}
+            if kind == "sftp":
+                settings["host"], settings["port"] = split_host_port(
+                    settings.get("host", ""), settings.get("port", "22"))
+            if settings.get("key_file"):
+                settings["key_file"] = key_file(settings["key_file"])[0]
             if kind == "webdav":
                 settings["vendor"] = "nextcloud" if "remote.php" in settings.get("url", "") \
                     else "other"
