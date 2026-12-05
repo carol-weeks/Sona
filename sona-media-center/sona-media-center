@@ -1058,6 +1058,18 @@ def end_now(proc):
         pass
 
 
+def exit_code(proc, status):
+    """How a player ended, from the status GLib's child watch hands over.
+    GLib has collected the player by then, so asking Popen to wait for it
+    answers 0 every time, whatever really happened."""
+    if proc.returncode is None:
+        try:
+            proc.returncode = os.waitstatus_to_exitcode(status)
+        except ValueError:
+            proc.returncode = 1
+    return proc.returncode
+
+
 # ---------- mpv: iHeartRadio, TuneIn and podcasts ----------
 
 class Mpv:
@@ -1077,6 +1089,9 @@ class Mpv:
         self.started = time.monotonic()
         self.position = float(start or 0)
         self.duration = 0.0
+        self.rate = 1.0
+        self.size = 0.0           # the file's length in bytes, and how far
+        self.read = 0.0           # into it playing has got (see at_end)
         self.on_event = on_event
         self.folder = temp_folder("player")
         self.path = os.path.join(self.folder, "mpv.sock")
@@ -1121,6 +1136,7 @@ class Mpv:
         self.send("observe_property", 4, "volume")
         self.send("observe_property", 5, "speed")
         self.send("observe_property", 6, "duration")
+        self.send("observe_property", 7, "file-size")
         # Where it is, asked every two seconds: watching it would send a
         # message many times a second.
         self.glib.timeout_add(2000, self.ask_position)
@@ -1130,7 +1146,8 @@ class Mpv:
         if self.sock is None:
             return False
         try:
-            self.sock.send(b'{"command": ["get_property", "time-pos"], "request_id": 7}\n')
+            self.sock.send(b'{"command": ["get_property", "time-pos"], "request_id": 7}\n'
+                           b'{"command": ["get_property", "stream-pos"], "request_id": 8}\n')
         except OSError:
             pass
         return True
@@ -1164,6 +1181,8 @@ class Mpv:
                 self.changed(msg.get("name"), msg.get("data"))
             elif msg.get("request_id") == 7 and isinstance(msg.get("data"), (int, float)):
                 self.position = float(msg["data"])
+            elif msg.get("request_id") == 8 and isinstance(msg.get("data"), (int, float)):
+                self.read = float(msg["data"])
         return True
 
     def changed(self, name, data):
@@ -1186,18 +1205,46 @@ class Mpv:
         elif name == "volume" and isinstance(data, (int, float)):
             self.on_event(self, "volume", round(data))
         elif name == "speed" and isinstance(data, (int, float)):
+            self.rate = float(data)
             self.on_event(self, "speed", round(data, 2))
         elif name == "duration" and isinstance(data, (int, float)):
             self.duration = float(data)
+        elif name == "file-size" and isinstance(data, (int, float)):
+            self.size = float(data)
+
+    def at_end(self):
+        """Whether it stopped at its end, or near enough. mpv ends in just
+        the same way when the connection is lost part way through, and an
+        episode cut off at ten minutes of sixty is not finished."""
+        if not self.url.startswith(("http://", "https://")):
+            return True
+        # What can have played since mpv last said where it was: it is
+        # asked every two seconds, and the window may have been busy. Too
+        # much is no harm (a stream lost in its last seconds counts as
+        # finished); too little would call a whole episode cut short.
+        spare = 5 * self.rate + 10
+        if self.duration - self.position <= spare:
+            return True
+        # The length mpv gives can be too long (a file whose own header
+        # is wrong): then every byte having been played is the end. A
+        # stream made of many pieces has no size of its own, and what
+        # mpv gives for it is a few bytes a second: that isn't used.
+        if self.size >= 1000 * self.duration and 0 < self.read <= self.size and self.position > 0:
+            return (self.size - self.read) * self.position / self.read <= spare
+        return False
 
     def exited(self, pid, status):
-        code = self.proc.wait()
+        code = exit_code(self.proc, status)
         self.cleanup()
         if self.stopping:
             self.on_event(self, "ended", None)
-        elif code == 0 and self.duration:
+        elif code == 0 and self.duration and self.at_end():
             # Played to the end (a live station has no end, and no length).
             self.on_event(self, "finished", None)
+        elif self.duration:
+            self.on_event(self, "ended", "It stopped before the end."
+                          + (" The internet connection may have been lost."
+                             if self.url.startswith(("http://", "https://")) else ""))
         else:
             self.on_event(self, "ended", "It stopped playing. A station may be off the "
                           "air; an episode may not be there any more.")
@@ -1357,11 +1404,13 @@ class Vlc:
         self.send(f"volume {int(self.vol * 256 / 100)}")
 
     def exited(self, pid, status):
-        code = self.proc.wait()
+        code = exit_code(self.proc, status)
         self.cleanup()
+        # Where it is gets asked every two seconds, so the last answer can
+        # be that long behind: further behind the faster it plays.
         if self.stopping:
             self.on_event(self, "ended", None)
-        elif code == 0 and self.duration and self.position >= self.duration - 5:
+        elif code == 0 and self.duration and self.position >= self.duration - (2 * self.rate + 3):
             self.on_event(self, "finished", None)
         else:
             self.on_event(self, "ended", "It stopped playing. A station may be off the "
@@ -2485,9 +2534,16 @@ def run_gui():
                     self.player = None
                     self.start_player(source, title, playing, start, extra, vlc=True)
                     return
-                if data and (self.playing or {}).get("service") == "youtube":
+                service = (self.playing or {}).get("service")
+                if data and service == "youtube" and not player.duration:
                     data = ("YouTube wouldn't play it. It may be private, for adults "
                             "only, or not there any more.")
+                if data and player.duration:
+                    # It had begun, and stopped part way: an episode or a
+                    # book carries on from here next time.
+                    self.keep_position()
+                    if service in ("podcast", "audiobook"):
+                        data += " Play it again to carry on from where it stopped."
                 if data:
                     self.say(data)
                 self.player = None
