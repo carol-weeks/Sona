@@ -7797,7 +7797,8 @@ def run_gui(update=False, tab=None):
             answer = d.run()
             d.destroy()
             if answer == Gtk.ResponseType.YES:
-                self.work("Undoing the last change.", self.as_root(["undo"]))
+                self.work("Undoing the last change.", self.as_root(["undo"]),
+                          self.after_everything)
 
         def setup_fingerprint(self):
             term = shutil.which("terminator")
@@ -8049,12 +8050,8 @@ def run_gui(update=False, tab=None):
             def fn(log):
                 system(log)
                 return restore_user(src, log)
-
-            def done(result, error):
-                self.refresh_services()
-                self.refresh_mine()
-                self.tell(result, error)
-            self.work("Restoring your setup. You may be asked for your password.", fn, done)
+            self.work("Restoring your setup. You may be asked for your password.", fn,
+                      self.after_everything)
 
         def show_help(self):
             d = Gtk.Dialog(title="Keyboard help", transient_for=self, modal=True)
@@ -8792,6 +8789,14 @@ def run_gui(update=False, tab=None):
             self.refill_all()
             self.refresh_services()
             self.tell(result, error)
+
+        def after_everything(self, result, error):
+            """After work that can have changed anything (Undo, Restore My
+            Setup): programs too. Before, the services, people and settings
+            still read the way they were before it, as if it hadn't worked."""
+            self.refresh_mine()
+            self.refresh_popular()
+            self.after_setting(result, error)
 
         def choose_from(self, title, choices, labels, current=None):
             """A list to pick from, with a search box. Returns the choice.
