@@ -485,6 +485,22 @@ def google_kind(t):
     return "other"
 
 
+WET = ("rain", "storm", "snow")  # the kinds of weather in which something falls
+
+
+def wet_word(kind, temp, unit):
+    """What to call what falls: "snow", "rain", or "rain or snow" when the
+    service only gave a chance and it is cold enough for either. The
+    services give one chance for all of them, so it can't be called rain
+    every time."""
+    if kind == "snow":
+        return "snow"
+    cold = 3 if unit == "°C" else 37
+    if kind not in WET and temp is not None and temp <= cold:
+        return "rain or snow"
+    return "rain"
+
+
 def google_weather(key, lat, lon, metric):
     base = "https://weather.googleapis.com/v1/"
     p = {"key": key, "location.latitude": lat, "location.longitude": lon,
@@ -1174,7 +1190,7 @@ Nearby: pick a kind of place, or type a name such as Dunkin or Krispy Kreme, the
 
 Directions: type where to go, pick how to travel, then press Get Directions. Directions to Nearest finds the nearest place with that name, such as the nearest Dunkin, and gives directions there. For a city in another state, choose Flying to hear the straight-line distance, the nearest airports and about how long the flight takes. Watch This Route sends traffic alerts when the drive is slower than usual (needs a Google key).
 
-Places: find and save places. Each saved place gets weather, rain, sunny day and severe weather alerts.
+Places: find and save places. Each saved place gets weather, rain and snow, sunny day and severe weather alerts.
 """
 
 
@@ -1427,21 +1443,24 @@ def run():
                 # The unit these numbers came in. The Units setting may have
                 # changed while they were being fetched.
                 unit = w.get("unit") or ("°C" if s["metric"] else "°F")
-                # Rain: tell when it starts, or is likely within 2 hours.
+                # Rain or snow: tell when it starts, or is likely within 2 hours.
                 if s["alert_rain"]:
                     r = st["rain"].setdefault(k, {"active": False, "at": 0})
-                    raining = n["kind"] in ("rain", "storm")
+                    raining = n["kind"] in WET
                     soon = next((h for h in w["hours"][1:3]
-                                 if h["kind"] in ("rain", "storm") or h["rain_chance"] >= 60), None)
+                                 if h["kind"] in WET or h["rain_chance"] >= 60), None)
                     if raining or soon:
                         if not r["active"] and now - r["at"] > 3 * 3600:
                             if raining:
-                                body = f"It's raining at {name} now: {n['text']}, {n['temp']}{unit}."
+                                what = wet_word(n["kind"], n["temp"], unit)
+                                body = (f"It's {'snowing' if what == 'snow' else 'raining'} at "
+                                        f"{name} now: {n['text']}, {n['temp']}{unit}.")
                             else:
-                                body = (f"Rain is likely at {name} around {soon['label']}, "
+                                what = wet_word(soon["kind"], soon["temp"], unit)
+                                body = (f"{what.capitalize()} is likely at {name} around {soon['label']}, "
                                         f"{soon['rain_chance']} percent chance, about "
                                         f"{soon['temp']}{unit}. Now it's {n['temp']}{unit}.")
-                            self.notify(f"Rain at {name}", body)
+                            self.notify(f"{what.capitalize()} at {name}", body)
                             told += 1
                             r.update(active=True, at=now)
                     else:
@@ -1859,7 +1878,7 @@ def run():
             check("_Metric units (°C and kilometers)", self.s["metric"],
                   lambda on: self.units.set_active(1 if on else 0))
             check("Severe _weather alerts", self.s["alert_severe"], opt("alert_severe"))
-            check("R_ain alerts", self.s["alert_rain"], opt("alert_rain"))
+            check("R_ain and snow alerts", self.s["alert_rain"], opt("alert_rain"))
             check("Sunn_y day alerts", self.s["alert_sunny"], opt("alert_sunny"))
             check("Tra_ffic alerts", self.s["alert_traffic"], opt("alert_traffic"))
             check("Show desktop _notifications", self.s["notify"], opt("notify"))
@@ -2054,23 +2073,28 @@ def run():
             w = self.weather
             if not w:
                 return ""
-            n = w["now"]
-            if n["kind"] in ("rain", "storm"):
+            n, u = w["now"], self.unit()
+            if n["kind"] in WET:
+                ing = "snowing" if n["kind"] == "snow" else "raining"
                 dry = next((h for h in w["hours"][1:13]
-                            if h["kind"] not in ("rain", "storm") and h["rain_chance"] < 40), None)
-                return (f"It's raining now, {n['temp']}{self.unit()}."
+                            if h["kind"] not in WET and h["rain_chance"] < 40), None)
+                return (f"It's {ing} now, {n['temp']}{u}."
                         + (f" It should stop around {dry['label']}." if dry else
-                           " It looks like it will keep raining for a while."))
+                           f" It looks like it will keep {ing} for a while."))
             wet = next((h for h in w["hours"][1:13]
-                        if h["kind"] in ("rain", "storm") or h["rain_chance"] >= 50), None)
+                        if h["kind"] in WET or h["rain_chance"] >= 50), None)
             if wet:
-                return (f"Rain is likely around {wet['label']}, {wet['rain_chance']} percent "
-                        f"chance, at about {wet['temp']}{self.unit()}.")
+                return (f"{wet_word(wet['kind'], wet['temp'], u).capitalize()} is likely around "
+                        f"{wet['label']}, {wet['rain_chance']} percent "
+                        f"chance, at about {wet['temp']}{u}.")
+            # "No rain" when it is warm, "no rain or snow" when it is cold.
+            none = wet_word("", w["days"][0]["lo"] if w["days"] else None, u)
             day = next((d for d in w["days"][1:] if d["rain_chance"] >= 50), None)
             if day:
-                return (f"No rain expected in the next 12 hours. The next rainy day looks like "
+                return (f"No {none} expected in the next 12 hours. The next day with "
+                        f"{wet_word(day['kind'], day['lo'], u)} looks like "
                         f"{day['label']}, {day['rain_chance']} percent chance.")
-            return "No rain expected in the next 12 hours or the coming days."
+            return f"No {none} expected in the next 12 hours or the coming days."
 
         def show_weather(self, p):
             w, u = self.weather, self.unit()
@@ -2083,7 +2107,8 @@ def run():
                 now += f" Humidity {n['humidity']} percent."
             now += f" Wind {n['wind']}."
             if n["rain_chance"] is not None:
-                now += f" Chance of rain {n['rain_chance']} percent."
+                now += (f" Chance of {wet_word(n['kind'], n['temp'], u)} "
+                        f"{n['rain_chance']} percent.")
             if n["uv"] is not None:
                 now += f" UV index {round(n['uv'])}."
             lines.append(now)
@@ -2097,14 +2122,14 @@ def run():
             lines.append("")
             lines.append("Next 12 hours:")
             for h in w["hours"][:12]:
-                lines.append(f"{h['label']}: {h['temp']}{u}, {h['text']}, "
-                             f"{h['rain_chance']} percent chance of rain.")
+                lines.append(f"{h['label']}: {h['temp']}{u}, {h['text']}, {h['rain_chance']} "
+                             f"percent chance of {wet_word(h['kind'], h['temp'], u)}.")
             lines.append("")
             lines.append("Next 7 days:")
             for i, d in enumerate(w["days"]):
                 label = "Today" if i == 0 else ("Tomorrow" if i == 1 else d["label"])
                 line = (f"{label}: {d['text']}. High {d['hi']}{u}, low {d['lo']}{u}. "
-                        f"{d['rain_chance']} percent chance of rain.")
+                        f"{d['rain_chance']} percent chance of {wet_word(d['kind'], d['lo'], u)}.")
                 if i == 0 and d.get("sunrise"):
                     line += f" Sunrise {d['sunrise']}, sunset {d['sunset']}."
                 lines.append(line)
@@ -2224,7 +2249,7 @@ def run():
             h = self.app.state["history"]
             if not h:
                 set_text(self.history_view, "No notifications yet. Talking Maps tells you about "
-                         "severe weather, rain, sunny days and traffic for your saved places.")
+                         "severe weather, rain and snow, sunny days and traffic for your saved places.")
                 return
             set_text(self.history_view, "\n".join(
                 f"{e['when']}: {e['title']}. {e['body']}" for e in reversed(h)))
@@ -3019,7 +3044,7 @@ def run():
             box.pack_start(labeled("Check for alerts _every:", self.every, False), False, False, 0)
 
             for key, text in (("alert_severe", "Severe _weather alerts"),
-                              ("alert_rain", "R_ain alerts"),
+                              ("alert_rain", "R_ain and snow alerts"),
                               ("alert_sunny", "Sunn_y day alerts, when it's nice outside"),
                               ("alert_traffic", "Tra_ffic alerts for watched routes"),
                               ("notify", "Show desktop _notifications"),
