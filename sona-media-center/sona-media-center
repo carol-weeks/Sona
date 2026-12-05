@@ -604,7 +604,10 @@ AUDIOBOOK_DIR = os.path.expanduser("~/Audiobooks")
 
 def natural(text):
     """Sorts "Track 2" before "Track 10"."""
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]
+    # The split gives words and numbers by turns, the numbers second,
+    # fourth and so on. Asking each piece whether it is a number went
+    # wrong for a piece such as "²": a digit to isdigit, but not to int.
+    return [int(t) if i % 2 else t.lower() for i, t in enumerate(re.split(r"(\d+)", text))]
 
 
 def music_dirs():
