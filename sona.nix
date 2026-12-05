@@ -468,6 +468,19 @@ in
   hardware.graphics.enable = true;
   hardware.graphics.enable32Bit = true;
 
+  # NVIDIA's driver refuses to start the desktop when it finds no monitor:
+  # none plugged in, one that is switched off, or one behind a switch box.
+  # Many blind people run a computer with no monitor at all. For them that
+  # meant no desktop, so no screen reader either: a computer that started
+  # up silent, with nothing to say why. This tells the driver to start
+  # anyway. The live ISO always had it (iso.nix), so Sona talked from the
+  # USB stick and then went silent once it was installed. It applies
+  # wherever NVIDIA's driver is used: set up by the installer, by Sona
+  # Manager's Hardware category, or by hand.
+  services.xserver.screenSection = lib.mkIf (lib.elem "nvidia" config.services.xserver.videoDrivers) ''
+    Option "AllowEmptyInitialConfiguration"
+  '';
+
   # ===== Everyday services =====
 
   # What Enter on a file in the file manager opens it with, for an account
