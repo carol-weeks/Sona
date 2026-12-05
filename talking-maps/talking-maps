@@ -1665,6 +1665,8 @@ def run():
             self.where_timer = None
             self.map_shown_for = None
             self.dest_pick = None    # (text, place) chosen from Nearby
+            self.auto_find = True    # going to Nearby may start a search by itself
+            self.near_serial = 0     # counts the Nearby searches; the newest one counts
             self.from_auto = ""
             self.filling = False
             self.announce_ok = self.check_announce()
@@ -1988,7 +1990,7 @@ def run():
         def on_switch_page(self, _book, _page, num):
             if num == 2 and self.place() and self.map_shown_for != place_key(self.place()):
                 self.map_home(say=False)
-            if num == 3 and not self.near and self.place():
+            if num == 3 and self.auto_find and not self.near and self.place():
                 GLib.idle_add(lambda: self.find_nearby(say=False) and False)
 
         def show_help(self):
@@ -2037,6 +2039,7 @@ def run():
             self.weather, self.weather_error = None, ""
             self.alerts, self.alerts_error = None, ""
             self.near = []
+            self.near_serial += 1    # a search still on its way was for the old place
             fill_list(self.near_list, [], "Press Find to look for places near here.")
             p = self.place()
             frm = self.from_entry.get_text()
@@ -2553,7 +2556,12 @@ def run():
                 return
             self.near_center = (self.map_center[0], self.map_center[1],
                                 getattr(self, "map_where", "") or "the middle of the map")
+            # Going to the Nearby section starts a search around the saved
+            # place when its list is empty. Not this time: this search is
+            # around the middle of the map, and that one would replace it.
+            self.auto_find = False
             self.book.set_current_page(3)
+            self.auto_find = True
             self.find_nearby(keep_center=True)
 
         # ----- Nearby page -----
@@ -2609,8 +2617,14 @@ def run():
             what = query or kind.lower()
             self.say(f"Looking for {what} near {label}...", speak=say)
             s = self.s
+            self.near_serial += 1
+            serial = self.near_serial
 
             def done(res, err):
+                # Only the newest search counts. An older one that answers
+                # late must not put its places in the list.
+                if serial != self.near_serial:
+                    return
                 if err:
                     self.say(f"Couldn't search. {why(err)}")
                     return
