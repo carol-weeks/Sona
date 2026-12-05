@@ -5434,7 +5434,11 @@ def check_once(at_login=False):
     # Not over the welcome tour. At the very first login the tour is open
     # by now, and the question would take the keyboard in the middle of
     # it, with the next Enter meant for the tour's Next button.
-    while tour_open():
+    # (For ten minutes at most: a tour left open and forgotten must not
+    # hold the question back all day.)
+    for _ in range(120):
+        if not tour_open():
+            break
         time.sleep(5)
     if at_login:
         toast("Updates are available for Sona",
@@ -6833,9 +6837,8 @@ on, such as Change the selected setting, Switch on or off, Uninstall and
 Try it. Tab from the list reaches them. The keys below (Enter, Space,
 Delete, T, Plus, Minus, M) are shortcuts for those same buttons.
 
-The Categories menu (F10, then the Right arrow key) hides categories you
-don't use,
-and shows them again.
+The Categories menu (F10, then the Right arrow key twice) hides categories
+you don't use, and shows them again.
 
 Find New Software: type in the search box and press Enter. In the
 results, Space or Enter picks a program and T tries it once without
@@ -7744,7 +7747,8 @@ def run_gui(update=False, tab=None):
         def speak(self, text):
             """Hand a line to the screen reader as an announcement, which
             it says in its own voice. Where this computer's ATK can't do
-            that, Speech Dispatcher says it, while Linda is running."""
+            that, Speech Dispatcher says it, while a screen reader (Linda,
+            or Orca for someone who chose it) is running."""
             if ANNOUNCE is not None:
                 try:
                     self.get_accessible().emit("announcement", text)
@@ -7752,7 +7756,7 @@ def run_gui(update=False, tab=None):
                 except Exception:  # noqa: BLE001
                     pass
             try:
-                if linda_running():
+                if linda_running() or orca_running():
                     subprocess.Popen(["spd-say", "-P", "message", "--", text],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
@@ -7855,14 +7859,16 @@ def run_gui(update=False, tab=None):
         # ----- background work -----
         def on_close(self, *_):
             """Quit, Control+Q and Alt+F4 all come here. While Sona Manager
-            is working, the window stays. Closing it would not stop the
-            work: it went on where nobody could see it, nobody was told how
-            it ended or to restart, and the change was missing from Recent
-            Changes and Undo."""
+            is working it asks first, with No as the answer Enter gives.
+            Closing does not stop the work: it goes on where nobody can see
+            it, and nobody is told how it ended or to restart, so a key
+            pressed by reflex must not do that. But a plain refusal would
+            leave no way out of a job that has hung."""
             if self.busy:
-                self.say("Sona Manager is still working, so it stays open. "
-                         "You can close it when the work is done.")
-                return True
+                return not self.ask(
+                    "Sona Manager is still working. If you close it now, the work "
+                    "goes on without it, and you won't be told how it ended or "
+                    "whether to restart. Close it anyway?")
             return False
 
         def free(self):
@@ -7985,7 +7991,7 @@ def run_gui(update=False, tab=None):
                 if not found:
                     self.say("Nothing found. Try other words.")
                     return
-                more = f" Showing the first 100." if len(found) > 100 else ""
+                more = " Showing the first 100." if len(found) > 100 else ""
                 self.say(f"Found {len(found)} programs.{more} Space picks one to install, "
                          "T tries one.")
                 # Not if another category was opened while it searched: the
@@ -7994,7 +8000,7 @@ def run_gui(update=False, tab=None):
                 if self.current_id() == "find":
                     self.results.get_selected_row().grab_focus()
             def find(log):
-                return search_all(words)
+                return search_all(words, log)
             self.work("Searching. The first search takes about 15 seconds.", find, done)
 
         def need_installed(self):
@@ -9935,8 +9941,7 @@ def run_gui(update=False, tab=None):
         def on_speak_toggled(self, w):
             prefs = manager_prefs()
             prefs["speak_progress"] = w.get_active()
-            os.makedirs(os.path.dirname(MANAGER_PREFS), exist_ok=True)
-            save_json(MANAGER_PREFS, prefs)
+            self.save_prefs(prefs)
             self.say("Progress will be spoken." if w.get_active()
                      else "Progress won't be spoken.")
 
@@ -10030,8 +10035,7 @@ def run_gui(update=False, tab=None):
                     return
                 prefs = manager_prefs()
                 prefs.setdefault("headset", {}).setdefault(device, {})[key] = got
-                os.makedirs(os.path.dirname(MANAGER_PREFS), exist_ok=True)
-                save_json(MANAGER_PREFS, prefs)
+                self.save_prefs(prefs)
                 self.say(f"{name}: {dict(choices)[got]}.")
                 self.refresh_headset()
             self.background(lambda: headset_set(option, got), done)
@@ -10248,6 +10252,8 @@ def run_gui(update=False, tab=None):
             self.refresh_advanced()
 
         def adv_newer(self):
+            if not self.free():
+                return
             got = self.form("Install a newer version", [
                 ("Program name, as in Find New Software (for example firefox):",
                  "text", "")], ok="_Install")
@@ -10258,6 +10264,8 @@ def run_gui(update=False, tab=None):
                           lambda log: profile_add(f"{UNSTABLE}#{name}", log), self.adv_after)
 
         def adv_flake(self):
+            if not self.free():
+                return
             got = self.form("Install from a flake", [
                 ("Flake address (for example github:owner/project, or "
                  "github:owner/project#program):", "text", "")], ok="_Install")
@@ -10556,6 +10564,8 @@ def run_gui(update=False, tab=None):
                           lambda r, e: (self.tell(r, e), self.refresh_games()))
 
         def game_from_file(self):
+            if not self.free():
+                return
             d = Gtk.FileChooserDialog(title="Set up a game from a file", transient_for=self,
                                       action=Gtk.FileChooserAction.OPEN)
             d.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Set up", Gtk.ResponseType.OK)
@@ -10572,6 +10582,8 @@ def run_gui(update=False, tab=None):
                 self.game_setup_from(path)
 
         def game_from_folder(self):
+            if not self.free():
+                return
             path = self.choose_folder("The game's folder")
             if path:
                 self.game_setup_from(path)
@@ -11166,6 +11178,8 @@ def run_gui(update=False, tab=None):
                           lambda r, e: (self.tell(r, e), self.refresh_security()))
 
         def change_my_password(self):
+            if not self.free():
+                return
             me = pwd.getpwuid(os.getuid()).pw_name
             # Chan_ge, not _Change: Alt+C is Cancel's, and a letter that two
             # buttons share presses neither; it only moves between them.
@@ -11323,6 +11337,8 @@ def run_gui(update=False, tab=None):
                           lambda r, e: (self.tell(r, e), self.refresh_cloud()))
 
         def cloud_new(self):
+            if not self.free():
+                return
             kinds = [k for k, _, _ in CLOUD_KINDS]
             kind = self.choose_from("Add a cloud account", kinds,
                                     {k: label + (" (slow, and may stop working one day)"
@@ -11887,6 +11903,8 @@ def run_gui(update=False, tab=None):
             self.background(look, done)
 
         def wifi_connect(self):
+            if not self.free():
+                return
             ssid = self.need(self.wifi, "No Wi-Fi networks in the list. Use Look for "
                              "networks again.")
             if not ssid:
@@ -11920,6 +11938,8 @@ def run_gui(update=False, tab=None):
                       lambda r, e: (self.refresh_network(False), self.tell(r, e)))
 
         def wifi_band(self):
+            if not self.free():
+                return
             name = next((n for n, k, dev in saved_networks() if k == "Wi-Fi" and dev), None)
             if not name:
                 self.tell("Wi-Fi isn't connected. Connect to a network first, then "
@@ -12313,6 +12333,8 @@ def run_gui(update=False, tab=None):
 
         def disk_schedule(self):
             """Choose what is cleaned by itself, and how often."""
+            if not self.free():
+                return
             system = clean_settings(CLEAN_SYSTEM_FILE, CLEAN_SYSTEM_DEFAULT)
             home = clean_settings(CLEAN_HOME_FILE, CLEAN_HOME_DEFAULT)
             # One "how often" for everything; show the system's.
