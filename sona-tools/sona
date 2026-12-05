@@ -4385,34 +4385,73 @@ def say_aloud(text):
 
 
 def remote_settings(text):
-    """The [[controlServer]] part of Linda's settings, or raise."""
+    """The [[controlServer]] part of Linda's settings, or raise. It ends at
+    the next line that starts a section, not at the first "[" anywhere: a
+    value can have one in it (an address like [::1])."""
     import re
-    block = re.search(r"(\[\[controlServer\]\][^\[]*)", text)
+    block = re.search(r"^[ \t]*\[\[controlServer\]\].*(?:\n(?![ \t]*\[).*)*", text, re.M)
     if block is None:
         raise RuntimeError("Linda's Remote settings weren't found.")
-    return block.group(1)
+    return block.group(0)
 
 
 def set_autoconnect(value, key=None, path=None):
     """Set Linda Remote's "connect when Linda starts" in Linda's settings,
-    and with key, the key it connects with."""
+    and with key, the key it connects with. Switching it on also writes
+    the rest of the connection: Linda Remote itself on, Sona's help server
+    and its port, and this computer as the one being helped. That is how
+    Sona first sets Linda up, but someone may since have pointed Linda
+    Remote at another server, made this computer the one that controls, or
+    reset Linda's settings; Get Help then said Linda was connecting to the
+    help server while it connected somewhere else, or nowhere."""
     import re
     path = path or LINDA_INI
-    with open(path) as f:
+    with open(path, newline="") as f:
         text = f.read()
     nl = "\r\n" if "\r\n" in text else "\n"
-    part = part2 = remote_settings(text)
-    lines = [("autoconnect", "True" if value else "False")]
+    lines = re.split(r"\r?\n", text)
+    if lines[-1] == "":
+        lines.pop()
+    remote, server = ["remote"], ["remote", "controlServer"]
+    if not value and not any(header and sec == server for sec, header in ini_sections(lines)):
+        return  # no connection is written here at all, so none to switch off
+    wanted = [(remote, "enabled", "True"), (server, "selfHosted", "False"),
+              (server, "connectionMode", "0"), (server, "host", HELP_SERVER),
+              (server, "port", "6837")] if value else []
+    wanted.append((server, "autoconnect", "True" if value else "False"))
     if key is not None:
-        lines.append(("key", key))
-    for name, word in lines:
-        line = f"\t\t{name} = {word}"
-        if re.search(rf"^[ \t]*{name}[ \t]*=.*$", part2, re.M):
-            part2 = re.sub(rf"^[ \t]*{name}[ \t]*=[^\r\n]*", lambda m: line, part2,
-                           count=1, flags=re.M)
+        wanted.append((server, "key", key))
+    for section, name, word in wanted:
+        where = ini_sections(lines)
+        entry = "\t" * len(section) + f"{name} = {word}"
+        same = [i for i, (sec, header) in enumerate(where) if sec == section
+                and not header and lines[i].strip().partition("=")[0].strip() == name]
+        heads = [i for i, (sec, header) in enumerate(where) if header and sec == section]
+        if same:
+            lines[same[0]] = entry
+            # A second line for the same thing makes Linda refuse the whole
+            # file and start with nothing set.
+            for i in reversed(same[1:]):
+                del lines[i]
+        elif heads:
+            lines.insert(heads[0] + 1, entry)
         else:
-            part2 = part2.replace("[[controlServer]]", "[[controlServer]]" + nl + line, 1)
-    write_file(path, text.replace(part, part2, 1))
+            # The section isn't there (Linda's settings were reset): it
+            # goes at the end of the section it belongs in, or of the file.
+            inside = [i for i, (sec, _) in enumerate(where) if sec[:1] == remote]
+            at = inside[-1] + 1 if len(section) > 1 and inside else len(lines)
+            lines[at:at] = (["[remote]"] if not inside else []) + (
+                ["\t[[controlServer]]"] if len(section) > 1 else []) + [entry]
+    # The key that lets a helper in is in this file, so only its owner may
+    # read it. Sona installs it that way; write_file would open it to all.
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", newline="") as f:
+        os.fchmod(fd, 0o600)
+        f.write(nl.join(lines) + nl)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
 def restart_linda(change, log):
@@ -4461,14 +4500,23 @@ def get_help(on, log, key=None):
                            "category, then ask again.")
     if not os.path.exists(LINDA_INI):
         raise RuntimeError("Linda's settings weren't found. Start Linda once first.")
-    # Checked before Linda is quit, so that this error is read out.
+    # Read before Linda is quit, so that an error with the file is read out.
     with open(LINDA_INI) as f:
-        remote_settings(f.read())
+        f.read()
     # A new key each time. Switching off also changes it, so the key that
     # was given out stops working.
     global LAST_HELP_KEY
     key = key or new_help_key()
-    was_running = restart_linda(lambda: set_autoconnect(on, key), log)
+    theirs = []
+
+    def change():
+        # Looked at now, when Linda has quit and saved its settings: a
+        # server of the person's own that Linda Remote connects to.
+        host = (ini_get(["remote", "controlServer"], "host") or "").strip("\"'")
+        if on and host and host != HELP_SERVER:
+            theirs.append(host)
+        set_autoconnect(on, key)
+    was_running = restart_linda(change, log)
     LAST_HELP_KEY = key if on else None
     if on:
         digits = " ".join(key.removeprefix("sona-"))
@@ -4478,7 +4526,11 @@ def get_help(on, log, key=None):
                 f"then {digits}. Give this key to Sona's developer, and to nobody "
                 "else: whoever has it can control this computer until you stop. "
                 "When you're done, choose Stop Getting Help. The key stops "
-                "working then.")
+                "working then."
+                # Said, because it is not put back when help stops.
+                + (f" Linda Remote was set up for another server, {theirs[0]}. That "
+                   "connection is replaced by this one, so set it up again in "
+                   "Linda's Remote settings afterwards." if theirs else ""))
     return ("Linda Remote won't connect by itself any more, and the key you gave out "
             "no longer works.")
 
