@@ -1665,6 +1665,7 @@ def run():
             self.where_timer = None
             self.map_shown_for = None
             self.dest_pick = None    # (text, place) chosen from Nearby
+            self.from_pick = None    # (text, place) where that search was made
             self.auto_find = True    # going to Nearby may start a search by itself
             self.near_serial = 0     # counts the Nearby searches; the newest one counts
             self.from_auto = ""
@@ -2431,6 +2432,7 @@ def run():
             lat -= dy * step_m / 111320
             lon += dx * step_m / (111320 * math.cos(math.radians(lat)))
             self.map_center = (lat, lon)
+            self.map_where = ""  # the address known so far was for the old spot
             direction = {(0, -1): "north", (0, 1): "south", (1, 0): "east", (-1, 0): "west"}[(dx, dy)]
             self.say(f"{direction}, {fmt_meters(step_m, self.s['metric'])}.")
             self.schedule_map(where=True)
@@ -2533,6 +2535,10 @@ def run():
             s = self.s
 
             def done(res, err):
+                # The map may have moved on while this was looked up. An
+                # address for the old spot must not be given as "here".
+                if (lat, lon) != self.map_center:
+                    return
                 if err:
                     self.say(f"Couldn't tell what's here. {why(err)}")
                     return
@@ -2679,9 +2685,18 @@ def run():
             text = n["name"] + (f", {n['address']}" if n.get("address") else "")
             self.dest_pick = (text, {"address": text, "lat": n["lat"], "lon": n["lon"]})
             self.to_entry.set_text(text)
+            # Start where the search was made, at that exact spot. Its
+            # address looked up again can land somewhere else, and a start
+            # left in the From box by an earlier search would be wrong.
+            lat, lon, label = self.near_center
             p = self.place()
-            if p and self.near_center[:2] != (p["lat"], p["lon"]):
-                self.from_entry.set_text(self.near_center[2])
+            if p and (lat, lon) == (p["lat"], p["lon"]):
+                start = p
+            else:
+                start = {"address": label, "lat": lat, "lon": lon}
+            self.from_pick = (start["address"], start)
+            self.from_auto = start["address"]
+            self.from_entry.set_text(self.from_auto)
             self.book.set_current_page(4)
             self.mode.set_active(1 if n["miles"] < 0.7 else 0)
             self.get_directions()
@@ -2760,6 +2775,8 @@ def run():
             """Turn typed text into a place with a position."""
             if self.dest_pick and text == self.dest_pick[0]:
                 return self.dest_pick[1]
+            if self.from_pick and text == self.from_pick[0]:
+                return self.from_pick[1]
             p = self.place()
             if p and text == p["address"]:
                 return p
@@ -2842,8 +2859,9 @@ def run():
             m = self.s["metric"]
             verb = {"DRIVE": "Driving", "WALK": "Walking", "BICYCLE": "Bicycling",
                     "TRANSIT": "By bus and train"}[mode]
-            head = (f"{verb} to {b['address']}: {fmt_meters(r['meters'], m)}, "
-                    f"about {fmt_duration(r['duration'])}.")
+            # The start is named first: it is the easiest thing to get wrong.
+            head = (f"{verb} from {a.get('name') or a['address']} to {b['address']}: "
+                    f"{fmt_meters(r['meters'], m)}, about {fmt_duration(r['duration'])}.")
             lines = [head]
             if r.get("normal") and mode == "DRIVE":
                 delay = r["duration"] - r["normal"]
@@ -2888,7 +2906,8 @@ def run():
 
         def flight_text(self, a, b, straight, from_ports, to_ports):
             m = self.s["metric"]
-            lines = [f"Flying to {b['address']}: {fmt_distance(straight, m)} in a straight line, "
+            lines = [f"Flying from {a.get('name') or a['address']} to {b['address']}: "
+                     f"{fmt_distance(straight, m)} in a straight line, "
                      f"about {fmt_duration(flight_estimate(straight))} in the air."]
             where = self.where_text(b)
             if where:
