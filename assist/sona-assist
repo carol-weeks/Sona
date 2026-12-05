@@ -64,6 +64,8 @@ SHARE = os.environ.get("SONA_ASSIST_SHARE") or os.path.join(HERE, "..", "share",
 RUN = "/run/sona-assist"
 LOGIN = "root"          # who a helper is, on the login service of a session
 MAX_SECONDS = 4 * 3600
+# How much of each answer the help desk keeps (assist/desk has the same).
+LIMITS = {"need": 500, "contact": 200, "name": 60, "sona": 80}
 QUIET = os.environ.get("SONA_ASSIST_QUIET") == "1"   # tests: no speech
 
 
@@ -437,6 +439,10 @@ def session():
         return 1
     conf = settings()
     request = json.loads(sys.stdin.readline() or "{}")
+    # Cut to what the help desk keeps anyway, as plain text. Sent whole, a
+    # long description made the line longer than the help desk takes, and
+    # it refused all of it.
+    request = {k: plain(str(request.get(k) or ""), n) for k, n in LIMITS.items()}
     if session_running():
         out("FAILED A help session is already running on this computer.")
         return 1
@@ -546,12 +552,16 @@ def session():
                  "-R", f"127.0.0.1:{remote}:127.0.0.1:{port}",
                  f"{conf['user']}@{conf['host']}"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, preexec_fn=with_session()) if client_key_ready() else None
+                encoding="utf-8", errors="replace",
+                preexec_fn=with_session()) if client_key_ready() else None
             if tunnel is None:
                 reason = "this Sona's key for the help server is missing."
                 break
             try:
-                tunnel.stdin.write(json.dumps(dict(request, port=remote)) + "\n")
+                # Letters as they are, not as \u codes six times their
+                # size: the line has to fit in what the help desk takes.
+                tunnel.stdin.write(json.dumps(dict(request, port=remote),
+                                              ensure_ascii=False) + "\n")
                 tunnel.stdin.flush()
             except OSError:
                 pass
