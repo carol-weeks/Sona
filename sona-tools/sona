@@ -9706,7 +9706,16 @@ def run_gui(update=False, tab=None):
             box.pack_start(field, False, False, 4)
 
             def value():
-                return field.get_active_id() if choices else int(field.get_value())
+                if choices:
+                    return field.get_active_id()
+                # A typed number only counts once Enter is pressed or the box
+                # is left. Alt+P and Alt+O do neither, so take over what is
+                # in the box now; without this they used the number from
+                # before the typing. Anything that is not a number is left
+                # alone (GTK would make it 0), so the box keeps what it had.
+                if re.fullmatch(r"\s*[-+]?\d+(\.\d*)?\s*", field.get_text()):
+                    field.update()
+                return int(field.get_value())
 
             if preview:
                 # In the window itself, right after the box, so Tab goes
@@ -9720,6 +9729,19 @@ def run_gui(update=False, tab=None):
             if d.run() == Gtk.ResponseType.OK:
                 got = value()
             d.destroy()
+            return got
+
+        def need(self, lb, words):
+            """What is selected in a list, for a button or key that works on
+            the selected line. With nothing to work on, it says why and
+            gives None, so no button or key stays silent: a line that only
+            tells you something ("No problems found.") is said again, and
+            for an empty list words are said."""
+            row = lb.get_selected_row()
+            got = getattr(row, "app_name", None) if row else None
+            if not got:
+                self.say(getattr(row, "plain_text", None) or words)
+                return None
             return got
 
         # ----- Sound category -----
@@ -9853,6 +9875,8 @@ def run_gui(update=False, tab=None):
             if events:
                 subprocess.Popen(["sona-sounds", "play", *events], start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                self.say("This line has no sound to play.")
 
         def refresh_sound(self):
             def done(devices, error):
@@ -9865,7 +9889,10 @@ def run_gui(update=False, tab=None):
                                    f"{'muted' if muted else f'volume {vol}%'}")
                             for k, name, desc, vol, muted, default in devices if k == kind]
                     focus = lb.get_focus_child() is not None
-                    self.fill(lb, rows)
+                    # An empty list gets one line that says why, here and in
+                    # the lists below: Tab skips a list with no lines, so
+                    # what was written in its place was never read out.
+                    self.fill(lb, rows or [("", "None found.")])
                     if keep:
                         self.reselect(lb, keep)
                     else:
@@ -9877,30 +9904,33 @@ def run_gui(update=False, tab=None):
             self.background(sound_devices, done)
 
         def sound_use(self, kind, lb):
-            name = self.selected(lb)
+            name = self.need(lb, "No speakers or headphones found." if kind == "output"
+                             else "No microphones found.")
             if name:
                 sound_set_default(kind, name)
                 self.refresh_sound()
                 self.say("Using it now.")
 
         def sound_vol(self, kind, lb, change):
-            name = self.selected(lb)
+            name = self.need(lb, "No speakers or headphones found." if kind == "output"
+                             else "No microphones found.")
             if name:
                 sound_volume(kind, name, change)
                 self.refresh_sound()
 
         def sound_test_selected(self, kind, lb):
-            name = self.selected(lb)
+            name = self.need(lb, "Pick one in the list first.")
             if not name:
-                self.say("Pick one in the list first.")
                 return
             if kind == "output":
-                self.background(lambda: sound_test(name), lambda r, e: None)
+                self.background(lambda: sound_test(name), lambda r, e: e and self.say(
+                    "The test sound couldn't be played: " + r))
             else:
                 self.tell("After you press OK, say something for four seconds. Then "
                           "you will hear it played back.")
                 self.background(lambda: mic_test(name), lambda r, e: self.say(
-                    "That was the microphone test."))
+                    "The microphone test didn't work: " + r if e
+                    else "That was the microphone test."))
 
         def on_speak_toggled(self, w):
             prefs = manager_prefs()
@@ -9966,7 +9996,9 @@ def run_gui(update=False, tab=None):
 
             def done(dev, error):
                 self.headset = None if error else dev
-                self.fill(self.headset_list, self.headset_lines(dev) if self.headset else [])
+                self.fill(self.headset_list, self.headset_lines(dev) if self.headset else [
+                    ("", "No headset that Sona can change settings for is connected. "
+                         "Plug it in or switch it on, then choose Look again.")])
                 if keep:
                     self.reselect(self.headset_list, keep)
                 if announce:
@@ -9975,7 +10007,8 @@ def run_gui(update=False, tab=None):
             self.background(headset_status, done)
 
         def headset_change(self):
-            key = self.selected(self.headset_list)
+            key = self.need(self.headset_list, "No headset found. Plug it in or switch "
+                            "it on, then choose Look again.")
             if not key or not self.headset:
                 return
             setting = next((s for s in HEADSET_SETTINGS if s[0] == key), None)
@@ -10076,9 +10109,12 @@ def run_gui(update=False, tab=None):
                 keep = self.selected(self.power_modes)
                 self.fill(self.power_modes, [
                     (m, POWER_MODE_NAMES.get(m, m) + (", in use" if m == current else ""))
-                    for m in modes])
+                    for m in modes]
+                    or [("", "Power modes aren't available on this computer.")])
                 self.reselect(self.power_modes, keep or current)
+                keep = self.selected(self.power_info)
                 self.fill(self.power_info, [(str(i), t) for i, t in enumerate(battery)])
+                self.reselect(self.power_info, keep)
                 self.refresh_power_opts()
             self.background(read, done)
 
@@ -10103,7 +10139,8 @@ def run_gui(update=False, tab=None):
                 self.reselect(self.power_opts, keep)
 
         def power_use_mode(self):
-            mode = self.selected(self.power_modes)
+            mode = self.need(self.power_modes, "Power modes aren't available on this "
+                             "computer.")
             if not mode:
                 return
             try:
@@ -10125,6 +10162,9 @@ def run_gui(update=False, tab=None):
                 return
             level = self.brightness()
             if level is None:
+                # A desktop computer's screen, for one: the buttons are
+                # there all the same, so say why nothing happens.
+                self.say("This screen's brightness can't be changed from here.")
                 return
             level = max(5, min(100, level + step))
             self.brightness(level)
@@ -10132,7 +10172,8 @@ def run_gui(update=False, tab=None):
             self.refresh_power_opts()
 
         def power_change(self):
-            key = self.selected(self.power_opts)
+            key = self.need(self.power_opts, "There are no power settings to change on "
+                            "this computer.")
             if not key:
                 return
             if key == "brightness":
@@ -10196,7 +10237,10 @@ def run_gui(update=False, tab=None):
                 if error:
                     self.say("Couldn't read the list: " + str(items))
                     return
-                self.fill(self.adv_list, [(n, f"{n}, {w}") for n, w in items])
+                keep = self.selected(self.adv_list)
+                self.fill(self.adv_list, [(n, f"{n}, {w}") for n, w in items]
+                          or [("", "Nothing installed here yet.")])
+                self.reselect(self.adv_list, keep)
             self.background(profile_items, done)
 
         def adv_after(self, result, error):
@@ -10233,7 +10277,7 @@ def run_gui(update=False, tab=None):
             self.work("Updating what's installed here.", run, self.adv_after)
 
         def adv_remove(self):
-            name = self.selected(self.adv_list)
+            name = self.need(self.adv_list, "Nothing installed here yet.")
             if name and self.ask(f"Remove {name}?"):
                 def run(log):
                     r = subprocess.run(["nix", "profile", "remove", name],
@@ -10288,7 +10332,8 @@ def run_gui(update=False, tab=None):
         def refresh_teamtalk(self):
             keep = self.selected(self.tt_list)
             self.fill(self.tt_list, [(name, f"{name}, {count} sound{'' if count == 1 else 's'}")
-                                     for name, count in tt_sound_packs()])
+                                     for name, count in tt_sound_packs()]
+                      or [("", "No sound packs yet. Use Add sound packs.")])
             if keep:
                 self.reselect(self.tt_list, keep)
 
@@ -10329,9 +10374,8 @@ def run_gui(update=False, tab=None):
             self.work("Looking for sound packs.", lambda log: tt_packs_in(path, lambda line: None), done)
 
         def tt_delete(self):
-            name = self.selected(self.tt_list)
+            name = self.need(self.tt_list, "Pick a sound pack first.")
             if not name:
-                self.say("Pick a sound pack first.")
                 return
             if self.ask(f"Remove the TeamTalk sound pack {name}? Its sounds are deleted."):
                 self.work(f"Removing {name}.", lambda log: tt_sound_remove(name),
@@ -10373,15 +10417,40 @@ def run_gui(update=False, tab=None):
 
         def refresh_games(self):
             keep = self.selected(self.games_list)
-            self.fill(self.games_list, [(slug, name) for slug, name in games()])
+            self.fill(self.games_list, [(slug, name) for slug, name in games()]
+                      or [("", "No games yet. Use Set up a game.")])
             if keep:
                 self.reselect(self.games_list, keep)
 
         def game_play(self):
-            slug = self.selected(self.games_list)
-            if slug:
-                game_run(slug)
+            slug = self.need(self.games_list, "No games yet. Use Set up a game.")
+            if slug and self.game_start(slug):
                 self.say("Starting the game.")
+
+        def game_start(self, slug, detailed=False):
+            """Start a game, or say why it can't be started. True if it was
+            started."""
+            try:
+                program = load_game(slug)["program"]
+            except (OSError, ValueError, KeyError):
+                self.tell("This game's settings can't be read. Remove the game and set "
+                          "it up again.", True)
+                return False
+            if not os.path.isfile(program):
+                # Its files were moved or replaced, by unpacking a newer
+                # version over it for one. Without this, nothing happened
+                # and nothing was said.
+                self.tell(f"The game's program, {os.path.basename(program)}, isn't "
+                          "there any more. Use Change which program starts the game, "
+                          "or remove the game and set it up again.", True)
+                return False
+            try:
+                game_run(slug, detailed)
+            except OSError as e:
+                self.tell("The game couldn't be started: " + (
+                    "Wine isn't installed." if e.filename == "wine" else str(e)), True)
+                return False
+            return True
 
         def show_text(self, title, text):
             """A window with text to read, and a Copy button."""
@@ -10408,9 +10477,8 @@ def run_gui(update=False, tab=None):
         def game_fixes(self):
             """Things to try when a game doesn't work. Each changes only the
             selected game: every game has its own Windows folder."""
-            slug = self.selected(self.games_list)
+            slug = self.need(self.games_list, "Pick a game first.")
             if not slug:
-                self.say("Pick a game first.")
                 return
             info = load_game(slug)
             name = info.get("name", slug)
@@ -10437,9 +10505,9 @@ def run_gui(update=False, tab=None):
             if got == "log":
                 self.show_text(f"Log for {name}", game_log(slug))
             elif got == "debug":
-                game_run(slug, detailed=True)
-                self.say("Starting the game with a detailed log. When it has closed or "
-                         "crashed, come back here and read the log.")
+                if self.game_start(slug, detailed=True):
+                    self.say("Starting the game with a detailed log. When it has closed "
+                             "or crashed, come back here and read the log.")
             elif got == "windows":
                 version = self.choose_from("Windows version the game sees",
                                            [v for v, _ in GAME_WINDOWS], dict(GAME_WINDOWS))
@@ -10478,7 +10546,7 @@ def run_gui(update=False, tab=None):
                               lambda r, e: self.tell(r, e))
 
         def game_delete(self):
-            slug = self.selected(self.games_list)
+            slug = self.need(self.games_list, "No games yet. Use Set up a game.")
             if not slug:
                 return
             name = dict(games()).get(slug, slug)
@@ -10531,7 +10599,7 @@ def run_gui(update=False, tab=None):
             self.work(f"Setting up {name}.", lambda log: game_setup(path, log, name), done)
 
         def game_pick_program(self, slug=None, found=None):
-            slug = slug or self.selected(self.games_list)
+            slug = slug or self.need(self.games_list, "No games yet. Use Set up a game.")
             if not slug:
                 return
             found = found or rank_programs(game_programs(os.path.join(GAMES_DIR, slug)),
@@ -10595,7 +10663,7 @@ def run_gui(update=False, tab=None):
                 self.reselect(self.input_list, keep)
 
         def input_change(self):
-            sel = self.selected(self.input_list)
+            sel = self.need(self.input_list, "These settings aren't available.")
             if not sel:
                 return
             schema, key = sel.rsplit("/", 1)
@@ -10655,7 +10723,7 @@ def run_gui(update=False, tab=None):
                 self.reselect(self.menu_list, keep)
 
         def menu_change(self):
-            sel = self.selected(self.menu_list)
+            sel = self.need(self.menu_list, "Pick a setting in the list first.")
             if sel == "mate":
                 on = not mate_menu_is_on()
                 mate_menu_switch(on)
@@ -10738,7 +10806,8 @@ def run_gui(update=False, tab=None):
                 self.screen_state = found
                 keep = self.selected(self.screen_list)
                 self.fill(self.screen_list, [(s["name"], self.describe_screen(s, found))
-                                             for s in found if s["connected"]])
+                                             for s in found if s["connected"]]
+                          or [("", "No screens found.")])
                 if keep:
                     self.reselect(self.screen_list, keep)
             self.background(screens, done)
@@ -10777,10 +10846,15 @@ def run_gui(update=False, tab=None):
 
         def display_change(self):
             import copy
-            name = self.selected(self.screen_list)
+            name = self.need(self.screen_list, "No screens found.")
+            if not name:
+                return
             state = screens()
             s = next((x for x in state if x["name"] == name), None)
             if not s:
+                # Unplugged since the list was read.
+                self.say(f"{name} isn't there any more.")
+                self.refresh_display()
                 return
             self.screen_old = copy.deepcopy(state)
             others = [o for o in state if o is not s and o["connected"]]
@@ -10803,6 +10877,7 @@ def run_gui(update=False, tab=None):
             elif s["modes"]:
                 jobs.append(("on", "Turn this screen on"))
             if not jobs:
+                self.say(f"{name} is off, and it can't be turned on from here.")
                 return
             job = self.choose_from(f"Change {name}", [j for j, _ in jobs], dict(jobs))
             if not job:
@@ -10925,10 +11000,26 @@ def run_gui(update=False, tab=None):
                 x["y"] -= dy
 
         def display_main(self):
-            name = self.selected(self.screen_list)
+            name = self.need(self.screen_list, "No screens found.")
             if not name:
                 return
-            self.xrandr(["xrandr", "--output", name, "--primary"])
+            s = next((x for x in screens() if x["name"] == name), None)
+            if not s:
+                self.say(f"{name} isn't there any more.")
+                self.refresh_display()
+                return
+            if not s["on"] or not s["mode"]:
+                # xrandr takes the order for a screen that is off as well,
+                # and the screen that is on then stops being the main one.
+                self.say(f"{name} is off, so it can't be the main screen. Turn it on "
+                         "first.")
+                return
+            r = self.xrandr(["xrandr", "--output", name, "--primary"])
+            if r is None or r.returncode != 0:
+                self.say("That didn't work: "
+                         + ((r.stderr.strip() if r else "") or "the screen refused it")
+                         + ". Nothing changed.")
+                return
             try:
                 save_screens(screens())
             except OSError:
@@ -10941,8 +11032,12 @@ def run_gui(update=False, tab=None):
             q = Gtk.MessageDialog(transient_for=self, modal=True,
                                   message_type=Gtk.MessageType.QUESTION,
                                   buttons=Gtk.ButtonsType.NONE, text=text)
-            q.add_button("_Keep", Gtk.ResponseType.YES)
+            # Go back comes first, so it has the focus and is what Enter
+            # presses, as No is in the other questions. An Enter too many
+            # must not keep a picture that nobody has checked.
             q.add_button("_Go back", Gtk.ResponseType.NO)
+            q.add_button("_Keep", Gtk.ResponseType.YES)
+            q.set_default_response(Gtk.ResponseType.NO)
             timer = GLib.timeout_add_seconds(
                 seconds, lambda: q.response(Gtk.ResponseType.NO) or False)
             answer = q.run()
@@ -10977,7 +11072,7 @@ def run_gui(update=False, tab=None):
                 self.reselect(self.default_list, keep)
 
         def default_change(self):
-            what = self.selected(self.default_list)
+            what = self.need(self.default_list, "Pick one in the list first.")
             if not what:
                 return
             types = dict(DEFAULT_KINDS)[what]
@@ -11031,7 +11126,9 @@ def run_gui(update=False, tab=None):
                         ("camera", "IR camera for face recognition: "
                                    + (cam[0] if cam else "none found")),
                         ("face", "Face recognition: " + ("on" if face else "off"))]
+                keep = self.selected(self.sec_list)
                 self.fill(self.sec_list, rows)
+                self.reselect(self.sec_list, keep)
             self.background(read_state, done)
 
         def face_setup(self):
@@ -11070,9 +11167,11 @@ def run_gui(update=False, tab=None):
 
         def change_my_password(self):
             me = pwd.getpwuid(os.getuid()).pw_name
+            # Chan_ge, not _Change: Alt+C is Cancel's, and a letter that two
+            # buttons share presses neither; it only moves between them.
             got = self.form("Change my password", [
                 ("New password:", "password", ""),
-                ("Type it again:", "password", "")], ok="_Change",
+                ("Type it again:", "password", "")], ok="Chan_ge",
                 check=lambda v: None if v[0] and v[0] == v[1]
                 else "The two passwords aren't the same.")
             if got:
@@ -11099,18 +11198,25 @@ def run_gui(update=False, tab=None):
                 ("Download the selected one", self.vmware_download_selected),
                 ("Download all of them", lambda: self.vmware_download(["all"])),
                 ("Remove the downloaded tools", self.vmware_delete),
-                ("Look again", self.refresh_vmware)])
+                ("Look again", lambda: self.refresh_vmware(True))])
             page.on_show = self.refresh_vmware
             self.add_tab(page, "VMware Guest Tools", [self.vmware_list] + btns, "vmware")
 
-        def refresh_vmware(self):
+        def refresh_vmware(self, announce=False):
             keep = self.selected(self.vmware_list)
+            discs = vmware_status()
             self.fill(self.vmware_list, [
                 (name, f"{guests}, {mb} megabytes, "
                        + ("downloaded" if here else "not downloaded"))
-                for name, guests, mb, usual, here in vmware_status()])
+                for name, guests, mb, usual, here in discs]
+                or [("", "VMware is switched off on this computer.")])
             if keep:
                 self.reselect(self.vmware_list, keep)
+            if announce:
+                # From the Look again button, which was silent otherwise.
+                self.say(f"Guest tools discs: {len(discs)}, downloaded: "
+                         f"{sum(1 for disc in discs if disc[4])}." if discs
+                         else "VMware is switched off on this computer.")
 
         def vmware_download(self, which):
             if not self.need_installed():
@@ -11135,9 +11241,8 @@ def run_gui(update=False, tab=None):
                       lambda r, e: (self.refresh_vmware(), self.tell(r, e)))
 
         def vmware_download_selected(self):
-            name = self.selected(self.vmware_list)
+            name = self.need(self.vmware_list, "Pick a disc in the list first.")
             if not name:
-                self.say("Pick a disc in the list first.")
                 return
             self.vmware_download([name])
 
@@ -11187,13 +11292,14 @@ def run_gui(update=False, tab=None):
                                             else "not showing as a folder yet")
                         + (", slow to show its files at first, and may stop "
                            "working one day" if kind == GOOGLE_DRIVE else ""))
-                    for n, kind, shown in found])
+                    for n, kind, shown in found]
+                    or [("", "No accounts yet. Use Add a cloud account.")])
                 if keep:
                     self.reselect(self.cloud_list, keep)
             self.background(cloud_accounts, done)
 
         def cloud_open(self):
-            name = self.selected(self.cloud_list)
+            name = self.need(self.cloud_list, "No accounts yet. Use Add a cloud account.")
             if not name:
                 return
             path = os.path.join(CLOUD_DIR, name)
@@ -11210,7 +11316,7 @@ def run_gui(update=False, tab=None):
             subprocess.Popen(["xdg-open", path], start_new_session=True)
 
         def cloud_delete(self):
-            name = self.selected(self.cloud_list)
+            name = self.need(self.cloud_list, "No accounts yet. Use Add a cloud account.")
             if name and self.ask(f"Remove {name} from this computer? The files in the "
                                  "account itself are not deleted."):
                 self.work(f"Removing {name}.", lambda log: cloud_remove(name),
@@ -11228,48 +11334,71 @@ def run_gui(update=False, tab=None):
             if kind == "drive" and not self.ask(GOOGLE_SLOW + "\n\n" + GOOGLE_MAY_STOP
                                                 + "\n\nAdd Google Drive?"):
                 return
-            default = re.sub(r"[^A-Za-z0-9]+", "-", label.split(",")[0]).strip("-")
+            # The names in use, read once: the form checks the name against
+            # them, and a second account of the same kind is offered a name
+            # of its own (Google-Drive-2) instead of the one already taken.
+            try:
+                taken = [n for n, _, _ in cloud_accounts()]
+            except OSError:
+                taken = []
+            default = base = re.sub(r"[^A-Za-z0-9]+", "-", label.split(",")[0]).strip("-")
+            number = 2
+            while default in taken:
+                default, number = f"{base}-{number}", number + 1
             fields = [("Name for this account (a folder of this name appears in Cloud):",
                        "text", default)]
             if how != "browser":
                 fields += [(q, k, first[0] if first else "") for _, q, k, *first in how]
             keys = [] if how == "browser" else [h[0] for h in how]
 
-            def check(values):
-                if "port" not in keys:
-                    return None
-                typed = dict(zip(keys, values[1:]))
-                return port_problem(split_host_port(typed.get("host", ""), typed["port"])[1])
-            got = self.form(f"Add {label}", fields, ok="_Add", check=check)
-            if not got:
-                return
-            name = re.sub(r"[^A-Za-z0-9_-]+", "-", got[0].strip()).strip("-")
-            if not name:
-                self.say("Type a name for the account first.")
-                return
-            if name in [n for n, _, _ in cloud_accounts()]:
-                self.say(f"There is already an account called {name}.")
-                return
-            settings = {} if how == "browser" else {
-                key: value for key, value in zip(keys, got[1:]) if value}
-            if kind == "sftp":
-                settings["host"], settings["port"] = split_host_port(
-                    settings.get("host", ""), settings.get("port", "22"))
-            if settings.get("key_file"):
-                key = os.path.expanduser(settings["key_file"].strip())
+            def account_name(typed):
+                return re.sub(r"[^A-Za-z0-9_-]+", "-", typed.strip()).strip("-")
+
+            def key_file(typed):
+                """The private key file meant by what was typed, and what is
+                wrong with it, if anything."""
+                key = os.path.expanduser(typed.strip())
                 if key.endswith(".pub") and os.path.isfile(key[:-4]):
                     key = key[:-4]    # they picked the public half; use the private one
                 try:
                     with open(key, errors="replace") as f:
                         private = "PRIVATE KEY" in f.read(4096)
                 except OSError:
-                    self.say(f"There is no key file at {key}.")
-                    return
+                    return key, f"There is no key file at {key}."
                 if not private:
-                    self.say(f"{key} is not a private SSH key. Choose the key file "
-                             "whose name does not end in .pub.")
-                    return
-                settings["key_file"] = key
+                    return key, (f"{key} is not a private SSH key. Choose the key file "
+                                 "whose name does not end in .pub.")
+                return key, None
+
+            def check(values):
+                # All of it is checked while the form is still open, so a
+                # slip costs one correction and not typing everything, the
+                # password too, a second time.
+                name = account_name(values[0])
+                if not name:
+                    return "Type a name for the account."
+                if name in taken:
+                    return f"There is already an account called {name}. Type another name."
+                typed = dict(zip(keys, values[1:]))
+                if "port" in keys:
+                    problem = port_problem(
+                        split_host_port(typed.get("host", ""), typed["port"])[1])
+                    if problem:
+                        return problem
+                if typed.get("key_file"):
+                    return key_file(typed["key_file"])[1]
+                return None
+            got = self.form(f"Add {label}", fields, ok="_Add", check=check)
+            if not got:
+                return
+            name = account_name(got[0])
+            settings = {} if how == "browser" else {
+                key: value for key, value in zip(keys, got[1:]) if value}
+            if kind == "sftp":
+                settings["host"], settings["port"] = split_host_port(
+                    settings.get("host", ""), settings.get("port", "22"))
+            if settings.get("key_file"):
+                settings["key_file"] = key_file(settings["key_file"])[0]
             if kind == "webdav":
                 settings["vendor"] = "nextcloud" if "remote.php" in settings.get("url", "") \
                     else "other"
@@ -11295,12 +11424,13 @@ def run_gui(update=False, tab=None):
                             True, True, 0)
             self.keyed(self.hw_problems, {"Return": self.hw_fix, "KP_Enter": self.hw_fix})
             btns = self.buttons(page, [("Fix the selected problem", self.hw_fix),
-                                       ("Check again", self.refresh_hardware)])
+                                       ("Check again",
+                                        lambda: self.refresh_hardware(True))])
             page.on_show = self.refresh_hardware
             self.add_tab(page, "Hardware", [self.hw_problems, self.hw_list] + btns,
                          "hardware")
 
-        def refresh_hardware(self):
+        def refresh_hardware(self, announce=False):
             def read():
                 return hardware_findings(), hardware_overview()
 
@@ -11310,14 +11440,28 @@ def run_gui(update=False, tab=None):
                     return
                 found, overview = result
                 self.hw_found = {f["id"]: f for f in found}
+                # The lines selected stay selected, so that reading down a
+                # list isn't thrown back to its top when the check lands.
+                keep = self.selected(self.hw_problems)
                 self.fill(self.hw_problems, [(f["id"], f"{f['title']} Fix: {f['fix']}")
                                              for f in found]
                           or [("", "No problems found.")])
+                self.reselect(self.hw_problems, keep)
+                keep = self.selected(self.hw_list)
                 self.fill(self.hw_list, [(str(i), r) for i, r in enumerate(overview)])
+                self.reselect(self.hw_list, keep)
+                if announce:
+                    self.say(f"Found {len(found)} problem{'s' if len(found) != 1 else ''}."
+                             if found else "No problems found.")
+            if announce:
+                # From the Check again button: say that it started, and
+                # above how it ended, so the button is never silent.
+                self.say("Checking the hardware.")
             self.background(read, done)
 
         def hw_fix(self):
-            fid = self.selected(self.hw_problems)
+            fid = self.need(self.hw_problems, "The hardware is still being checked. "
+                            "Try again in a moment.")
             f = getattr(self, "hw_found", {}).get(fid)
             if not f or not self.need_installed():
                 return
@@ -11354,7 +11498,10 @@ def run_gui(update=False, tab=None):
         def refresh_bluetooth(self, then=None):
             def read():
                 adapter = bt_adapter()
-                return adapter, (bt_devices() if adapter else [])
+                try:
+                    return adapter, (bt_devices() if adapter else [])
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("it took too long.") from None
 
             def done(result, error):
                 if error:
@@ -11376,6 +11523,8 @@ def run_gui(update=False, tab=None):
                     rows.append((address, f"{name}{', ' + kind if kind else ''}, {state}"))
                 if not self.bt_on:
                     rows.insert(0, ("", "Bluetooth is off. Turn Bluetooth on is below."))
+                elif not rows:
+                    rows = [("", "No devices yet. Use Search for devices.")]
                 self.fill(self.bt_list, rows)
                 if keep:
                     self.reselect(self.bt_list, keep)
@@ -11383,17 +11532,42 @@ def run_gui(update=False, tab=None):
                     then()
             self.background(read, done)
 
-        def bt_run(self, start, steps, done_text):
-            """Run bluetoothctl steps in the background, saying how it went."""
+        def bt_run(self, start, steps, done_text, look_for=None):
+            """Run bluetoothctl steps in the background, saying how it went.
+            look_for: the address of a device that isn't paired yet, to
+            search for again first if Bluetooth has forgotten it."""
             self.say(start)
 
             def run():
+                if look_for:
+                    # Bluetooth forgets a device that isn't paired half a
+                    # minute after it last heard from it. That is often
+                    # before someone has read down the list and pressed
+                    # Enter, and pairing then fails with "not available".
+                    # A new search, as long as the one Search for devices
+                    # makes, finds it again if it is still in pairing mode.
+                    try:
+                        if "not available" in bt("info", look_for, timeout=8).stdout:
+                            again = "Looking for it again first. This takes 10 seconds."
+                            GLib.idle_add(lambda: self.say(again) and False)
+                            bt("--timeout", "10", "scan", "on", timeout=20)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass    # the steps below say what is wrong
                 for args in steps:
-                    r = bt(*args, timeout=40)
+                    try:
+                        r = bt(*args, timeout=40)
+                    except subprocess.TimeoutExpired:
+                        raise RuntimeError("it took too long.") from None
                     text = (r.stdout + r.stderr)
                     if r.returncode != 0 or "Failed" in text or "not available" in text:
-                        reason = next((l.strip() for l in text.splitlines()
-                                       if "Failed" in l or "rror" in l), "it didn't work")
+                        if "No default controller" in text:
+                            reason = "this computer's Bluetooth wasn't found."
+                        elif "not available" in text:
+                            reason = ("the device can't be found any more. Put it in "
+                                      "pairing mode, then use Search for devices again.")
+                        else:
+                            reason = next((l.strip() for l in text.splitlines()
+                                           if "Failed" in l or "rror" in l), "it didn't work")
                         raise RuntimeError(reason)
                 return done_text
 
@@ -11403,7 +11577,7 @@ def run_gui(update=False, tab=None):
             self.background(run, done)
 
         def bt_selected(self):
-            address = self.selected(self.bt_list)
+            address = self.need(self.bt_list, "No devices yet. Use Search for devices.")
             if not address:
                 return None, None
             row = self.bt_list.get_selected_row()
@@ -11421,7 +11595,7 @@ def run_gui(update=False, tab=None):
                 self.bt_run(f"Pairing with {name}. If it shows or asks for a code, "
                             "answer it on the device and in the window that opens.",
                             [("pair", address), ("trust", address), ("connect", address)],
-                            f"{name} is paired and connected.")
+                            f"{name} is paired and connected.", look_for=address)
             else:
                 self.bt_run(f"Connecting {name}.", [("connect", address)],
                             f"{name} is connected.")
@@ -11511,7 +11685,7 @@ def run_gui(update=False, tab=None):
             self.reselect(self.speech, keep)
 
         def edit_speech(self):
-            key = self.selected(self.speech)
+            key = self.need(self.speech, "Pick a setting in the list first.")
             if not key:
                 return
             if key in ("agent-speech", "dictate-readback"):
@@ -11686,16 +11860,24 @@ def run_gui(update=False, tab=None):
                     self.say("Couldn't look at the network: " + result)
                     return
                 status, nets, saved, on = result
+                keep = self.selected(self.net_status)
                 self.fill(self.net_status, [(i, t) for i, t in enumerate(
                     status + ([] if on else ["Wi-Fi is off."]))])
+                self.reselect(self.net_status, keep)
                 keep = self.selected(self.wifi)
                 self.fill(self.wifi, [(ssid, f"{ssid}{', connected' if used else ''}, "
                                              f"signal {sig}%, "
                                              f"{'secured' if sec and sec != '--' else 'open'}")
                                       for ssid, sig, sec, used in nets])
                 self.reselect(self.wifi, keep)
+                # The saved network that was selected stays selected: Forget
+                # the selected saved network must not turn to another one
+                # because the lists were read again in between.
+                keep = self.selected(self.saved)
                 self.fill(self.saved, [(n, f"{n}, {k}{', in use' if dev else ''}")
-                                       for n, k, dev in saved])
+                                       for n, k, dev in saved]
+                          or [("", "None saved.")])
+                self.reselect(self.saved, keep)
                 # It may have been changed elsewhere (sona wifi ask off).
                 self.wifi_ask_show()
                 if rescan:
@@ -11705,7 +11887,8 @@ def run_gui(update=False, tab=None):
             self.background(look, done)
 
         def wifi_connect(self):
-            ssid = self.selected(self.wifi)
+            ssid = self.need(self.wifi, "No Wi-Fi networks in the list. Use Look for "
+                             "networks again.")
             if not ssid:
                 return
             nets = {n[0]: n for n in wifi_networks(False)}
@@ -11713,8 +11896,10 @@ def run_gui(update=False, tab=None):
             secured = ssid in nets and nets[ssid][2] not in ("", "--")
             password = None
             if secured and ssid not in known:
+                # Co_nnect, not _Connect: Alt+C is Cancel's, and a letter that
+                # two buttons share presses neither. It went to Cancel first.
                 v = self.form(f"Connect to {ssid}", [("_Password:", "password", "")],
-                              "_Connect", lambda v: None if v[0] else "Type the password.")
+                              "Co_nnect", lambda v: None if v[0] else "Type the password.")
                 if not v:
                     return
                 password = v[0]
@@ -11722,7 +11907,7 @@ def run_gui(update=False, tab=None):
                       lambda r, e: (self.refresh_network(False), self.tell(r, e)))
 
         def wifi_forget(self):
-            name = self.selected(self.saved)
+            name = self.need(self.saved, "There are no saved networks.")
             if name and self.ask(f"Forget {name}? You'll need its password to use it again."):
                 self.work(f"Forgetting {name}.", lambda log: wifi_forget(name),
                           lambda r, e: (self.refresh_network(False), self.tell(r, e)))
@@ -11839,21 +12024,34 @@ def run_gui(update=False, tab=None):
             frame.set_size_request(-1, 90)
             page.pack_start(frame, False, True, 0)
             sbtns = self.buttons(page, [("Scan a page", self.scan),
-                                        ("Look for scanners again", self.refresh_scanners)])
+                                        ("Look for scanners again",
+                                         lambda: self.refresh_scanners(True))])
             page.on_show = self.refresh_printers
             self.add_tab(page, "Printers and S_canners",
                          [self.printers] + pbtns + [self.scanners] + sbtns, "printers")
 
+        def switched_off(self, what):
+            """The sentence for printing ("printing") or scanners ("scanning")
+            being switched off in Recommended Services, or None when on."""
+            if service_states().get(what):
+                return None
+            return ("Printing is off. Turn it on in Recommended Services."
+                    if what == "printing" else
+                    "Scanners are off. Turn them on in Recommended Services.")
+
         def refresh_printers(self):
-            states = service_states()
-            notes = []
-            if not states.get("printing"):
-                notes.append("Printing is off. Turn it on in Recommended Services.")
-            if not states.get("scanning"):
-                notes.append("Scanners are off. Turn them on in Recommended Services.")
+            notes = [off for off in (self.switched_off("printing"),
+                                     self.switched_off("scanning")) if off]
             self.printer_note.set_text(" ".join(notes) or
                                        "Most printers on your network or plugged in with "
                                        "USB can be added without a driver.")
+            # The note is a line of text that no key reaches, so when
+            # something is off it is said too: once, when it is first seen
+            # or has changed, not at every visit.
+            if notes != getattr(self, "printer_note_said", []):
+                self.printer_note_said = notes
+                if notes:
+                    self.say(" ".join(notes))
 
             def done(found, error):
                 if error:
@@ -11862,7 +12060,9 @@ def run_gui(update=False, tab=None):
                 keep = self.selected(self.printers)
                 self.fill(self.printers,
                           [(n, f"{d}{', prints by default' if dflt else ''}, {st}")
-                           for n, d, dflt, st in found])
+                           for n, d, dflt, st in found]
+                          or [("", self.switched_off("printing")
+                               or "No printers set up yet.")])
                 self.reselect(self.printers, keep)
             # Asking CUPS can take a while; the window must not wait for it.
             self.background(printers, done)
@@ -11870,12 +12070,36 @@ def run_gui(update=False, tab=None):
                 self.scanned_once = True
                 self.refresh_scanners()
 
-        def refresh_scanners(self):
-            self.background(scanners, lambda found, e: self.fill(
-                self.scanners, [] if e else [(dev, name) for dev, name in found]))
+        def refresh_scanners(self, announce=False):
+            """announce: from the Look for scanners again button, which says
+            that it is looking and then what it found. The search takes
+            some seconds, and the button was silent before and after."""
+            if announce:
+                off = self.switched_off("scanning")
+                if off:
+                    self.say(off)
+                    return
+                self.say("Looking for scanners. This takes a few seconds.")
+
+            def done(found, e):
+                self.fill(self.scanners, ([] if e else [(dev, name) for dev, name in found])
+                          or [("", "No scanners found.")])
+                if announce and e:
+                    self.say("Couldn't look for scanners: " + found)
+                elif announce:
+                    self.say(f"Found {len(found)} scanner{'s' if len(found) != 1 else ''}."
+                             if found else "No scanners found. Check the scanner is on, "
+                             "and plugged in or on the same network.")
+            self.background(scanners, done)
 
         def printer_add(self):
             if not self.need_installed():
+                return
+            off = self.switched_off("printing")
+            if off:
+                # Otherwise the search runs, finds nothing, and the answer
+                # blames the printer ("Check the printer is on...").
+                self.tell(off, True)
                 return
             got = []
 
@@ -11905,10 +12129,8 @@ def run_gui(update=False, tab=None):
             self.work("Looking for printers. This takes about half a minute.", fn, done)
 
         def printer_selected(self):
-            name = self.selected(self.printers)
-            if not name:
-                self.say("Pick a printer first.")
-            return name
+            return self.need(self.printers, self.switched_off("printing")
+                             or "Pick a printer first.")
 
         def printer_test(self):
             name = self.printer_selected()
@@ -11931,8 +12153,9 @@ def run_gui(update=False, tab=None):
         def scan(self):
             dev = self.selected(self.scanners)
             if not dev:
-                self.say("Pick a scanner first. If the list is empty, press Look for "
-                         "scanners again.")
+                self.say(self.switched_off("scanning") or
+                         "Pick a scanner first. If there is none in the list, press Look "
+                         "for scanners again.")
                 return
             self.work("Scanning. Leave the paper in until it's done.",
                       lambda log: scan_page(dev), lambda r, e: self.tell(r, e))
@@ -11964,7 +12187,7 @@ def run_gui(update=False, tab=None):
             self.reselect(self.startup, keep)
 
         def startup_toggle(self):
-            f = self.selected(self.startup)
+            f = self.need(self.startup, "No program starts at login.")
             if not f:
                 return
             item = {i[0]: i for i in startup_programs()}[f]
@@ -11993,7 +12216,7 @@ def run_gui(update=False, tab=None):
                 self.say(f"{labels[path].split(':')[0]} starts at login now.")
 
         def startup_remove(self):
-            f = self.selected(self.startup)
+            f = self.need(self.startup, "No program starts at login.")
             if not f:
                 return
             item = {i[0]: i for i in startup_programs()}[f]
@@ -12004,6 +12227,7 @@ def run_gui(update=False, tab=None):
             if self.ask(f"Stop starting {item[1]} at login, and take it off this list?"):
                 startup_remove(f)
                 self.refresh_startup()
+                self.say(f"{item[1]} is removed. It does not start at login now.")
 
         # ----- Disk Space category -----
         def build_disk(self):
@@ -12021,15 +12245,35 @@ def run_gui(update=False, tab=None):
                 ("Scheduled cleaning", self.disk_schedule),
                 ("Look again", self.refresh_disk),
             ])
-            page.on_show = lambda: None if self.disk.get_row_at_index(0) else self.refresh_disk()
+            # The number of the newest count of the disk space, and whether
+            # it is still running. Coming back to the category while it
+            # runs must not start one more count beside it.
+            self.disk_run, self.disk_busy = 0, False
+            page.on_show = lambda: None if (self.disk.get_row_at_index(0)
+                                            or self.disk_busy) else self.refresh_disk()
             self.add_tab(page, "_Disk Space", [self.disk] + btns, "disk")
 
         def refresh_disk(self):
+            # Asked for again while a count is running (after cleaning up,
+            # or with Look again): only the newest count's answer is shown
+            # and said, so the list is never from before the cleaning.
+            self.disk_run += 1
+            run = self.disk_run
+            self.disk_busy = True
             self.fill(self.disk, [])
             self.say("Working out the disk space. This can take a minute.")
-            self.background(disk_report, lambda rows, e: (
+
+            def done(rows, e):
+                if run != self.disk_run:
+                    return
+                self.disk_busy = False
+                if e:
+                    # And not "Disk space is ready." after it, as it used to.
+                    self.say("Couldn't work out the disk space: " + rows)
+                    return
                 self.fill(self.disk, [(i, f"{k}: {v}") for i, (k, v) in enumerate(rows)])
-                if not e else self.say("Error: " + rows), self.say("Disk space is ready.")))
+                self.say("Disk space is ready.")
+            self.background(disk_report, done)
 
         def disk_clean(self):
             if not self.need_installed():
@@ -12123,15 +12367,20 @@ def run_gui(update=False, tab=None):
             self.health_results = []
 
         def run_health(self):
+            # Said as well as shown: the note is a label no key reaches.
             self.health_note.set_text("Checking. This takes a few seconds.")
+            self.say("Checking. This takes a few seconds.")
 
             def done(results, error):
                 if error:
                     self.health_note.set_text("The check failed: " + results)
+                    self.say("The check failed: " + results)
                     return
                 self.health_results = results
+                keep = self.selected(self.health)
                 self.fill(self.health, [(i, f"{r}: {w}" + (f" {a}" if a else ""))
                                         for i, (r, w, a) in enumerate(results)])
+                self.reselect(self.health, keep)
                 problems = sum(1 for r in results if r[0] == "Problem")
                 warnings = sum(1 for r in results if r[0] == "Warning")
                 if problems or warnings:
@@ -12167,11 +12416,12 @@ def run_gui(update=False, tab=None):
             import time
             self.fill(self.changes, [
                 (h["id"], time.strftime("%A %d %B, %H:%M", time.localtime(h["time"])) +
-                 f": {h['text']}") for h in recent_changes()])
+                 f": {h['text']}") for h in recent_changes()]
+                or [("", "No changes yet.")])
 
         def revert(self):
-            change_id = self.selected(self.changes)
-            if change_id is None or not self.need_installed():
+            change_id = self.need(self.changes, "No changes yet.")
+            if not change_id or not self.need_installed():
                 return
             history = recent_changes()
             entry = next(h for h in history if h["id"] == change_id)
@@ -12327,10 +12577,11 @@ def run_gui(update=False, tab=None):
     w.show_all()
     w.apply_hidden()
     if tab:
-        w.go_to(tab)
-        # If the focus is in the Categories list (Find New Software is
-        # hidden), it goes to the line of the category asked for.
-        w.keep_focus()
+        # With the focus on the category's name, as when changing category
+        # inside the window, so the screen reader says where you are. go_to()
+        # alone sends the focus into the page, whose lists are still empty
+        # then, and it ended up on the nameless frame around the first list.
+        w.go_to_category(tab)
     Gtk.main()
     return 0
 
