@@ -9,11 +9,16 @@
 Settings, alarms and timers are kept in ~/.config/sona/clock.json.
 Speech goes through speech-dispatcher (spd-say); sounds play with paplay.
 The Westminster chime is made once with sox and kept in ~/.cache/sona-clock.
+The other chimes and the alarm sounds come from the clock's sound packs
+(clock-sounds, installed in share/sona-clock/sounds; SOURCES.txt there
+says where each sound comes from).
 """
 
+import array
 import contextlib
 import copy
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -23,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import wave
 from datetime import datetime, timedelta
 
 CONFIG = os.path.expanduser("~/.config/sona/clock.json")
@@ -33,10 +39,26 @@ REPEATS = [("once", "Once"), ("daily", "Every day"), ("weekdays", "Weekdays"),
            ("weekends", "Weekends")] + [(d, f"Every {d.capitalize()}") for d in DAYS]
 CHIMES = [("off", "Off"), ("hour", "Every hour"), ("half", "Every half hour"),
           ("quarter", "Every quarter hour")]
-STYLES = [("speak", "Say the time"), ("chime", "Westminster chime"),
+STYLES = [("speak", "Say the time"), ("chime", "Chime"),
           ("both", "Chime, then say the time")]
+# The clock's sound packs: a chime and an alarm sound that go together.
+# A pack's chime and alarm sound have the pack's own name, except
+# Standard's: the Westminster chime, and the alarm sound of the desktop's
+# sound pack (as before there were packs). Called "Clock sounds" in the
+# window, so they are not mixed up with the desktop's sound packs.
+PACKS = [("standard", "Standard"), ("grandfather", "Grandfather clock"),
+         ("church", "Church bells"), ("cuckoo", "Cuckoo clock"), ("farmyard", "Farmyard"),
+         ("digital", "Digital"), ("calm", "Calm")]
+CHIME_SOUNDS = [("westminster", "Westminster chime"), ("grandfather", "Grandfather clock"),
+                ("church", "Church bell"), ("cuckoo", "Cuckoo clock"), ("farmyard", "Cow bell"),
+                ("digital", "Digital watch beep"), ("calm", "Singing bowl")]
+ALARM_CHOICES = [("desktop", "The desktop sound pack's alarm"),
+                 ("grandfather", "Wind-up alarm clock"), ("church", "Church bells ringing"),
+                 ("cuckoo", "Cuckoo clock"), ("farmyard", "Rooster"),
+                 ("digital", "Digital watch alarm"), ("calm", "Blackbird singing")]
 DEFAULTS = {"chime": "off", "style": "speak", "hour24": False, "quiet": True,
-            "quiet_from": "22:00", "quiet_to": "07:00", "alarms": [], "timers": []}
+            "quiet_from": "22:00", "quiet_to": "07:00", "alarms": [], "timers": [],
+            "chime_sound": "westminster", "alarm_sound": "desktop"}
 
 
 # ---------- settings ----------
@@ -55,7 +77,8 @@ def load():
     # Only what can be worked with is kept. One odd line in the file (it
     # was mended by hand, say) must not stop every alarm from ringing, or
     # the window from opening.
-    for key, choices in (("chime", CHIMES), ("style", STYLES)):
+    for key, choices in (("chime", CHIMES), ("style", STYLES), ("chime_sound", CHIME_SOUNDS),
+                         ("alarm_sound", ALARM_CHOICES)):
         if data[key] not in [choice for choice, _ in choices]:
             data[key] = DEFAULTS[key]
     for key in ("quiet_from", "quiet_to"):
@@ -193,6 +216,95 @@ def find_sound(names):
     return None
 
 
+# The sound packs' sounds: installed beside the program (share/sona-clock/
+# sounds), or, run from a copy of the Sona repository, in clock-sounds.
+HERE = os.path.dirname(os.path.realpath(__file__))
+SOUND_DIRS = [os.path.join(os.path.dirname(HERE), "share", "sona-clock", "sounds"),
+              os.path.join(HERE, "clock-sounds")]
+
+
+def pack_sound(name):
+    for d in SOUND_DIRS:
+        p = os.path.join(d, name)
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def pack_chime(pack):
+    return "westminster" if pack == "standard" else pack
+
+
+def pack_alarm(pack):
+    return "desktop" if pack == "standard" else pack
+
+
+def pack_of(data):
+    """The pack whose chime and alarm sound are both chosen, or None when
+    they come from different packs."""
+    for pack, _ in PACKS:
+        if data["chime_sound"] == pack_chime(pack) and data["alarm_sound"] == pack_alarm(pack):
+            return pack
+    return None
+
+
+def alarm_path(data):
+    """The chosen alarm sound, or the desktop sound pack's when that is
+    chosen or the clock's own can't be found."""
+    choice = data["alarm_sound"]
+    return ((pack_sound(f"alarm_{choice}.ogg") if choice != "desktop" else None)
+            or find_sound(ALARM_SOUNDS))
+
+
+# How far apart each chime sound's strikes are, in seconds. 0: it rings
+# once, whatever the time (the singing bowl).
+SPACING = {"grandfather": 1.8, "church": 2.0, "cuckoo": 1.0, "farmyard": 1.2,
+           "digital": 0.7, "calm": 0}
+
+
+def struck_file(sound, minute, hour):
+    """A WAV of a sound pack's chime: on the hour the hour's strikes (a
+    cuckoo calls three times at three o'clock), otherwise one. None if
+    the sound can't be found."""
+    one = pack_sound(f"chime_{sound}.wav")
+    if not one:
+        return None
+    gap = SPACING.get(sound, 0)
+    times = (hour % 12 or 12) if gap and minute == 0 else 1
+    if times == 1:
+        return one
+    # Named after where the strike came from too: a newer Sona with a new
+    # strike sound makes its own chimes, and doesn't use the old ones.
+    tag = hashlib.sha1(one.encode()).hexdigest()[:8]
+    os.makedirs(CACHE, exist_ok=True)
+    path = os.path.join(CACHE, f"{sound}-{times:02d}-{tag}.wav")
+    if os.path.exists(path):
+        return path
+    with wave.open(one) as w:
+        params = w.getparams()
+        strike = array.array("h", w.readframes(w.getnframes()))
+    step = int(gap * params.framerate) * params.nchannels
+    mix = [0] * (step * (times - 1) + len(strike))
+    for t in range(times):
+        start = t * step
+        for i, v in enumerate(strike):
+            mix[start + i] += v
+    pcm = array.array("h", (max(-32767, min(32767, v)) for v in mix))
+    # Made under another name, and given its own only when it is whole
+    # (as the Westminster chime is).
+    fd, work = tempfile.mkstemp(prefix="making-", suffix=".wav", dir=CACHE)
+    os.close(fd)
+    try:
+        with wave.open(work, "wb") as w:
+            w.setparams(params)
+            w.writeframes(pcm.tobytes())
+        os.replace(work, path)
+    finally:
+        if os.path.exists(work):
+            os.remove(work)
+    return path
+
+
 # The Westminster Quarters: four four-note phrases, from E major's bells.
 PHRASES = [["G#4", "F#4", "E4", "B3"], ["E4", "G#4", "F#4", "B3"],
            ["E4", "F#4", "G#4", "E4"], ["G#4", "E4", "F#4", "B3"],
@@ -270,12 +382,31 @@ def do_chime(data, now, minute=None):
     now (to try a chime out)."""
     style = data["style"]
     if style in ("chime", "both"):
+        minute = now.minute if minute is None else minute
         try:
-            play(chime_file(now.minute if minute is None else minute, now.hour))
-        except (OSError, subprocess.CalledProcessError):
+            sound = data["chime_sound"]
+            path = struck_file(sound, minute, now.hour) if sound != "westminster" else None
+            play(path or chime_file(minute, now.hour))
+        except (OSError, subprocess.CalledProcessError, wave.Error, EOFError):
             play(find_sound(["complete", "bell"]))
     if style in ("speak", "both"):
         speak(f"It's {time_words(now, data['hour24'])}.")
+
+
+def try_alarm(data):
+    """The alarm sound for 5 seconds, to try it."""
+    path = alarm_path(data)
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        player = play(path, wait=False)
+        if player is None:
+            return
+        try:
+            if player.wait(timeout=max(0.1, end - time.monotonic())) != 0:
+                return              # it couldn't be played: don't try over and over
+        except subprocess.TimeoutExpired:
+            player.terminate()
+            return
 
 
 # ---------- the background part ----------
@@ -426,7 +557,7 @@ def ring_window(kind, ident, label):
     stop = d.add_button("_Stop", 2)
     stop.grab_default()
     d.set_default_response(2)
-    sound = find_sound(ALARM_SOUNDS)
+    sound = alarm_path(data)
     started = time.monotonic()
     speak(f"{label}. It's {time_words(now, data['hour24'])}.")
 
@@ -434,6 +565,10 @@ def ring_window(kind, ident, label):
 
     def play_alarm():
         players[:] = [player for player in players if player.poll() is None]
+        # Still playing: a long alarm sound (church bells ring for 20
+        # seconds) is not started again over itself.
+        if players:
+            return
         player = play(sound, wait=False)
         if player is not None:
             players.append(player)
@@ -600,6 +735,9 @@ def window():
             self.fill(self.settings, [
                 ("chime", "Chimes: " + dict(CHIMES)[data["chime"]]),
                 ("style", "Chimes are: " + dict(STYLES)[data["style"]]),
+                ("pack", "Clock sounds: " + dict(PACKS).get(pack_of(data), "your own mix")),
+                ("chime_sound", "Chime sound: " + dict(CHIME_SOUNDS)[data["chime_sound"]]),
+                ("alarm_sound", "Alarm sound: " + dict(ALARM_CHOICES)[data["alarm_sound"]]),
                 ("quiet", "Quiet hours: " + (
                     f"on, from {hhmm_words(data['quiet_from'], h24)} to "
                     f"{hhmm_words(data['quiet_to'], h24)}" if data["quiet"] else "off")),
@@ -607,6 +745,7 @@ def window():
                 ("quiet_to", "Quiet hours end at " + hhmm_words(data["quiet_to"], h24)),
                 ("hour24", "Time is said in: " + ("24-hour time" if h24 else "12-hour time")),
                 ("test", "Play a chime now, to try it"),
+                ("test_alarm", "Play the alarm sound for 5 seconds, to try it"),
             ])
             rows = []
             for a in sorted(data["alarms"], key=lambda a: a["time"]):
@@ -709,6 +848,25 @@ def window():
                 got = self.choose("Chimes", CHIMES, data["chime"])
             elif key == "style":
                 got = self.choose("Chimes are", STYLES, data["style"])
+            elif key == "pack":
+                # Both sounds of a pack at once.
+                pack = self.choose("Clock sounds", PACKS, pack_of(data))
+                if pack is None:
+                    return True
+                with changing():
+                    data = load()
+                    data["chime_sound"], data["alarm_sound"] = pack_chime(pack), pack_alarm(pack)
+                    save(data)
+                self.refresh()
+                self.tell(self.settings, key)
+                return True
+            elif key == "chime_sound":
+                got = self.choose("Chime sound", CHIME_SOUNDS, data["chime_sound"])
+            elif key == "alarm_sound":
+                got = self.choose("Alarm sound", ALARM_CHOICES, data["alarm_sound"])
+            elif key == "test_alarm":
+                threading.Thread(target=try_alarm, args=(data,), daemon=True).start()
+                return True
             elif key in ("quiet", "hour24"):
                 got = not data[key]
             elif key in ("quiet_from", "quiet_to"):

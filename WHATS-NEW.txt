@@ -10,6 +10,17 @@ says.
 December 5, 2026
 ----------------
 
+- Talking Clock has clock sounds: seven packs, each a chime and an alarm
+  sound that go together. Standard, the Westminster chime with your
+  desktop sound pack's alarm, is what you have now, and it stays until
+  you change it. The new ones are Grandfather clock, Church bells, Cuckoo
+  clock, Farmyard (a cow bell, and a rooster for alarms), Digital, and
+  Calm (a singing bowl, and a blackbird). On the hour they strike the
+  hour, so you can count it: a cuckoo calls three times at three o'clock.
+  In the Talking Clock window, under Clock settings, choose "Clock
+  sounds", or "Chime sound" and "Alarm sound" one at a time. "Play the
+  alarm sound for 5 seconds" lets you hear the alarm first.
+
 - Sona Assist handles interrupted connections and closed terminals more
   reliably. If a help session leaves Linda Remote on, Sona tries to
   switch it off again at your next desktop login.
