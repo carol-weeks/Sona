@@ -4101,6 +4101,18 @@ def sighted_help_start(log):
     if not dict((n, on) for n, on, _, _ in all_services()).get("services.teamviewer"):
         log("Installing TeamViewer. The first time this takes a few minutes.")
         do_extra("services.teamviewer", True, log)
+    if not shutil.which("teamviewer"):
+        # While a change to how the computer logs in waits for a restart,
+        # what was just built only starts at that restart, TeamViewer with
+        # it. Going on here ended in "teamviewer wasn't found. Check the
+        # name, and that the drive is plugged in."
+        raise RuntimeError(
+            "TeamViewer is installed, but it can only start after the computer is "
+            "restarted, because a change to how this computer logs in is waiting for "
+            "a restart. Restart the computer, then ask for sighted help again."
+            if login_change_waiting() else
+            "TeamViewer's service is switched on, but TeamViewer isn't running on "
+            "this computer yet. Restart the computer, then ask for sighted help again.")
     subprocess.run(["teamviewer", "license", "accept"], capture_output=True)
     s = subprocess.run(["systemctl", "start", "teamviewerd"], capture_output=True, text=True)
     if s.returncode != 0:
