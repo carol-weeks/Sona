@@ -10467,9 +10467,11 @@ def run_gui(update=False, tab=None):
 
         def change_my_password(self):
             me = pwd.getpwuid(os.getuid()).pw_name
+            # Chan_ge, not _Change: Alt+C is Cancel's, and a letter that two
+            # buttons share presses neither; it only moves between them.
             got = self.form("Change my password", [
                 ("New password:", "password", ""),
-                ("Type it again:", "password", "")], ok="_Change",
+                ("Type it again:", "password", "")], ok="Chan_ge",
                 check=lambda v: None if v[0] and v[0] == v[1]
                 else "The two passwords aren't the same.")
             if got:
@@ -11190,8 +11192,10 @@ def run_gui(update=False, tab=None):
             secured = ssid in nets and nets[ssid][2] not in ("", "--")
             password = None
             if secured and ssid not in known:
+                # Co_nnect, not _Connect: Alt+C is Cancel's, and a letter that
+                # two buttons share presses neither. It went to Cancel first.
                 v = self.form(f"Connect to {ssid}", [("_Password:", "password", "")],
-                              "_Connect", lambda v: None if v[0] else "Type the password.")
+                              "Co_nnect", lambda v: None if v[0] else "Type the password.")
                 if not v:
                     return
                 password = v[0]
