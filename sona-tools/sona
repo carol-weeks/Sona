@@ -7298,11 +7298,17 @@ def run_gui(update=False, tab=None):
             speak=False is for lines that are said another way (a dialog,
             a progress message) or need not be said."""
             buf = self.messages.get_buffer()
+            # The Log follows the newest line, except while someone is
+            # reading it further up: each new line threw them back to the
+            # end, about every half minute during a build.
+            follow = (not self.messages.is_focus()
+                      or buf.get_iter_at_mark(buf.get_insert()).is_end())
             if buf.get_char_count():
                 buf.insert(buf.get_end_iter(), "\n")
             buf.insert(buf.get_end_iter(), text)
-            buf.place_cursor(buf.get_end_iter())
-            self.messages.scroll_to_mark(buf.get_insert(), 0, False, 0, 0)
+            if follow:
+                buf.place_cursor(buf.get_end_iter())
+                self.messages.scroll_to_mark(buf.get_insert(), 0, False, 0, 0)
             if speak:
                 self.speak(text)
 
@@ -7553,7 +7559,11 @@ def run_gui(update=False, tab=None):
                 more = f" Showing the first 100." if len(found) > 100 else ""
                 self.say(f"Found {len(found)} programs.{more} Space picks one to install, "
                          "T tries one.")
-                self.results.get_selected_row().grab_focus()
+                # Not if another category was opened while it searched: the
+                # focus would go to a list that isn't on the screen, and
+                # the keys would work on it unseen.
+                if self.current_id() == "find":
+                    self.results.get_selected_row().grab_focus()
             def find(log):
                 return search_all(words)
             self.work("Searching. The first search takes about 15 seconds.", find, done)
