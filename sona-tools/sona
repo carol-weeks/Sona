@@ -2923,7 +2923,17 @@ def wifi_forget(name):
 
 
 def wifi_switch(on):
-    subprocess.run(["nmcli", "radio", "wifi", "on" if on else "off"])
+    word = "on" if on else "off"
+    # Looked at, so that "Wi-Fi is on." is only said when it was switched.
+    try:
+        r = subprocess.run(["nmcli", "radio", "wifi", word], capture_output=True,
+                           text=True, errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError(f"Couldn't switch Wi-Fi {word}: the network service "
+                           "didn't answer.") from None
+    if r.returncode != 0:
+        raise RuntimeError(f"Couldn't switch Wi-Fi {word}: "
+                           + last_line(r.stderr).removeprefix("Error: "))
     return "Wi-Fi is on." if on else "Wi-Fi is off."
 
 
@@ -2999,7 +3009,17 @@ def printer_remove(name):
 
 
 def printer_default(name):
-    subprocess.run(["lpoptions", "-d", name], capture_output=True)
+    # The window calls this itself and shows what comes back, so it must
+    # not wait for ever on a printing service that doesn't answer, and what
+    # comes back says so when it didn't work.
+    try:
+        r = subprocess.run(["lpoptions", "-d", name], capture_output=True, text=True,
+                           errors="replace", timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return (f"Couldn't make {name} the printer things print to: the printing "
+                "service didn't answer.")
+    if r.returncode != 0:
+        return f"Couldn't make {name} the printer things print to: {last_line(r.stderr)}"
     return f"{name} is now the printer things print to."
 
 
