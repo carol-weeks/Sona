@@ -4473,15 +4473,22 @@ def run_gui():
             artist.grab_focus()
             ok = d.run() == Gtk.ResponseType.OK
             if ok:
+                was = cd["artist"]
                 cd["artist"] = artist.get_text().strip()
                 cd["album"] = album.get_text().strip()
                 cd["year"] = year.get_text().strip()
                 cd["disc"] = number(disc.get_text())
                 if cd["disc"] > cd.get("discs", 0):
                     cd["discs"] = 0   # how many discs the set has isn't known
+                # The names were only MusicBrainz's closest match, and the
+                # artist has been put right: its track artists go too.
+                wrong = cd.get("guess") and cd["artist"] != was
                 for t, e in zip(cd["tracks"], entries):
                     t["title"] = e.get_text().strip() or f"Track {t['number']}"
-                    if not t["artist"] or t["artist"] == "":
+                    # A track that had the album's artist follows a change
+                    # to it; one with an artist of its own (on a
+                    # compilation) keeps that.
+                    if not t["artist"] or t["artist"] == was or wrong:
                         t["artist"] = cd["artist"]
             d.destroy()
             if ok:
