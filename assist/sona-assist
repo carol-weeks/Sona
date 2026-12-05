@@ -479,44 +479,50 @@ def session():
         put_keys(keys_file, keys)
 
         # The login service: this computer only, the helpers' keys only.
-        port = free_port()
-        # What the login service says goes to a file. It has its own way
-        # into that file, which only ever adds to the end, and what is read
-        # here has another: with one shared between them, each look at the
-        # file moved the place where the service wrote next, and a line
-        # could be lost.
+        # What it says goes to a file. It has its own way into that file,
+        # which only ever adds to the end, and what is read here has
+        # another: with one shared between them, each look at the file
+        # moved the place where the service wrote next, and a line could be
+        # lost.
         log = open(os.path.join(RUN, "sshd.log"), "ab")
         said = open(os.path.join(RUN, "sshd.log"), "rb")
-        options = {
-            "Port": port, "ListenAddress": "127.0.0.1", "HostKey": host_key,
-            "AuthorizedKeysFile": keys_file, "PidFile": "none",
-            "PermitRootLogin": "prohibit-password", "AllowUsers": LOGIN,
-            "PasswordAuthentication": "no", "KbdInteractiveAuthentication": "no",
-            "UsePAM": "yes" if os.path.exists("/etc/pam.d/sshd") else "no",
-            "AllowTcpForwarding": "no", "X11Forwarding": "no", "AllowAgentForwarding": "no",
-            "PrintMotd": "no", "LogLevel": "VERBOSE",
-            # Every connection arrives through the tunnel, so they all seem
-            # to come from this computer. sshd's habit of shutting out an
-            # address after a few odd connections would shut out the helper.
-            "PerSourcePenalties": "no",
-        }
-        command = [tool("sshd"), "-D", "-e", "-f", "/dev/null"]
-        for k, v in options.items():
-            command += ["-o", f"{k}={v}"]
-        sshd = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                preexec_fn=with_session())
-        for _ in range(50):
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=1).close()
-                break
-            except OSError:
-                if sshd.poll() is not None:
+        part = b""
+        for _ in range(5):
+            port = free_port()
+            options = {
+                "Port": port, "ListenAddress": "127.0.0.1", "HostKey": host_key,
+                "AuthorizedKeysFile": keys_file, "PidFile": "none",
+                "PermitRootLogin": "prohibit-password", "AllowUsers": LOGIN,
+                "PasswordAuthentication": "no", "KbdInteractiveAuthentication": "no",
+                "UsePAM": "yes" if os.path.exists("/etc/pam.d/sshd") else "no",
+                "AllowTcpForwarding": "no", "X11Forwarding": "no",
+                "AllowAgentForwarding": "no", "PrintMotd": "no", "LogLevel": "VERBOSE",
+                # Every connection arrives through the tunnel, so they all
+                # seem to come from this computer. sshd's habit of shutting
+                # out an address after a few odd connections would shut out
+                # the helper.
+                "PerSourcePenalties": "no",
+            }
+            command = [tool("sshd"), "-D", "-e", "-f", "/dev/null"]
+            for k, v in options.items():
+                command += ["-o", f"{k}={v}"]
+            sshd = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                    preexec_fn=with_session())
+            # It is ready when it says so itself. That the port answers is
+            # no proof: another program on this computer may have taken
+            # the port a moment earlier, and would answer in its place.
+            # Then the service gives up, and another port is tried.
+            ready = f"Server listening on 127.0.0.1 port {port}.".encode()
+            for _ in range(100):
+                part += said.read()
+                if ready in part or sshd.poll() is not None:
                     break
                 time.sleep(0.1)
+            if ready in part:
+                break
+            stop(sshd)
         else:
-            pass
-        if sshd.poll() is not None:
-            why = said.read().decode("utf-8", "replace").strip().splitlines()
+            why = part.decode("utf-8", "replace").strip().splitlines()
             out("FAILED The login service didn't start: " + (why or ["no reason given"])[-1])
             return 1
 
@@ -526,11 +532,16 @@ def session():
         reason = "the help server couldn't be reached. Is the internet connected?"
         for remote in conf["ports"]:
             tunnel = subprocess.Popen(
-                [tool("ssh"), "-T", "-i", os.path.join(RUN, "client_key"),
+                # -F none: no settings but these. Neither root's own ssh
+                # settings nor the system's are read: a proxy, a shared
+                # connection that stays open afterwards or more known hosts
+                # there would make this a different tunnel.
+                [tool("ssh"), "-T", "-F", "none", "-i", os.path.join(RUN, "client_key"),
                  "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "BatchMode=yes",
                  "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30",
                  "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=20",
-                 "-o", f"UserKnownHostsFile={known}", "-o", "StrictHostKeyChecking=yes",
+                 "-o", f"UserKnownHostsFile={known}", "-o", "GlobalKnownHostsFile=/dev/null",
+                 "-o", "StrictHostKeyChecking=yes",
                  "-p", str(conf["port"]),
                  "-R", f"127.0.0.1:{remote}:127.0.0.1:{port}",
                  f"{conf['user']}@{conf['host']}"],
@@ -550,6 +561,15 @@ def session():
                 ident = plain(first.split()[1])
                 break
             error = ""
+            if not first:
+                # ssh has given up, or is about to. Its output closing and
+                # its ending are two moments: wait for the second, so that
+                # its reason is there to read. (Read too early, "that port
+                # is in use" was taken for "couldn't be reached".)
+                try:
+                    tunnel.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
             if tunnel.poll() is not None:
                 error = tunnel.stderr.read()
             stop(tunnel)
@@ -578,7 +598,7 @@ def session():
         went = re.compile(r"(?:Disconnected from|Connection closed by|Connection reset by"
                           r"|Closing connection to|Timeout, client not responding from) "
                           rf"(?:user {LOGIN} )?\S+ port (\d+)")
-        ports, part = set(), b""
+        ports = set()
 
         # Stay until told to end, the tunnel drops, or time is up.
         while clock() < end:
