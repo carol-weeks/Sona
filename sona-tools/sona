@@ -6162,6 +6162,8 @@ def root_signals():
 
     def stop(signum, frame):
         if REBUILT or os.path.realpath(SYSTEM_PROFILE) != started_with:
+            # nixos-rebuild has made the new system the one this computer
+            # starts with: leave the files as they are, and stop.
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             os.kill(os.getpid(), signal.SIGTERM)
             return
@@ -6230,8 +6232,10 @@ def one_change_at_a_time(argv):
 def as_root(argv):
     """Run this program again as root, for changes to the system."""
     if os.geteuid() == 0:
-        root_signals()
+        # In this order: once it is this change's turn, the system as it is
+        # then is what root_signals and remember go by.
         one_change_at_a_time(argv)
+        root_signals()
         remember()  # for Recent Changes
         return None
     me = os.path.realpath(sys.argv[0])
