@@ -9126,8 +9126,9 @@ def run_gui(update=False, tab=None):
                                     announce=True)
 
         def on_cats_key(self, widget, event):
-            """Right arrow opens a group, or goes into an open one; Left
-            arrow closes it, or goes from a category to its group."""
+            """Right arrow opens a group, or goes into an open one, or from
+            a category into its page; Left arrow closes a group, or goes
+            from a category to its group."""
             key = Gdk.keyval_name(event.keyval)
             if key not in ("Left", "Right", "KP_Left", "KP_Right") or not self.plain(event):
                 return False
@@ -9137,7 +9138,19 @@ def run_gui(update=False, tab=None):
             right = key in ("Right", "KP_Right")
             if row.tab_id is not None:
                 if right:
-                    return False
+                    # Into the page, at its first stop, where Tab goes too.
+                    # Left to GTK, the focus went to whatever was level
+                    # with the line: the middle of a list, or some button.
+                    page = self.page_of[row.tab_id]
+                    stop = next((w for w in page.tab_stops
+                                 if w.get_visible() and w.get_sensitive()
+                                 and not (isinstance(w, Gtk.ListBox)
+                                          and w.get_row_at_index(0) is None)), None)
+                    if isinstance(stop, Gtk.ListBox):
+                        stop = stop.get_selected_row() or stop.get_row_at_index(0)
+                    if stop is not None:
+                        stop.grab_focus()
+                    return True
                 group_row = self.group_rows[self.group_of[row.tab_id]]
                 self.cats.select_row(group_row)
                 group_row.grab_focus()
