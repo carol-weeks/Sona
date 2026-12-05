@@ -4379,15 +4379,27 @@ def new_help_key():
 
 
 def linda_running():
-    return subprocess.run(["linda", "-k"], capture_output=True).returncode == 0
+    """Whether Linda is running for this person. Also False when Linda
+    can't be asked at all (the program is missing, or doesn't answer).
+    Much of Sona Manager asks this only to know whether to speak, some of
+    it after it has marked itself as working: an error here left the
+    window on "Please wait" for good."""
+    try:
+        return subprocess.run(["linda", "-k"], capture_output=True,
+                              timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def orca_running():
     """Whether Orca, the screen reader a person can choose instead of
-    Linda, is running for them."""
-    return subprocess.run(
-        ["pgrep", "-u", str(os.getuid()), "-f", r"(^|/)(orca|\.orca-wrapped)( |$)"],
-        capture_output=True).returncode == 0
+    Linda, is running for them. False when that can't be found out."""
+    try:
+        return subprocess.run(
+            ["pgrep", "-u", str(os.getuid()), "-f", r"(^|/)(orca|\.orca-wrapped)( |$)"],
+            capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 MANAGER_PREFS = os.path.expanduser("~/.config/sona/manager.json")
