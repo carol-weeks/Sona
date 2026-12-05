@@ -2445,6 +2445,10 @@ def run():
             step_m = mpp * MAP_H / 3
             lat -= dy * step_m / 111320
             lon += dx * step_m / (111320 * math.cos(math.radians(lat)))
+            # East of 180 degrees comes -180 again. Without this the map
+            # runs off the edge of the world at the date line, and no
+            # service can say what is there.
+            lon = (lon + 180) % 360 - 180
             self.map_center = (lat, lon)
             self.map_where = ""  # the address known so far was for the old spot
             direction = {(0, -1): "north", (0, 1): "south", (1, 0): "east", (-1, 0): "west"}[(dx, dy)]
