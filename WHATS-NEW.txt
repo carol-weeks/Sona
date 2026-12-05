@@ -10,6 +10,21 @@ says.
 December 5, 2026
 ----------------
 
+- Updates and installs are quicker: Sona's own parts now come
+  ready-built. Until now every computer built Linda, the voices, Sona
+  Manager and Sona's other programs itself, at each update that touched
+  them. That took minutes on a fast computer and up to an hour on an
+  old one. Now they are built once, and your computer downloads them.
+  - Each part is signed, and your computer refuses a part that was
+    changed on the way.
+  - If the server does not answer, your computer builds the parts
+    itself, as before. Nothing breaks.
+  - The server is run by Kevin, one of Sona's developers. When your
+    computer asks it for a part, it sees your internet address, the
+    same as NixOS's own server does. Nothing else is sent.
+  - To switch this off: Sona Manager, Settings, search for ready-built,
+    and switch off the setting sona.readyBuiltParts.
+
 - When checking for updates fails because GitHub will not answer, Sona
   now says so in plain words. GitHub answers only so many requests an
   hour from one internet address, and many home connections share

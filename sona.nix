@@ -222,7 +222,7 @@ let
 in
 {
   # Sona Manager (sona-tools.nix).
-  imports = [ ./sona-tools.nix ];
+  imports = [ ./sona-tools.nix ./ready-built.nix ];
 
   # ===== Network, time and language =====
 
@@ -609,6 +609,30 @@ in
   # Allow programs that are free to use but not open source, like TeamTalk,
   # Brave, VMware, Steam and Claude Code.
   nixpkgs.config.allowUnfree = true;
+
+  # Sona's own parts that are offered ready-built (ready-built.nix): the
+  # ones NixOS's store does not have, that take time to build, and that we
+  # may pass on. Left out on purpose: TeamTalk, RS Games, the Claude app
+  # and the Windows XP look, which are not ours to hand out. Each computer
+  # goes on making those from their makers' own downloads.
+  sona.readyBuilt = [
+    linda.packages.x86_64-linux.default
+    openevv-speechd
+    rhvoice-english
+    fenrir
+    barnard
+    wine-access
+    virtual-cables
+    postroom-mail
+    sona-media-center-app
+    talking-maps-app
+    github-notifier-app
+    sona-dictate
+    sona-reader
+    sona-assist
+    pkgs.sona-station
+    sonaXkb
+  ];
 
   environment.systemPackages = [
     # Linda, from its own flake.

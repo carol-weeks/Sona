@@ -1,0 +1,101 @@
+# Fills Sona's store of ready-built parts.
+#
+# Most of a Sona computer comes ready-built from NixOS's own store of
+# packages. Sona's own parts did not: Linda, the voices, Fenrir, Sona
+# Manager and the rest were built on every computer, at install and at
+# every update that touched them, which on an old laptop can take an hour.
+# This job builds them once, here, signs them, and puts them on a server
+# where every Sona computer finds them (ready-built.nix says more, and
+# ready-built.py does the signing and uploading).
+#
+# It runs after every change to main, and after the daily version refresh.
+# Until it has finished, a computer that updates builds the changed parts
+# itself, as before: nothing waits for this job, and nothing breaks if it
+# fails.
+#
+# It needs three secrets in this repository (Settings, Secrets and
+# variables, Actions). Without them it builds, says what it would have
+# uploaded, and uploads nothing.
+#   SONA_CACHE_KEY          the secret half of the key the parts are signed
+#                           with. Its public half is in ready-built.nix.
+#   SONA_CACHE_SSH_KEY      an SSH key that may only add files to the
+#                           store's folder on the server.
+#   SONA_CACHE_KNOWN_HOSTS  the server's own SSH fingerprint, so the upload
+#                           can't be sent to another machine by mistake.
+name: Ready-built parts
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ main ]
+  # The daily refresh merges with GitHub's own token, and a merge made
+  # that way starts no "push" job. So this job also starts when that one
+  # ends.
+  workflow_run:
+    workflows: [ "Refresh versions" ]
+    types: [ completed ]
+  workflow_dispatch:
+
+# One at a time, each to its end: two uploads at once could leave a part's
+# description on the server before the part itself.
+concurrency:
+  group: ready-built
+  cancel-in-progress: false
+
+# Naming the shell makes a step fail when a command inside a pipe fails.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  fill:
+    name: Build, sign and upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    # Only here, not in someone's copy of the repository (it has no keys),
+    # and not after a refresh that failed.
+    if: >-
+      github.repository == 'chasecichorz/Sona' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    steps:
+      # Outside actions are named by their exact fingerprint, so a moved
+      # version label can't swap in different code. These are v5 and v31.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          # This job only reads; it needs no access token left behind.
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          # The store is asked first here too, so only what changed is
+          # built. (The same address and key as in ready-built.nix.)
+          extra_nix_config: |
+            extra-substituters = http://paralleledition.xyz/sona-cache
+            extra-trusted-public-keys = sona-cache-1:WsRLh2UQXZ6KZ7vphtecs3kJhcG93ymTOcyFo9JTdq0=
+            connect-timeout = 5
+      - name: Build Sona's own parts
+        run: |
+          nix build --print-build-logs --no-link --print-out-paths .#sona-ready-built | tee built
+      - name: Sign and upload what is new
+        env:
+          SONA_CACHE_KEY: ${{ secrets.SONA_CACHE_KEY }}
+          SONA_CACHE_SSH_KEY: ${{ secrets.SONA_CACHE_SSH_KEY }}
+          SONA_CACHE_KNOWN_HOSTS: ${{ secrets.SONA_CACHE_KNOWN_HOSTS }}
+        run: |
+          built=$(tail -n 1 built)
+          if [ -z "$SONA_CACHE_KEY" ] || [ -z "$SONA_CACHE_SSH_KEY" ] || [ -z "$SONA_CACHE_KNOWN_HOSTS" ]; then
+            echo "::warning::The store's keys are not in this repository's secrets, so nothing was uploaded."
+            python3 ready-built.py --built "$built" --dry-run
+            exit 0
+          fi
+          umask 077
+          mkdir -p ~/.ssh keys
+          trap 'rm -rf keys' EXIT
+          # (No line end after the signing key: Nix takes the file as it is.)
+          printf '%s' "$SONA_CACHE_KEY" > keys/signing
+          printf '%s\n' "$SONA_CACHE_SSH_KEY" > keys/upload
+          printf '%s\n' "$SONA_CACHE_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          python3 ready-built.py --built "$built" --key keys/signing \
+            --ssh-key keys/upload --port 4141 --to chase@paralleledition.xyz:.

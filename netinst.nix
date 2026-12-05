@@ -68,6 +68,9 @@ in
     # NixOS's minimal installer ISO (newest kernel, no ZFS), with no desktop
     # of its own. Everything accessible is added below.
     "${modulesPath}/installer/cd-dvd/installation-cd-minimal-new-kernel-no-zfs.nix"
+    # Sona's own parts come ready-built, so installing downloads Linda and
+    # the voices instead of building them on the new computer.
+    ./ready-built.nix
   ];
 
   networking.hostName = "sona-netinst";
