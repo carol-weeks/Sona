@@ -439,8 +439,16 @@ def ring_window(kind, ident, label):
     play(sound, wait=False)
     GLib.timeout_add_seconds(5, again)
 
+    opened = []
+
     def on_key(w, e):
-        key = Gdk.keyval_name(e.keyval).lower()
+        # This window takes the keyboard by itself, perhaps in the middle of
+        # typing. For its first second no key does anything, so that an S, a
+        # Z, Enter or Space meant for something else doesn't stop or snooze
+        # the alarm before it has been heard.
+        if not opened or time.monotonic() - opened[0] < 1:
+            return True
+        key = (Gdk.keyval_name(e.keyval) or "").lower()
         if key == "z":
             d.response(1)
             return True
@@ -460,6 +468,7 @@ def ring_window(kind, ident, label):
         d.present_with_time(GdkX11.x11_get_server_time(d.get_window()))
     except Exception:  # noqa: BLE001
         d.present()
+    opened.append(time.monotonic())
     answer = d.run()
     d.destroy()
     subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "^paplay .*" +
