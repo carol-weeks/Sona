@@ -90,14 +90,36 @@ def tool(name):
 SPEAK = False    # also speak everything, for when the screen reader is off
 
 
+def say_aloud(text, priority="text"):
+    """Hands a text to Speech Dispatcher on spd-say's input (-e), not as a
+    word on its command line. A command line can be read by every account
+    on the computer, and this may be something the person typed."""
+    # One line, and never one that starts with "!-!": spd-say takes such a
+    # line for a command to Speech Dispatcher, not for something to say.
+    text = " ".join(text.split())
+    if text.startswith("!-!"):
+        text = "! " + text[1:]
+    try:
+        said = subprocess.Popen(["spd-say", "-N", "sona-assist", "-P", priority, "-e"],
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        said.stdin.write((text + "\n").encode())
+        said.stdin.close()
+    except OSError:
+        pass
+
+
 def speak(text, wait=False):
     if QUIET or not shutil.which("spd-say"):
         return
+    if not wait:
+        say_aloud(text)
+        return
+    # Waited for: only ever sentences of this program's own.
     try:
-        cmd = ["spd-say", "-N", "sona-assist"] + (["-w"] if wait else []) + ["--", text]
-        run = subprocess.run if wait else subprocess.Popen
-        run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL)
+        subprocess.run(["spd-say", "-N", "sona-assist", "-w", "--", text],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
     except OSError:
         pass
 
@@ -724,14 +746,31 @@ def desktop_env(user):
     return min(found, key=lambda f: f[:2])[2] if found else None
 
 
+# What runuser starts, as the person: it takes the environment for their
+# program on its input, and becomes that program. The environment used to
+# go as words on the command line (env NAME=value ...), where every account
+# on the computer could read it, for as long as the program ran. It is not
+# given to runuser itself either: that runs as root, and must not be told
+# by the person's environment which libraries to load.
+BECOME = ("import json, os, sys\n"
+          "env = json.load(sys.stdin)\n"
+          "os.dup2(os.open(os.devnull, os.O_RDONLY), 0)\n"
+          "os.execvpe(sys.argv[1], sys.argv[1:], env)\n")
+
+
 def as_person(user, env, command, wait=True):
-    full = ["runuser", "-u", user, "--", "env", "-i"] + [f"{k}={v}" for k, v in env.items()]
+    full = ["runuser", "-u", user, "--", sys.executable, "-I", "-c", BECOME] + command
     if wait:
-        return subprocess.run(full + command, capture_output=True, text=True, timeout=180,
-                              stdin=subprocess.DEVNULL)
-    return subprocess.Popen(full + command, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            start_new_session=True)
+        return subprocess.run(full, input=json.dumps(env), capture_output=True, text=True,
+                              timeout=180)
+    child = subprocess.Popen(full, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True, text=True)
+    try:
+        child.stdin.write(json.dumps(env))
+        child.stdin.close()
+    except OSError:
+        pass
+    return child
 
 
 # A note among the person's own files that a help session switched Linda
@@ -1021,13 +1060,7 @@ def window(speak_itself):
             as a screen reader's would."""
             if QUIET or not self.voice or not shutil.which("spd-say"):
                 return
-            try:
-                subprocess.Popen(["spd-say", "-N", "sona-assist", "-P",
-                                  "message" if queue else "text", "--", text],
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
-            except OSError:
-                pass
+            say_aloud(text, "message" if queue else "text")
 
         def describe(self, widget):
             if isinstance(widget, Gtk.Entry):
