@@ -201,10 +201,20 @@ def load_json(path, default):
 
 def save_json(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".new"
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=1)
-    os.replace(tmp, path)
+    # A temporary file of its own for each save. With one name for all,
+    # two saves of the same file at once (the Music Library's look
+    # through the Music folder and the Audiobooks' both keep
+    # library.json) wrote into each other's, and spoiled the file.
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.new"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=1)
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.remove(tmp)   # still there only if the save failed part way
+        except OSError:
+            pass
 
 
 def load_favorites():
@@ -699,15 +709,17 @@ def scan_files(paths):
             continue
         got = cache.get(p)
         if not (isinstance(got, list) and len(got) == 2 and got[0] == mtime):
-            got = [mtime, read_tags(p)]
-        fresh[p] = got
+            got = fresh[p] = [mtime, read_tags(p)]
         out[p] = got[1]
-    # Keep what other scans (audiobooks, music) put in the cache, too.
-    cache.update(fresh)
-    try:
-        save_json(LIBRARY_CACHE, cache)
-    except OSError:
-        pass
+    # Written only when something was read afresh: with a big Music
+    # folder the file runs to megabytes, and all of it is written each
+    # time. What other scans (audiobooks, music) put in it is kept.
+    if fresh:
+        cache.update(fresh)
+        try:
+            save_json(LIBRARY_CACHE, cache)
+        except OSError:
+            pass
     return out
 
 
@@ -743,9 +755,11 @@ def list_audiobooks():
         else:
             continue
         if files:
-            tags = scan_files(files)
-            books.append({"title": title, "path": path, "files": files,
-                          "lengths": [tags.get(f, {}).get("length", 0) for f in files]})
+            books.append({"title": title, "path": path, "files": files})
+    # One look in the cache for all the books together, not one each.
+    tags = scan_files([f for b in books for f in b["files"]])
+    for b in books:
+        b["lengths"] = [tags.get(f, {}).get("length", 0) for f in b["files"]]
     return books
 
 
@@ -1837,6 +1851,7 @@ def run_gui():
             self.sleep_at = None      # when the sleep timer stops playing
             self.sleep_source = None
             self.library = None       # the Music folder's songs, once looked at
+            self.scanning = None      # set while the Music folder is looked through
             self.lib_trail = []       # where Music Library is: artist, album, search
             self.books = []
             self.cd = None            # the CD's tracks and names, once read
@@ -4010,9 +4025,32 @@ def run_gui():
             page.on_show = lambda: self.library is None and self.library_scan(False)
 
         def library_scan(self, speak):
+            if self.scanning:
+                # One look through the Music folder at a time. A second
+                # would do the same work over, and its end would throw you
+                # back to the list of artists from wherever you had got to.
+                # Coming back to a long one is told it is still going.
+                if speak or time.monotonic() - self.scanning["since"] > 2:
+                    self.scanning["told"] = True
+                    self.say("Still looking through the Music folder.")
+                return False
+            # told: something has been said about it, so its end is said too.
+            self.scanning = scan = {"told": speak, "since": time.monotonic()}
             if speak:
                 self.say("Looking for music.")
             self.fill(self.lib_list, [], "Looking at the Music folder.")
+
+            def slow():
+                # The first look at a big Music folder can take minutes
+                # (after that, what was found is kept). Not a word in all
+                # that time would leave you wondering what was going on.
+                waiting[0] = None
+                if not scan["told"] and self.current_id() == "music":
+                    scan["told"] = True
+                    self.say("Looking through the Music folder. The first time, this can "
+                             "take a while.")
+                return False
+            waiting = [GLib.timeout_add(2000, slow)]
 
             def work():
                 try:
@@ -4022,12 +4060,15 @@ def run_gui():
                 GLib.idle_add(done, songs, error)
 
             def done(songs, error):
+                self.scanning = None
+                if waiting[0]:
+                    GLib.source_remove(waiting[0])
                 self.library = songs
                 if error is not None:
                     self.say(f"Couldn't look through the Music folder: {error}")
                 self.lib_trail = [("top", None)]
                 self.library_show()
-                if speak:
+                if scan["told"]:
                     artists = len({s["artist"] for s in songs})
                     self.say(f"{len(songs)} songs by {artists} artists.")
                 return False
