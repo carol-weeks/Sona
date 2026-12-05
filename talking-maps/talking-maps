@@ -1458,7 +1458,8 @@ def run():
             self.app = app
             self.s = app.settings
             self.set_default_size(900, 680)
-            self.weather = None
+            self.weather = None      # always the selected place's, or None
+            self.weather_error = ""  # why there is none; "" while it is being fetched
             self.alerts = []
             self.found = []          # places found on the Places page
             self.near = []           # places on the Nearby page
@@ -1536,6 +1537,7 @@ def run():
                 self.from_auto = self.place()["address"]
                 self.from_entry.set_text(self.from_auto)
                 self.book.set_current_page(0)
+                set_text(self.weather_view, f"Getting the weather for {self.place()['name']}...")
                 self.refresh()
             else:
                 self.book.set_current_page(5)
@@ -1828,13 +1830,26 @@ def run():
                 return
             self.s["current"] = combo.get_active()
             self.app.save()
+            self.place_changed()
+
+        def place_changed(self):
+            """A different place is the selected one now. Forget what was
+            known about the old one, so that its weather, alerts, nearby
+            places and address are never given under the new place's name.
+            Then get the new place's weather."""
+            self.weather, self.weather_error, self.alerts = None, "", []
             self.near = []
             fill_list(self.near_list, [], "Press Find to look for places near here.")
             p = self.place()
             frm = self.from_entry.get_text()
             if not frm or frm == self.from_auto:
-                self.from_auto = p["address"]
+                self.from_auto = p["address"] if p else ""
                 self.from_entry.set_text(self.from_auto)
+            set_text(self.alerts_view, "No alerts yet.")
+            if not p:
+                set_text(self.weather_view, "No weather yet. Save a place on the Places page.")
+                return
+            set_text(self.weather_view, f"Getting the weather for {p['name']}...")
             if self.book.get_current_page() == 2:
                 self.map_home(say=False)
             self.refresh()
@@ -1856,11 +1871,18 @@ def run():
                 return w, a, aerr
 
             def done(res, err):
+                # An answer for a place that is no longer the selected one
+                # is dropped. It must never be shown or spoken under the
+                # name of the place that is selected now.
+                if self.place() != p:
+                    return
                 if err:
+                    self.weather, self.weather_error = None, why(err)
                     set_text(self.weather_view, f"Couldn't get the weather. {why(err)}")
                     self.say(why(err))
                     return
                 self.weather, self.alerts, aerr = res
+                self.weather_error = ""
                 self.show_weather(p)
                 self.show_alerts(p, aerr)
                 n = len(self.alerts)
@@ -1880,7 +1902,7 @@ def run():
                     self.alerts = a
                     self.show_alerts(p, None)
                 if w and not err:
-                    self.weather = w
+                    self.weather, self.weather_error = w, ""
                     self.show_weather(p)
             self.fill_routes()
 
@@ -1966,8 +1988,13 @@ def run():
 
         def weather_summary(self):
             p, w = self.place(), self.weather
-            if not p or not w:
+            if not p:
                 return "No weather yet."
+            if not w:
+                # Say what is going on, never another place's numbers.
+                if self.weather_error:
+                    return f"Couldn't get the weather for {p['name']}. {self.weather_error}"
+                return f"Still getting the weather for {p['name']}."
             n, u = w["now"], " degrees"
             text = f"{p['name']}: {n['text']}, {n['temp']}{u}."
             if w["days"]:
@@ -2758,6 +2785,7 @@ def run():
             self.app.save()
             self.fill_locations()
             self.say(f"Saved {name}: {p['address']}. Getting its weather.")
+            self.place_changed()
             self.app.check_all()
 
         def directions_to_found(self):
@@ -2788,12 +2816,19 @@ def run():
             i = selected(self.saved_list)
             if i is None:
                 return
+            cur = self.place()
             p = self.s["places"].pop(i)
             self.app.state["seen_alerts"].pop(place_key(p), None)
-            self.s["current"] = 0
+            # Stay on the place that was selected, unless it is the one
+            # removed: then the first place takes over, and is named.
+            self.s["current"] = next((n for n, x in enumerate(self.s["places"]) if x is cur), 0)
             self.app.save()
             self.fill_locations()
-            self.say(f"Removed {p['name']}.")
+            now = self.place()
+            if cur is p:
+                self.place_changed()
+            self.say(f"Removed {p['name']}."
+                     + (f" {now['name']} is the selected place now." if now and cur is p else ""))
 
         # ----- Settings page -----
 
