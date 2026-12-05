@@ -3664,9 +3664,11 @@ def run_gui():
             ep = self.selected_episode()
             if ep is None:
                 return
-            text = "\n".join(x for x in (
-                ep["title"], ep["date"], ep["length"] and how_long(ep["length"]),
-                "", ep["notes"] or "This episode has no notes.") if x is not None)
+            # The date and the length are left out when the feed doesn't
+            # give them (a length of 0 is a number, not a line of text).
+            head = [x for x in (ep["title"], ep["date"],
+                                ep["length"] and how_long(ep["length"])) if x]
+            text = "\n".join(head + ["", ep["notes"] or "This episode has no notes."])
             self.text_dialog(f"Notes: {ep['title']}", text)
 
         def episode_toggle_played(self):
