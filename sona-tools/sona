@@ -8889,6 +8889,27 @@ def run_gui(update=False, tab=None):
                     self.page_of[tab_id].hide()
             self.update_rows()
             self.select_category(self.current_id())
+            # Find New Software, which had the focus, may be one of them.
+            self.keep_focus()
+
+        def keep_focus(self):
+            """Don't leave the window without a keyboard focus. Hiding a
+            category takes the focus away with it, when it was on the
+            category's line or in its page, and then nothing was read and
+            the arrow keys did nothing. The focus goes to the selected line
+            of the Categories list, which says where you are now."""
+            focus = self.get_focus()
+            row = self.cats.get_selected_row()
+            if focus is not None and not (focus.get_parent() is self.cats
+                                          and focus is not row):
+                return
+            if row is None or not row.get_visible():
+                # The selected line went as well (a group's last category
+                # was hidden): the first line that is left.
+                row = next((r for r in self.cats.get_children() if r.get_visible()), None)
+                if row is not None:
+                    self.cats.select_row(row)
+            (row or self.cats).grab_focus()
 
         def update_rows(self):
             """Show the lines of the Categories list that belong there: a
@@ -8960,6 +8981,10 @@ def run_gui(update=False, tab=None):
 
         def show_tab(self, tab_id, show):
             page = self.page_of[tab_id]
+            if page.get_visible() == show and self.tab_items[tab_id].get_active() == show:
+                # Ticking the menu item, below, comes back here. It is done
+                # already; going on would say it a second time.
+                return
             visible = [t for t, p in self.page_of.items() if p.get_visible() and t != tab_id]
             if not show and not visible:
                 self.say("At least one category has to stay.")
@@ -8967,6 +8992,8 @@ def run_gui(update=False, tab=None):
                 return
             page.set_visible(show)
             self.update_rows()
+            if not show:
+                self.keep_focus()
             if self.tab_items[tab_id].get_active() != show:
                 self.tab_items[tab_id].set_active(show)
             prefs = manager_prefs()
@@ -11689,6 +11716,9 @@ def run_gui(update=False, tab=None):
     w.apply_hidden()
     if tab:
         w.go_to(tab)
+        # If the focus is in the Categories list (Find New Software is
+        # hidden), it goes to the line of the category asked for.
+        w.keep_focus()
     Gtk.main()
     return 0
 
