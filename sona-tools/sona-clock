@@ -17,8 +17,10 @@ import fcntl
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta
@@ -205,21 +207,39 @@ def chime_file(minute, hour):
     path = os.path.join(CACHE, f"westminster-{minute:02d}-{strikes:02d}.wav")
     if os.path.exists(path):
         return path
-    parts = []
+    # Made in a folder of its own, and given its name only when it is
+    # whole. Written straight to its name, a chime cut off in the making
+    # (logging out on the quarter hour) was kept and played that way for
+    # good, and two makers at once wrote over each other's notes.
+    for name in os.listdir(CACHE):
+        # (What a making that was cut off left behind, an hour or more ago.)
+        left = os.path.join(CACHE, name)
+        try:
+            if name.startswith("making-") and time.time() - os.path.getmtime(left) > 3600:
+                shutil.rmtree(left, ignore_errors=True)
+        except OSError:
+            pass
+    work = tempfile.mkdtemp(prefix="making-", dir=CACHE)
+    try:
+        parts = []
 
-    def bell(note, length, name):
-        p = os.path.join(CACHE, name)
-        subprocess.run(["sox", "-n", "-r", "44100", "-c", "1", p, "synth", str(length),
-                        "pluck", note, "pluck", note, "remix", "-", "fade", "0", str(length),
-                        str(length * 0.9), "gain", "-6"],
-                       check=True, capture_output=True)
-        return p
-    for i, phrase in enumerate(QUARTERS[minute]):
-        for j, note in enumerate(PHRASES[phrase]):
-            parts.append(bell(note, 1.4 if j == 3 else 0.7, f"n-{phrase}-{j}.wav"))
-    for _ in range(strikes):
-        parts.append(bell("E3", 1.8, "strike.wav"))
-    subprocess.run(["sox", *parts, path], check=True, capture_output=True)
+        def bell(note, length, name):
+            p = os.path.join(work, name)
+            subprocess.run(["sox", "-n", "-r", "44100", "-c", "1", p, "synth", str(length),
+                            "pluck", note, "pluck", note, "remix", "-", "fade", "0",
+                            str(length), str(length * 0.9), "gain", "-6"],
+                           check=True, capture_output=True)
+            return p
+        for i, phrase in enumerate(QUARTERS[minute]):
+            for j, note in enumerate(PHRASES[phrase]):
+                parts.append(bell(note, 1.4 if j == 3 else 0.7, f"n-{phrase}-{j}.wav"))
+        for _ in range(strikes):
+            parts.append(bell("E3", 1.8, "strike.wav"))
+        whole = os.path.join(work, "chime.wav")
+        subprocess.run(["sox", *parts, whole], check=True, capture_output=True)
+        os.replace(whole, path)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     return path
 
 
@@ -245,11 +265,13 @@ def in_quiet_hours(data, now):
     return hm >= start or hm < end
 
 
-def do_chime(data, now):
+def do_chime(data, now, minute=None):
+    """minute: the quarter whose chime to play, when it is not the one for
+    now (to try a chime out)."""
     style = data["style"]
     if style in ("chime", "both"):
         try:
-            play(chime_file(now.minute, now.hour))
+            play(chime_file(now.minute if minute is None else minute, now.hour))
         except (OSError, subprocess.CalledProcessError):
             play(find_sound(["complete", "bell"]))
     if style in ("speak", "both"):
@@ -675,12 +697,13 @@ def window():
                 got = self.ask_time("Quiet hours " + ("start" if key == "quiet_from"
                                                       else "end"), data[key])
             elif key == "test":
-                # A short quarter-hour chime, and the real time.
-                now = datetime.now()
-                if data["style"] in ("chime", "both"):
-                    play(chime_file(15, now.hour))
-                if data["style"] in ("speak", "both"):
-                    speak(f"It's {time_words(now, data['hour24'])}.")
+                # A short quarter-hour chime, and the real time. On its
+                # own, the way the chimes themselves are played: played
+                # from here, it held the whole window still until it was
+                # over, and when the chime could not be made, nothing
+                # was heard at all.
+                threading.Thread(target=do_chime, args=(data, datetime.now(), 15),
+                                 daemon=True).start()
                 return True
             # Cancelled, or the same as before: nothing to save.
             if got is None or got == data.get(key):
