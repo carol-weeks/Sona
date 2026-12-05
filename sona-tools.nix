@@ -47,6 +47,7 @@ let
       install -Dm755 sona-menu $out/bin/sona-menu
       install -Dm755 sona-sound $out/bin/sona-sound
       install -Dm755 sona-wifi $out/bin/sona-wifi
+      install -Dm755 sona-keyring $out/bin/sona-keyring
       # Talking Clock: its window in the menu, and its background part
       # (chimes, alarms, timers) from login on.
       mkdir -p $out/share/applications
@@ -103,6 +104,19 @@ let
       NoDisplay=true
       X-MATE-AutoRestart=true
       EOF
+      # With automatic login no password is typed, so a keyring with a
+      # password would ask for it at every login. This gives a new login
+      # keyring a blank password, and offers once to blank an old one's
+      # (sona-keyring). Early, before programs open the keyring. Only used
+      # when automatic login is on (below).
+      cat > $out/etc/xdg/autostart/sona-keyring.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Keyring without a password question at automatic login
+      Exec=sona-keyring login
+      NoDisplay=true
+      X-MATE-Autostart-Phase=Initialization
+      EOF
       cat > $out/etc/xdg/autostart/sona-menu-key.desktop <<EOF
       [Desktop Entry]
       Type=Application
@@ -157,7 +171,7 @@ let
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';
     postFixup = ''
-      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped; do
+      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped .sona-keyring-wrapped; do
         [ -e $out/bin/$f ] && sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/$f
       done
     '';
@@ -356,7 +370,10 @@ in
       # (sona-agent-speech), because scrolling back doesn't work well with a
       # screen reader. These are settings for everyone on the computer;
       # people's own settings files stay theirs. Claude Code also gets its
-      # screen reader mode.
+      # screen reader mode. Its newer Screen Reader Mode ("axScreenReader"),
+      # no progress bar, and no session name in the terminal's title are set
+      # in each person's own ~/.claude/settings.json instead (sona-home.nix):
+      # Claude Code only takes Screen Reader Mode from there.
       environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
         env = {
           CLAUDE_CODE_ACCESSIBILITY = "1";
@@ -390,6 +407,10 @@ in
       # day, asking in a window if there are updates).
       environment.etc."xdg/autostart/sona-update-check.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-update-check.desktop";
+      environment.etc."xdg/autostart/sona-keyring.desktop" = lib.mkIf
+        (config.services.displayManager.autoLogin.enable && !config.sona.consoleLogin) {
+          source = "${sona-manager}/etc/xdg/autostart/sona-keyring.desktop";
+        };
       environment.etc."xdg/autostart/sona-clock.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-clock.desktop";
       environment.etc."xdg/autostart/sona-welcome.desktop".source =

@@ -26,6 +26,57 @@
     fi
   '';
 
+  # Claude Code's own settings file (~/.claude/settings.json) gets:
+  # - "axScreenReader": true, Claude Code's Screen Reader Mode: flat text,
+  #   no borders or animations. Claude Code only takes this from your own
+  #   settings file, not from the settings Sona sets for everyone
+  #   (sona-tools.nix).
+  # - "terminalProgressBarEnabled": false, no progress bar in the terminal.
+  # - CLAUDE_CODE_DISABLE_TERMINAL_TITLE, so Claude Code doesn't put the
+  #   spinning circles and the session name in the terminal's title while
+  #   it thinks, where Linda would read them.
+  # Each is only added when your file doesn't have it yet, so a setting you
+  # changed yourself (for example "axScreenReader": false) stays. Nothing
+  # else in the file is touched. Only when Claude Code is installed.
+  home.activation.claudeScreenReader = ''
+    if [ -x /run/current-system/sw/bin/claude ] || [ -x "$HOME/.nix-profile/bin/claude" ] \
+        || [ -x "/etc/profiles/per-user/$USER/bin/claude" ]; then
+      ${pkgs.python3}/bin/python3 -I - "$HOME/.claude/settings.json" <<'EOF'
+    import json, os, sys, tempfile
+    path = sys.argv[1]
+    try:
+        with open(path) as f:
+            settings = json.load(f)
+    except FileNotFoundError:
+        settings = {}
+    except (OSError, ValueError) as e:
+        print(f"Sona: left {path} alone, it couldn't be read ({e}).")
+        sys.exit(0)
+    if not isinstance(settings, dict):
+        sys.exit(0)
+    changed = False
+    for key, value in (("axScreenReader", True), ("terminalProgressBarEnabled", False)):
+        if key not in settings:
+            settings[key] = value
+            changed = True
+    env = settings.get("env")
+    if env is None:
+        env = settings["env"] = {}
+    if isinstance(env, dict) and "CLAUDE_CODE_DISABLE_TERMINAL_TITLE" not in env:
+        env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] = "1"
+        changed = True
+    if changed:
+        folder = os.path.dirname(path)
+        os.makedirs(folder, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".settings.json.")
+        with os.fdopen(fd, "w") as f:
+            json.dump(settings, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+    EOF
+    fi
+  '';
+
   # Linda's add-ons that come with Sona:
   # - agentSpeech speaks AI coding helpers (Claude Code, Codex) with Linda's
   #   own voice (sona-agent-speech hands it the text).
