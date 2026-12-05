@@ -4689,10 +4689,15 @@ def run_gui():
         def say(self, text, speak=True):
             """Add a line to the Log, and have the screen reader say it."""
             buf = self.log.get_buffer()
+            # The cursor follows the newest line, except while you are in
+            # the Log reading back through it: then it stays where it is.
+            follow = (not self.log.is_focus()
+                      or buf.get_iter_at_mark(buf.get_insert()).is_end())
             if buf.get_char_count():
                 buf.insert(buf.get_end_iter(), "\n")
             buf.insert(buf.get_end_iter(), text)
-            buf.place_cursor(buf.get_end_iter())
+            if follow:
+                buf.place_cursor(buf.get_end_iter())
             if speak:
                 self.speak(text)
 
