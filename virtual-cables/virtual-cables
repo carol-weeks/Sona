@@ -35,21 +35,51 @@ TIMEOUT = 3
 
 # ---------- storage ----------
 
-def load_cables():
+def read_cables():
+    """The cables in the file, or None if there is no file, it cannot be
+    read, or it is not shaped the way save_cables writes it. The shape is
+    checked here, once, so the rest of the program can count on it."""
     try:
         with open(CONFIG_FILE) as f:
             data = json.load(f)
-        return data.get("cables", [])
     except (OSError, ValueError):
-        return []
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("cables"), list):
+        return None
+    for c in data["cables"]:
+        if not isinstance(c, dict) or not isinstance(c.get("feeds", []), list):
+            return None
+        if not all(isinstance(c.get(k), str) for k in ("id", "name", "node")):
+            return None
+        for feed in c.get("feeds", []):
+            if not isinstance(feed, dict) or not all(
+                    isinstance(feed.get(k), str) for k in ("id", "source", "desc")):
+                return None
+    return data["cables"]
+
+
+def load_cables():
+    return read_cables() or []
 
 
 def save_cables(cables):
+    """Write the file. A file that cannot be read loads as "no cables", so
+    writing over it would lose what is in it for good. It is kept under
+    another name instead, and that name is returned."""
     os.makedirs(CONFIG_DIR, exist_ok=True)
     tmp = CONFIG_FILE + ".tmp"
     with open(tmp, "w") as f:
         json.dump({"cables": cables}, f, indent=2)
+    kept = None
+    if os.path.exists(CONFIG_FILE) and read_cables() is None:
+        kept = CONFIG_FILE + ".unreadable"
+        n = 1
+        while os.path.exists(kept):  # never over one kept earlier
+            n += 1
+            kept = f"{CONFIG_FILE}.unreadable{n}"
+        os.rename(CONFIG_FILE, kept)
     os.replace(tmp, CONFIG_FILE)
+    return kept
 
 
 def find_cable(cables, cid):
@@ -510,6 +540,14 @@ def run_gui():
             d.run()
             d.destroy()
 
+        def save(self, cables):
+            """Save the cables, and say so if the old file could not be read
+            and was kept under another name."""
+            kept = save_cables(cables)
+            if kept:
+                self.say("The old cables file could not be read. "
+                         f"It was kept as {os.path.basename(kept)}.")
+
         def selected_id(self):
             row = self.listbox.get_selected_row()
             return getattr(row, "cable_id", None) if row else None
@@ -555,7 +593,7 @@ def run_gui():
             cid = f"cable{n}"
             node = "virtual_cable" if n == 1 else f"virtual_cable_{n}"
             cables.append({"id": cid, "name": name, "node": node})
-            save_cables(cables)
+            self.save(cables)
             ok, err = turn_on(unit(cid))
             if not ok:
                 self.error(f"Could not start {name}: {err}")
@@ -613,7 +651,7 @@ def run_gui():
                 self.say("Rename canceled.")
                 return
             c["name"] = name
-            save_cables(cables)
+            self.save(cables)
             for listen in (False, True):
                 if is_active(unit(cid, listen)):
                     restart(unit(cid, listen))
@@ -641,7 +679,7 @@ def run_gui():
             for f in c.get("feeds", []):
                 turn_off(feed_unit(cid, f["id"]))
             turn_off(unit(cid))
-            save_cables([x for x in cables if x["id"] != cid])
+            self.save([x for x in cables if x["id"] != cid])
             self.say(f"Deleted {c['name']}.")
             self.refresh(focus_id="", focus_index=index, take_focus=True)
 
@@ -958,7 +996,7 @@ def run_gui():
                 for f in existing:
                     turn_off(feed_unit(cid, f["id"]))
                 c["feeds"] = [f for f in feeds if f["source"] != d["source"]]
-                save_cables(cables)
+                self.save(cables)
                 self.say(f"{d['desc']} no longer feeds {c['name']}.")
             else:
                 n = 1
@@ -968,7 +1006,7 @@ def run_gui():
                 fid = f"f{n}"
                 feeds.append({"id": fid, "source": d["source"],
                               "desc": d["desc"], "monitor": d["monitor"]})
-                save_cables(cables)
+                self.save(cables)
                 if not is_active(unit(cid)):
                     turn_on(unit(cid))
                     self.update_row(cid)
