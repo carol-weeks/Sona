@@ -5817,8 +5817,8 @@ def game_setup(source, log, name=None):
                            "it. Delete or move that folder, or give the game another "
                            "name, then try again.")
     os.makedirs(gamedir)
-    open(unfinished, "w").close()
     try:
+        open(unfinished, "w").close()
         log(f"Making a Windows folder for {name}. This takes about a minute.")
         log("Progress: Making a Windows folder.")
         wine_run(["wineboot", "-i"], prefix, timeout=600)
