@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zoneinfo
 
 NAME = "Talking Maps"
 VERSION = "1.0"
@@ -276,15 +277,46 @@ def fmt_hour(h):
     return f"{(h % 12) or 12} {'AM' if h < 12 else 'PM'}"
 
 
-def fmt_local_time(iso):
-    """An ISO time from a server, as a time on this computer's clock."""
+def clock_name(zone, when=None):
+    """What to call the clock at a place when it doesn't show the same
+    time as this computer's: "Chicago time" for the zone America/Chicago.
+    "" when the two clocks agree, or when the zone isn't known."""
+    try:
+        there = (when or dt.datetime.now(dt.timezone.utc)).astimezone(zoneinfo.ZoneInfo(zone))
+    except (KeyError, ValueError, TypeError, OSError):
+        return ""
+    if there.utcoffset() == there.astimezone().utcoffset():
+        return ""
+    if "/" in zone and not zone.startswith("Etc/"):
+        return zone.rsplit("/", 1)[-1].replace("_", " ") + " time"
+    return "local time there"
+
+
+def fmt_local_time(iso, zone=None, named=True):
+    """An ISO time from a server, on the clock of the place it is about.
+    zone is that place's time zone, such as America/Chicago. Without one,
+    the time stays on the clock the server sent it on, and plain UTC goes
+    on this computer's clock. A clock that isn't this computer's is named,
+    as in "Friday 6:15 PM Chicago time", so that the time can't be taken
+    for a time here."""
     try:
         t = dt.datetime.fromisoformat(iso.replace("Z", "+00:00"))
-        if t.tzinfo:
-            t = t.astimezone()
-        return t.strftime("%A %-I:%M %p")
     except (ValueError, AttributeError):
         return iso or "unknown"
+    if not t.tzinfo:
+        return t.strftime("%A %-I:%M %p")
+    here = t.astimezone()
+    try:
+        there = t.astimezone(zoneinfo.ZoneInfo(zone))
+    except (KeyError, ValueError, TypeError, OSError):
+        if not t.utcoffset():
+            # Plain UTC and no zone to put it in: this computer's clock.
+            return here.strftime("%A %-I:%M %p") + (" by this computer's clock" if named else "")
+        there = t
+    text = there.strftime("%A %-I:%M %p")
+    if named and there.utcoffset() != here.utcoffset():
+        text += " " + (clock_name(zone, t) or "local time there")
+    return text
 
 
 def humanize(word):
@@ -521,6 +553,7 @@ def google_weather(key, lat, lon, metric):
         return ((x or {}).get("probability") or {}).get("percent")
 
     text, kind = cond(cur.get("weatherCondition"))
+    zone = (cur.get("timeZone") or {}).get("id")
     wind = cur.get("wind") or {}
     speed = (wind.get("speed") or {}).get("value")
     card = humanize((wind.get("direction") or {}).get("cardinal"))
@@ -555,15 +588,15 @@ def google_weather(key, lat, lon, metric):
             "hi": deg(d.get("maxTemperature")), "lo": deg(d.get("minTemperature")),
             "rain_chance": max(chance(day.get("precipitation")) or 0,
                                chance(night.get("precipitation")) or 0),
-            "sunrise": fmt_local_time(sun.get("sunriseTime")).split(" ", 1)[-1]
+            "sunrise": fmt_local_time(sun.get("sunriseTime"), zone, False).split(" ", 1)[-1]
             if sun.get("sunriseTime") else "",
-            "sunset": fmt_local_time(sun.get("sunsetTime")).split(" ", 1)[-1]
+            "sunset": fmt_local_time(sun.get("sunsetTime"), zone, False).split(" ", 1)[-1]
             if sun.get("sunsetTime") else "",
         })
     # The unit goes with the numbers, so that a later change of the Units
     # setting can't put the wrong name on numbers fetched before it.
     return {"now": now, "hours": hours, "days": out_days, "source": "Google Weather",
-            "unit": "°C" if metric else "°F"}
+            "unit": "°C" if metric else "°F", "zone": zone}
 
 
 def open_meteo(lat, lon, metric):
@@ -617,7 +650,7 @@ def open_meteo(lat, lon, metric):
             "sunset": fmt_hour(dd["sunset"][i][11:13]).replace(" ", ":" + dd["sunset"][i][14:16] + " "),
         })
     return {"now": now, "hours": hours, "days": days, "source": "Open-Meteo",
-            "unit": "°C" if metric else "°F"}
+            "unit": "°C" if metric else "°F", "zone": d.get("timezone")}
 
 
 def get_weather(settings, lat, lon):
@@ -633,7 +666,7 @@ def get_weather(settings, lat, lon):
     return w
 
 
-def google_alerts(key, lat, lon):
+def google_alerts(key, lat, lon, zone=None):
     d = http("https://weather.googleapis.com/v1/publicAlerts:lookup",
              {"key": key, "location.latitude": lat, "location.longitude": lon,
               "languageCode": "en"})
@@ -646,12 +679,12 @@ def google_alerts(key, lat, lon):
             "severity": humanize(a.get("severity")), "area": a.get("areaName", ""),
             "desc": a.get("description", ""),
             "instruction": " ".join(instr) if isinstance(instr, list) else str(instr),
-            "ends": fmt_local_time(a.get("expirationTime")) if a.get("expirationTime") else "",
+            "ends": fmt_local_time(a.get("expirationTime"), zone) if a.get("expirationTime") else "",
         })
     return out
 
 
-def nws_alerts(lat, lon):
+def nws_alerts(lat, lon, zone=None):
     d = http("https://api.weather.gov/alerts/active",
              {"point": f"{lat:.4f},{lon:.4f}"}, headers={"Accept": "application/geo+json"})
     out = []
@@ -664,20 +697,22 @@ def nws_alerts(lat, lon):
             "severity": (p.get("severity") or "").lower(), "area": p.get("areaDesc", ""),
             "desc": (p.get("description") or "").replace("\n", " "),
             "instruction": (p.get("instruction") or "").replace("\n", " "),
-            "ends": fmt_local_time(p.get("ends") or p.get("expires")) if (p.get("ends") or p.get("expires")) else "",
+            "ends": fmt_local_time(p.get("ends") or p.get("expires"), zone) if (p.get("ends") or p.get("expires")) else "",
         })
     return out
 
 
-def get_alerts(settings, place):
+def get_alerts(settings, place, zone=None):
     """The weather alerts for a place: a list, empty when there are none.
     None when no service covers the place. That is not the same as none,
-    and neither is a failure, which is passed on to the caller."""
+    and neither is a failure, which is passed on to the caller. zone is
+    the place's time zone when it is known; the alerts' end times are
+    given on that clock."""
     key = settings.get("google_key")
     us = (place.get("country") or "US").upper() == "US"
     if key:
         try:
-            return google_alerts(key, place["lat"], place["lon"])
+            return google_alerts(key, place["lat"], place["lon"], zone)
         except (NetError, KeyError, TypeError):
             # Inside the United States the Weather Service can still be
             # asked. Anywhere else Google was the only one to ask.
@@ -685,7 +720,7 @@ def get_alerts(settings, place):
                 raise
     if not us:
         return None
-    return nws_alerts(place["lat"], place["lon"])
+    return nws_alerts(place["lat"], place["lon"], zone)
 
 
 # ---------- places nearby ----------
@@ -1375,7 +1410,7 @@ def run():
                         werr = why(e)
                     if s["alert_severe"]:
                         try:
-                            a = get_alerts(s, p)
+                            a = get_alerts(s, p, (w or {}).get("zone"))
                         except Exception as e:  # noqa: BLE001
                             aerr = why(e)
                     places[place_key(p)] = (p, w, a, werr, aerr)
@@ -1457,7 +1492,10 @@ def run():
                                         f"{name} now: {n['text']}, {n['temp']}{unit}.")
                             else:
                                 what = wet_word(soon["kind"], soon["temp"], unit)
-                                body = (f"{what.capitalize()} is likely at {name} around {soon['label']}, "
+                                # The hour is on the clock at the place, which
+                                # is named when it isn't this computer's.
+                                when = f"{soon['label']} {clock_name(w.get('zone'))}".strip()
+                                body = (f"{what.capitalize()} is likely at {name} around {when}, "
                                         f"{soon['rain_chance']} percent chance, about "
                                         f"{soon['temp']}{unit}. Now it's {n['temp']}{unit}.")
                             self.notify(f"{what.capitalize()} at {name}", body)
@@ -1992,7 +2030,7 @@ def run():
                 except Exception as e:  # noqa: BLE001
                     werr = why(e)
                 try:
-                    a = get_alerts(s, p)
+                    a = get_alerts(s, p, (w or {}).get("zone"))
                 except Exception as e:  # noqa: BLE001
                     aerr = why(e)
                 return w, werr, a, aerr
@@ -2074,18 +2112,24 @@ def run():
             if not w:
                 return ""
             n, u = w["now"], self.unit()
+            there = clock_name(w.get("zone"))
+
+            def at(h):
+                # An hour on the clock at the place, which is named when it
+                # isn't this computer's: "3 PM Chicago time".
+                return f"{h['label']} {there}".strip()
             if n["kind"] in WET:
                 ing = "snowing" if n["kind"] == "snow" else "raining"
                 dry = next((h for h in w["hours"][1:13]
                             if h["kind"] not in WET and h["rain_chance"] < 40), None)
                 return (f"It's {ing} now, {n['temp']}{u}."
-                        + (f" It should stop around {dry['label']}." if dry else
+                        + (f" It should stop around {at(dry)}." if dry else
                            f" It looks like it will keep {ing} for a while."))
             wet = next((h for h in w["hours"][1:13]
                         if h["kind"] in WET or h["rain_chance"] >= 50), None)
             if wet:
                 return (f"{wet_word(wet['kind'], wet['temp'], u).capitalize()} is likely around "
-                        f"{wet['label']}, {wet['rain_chance']} percent "
+                        f"{at(wet)}, {wet['rain_chance']} percent "
                         f"chance, at about {wet['temp']}{u}.")
             # "No rain" when it is warm, "no rain or snow" when it is cold.
             none = wet_word("", w["days"][0]["lo"] if w["days"] else None, u)
@@ -2099,6 +2143,9 @@ def run():
         def show_weather(self, p):
             w, u = self.weather, self.unit()
             n = w["now"]
+            # The hours, sunrise and sunset are on the clock at the place.
+            # That clock is named when it isn't this computer's.
+            there = clock_name(w.get("zone"))
             lines = [f"Weather for {p['name']}", p["address"], ""]
             now = f"Now: {n['text']}, {n['temp']}{u}."
             if n["feels"] is not None and n["feels"] != n["temp"]:
@@ -2120,7 +2167,7 @@ def run():
             if self.alerts_error:
                 lines.append("The last check for weather alerts failed. See the Alerts page.")
             lines.append("")
-            lines.append("Next 12 hours:")
+            lines.append(f"Next 12 hours, {there}:" if there else "Next 12 hours:")
             for h in w["hours"][:12]:
                 lines.append(f"{h['label']}: {h['temp']}{u}, {h['text']}, {h['rain_chance']} "
                              f"percent chance of {wet_word(h['kind'], h['temp'], u)}.")
@@ -2131,7 +2178,7 @@ def run():
                 line = (f"{label}: {d['text']}. High {d['hi']}{u}, low {d['lo']}{u}. "
                         f"{d['rain_chance']} percent chance of {wet_word(d['kind'], d['lo'], u)}.")
                 if i == 0 and d.get("sunrise"):
-                    line += f" Sunrise {d['sunrise']}, sunset {d['sunset']}."
+                    line += f" Sunrise {d['sunrise']}, sunset {d['sunset']}{' ' + there if there else ''}."
                 lines.append(line)
             lines.append("")
             lines.append(f"From {w['source']}, at {dt.datetime.now().strftime('%-I:%M %p')}.")
