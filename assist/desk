@@ -25,13 +25,16 @@ checked field by field, never run, and only ever written out as JSON.
 The idea comes from Storm Dragon's SAS (git.stormux.org/storm/sas).
 """
 
+import fcntl
 import json
 import os
 import re
 import secrets
 import select
 import shlex
+import signal
 import socket
+import subprocess
 import sys
 import time
 
@@ -39,7 +42,11 @@ HOME = os.path.expanduser("~/sona-assist")
 REQUESTS = os.path.join(HOME, "requests")
 PORTS = range(42200, 42220)     # the tunnel ports a Sona computer may use
 MAX_WAITING = 8                 # requests at once; more are turned away
-MAX_SECONDS = 4 * 3600          # no request or session lasts longer
+# No request or session lasts longer than four hours. The Sona computer
+# counts them too; the two minutes more here leave it to that computer to
+# end it, and to say "four hours have passed" and not "the connection to
+# the help server was lost".
+MAX_SECONDS = 4 * 3600 + 120
 LIMITS = {"need": 500, "contact": 200, "name": 60, "sona": 80}
 HOSTKEY = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]{60,100}={0,2}$")
 ID = re.compile(r"^[0-9a-f]{8}$")
@@ -69,20 +76,123 @@ def tunnel_is_up(port):
         return False
 
 
-def waiting():
+def key_served(port):
+    """The host key that whatever listens on this tunnel port shows, as
+    "ssh-ed25519 AAAA...". "" if it shows none within a few seconds; None
+    if this server has no way to look (no ssh-keyscan)."""
     try:
-        return sorted(n[:-5] for n in os.listdir(REQUESTS) if n.endswith(".json"))
+        out = subprocess.run(["ssh-keyscan", "-T", "5", "-t", "ed25519", "-p", str(port),
+                              "127.0.0.1"], stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, errors="replace", timeout=10).stdout
+    except subprocess.TimeoutExpired:
+        return ""
+    except OSError:
+        return None
+    for line in out.splitlines():
+        words = line.split()
+        if len(words) == 3 and words[1] == "ssh-ed25519":
+            return " ".join(words[1:])
+    return ""
+
+
+def read(ident):
+    """The request with this number, or None."""
+    try:
+        with open(os.path.join(REQUESTS, ident + ".json")) as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def forget(ident):
+    for end in (".json", ".accepted"):
+        try:
+            os.remove(os.path.join(REQUESTS, ident + end))
+        except OSError:
+            pass
+
+
+def left_behind(ident):
+    """Whether a request has lost its owner: the desk client that wrote it
+    is gone without removing it (the server was restarted, or it was
+    killed). Its owner keeps the file locked for as long as it lives, so a
+    file that can be locked here has none. A request written by a desk
+    from before this was done is not locked; that one goes by its age."""
+    try:
+        fd = os.open(os.path.join(REQUESTS, ident + ".json"), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        if not (read(ident) or {}).get("held"):
+            return time.time() - os.fstat(fd).st_mtime > MAX_SECONDS + 600
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False                # locked: its owner is alive
+    finally:
+        os.close(fd)
+
+
+def waiting():
+    """The numbers of the requests that are waiting. Whatever was left
+    behind is cleared away on the way, so that it is not shown to helpers
+    for ever, nor counted until nobody else may ask."""
+    try:
+        idents = sorted(n[:-5] for n in os.listdir(REQUESTS) if n.endswith(".json"))
     except OSError:
         return []
+    for ident in idents:
+        if left_behind(ident):
+            forget(ident)
+    return [i for i in idents if os.path.exists(os.path.join(REQUESTS, i + ".json"))]
+
+
+def admission(seconds=45):
+    """The lock that lets one newcomer at a time be checked, as an open
+    file to close when done; None if it could not be had in time."""
+    try:
+        fd = os.open(os.path.join(HOME, "admission.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return None
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            if time.monotonic() > end:
+                os.close(fd)
+                return None
+            time.sleep(0.2)
+
+
+def first_line():
+    """The request: one line, all of it within a minute; None if it takes
+    longer. (A minute for its first byte alone let a line that never
+    ended keep this program, and its place on the server, for ever.)"""
+    os.set_blocking(0, False)
+    raw, end = b"", time.monotonic() + 60
+    while b"\n" not in raw and len(raw) <= 4096:
+        left = end - time.monotonic()
+        if left <= 0 or not select.select([0], [], [], left)[0]:
+            return None
+        try:
+            more = os.read(0, 4097)
+        except BlockingIOError:
+            continue
+        if not more:
+            break
+        raw += more
+    return raw.split(b"\n")[0]
 
 
 def client():
     os.makedirs(REQUESTS, mode=0o700, exist_ok=True)
-    ready, _, _ = select.select([sys.stdin], [], [], 60)
-    if not ready:
+    raw = first_line()
+    if raw is None:
         say("error took too long")
         return 1
-    raw = sys.stdin.buffer.readline(4097)
     if len(raw) > 4096:
         say("error too long")
         return 1
@@ -99,34 +209,84 @@ def client():
     if not isinstance(port, int) or isinstance(port, bool) or port not in PORTS:
         say("error bad port")
         return 1
-    if not isinstance(hostkey, str) or not HOSTKEY.match(hostkey):
+    if not isinstance(hostkey, str) or not HOSTKEY.fullmatch(hostkey):
         say("error bad key")
         return 1
-    if len(waiting()) >= MAX_WAITING:
+    # One newcomer at a time from here until its request is in place: two
+    # asking at once must not both pass the checks below and so go past
+    # MAX_WAITING, or take the same line. Not waited on for ever: the
+    # checks can take some seconds each, and someone holding this up is
+    # told the desk is busy. (Let go when this program ends, or below.)
+    gate = admission()
+    if gate is None:
+        say("error busy")
+        return 1
+    idents = waiting()
+    if len(idents) >= MAX_WAITING:
         say("error busy")
         return 1
     if not tunnel_is_up(port):
         say("error no tunnel")
         return 1
+    # The key a request names has to be the key its port serves. A request
+    # that names someone else's port with a key of its own is turned away
+    # here, and not left for the helper's computer to stumble on. (If the
+    # port shows no key in time, the request is let through: the helper's
+    # computer checks the key again when it connects.)
+    served = key_served(port)
+    if served and served != hostkey:
+        say("error wrong key for that line")
+        return 1
+    # Where this request comes from, as sshd tells it.
+    address = (os.environ.get("SSH_CONNECTION") or "").split()[:1]
+    for ident in idents:
+        other = read(ident) or {}
+        if address and other.get("address") == address[0] and served is not None:
+            # One waiting request for each address, so that one computer
+            # can't fill the desk. But a person whose connection dropped
+            # must be able to ask again at once, though their first
+            # request may still be here: so the first one only counts if
+            # its tunnel still answers with its key. If not, it goes.
+            theirs = served if other.get("port") == port else key_served(other.get("port"))
+            if theirs == other.get("hostkey"):
+                say("error one request per address at a time")
+                return 1
+            forget(ident)
+            continue
+        if other.get("port") == port:
+            # One line, one request. The other one is only cleared away if
+            # it is plainly left over: written by a desk from before
+            # requests were locked, and for another key than the line
+            # serves now.
+            if other.get("held") or served != hostkey or other.get("hostkey") == hostkey:
+                say("error that line is taken")
+                return 1
+            forget(ident)
     request = {k: clean(got.get(k), n) for k, n in LIMITS.items()}
     ident = secrets.token_hex(4)
     request.update(id=ident, port=port, hostkey=hostkey, time=int(time.time()))
     path = os.path.join(REQUESTS, ident + ".json")
     accepted = os.path.join(REQUESTS, ident + ".accepted")
     try:
+        # Locked before it is there to be seen, and for as long as this
+        # program lives, however it ends: see left_behind().
         fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(request, f)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.write(fd, json.dumps(dict(request, held=True, address="".join(address))).encode())
         os.replace(path + ".new", path)
+        os.close(gate)
         say("queued " + ident)
         told = False
-        end = time.time() + MAX_SECONDS
-        while time.time() < end:
+        end = time.monotonic() + MAX_SECONDS
+        while time.monotonic() < end:
             # The person's computer keeps this connection open. When it
             # closes (they stopped, or the network went), the request goes.
-            ready, _, _ = select.select([sys.stdin], [], [], 2)
-            if ready and not sys.stdin.buffer.read1(4096):
-                break
+            ready, _, _ = select.select([0], [], [], 2)
+            try:
+                if ready and not os.read(0, 4096):
+                    break
+            except BlockingIOError:
+                pass
             if not told and os.path.exists(accepted):
                 try:
                     with open(accepted) as f:
@@ -150,11 +310,11 @@ def watch():
     while True:
         now = set(waiting())
         for ident in sorted(now - known):
-            try:
-                with open(os.path.join(REQUESTS, ident + ".json")) as f:
-                    request = json.load(f)
-            except (OSError, ValueError):
+            request = read(ident)
+            if request is None:
                 continue
+            for note in ("held", "address"):        # the desk's own notes
+                request.pop(note, None)
             request["event"] = "new"
             say(json.dumps(request))
             known.add(ident)
@@ -168,7 +328,7 @@ def watch():
 
 
 def accept(ident, name):
-    if not ID.match(ident) or ident not in waiting():
+    if not ID.fullmatch(ident) or ident not in waiting():
         print("That request is no longer waiting.")
         return 1
     with open(os.path.join(REQUESTS, ident + ".accepted"), "w") as f:
@@ -195,6 +355,10 @@ def main():
     # In authorized_keys, a Sona computer's key is tied to "desk client"
     # and a helper's key to "desk helper", so neither can run anything
     # else. A helper says which of watch and accept it wants.
+    # Told to go (the server is restarting, say): leave by the door, so
+    # that a request is removed on the way out.
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, lambda *a: sys.exit(0))
     args = sys.argv[1:]
     if args == ["helper"]:
         args = asked()
