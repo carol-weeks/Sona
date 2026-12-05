@@ -5521,6 +5521,11 @@ def fingerprint(args):
 
 GAMES_DIR = os.path.expanduser("~/Games")
 GAME_CONFIG = "sona-game.json"
+# In a game's folder for as long as it is being set up. A setup that was
+# cut short (Sona Manager closed while the game's installer was open, the
+# power going) leaves the folder without the game's file; this is how the
+# next try knows the folder is Sona's own leftover and may be cleared away.
+GAME_UNFINISHED = ".sona-setting-up"
 # Programs in a game folder that aren't the game itself.
 NOT_THE_GAME = re.compile(
     r"unins|uninst|setup|install|update|patch|crash|report|redist|vcredist|"
@@ -5615,10 +5620,9 @@ def load_game(slug):
 
 
 def save_game(slug, info):
-    path = os.path.join(GAMES_DIR, slug, GAME_CONFIG)
-    with open(path, "w") as f:
-        json.dump(info, f, indent=2)
-        f.write("\n")
+    # In one step: a game whose file was cut off half-written is gone from
+    # the list, and can then be neither played nor removed.
+    write_file(os.path.join(GAMES_DIR, slug, GAME_CONFIG), json.dumps(info, indent=2) + "\n")
 
 
 def games():
@@ -5666,11 +5670,24 @@ def game_setup(source, log, name=None):
     name = (name or game_name_from(source)).strip()
     slug = game_slug(name)
     base = os.path.join(GAMES_DIR, slug)
-    if os.path.exists(base):
-        raise RuntimeError(f"{name} is already set up. Remove it first to set it up again.")
     prefix = os.path.join(base, "prefix")
     gamedir = os.path.join(base, "game")
+    unfinished = os.path.join(base, GAME_UNFINISHED)
+    if os.path.exists(os.path.join(base, GAME_CONFIG)):
+        raise RuntimeError(f"{name} is already set up. Remove it first to set it up again.")
+    if os.path.exists(unfinished) and not (os.path.realpath(source) + os.sep).startswith(
+            os.path.realpath(base) + os.sep):
+        # What a setup that was cut short left behind. It is in no list, so
+        # it could not be removed, and it stood in the way of trying again.
+        subprocess.run(["wineserver", "-k"], env=wine_env(prefix))
+        shutil.rmtree(base, ignore_errors=True)
+    if os.path.exists(base):
+        # Not Sona's to delete: it may be a folder the person made.
+        raise RuntimeError(f"There is already a folder {base}, but no game is set up in "
+                           "it. Delete or move that folder, or give the game another "
+                           "name, then try again.")
     os.makedirs(gamedir)
+    open(unfinished, "w").close()
     try:
         log(f"Making a Windows folder for {name}. This takes about a minute.")
         log("Progress: Making a Windows folder.")
@@ -5728,6 +5745,10 @@ def game_setup(source, log, name=None):
         subprocess.run(["wineserver", "-k"], env=wine_env(prefix))
         shutil.rmtree(base, ignore_errors=True)
         raise
+    try:
+        os.remove(unfinished)
+    except OSError:
+        pass  # the game's file is there, and that is what counts
     return (f"{name} is set up. Find it in the menu under Games, or in Sona Manager's "
             "Audio Games.", slug, found)
 
