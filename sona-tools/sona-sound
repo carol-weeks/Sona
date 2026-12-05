@@ -46,13 +46,34 @@ def pactl(*args):
 
 
 def outputs():
-    """The sound outputs: a list of {"name", "description"}."""
+    """The sound outputs: a list of {"name", "description"}.
+
+    Only sound cards: an output a program makes for itself, such as a
+    virtual cable, is left out, because nothing is heard through it. pactl
+    marks the real ones HARDWARE (or NETWORK, a speaker on the network).
+    The output in use now stays in whatever it is. When pactl marks none
+    at all, every output stays in: better a cable among the choices than
+    no choices."""
     try:
         sinks = json.loads(pactl("-f", "json", "list", "sinks") or "[]")
     except ValueError:
         return []
-    return [{"name": s["name"], "description": s.get("description") or s["name"]}
-            for s in sinks if s.get("name")]
+    sinks = [s for s in sinks if isinstance(s, dict) and s.get("name")]
+
+    def marks(s):
+        flags = s.get("flags") or []
+        try:
+            return set(flags.split() if isinstance(flags, str) else flags)
+        except TypeError:
+            return set()
+
+    cards = [s["name"] for s in sinks if {"HARDWARE", "NETWORK"} & marks(s)]
+    if cards:
+        here = current()
+        sinks = [s for s in sinks if s["name"] in cards or s["name"] == here]
+    found = [{"name": s["name"], "description": s.get("description") or s["name"]}
+             for s in sinks]
+    return found
 
 
 def wait_for_sound(longest=20):
