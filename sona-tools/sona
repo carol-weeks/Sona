@@ -183,8 +183,10 @@ def run_logged(cmd, log, codes=False, timeout=None, env=None):
     error: a download on a connection that went dead would otherwise wait
     for ever."""
     import threading
+    # errors="replace": one byte in a build's output that isn't proper text
+    # must not stop the reading here, with the command left running.
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, bufsize=1, env=env)
+                         text=True, errors="replace", bufsize=1, env=env)
     late = threading.Event()
 
     def stop():
@@ -2442,7 +2444,9 @@ CHASSIS = {3: "desktop", 4: "desktop", 6: "desktop", 7: "tower", 8: "portable",
 
 def read(path, default=""):
     try:
-        with open(path) as f:
+        # errors="replace": some computers' makers fill their name and
+        # model (/sys/class/dmi) with bytes that aren't text.
+        with open(path, errors="replace") as f:
             return f.read().strip()
     except OSError:
         return default
@@ -2458,7 +2462,8 @@ def run_text(cmd, timeout=10, late=""):
     nothing here finds the words it looks for. (C.UTF-8 and not C: with C,
     CUPS still follows an LC_MESSAGES that is set.)"""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                              timeout=timeout,
                               env=dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C")).stdout
     except subprocess.TimeoutExpired:
         return late
