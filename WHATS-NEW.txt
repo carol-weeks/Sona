@@ -10,6 +10,29 @@ says.
 December 5, 2026
 ----------------
 
+- Virtual Cables got eleven fixes, from a review of its code:
+  - What it has to say is now spoken by the screen reader ("Added
+    Virtual Cable", "Could not start", and the rest). Before, messages
+    were only written in the Messages box, and heard by nobody who did
+    not go and look there.
+  - A list with nothing in it can be reached and says so: "No cables.
+    Press Control+N to add one." Control+N adds a cable from anywhere
+    in the window.
+  - The focus is no longer lost when the program or device you are on
+    stops or is unplugged. It moves to the next line and says what
+    went, for example "Firefox stopped."
+  - Refresh leaves the focus where it is.
+  - The volume keys work on a volume that was boosted above 100
+    percent. Before, such a volume could not be turned down.
+  - If the sound system or systemd stops answering, the window no
+    longer freezes: it waits a few seconds and says what did not
+    answer.
+  - A damaged cables file no longer stops the window opening, and is
+    not thrown away: it is kept beside the new one, and the window
+    says so.
+  - Deleting a cable no longer leaves its unit being started again
+    every two seconds for ever.
+
 - Starting the computer no longer sometimes sits silent for five
   minutes. Now and then Sona waited five minutes before logging in, with
   no desktop and no speech for all that time. In our tests it happened
