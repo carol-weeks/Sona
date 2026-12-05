@@ -3750,7 +3750,8 @@ def sound_packs():
             try:
                 c.read(index, encoding="utf-8")
                 found[n] = c.get("Sound Theme", "Name", fallback=n)
-            except configparser.Error:
+            except (configparser.Error, UnicodeDecodeError):
+                # (Not UTF-8: one such pack must not empty the whole list.)
                 found[n] = n
     return sorted(found.items(), key=lambda kv: kv[1].lower())
 
