@@ -37,6 +37,10 @@ December 5, 2026
   more, at any start or update. This happened to the two documents on
   the Desktop after Restore My Files.
 
+- The keyring is made once for a new account. Since yesterday's change
+  a new account got another empty keyring at every login. Accounts that
+  were there before were not affected.
+
 - The welcome tour named the wrong key for showing the desktop. It is
   Super+D (the Windows key and D).
 
