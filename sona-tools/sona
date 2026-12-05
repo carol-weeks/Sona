@@ -9252,12 +9252,14 @@ def run_gui(update=False, tab=None):
                 self.say("Pick one in the list first.")
                 return
             if kind == "output":
-                self.background(lambda: sound_test(name), lambda r, e: None)
+                self.background(lambda: sound_test(name), lambda r, e: e and self.say(
+                    "The test sound couldn't be played: " + r))
             else:
                 self.tell("After you press OK, say something for four seconds. Then "
                           "you will hear it played back.")
                 self.background(lambda: mic_test(name), lambda r, e: self.say(
-                    "That was the microphone test."))
+                    "The microphone test didn't work: " + r if e
+                    else "That was the microphone test."))
 
         def on_speak_toggled(self, w):
             prefs = load_json(MANAGER_PREFS, {})
@@ -10468,18 +10470,24 @@ def run_gui(update=False, tab=None):
                 ("Download the selected one", self.vmware_download_selected),
                 ("Download all of them", lambda: self.vmware_download(["all"])),
                 ("Remove the downloaded tools", self.vmware_delete),
-                ("Look again", self.refresh_vmware)])
+                ("Look again", lambda: self.refresh_vmware(True))])
             page.on_show = self.refresh_vmware
             self.add_tab(page, "VMware Guest Tools", [self.vmware_list] + btns, "vmware")
 
-        def refresh_vmware(self):
+        def refresh_vmware(self, announce=False):
             keep = self.selected(self.vmware_list)
+            discs = vmware_status()
             self.fill(self.vmware_list, [
                 (name, f"{guests}, {mb} megabytes, "
                        + ("downloaded" if here else "not downloaded"))
-                for name, guests, mb, usual, here in vmware_status()])
+                for name, guests, mb, usual, here in discs])
             if keep:
                 self.reselect(self.vmware_list, keep)
+            if announce:
+                # From the Look again button, which was silent otherwise.
+                self.say(f"Guest tools discs: {len(discs)}, downloaded: "
+                         f"{sum(1 for disc in discs if disc[4])}." if discs
+                         else "VMware is switched off on this computer.")
 
         def vmware_download(self, which):
             if not self.need_installed():
@@ -10664,12 +10672,13 @@ def run_gui(update=False, tab=None):
                             True, True, 0)
             self.keyed(self.hw_problems, {"Return": self.hw_fix, "KP_Enter": self.hw_fix})
             btns = self.buttons(page, [("Fix the selected problem", self.hw_fix),
-                                       ("Check again", self.refresh_hardware)])
+                                       ("Check again",
+                                        lambda: self.refresh_hardware(True))])
             page.on_show = self.refresh_hardware
             self.add_tab(page, "Hardware", [self.hw_problems, self.hw_list] + btns,
                          "hardware")
 
-        def refresh_hardware(self):
+        def refresh_hardware(self, announce=False):
             def read():
                 return hardware_findings(), hardware_overview()
 
@@ -10683,6 +10692,13 @@ def run_gui(update=False, tab=None):
                                              for f in found]
                           or [("", "No problems found.")])
                 self.fill(self.hw_list, [(str(i), r) for i, r in enumerate(overview)])
+                if announce:
+                    self.say(f"Found {len(found)} problem{'s' if len(found) != 1 else ''}."
+                             if found else "No problems found.")
+            if announce:
+                # From the Check again button: say that it started, and
+                # above how it ended, so the button is never silent.
+                self.say("Checking the hardware.")
             self.background(read, done)
 
         def hw_fix(self):
@@ -11375,6 +11391,7 @@ def run_gui(update=False, tab=None):
             if self.ask(f"Stop starting {item[1]} at login, and take it off this list?"):
                 startup_remove(f)
                 self.refresh_startup()
+                self.say(f"{item[1]} is removed. It does not start at login now.")
 
         # ----- Disk Space category -----
         def build_disk(self):
@@ -11494,11 +11511,14 @@ def run_gui(update=False, tab=None):
             self.health_results = []
 
         def run_health(self):
+            # Said as well as shown: the note is a label no key reaches.
             self.health_note.set_text("Checking. This takes a few seconds.")
+            self.say("Checking. This takes a few seconds.")
 
             def done(results, error):
                 if error:
                     self.health_note.set_text("The check failed: " + results)
+                    self.say("The check failed: " + results)
                     return
                 self.health_results = results
                 self.fill(self.health, [(i, f"{r}: {w}" + (f" {a}" if a else ""))
