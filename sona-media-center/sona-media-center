@@ -571,7 +571,11 @@ def opml_write(path, subscriptions):
 def safe_name(text):
     """A file or folder name made from a title."""
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", text).strip(" .")
-    return re.sub(r"\s+", " ", name)[:100] or "Untitled"
+    name = re.sub(r"\s+", " ", name)[:100]
+    # A name can be 255 bytes long, not 255 letters, and a letter can take
+    # up to four bytes (Japanese takes three). 180 leaves room for what
+    # gets added: the ending, ".part" while downloading, a number.
+    return name.encode("utf-8", "ignore")[:180].decode("utf-8", "ignore") or "Untitled"
 
 
 def download_path(podcast_title, episode, taken=()):
