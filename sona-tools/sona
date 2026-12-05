@@ -6003,10 +6003,66 @@ def root_signals():
     signal.signal(signal.SIGTERM, stop)
 
 
+# Held by the part that changes the system, as root, for as long as it runs.
+LOCK_FILE = "/run/sona-manager.lock"
+LOCK = None
+# What that part also does without touching the system's own files and
+# versions. These don't wait for a change that is being made: an update
+# must not keep anyone from changing a password, adding a printer or
+# ending sighted help.
+UNLOCKED = {"password", "passwd", "printer-find", "printer-add", "printer-remove",
+            "vmware-tools", "clean-schedule"}
+
+
+def one_change_at_a_time(argv):
+    """Two changes to the system must not be made at once (an update that
+    is still building, and a program added from a second window). Each
+    keeps the files as they were when it started and puts them back if its
+    build fails, which would undo what the other one did, and only one new
+    system can be switched to at a time: the other's switch fails.
+
+    Asked by a person (sudo, or the password window), a second change is
+    turned down at once, with the reason. Started by a timer (the nightly
+    update, the scheduled cleaning), it waits its turn, for an hour at
+    most. The lock goes when this program ends, however it ends, so one
+    that was killed can't leave it behind."""
+    global LOCK
+    import fcntl
+    import time
+    if LOCK is not None or argv[0] in UNLOCKED or argv[:2] == ["face", "add"] or (
+            argv[0] in ("sighted-help", "sightedhelp") and argv[1:2] in (["stop"], ["off"])):
+        return
+    try:
+        fd = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        # No lock to be had. Making the change is better than refusing
+        # every change.
+        return
+    person = "SUDO_USER" in os.environ or "PKEXEC_UID" in os.environ
+    waited = 0
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if person or waited >= 3600:
+                os.close(fd)
+                raise RuntimeError("The system is still being changed: an update or "
+                                   "another change is running. Wait until it is done, "
+                                   "then try again.") from None
+            if not waited:
+                print_safely("Another change to the system is being made. Waiting for "
+                             "it to finish.")
+            time.sleep(5)
+            waited += 5
+    LOCK = fd
+
+
 def as_root(argv):
     """Run this program again as root, for changes to the system."""
     if os.geteuid() == 0:
         root_signals()
+        one_change_at_a_time(argv)
         remember()  # for Recent Changes
         return None
     me = os.path.realpath(sys.argv[0])
