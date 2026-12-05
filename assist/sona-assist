@@ -42,6 +42,7 @@ this program as SAS-LICENSE.txt).
 
 import ctypes
 import datetime
+import fcntl
 import json
 import os
 import pwd
@@ -62,6 +63,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 # program when installed. (Tests name another folder.)
 SHARE = os.environ.get("SONA_ASSIST_SHARE") or os.path.join(HERE, "..", "share", "sona-assist")
 RUN = "/run/sona-assist"
+SESSION_PID = "/run/sona-assist-session.pid"
 LOGIN = "root"          # who a helper is, on the login service of a session
 MAX_SECONDS = 4 * 3600
 # How much of each answer the help desk keeps (assist/desk has the same).
@@ -459,6 +461,16 @@ def session():
     if os.geteuid() != 0:
         out("FAILED This part needs to run as the administrator.")
         return 1
+    with open(SESSION_PID + ".lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            out("FAILED A help session is already running on this computer.")
+            return 1
+        return run_session(out)
+
+
+def run_session(out):
     conf = settings()
     request = json.loads(sys.stdin.readline() or "{}")
     # Cut to what the help desk keeps anyway, as plain text. Sent whole, a
@@ -483,6 +495,12 @@ def session():
     # Control+Z would only freeze this part, with the tunnel still open.
     signal.signal(signal.SIGTSTP, signal.SIG_IGN)
     try:
+        # Keep the PID readable to Sona Manager without exposing the
+        # private files in RUN.
+        with open(SESSION_PID + ".new", "w") as f:
+            f.write(f"{os.getpid()} {started(os.getpid())}\n")
+        os.chmod(SESSION_PID + ".new", 0o644)
+        os.replace(SESSION_PID + ".new", SESSION_PID)
         # Linda Remote that an earlier session switched on and never got to
         # switch off (the power went, say) goes off now. If that fails, it
         # is tried again at the end, and then the person is told.
@@ -692,6 +710,10 @@ def session():
         remote_on = ((os.path.exists(os.path.join(RUN, "desktop")) or remote_noted(person))
                      and not remote_off())
         shutil.rmtree(RUN, ignore_errors=True)
+        try:
+            os.unlink(SESSION_PID)
+        except FileNotFoundError:
+            pass
         if remote_on:
             out("REMOTEON")
         out("ENDED")

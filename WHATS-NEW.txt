@@ -10,6 +10,10 @@ says.
 December 5, 2026
 ----------------
 
+- Sona Assist handles interrupted connections and closed terminals more
+  reliably. If a help session leaves Linda Remote on, Sona tries to
+  switch it off again at your next desktop login.
+
 - Sona Media Center got 21 fixes, from a review of all of its code.
   The ones you are most likely to notice:
   - A podcast episode or radio recording that stops because the

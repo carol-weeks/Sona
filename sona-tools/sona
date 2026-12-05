@@ -4447,6 +4447,33 @@ def restart_linda(change, log):
     return was_running
 
 
+ASSIST_REMOTE_NOTE = os.path.expanduser("~/.config/sona/assist-remote")
+ASSIST_SESSION_PID = "/run/sona-assist-session.pid"
+
+
+def assist_session_active():
+    try:
+        with open(ASSIST_SESSION_PID) as f:
+            pid, started = f.read().split()
+        with open(f"/proc/{int(pid)}/stat") as f:
+            fields = f.read().rpartition(")")[2].split()
+        return fields[0] != "Z" and fields[19] == started
+    except FileNotFoundError as e:
+        # The session may still be starting, or predate the public PID.
+        return e.filename == ASSIST_SESSION_PID and os.path.isdir("/run/sona-assist")
+    except (OSError, ValueError, IndexError):
+        return True
+
+
+def clear_interrupted_assist():
+    if os.path.lexists(ASSIST_REMOTE_NOTE) and not assist_session_active():
+        try:
+            get_help(False, lambda message: print(message, file=sys.stderr))
+        except (OSError, RuntimeError) as e:
+            print(f"sona: couldn't switch off Linda Remote after Sona Assist: {e}",
+                  file=sys.stderr)
+
+
 def get_help(on, log, key=None):
     """Switch help through Linda Remote on or off. key is only given by
     Sona Assist, when a helper who is already connected sets the key they
@@ -4479,6 +4506,10 @@ def get_help(on, log, key=None):
                 "else: whoever has it can control this computer until you stop. "
                 "When you're done, choose Stop Getting Help. The key stops "
                 "working then.")
+    try:
+        os.unlink(ASSIST_REMOTE_NOTE)
+    except FileNotFoundError:
+        pass
     return ("Linda Remote won't connect by itself any more, and the key you gave out "
             "no longer works.")
 
@@ -5029,6 +5060,7 @@ def notify_at_login():
     who never log out still hear about updates; those later checks only
     speak up when there is something to install."""
     import time
+    clear_interrupted_assist()
     note_session_system()
     try:
         accounts = cloud_accounts()  # keeps the Google Drive note in the Cloud folder
