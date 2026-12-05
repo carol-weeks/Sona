@@ -1364,8 +1364,12 @@ def screens():
         m = re.match(r"^\s+v: .* total\s+(\d+)", line)
         if m and mode and mode["h"]:
             exact = mode["clock"] / (mode["h"] * int(m.group(1)))
-            # MATE's monitors.xml keeps whole Hz, cut off, not rounded.
-            mate = int(int(exact * 1000) / 1000)
+            # MATE's monitors.xml keeps whole Hz, rounded to the nearest
+            # (59.94 is 60, 164.83 is 165), as MATE's own library names the
+            # mode. Cut off instead (59, 164), the rate matched none of
+            # MATE's, and at the next login MATE took the first mode of
+            # that size, whatever rate had been chosen.
+            mate = int(exact + 0.5)
             entry = (mode["size"], round(exact, 2), mate, mode["preferred"])
             if entry[:2] not in [e[:2] for e in cur["modes"]]:
                 cur["modes"].append(entry)
@@ -1417,7 +1421,7 @@ def save_screens(state, path=None):
         for size, rate, mate, _ in s["modes"]:
             if size == s["mode"] and rate == s["rate"]:
                 return mate
-        return int(s["rate"] or 60)
+        return int((s["rate"] or 60) + 0.5)
 
     def screens_key(outputs):
         return sorted(outputs)
