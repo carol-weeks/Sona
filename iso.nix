@@ -24,6 +24,12 @@
   # linuxPackages_latest), so it's left out.
   boot.supportedFilesystems.zfs = lib.mkForce false;
 
+  # NixOS's installer starts the helper for Xen servers (XenServer and
+  # XCP-ng) on every computer. Anywhere else it stops at startup with an
+  # error, and shows as a failed service. Now it only starts inside Xen.
+  systemd.services.xe-daemon.unitConfig.ConditionVirtualization = "xen";
+  systemd.services.xe-linux-distribution.unitConfig.ConditionVirtualization = "xen";
+
   # Log in to MATE automatically as the live user.
   services.displayManager.autoLogin = {
     enable = true;
