@@ -100,6 +100,16 @@ def nvidia_driver(device):
     return None
 
 
+def newest_nvidia(cards):
+    """Of several NVIDIA cards, the one that decides the driver: the newest,
+    which is the one with the highest device id. Only one driver is set up
+    for all of them. The driver for a new card leaves an old card unused; but
+    what an old card needs leaves a new card on nouveau, which stops
+    responding on new cards. (iso.nix chooses the same way for the live
+    system.)"""
+    return max(cards, key=lambda c: c[1])
+
+
 def sona_hardware(sysfs="/sys"):
     cards = graphics(sysfs)
     nvidia = [c for c in cards if c[0] == NVIDIA]
@@ -108,7 +118,7 @@ def sona_hardware(sysfs="/sys"):
     out = []
 
     if nvidia and not vm:
-        card = nvidia[0]
+        card = newest_nvidia(nvidia)
         driver = nvidia_driver(card[1])
         if driver is None:
             out.append(
@@ -235,7 +245,7 @@ def findings(sysfs="/sys", have_command=None):
     nvidia = [c for c in cards if c[0] == NVIDIA]
     builtin = [c for c in cards if c[0] in (INTEL, AMD)]
     if nvidia and not vm and not module_loaded("nvidia", sysfs):
-        card = nvidia[0]
+        card = newest_nvidia(nvidia)
         driver = nvidia_driver(card[1])
         if driver:
             package, open_modules = driver

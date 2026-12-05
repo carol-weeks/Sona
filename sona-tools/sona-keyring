@@ -21,6 +21,7 @@ never on a command line or in a file.
 
 import os
 import sys
+import time
 
 import gi
 gi.require_version("Gtk", "3.0")
@@ -42,10 +43,23 @@ ENCRYPTED = b"GnomeKeyring\n\r\0\n"
 
 TITLE = "Keyring password"
 
+# How many times to try to reach the keyring, and how long to let it
+# settle before the first real question to it (see Keyring.__init__).
+TRIES = 4
+SETTLE = 0.5
+
 
 class Keyring:
     def __init__(self):
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        # In one Sona VM boot, gnome-keyring-daemon aborted during the
+        # first OpenSession call. Give the daemon a chance to settle
+        # before opening a session, and let main retry if the call fails.
+        try:
+            self.call(SERVICE, "org.freedesktop.DBus.Peer", "Ping", None)
+        except GLib.Error:
+            pass   # the real call below says what is wrong, if anything is
+        time.sleep(SETTLE)
         self.session = self.call(SERVICE, SERVICE_IFACE, "OpenSession",
                                  GLib.Variant("(sv)", ("plain", GLib.Variant("s", ""))))[1]
 
@@ -170,18 +184,27 @@ def main():
     if mode not in ("login", "blank"):
         print(__doc__, file=sys.stderr)
         return 2
-    try:
-        keyring = Keyring()
-        if not keyring.has_login_keyring():
-            # A new account: make the login keyring now, with a blank
-            # password, before a program asks you to choose one.
-            keyring.create_blank_login()
-            return 0
-    except GLib.Error as e:
-        print(f"sona-keyring: the keyring isn't reachable: {e.message}", file=sys.stderr)
-        if mode == "blank":
-            message(Gtk.MessageType.ERROR, "The keyring isn't running.", e.message)
-        return 1
+    # If the keyring program goes away in the middle (it has been seen to
+    # crash, see Keyring.__init__), the desktop starts it again when it is
+    # next asked for. So a failure is tried again a few times, a little
+    # later each time, before giving up.
+    for attempt in range(TRIES):
+        try:
+            keyring = Keyring()
+            if not keyring.has_login_keyring():
+                # A new account: make the login keyring now, with a blank
+                # password, before a program asks you to choose one.
+                keyring.create_blank_login()
+                return 0
+            break
+        except GLib.Error as e:
+            print(f"sona-keyring: the keyring isn't reachable (try {attempt + 1} of "
+                  f"{TRIES}): {e.message}", file=sys.stderr)
+            if attempt == TRIES - 1:
+                if mode == "blank":
+                    message(Gtk.MessageType.ERROR, "The keyring isn't running.", e.message)
+                return 1
+            time.sleep(1 + attempt)
     if not has_password():
         if mode == "blank":
             message(Gtk.MessageType.INFO, "The keyring already has no password, so it "

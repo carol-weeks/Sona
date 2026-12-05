@@ -176,6 +176,11 @@ def load_items():
         categories = []
         if hasattr(app, "get_categories"):
             categories = [c for c in (app.get_categories() or "").split(";") if c]
+        # MATE's screen savers have entries too, and MATE's own menu leaves
+        # them out. They are not programs: "Pictures folder" among them
+        # starts a silent slide show, not the folder.
+        if "Screensaver" in categories:
+            continue
         items.append(Item(name, app.get_description(), " ".join(words), app=app,
                           icon=app.get_icon(), categories=categories))
     items.sort(key=lambda i: i.low_name)

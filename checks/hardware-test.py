@@ -196,6 +196,29 @@ check("old laptop card: Hardware offers PRIME with the 580 driver",
           "prime": {"nvidia": "PCI:1:0:0", "intel": "PCI:0:2:0"}}},
       str(f.get("nvidia")))
 
+# ----- Two NVIDIA cards: the newest decides the driver, wherever it sits -----
+# The first card found used to decide. An old card in the first slot then
+# left a new card beside it on nouveau, which stops responding on new cards.
+for order, cards in (("old card first", [(NV, GTX_1060, "0000:01:00.0"), (NV, RTX_5070, "0000:02:00.0")]),
+                     ("new card first", [(NV, RTX_5070, "0000:01:00.0"), (NV, GTX_1060, "0000:02:00.0")])):
+    s = computer(cards=cards, modules=["nvidia"])
+    t = written(s)
+    check(f"two NVIDIA cards, {order}: NVIDIA's current driver", "nvidiaPackages.stable;" in t, t)
+    check(f"two NVIDIA cards, {order}: open modules", "open = true;" in t, t)
+    s = computer(cards=cards)
+    f = found(s)
+    check(f"two NVIDIA cards, {order}, driver not loaded: Hardware offers the current driver",
+          f.get("nvidia", {}).get("config", {}).get("nvidia", {}).get("package") == "stable",
+          str(f.get("nvidia")))
+# Two old cards still get what an old card gets.
+s = computer(cards=[(NV, GT_710, "0000:01:00.0"), (NV, GTX_1060, "0000:02:00.0")], modules=["nouveau"])
+t = written(s)
+check("two old NVIDIA cards: installer sets no NVIDIA driver", "videoDrivers" not in t, t)
+f = found(s)
+check("two old NVIDIA cards: Hardware offers the 580 driver for the newer",
+      f.get("nvidia", {}).get("config", {}).get("nvidia", {}).get("package") == "legacy_580",
+      str(f.get("nvidia")))
+
 # ----- A card too old for any NVIDIA driver -----
 s = computer(cards=[(NV, GT_710, "0000:01:00.0")], modules=["nouveau"])
 t = written(s)
