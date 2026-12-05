@@ -74,9 +74,11 @@ and run, there:
 
 It makes the account, puts the help desk in /opt/sona-assist/desk, writes
 the keys to /etc/ssh/sona-assist.keys, adds sshd settings for that one
-account and sets its limits. Run it again whenever helpers.pub, desk,
-relay.json or server-setup itself changes. The top of server-setup says
-exactly what it does.
+account and sets its limits. Then it asks sshd what it would do for the
+account and compares: if something else in the server's settings is read
+first and wins, it takes its settings out again and says which ones. Run
+it again whenever helpers.pub, desk, relay.json or server-setup itself
+changes. The top of server-setup says exactly what it does.
 
 Becoming a helper
 Helpers are people Sona's developer trusts with other people's computers,

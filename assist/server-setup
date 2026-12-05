@@ -9,7 +9,8 @@
 #
 # What it sets up
 # - An account of its own, sona-assist, that nobody can log in to: it has
-#   no password, gets no terminal, and cannot add keys for itself.
+#   no password, gets no terminal, and cannot add keys for itself. The
+#   keys below are the only way in that sshd takes for it.
 # - The help desk program in /opt/sona-assist/desk, which only root can
 #   change.
 # - The keys that account accepts, in /etc/ssh/sona-assist.keys, which only
@@ -64,7 +65,10 @@ if ! getent passwd "$user" >/dev/null; then
   useradd --system --user-group --home-dir "$home" --no-create-home --shell /bin/sh "$user"
   echo "Made the account $user."
 fi
-passwd -l "$user" >/dev/null
+# "*" where a password would be: no password fits it, so nobody logs in
+# with one. Not a locked password ("!"): an sshd that does not use PAM
+# takes a locked account for a closed one, and refuses it its keys too.
+usermod -p '*' "$user"
 install -d -o root -g root -m 755 "$home"
 # The one folder it may write: the requests that are waiting.
 install -d -o "$user" -g "$user" -m 700 "$home/sona-assist"
@@ -118,6 +122,9 @@ write_conf() {
 # Made by Sona's assist/server-setup. Do not edit: run it again instead.
 # The Sona Assist help desk account. Nobody can log in to it. Its keys,
 # which only root can change, are each tied to one help desk command.
+# These keys and nothing else: no password, no key signed by an authority
+# the server trusts for other accounts, no key from a program that looks
+# keys up (AuthenticationMethods, TrustedUserCAKeys, AuthorizedKeysCommand).
 #
 # A connection whose other end has gone is closed after two minutes
 # without an answer (ClientAlive), so that a request does not stay listed,
@@ -125,6 +132,9 @@ write_conf() {
 # once (MaxSessions); a Sona computer runs one.
 Match User $user
     AuthorizedKeysFile $keys
+    AuthenticationMethods publickey
+    TrustedUserCAKeys none
+    AuthorizedKeysCommand none
     PubkeyAuthentication yes
     PasswordAuthentication no
     KbdInteractiveAuthentication no
@@ -148,7 +158,7 @@ EOF
 }
 had_conf=no
 [ -f "$conf" ] && { cp "$conf" "$work/conf.before"; had_conf=yes; }
-# Never leave sshd with settings it cannot read.
+# Never leave sshd with settings it cannot read, or does not use.
 put_back() {
   if [ "$had_conf" = yes ]; then install -o root -g root -m 644 "$work/conf.before" "$conf"; else rm -f "$conf"; fi
 }
@@ -168,6 +178,44 @@ if ! "$sshd" -t 2>/dev/null; then
     exit 1
   fi
 fi
+
+# Did they take? sshd -t only looks at the spelling. So sshd is asked what
+# it would do for this account, and that is held against what was written.
+# If another part of the server's settings is read first, its word wins,
+# and the account would not be shut in the way it is meant to be.
+# (A setting this sshd does not show at all is passed over.)
+differs() {
+  said=$(printf '%s\n' "$now" | grep -i -- "^${1%% *} " | head -n 1 | tr '[:upper:]' '[:lower:]')
+  [ -n "$said" ] && [ "$said" != "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" ]
+}
+if now=$("$sshd" -T -C "user=$user,host=localhost,addr=127.0.0.1" 2>/dev/null); then
+  listen_a="permitlisten"; listen_b="permitlisten"
+  for p in $ports; do listen_a="$listen_a *:$p"; listen_b="$listen_b $p"; done
+  wrong=""
+  for want in "authorizedkeysfile $keys" "authenticationmethods publickey" \
+      "trustedusercakeys none" "authorizedkeyscommand none" "passwordauthentication no" \
+      "kbdinteractiveauthentication no" "permittty no" "permituserrc no" "x11forwarding no" \
+      "allowagentforwarding no" "allowstreamlocalforwarding no" "permittunnel no" \
+      "gatewayports no" "allowtcpforwarding yes" "maxsessions 3" "clientaliveinterval 30" \
+      "permitopen$open_list"; do
+    if differs "$want"; then wrong="$wrong    it should be: $want
+    sshd says:    $said
+"; fi
+  done
+  if differs "$listen_a" && differs "$listen_b"; then wrong="$wrong    it should be: $listen_b
+    sshd says:    $said
+"; fi
+  if [ -n "$wrong" ]; then
+    put_back
+    echo "sshd would not use these settings for $user as they are written, so I took them out again. Nothing was reloaded."
+    printf '%s' "$wrong"
+    echo "Something else in /etc/ssh/sshd_config, or in /etc/ssh/sshd_config.d, is read first and wins. Look there for the words above."
+    exit 1
+  fi
+else
+  echo "This sshd can't be asked what it would do for $user, so whether the settings took was not checked."
+fi
+
 if command -v systemctl >/dev/null 2>&1; then
   systemctl reload ssh 2>/dev/null || systemctl reload sshd
 else
