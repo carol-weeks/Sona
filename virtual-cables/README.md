@@ -10,7 +10,7 @@ Each cable makes two devices:
 - "<name> Output": a microphone. Programs record from it.
 
 What it can do:
-- Add, rename, delete and turn cables on or off.
+- Add (Control+N), rename, delete and turn cables on or off.
 - Listen: hear a cable on your default output.
 - Apps list: move any running program's playback or recording to a cable
   or back to real hardware. PipeWire remembers the choice.

@@ -7,8 +7,8 @@ What it does
 - Save places by address, city and state, or zip code, or by Use My Location.
 - Weather now, a rain outlook, the next 12 hours and 7 days.
 - Alerts for every saved place, as desktop notifications and spoken:
-  severe weather, rain starting or coming soon, nice sunny days, and
-  traffic on routes you watch.
+  severe weather, rain or snow starting or coming soon, nice sunny days,
+  and traffic on routes you watch.
 - A map you can explore with the arrow keys; it says where you moved to.
 - Places nearby, nearest first, with distance and direction. Type a name
   such as Dunkin or Krispy Kreme to find the nearest ones.
