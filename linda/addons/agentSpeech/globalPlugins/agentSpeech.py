@@ -31,6 +31,7 @@ import config
 import controlTypes
 import globalPluginHandler
 import queueHandler
+import re
 import scriptHandler
 import speech
 import speech.extensions
@@ -56,18 +57,29 @@ SPINNER = frozenset("◐◑◒◓◔◕◖◗")
 TITLE_MARKS = SPINNER | {"✳"}
 # A reply was read as it appeared only if its end is on the screen of the
 # terminal with the focus. This many of its last words are looked for
-# there, from a line at least this many characters long: shorter than that
-# ("Done.") could be other text, and then the reply is spoken.
+# there, from a line with at least this many letters and digits in them:
+# shorter than that ("Done.") could be other text, and then the reply is
+# spoken.
 END_WORDS = 8
-END_LENGTH = 15
+END_LENGTH = 12
+
+
+def letters(text):
+	"""Only the letters and digits of a text, in order. A terminal shows a
+	reply differently from how it was written: it breaks a long line where
+	it likes, in the middle of a web address or a file's path too, leaves
+	out the stars of "*really*", and draws a list or a table with signs of
+	its own. The letters and digits are the same in both."""
+	return "".join(re.findall(r"\w+", text))
 
 
 def replyEnd(text):
-	"""The last words of a reply, to look for on a terminal's screen. None
-	when its last lines are too short to tell from other text."""
+	"""The letters and digits of a reply's last words, to look for on a
+	terminal's screen (see letters). None when its last lines are too short
+	to tell from other text."""
 	lines = [line.split() for line in text.splitlines() if line.strip()]
 	for words in reversed(lines[-3:]):
-		end = " ".join(words[-END_WORDS:])
+		end = letters(" ".join(words[-END_WORDS:]))
 		if len(end) >= END_LENGTH:
 			return end
 	return None
@@ -268,10 +280,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			end = replyEnd(text)
 			if not end:
 				return False
-			# The screen wraps lines where it likes, so each run of spaces and
-			# line ends counts as one space.
 			screen = focus.makeTextInfo(textInfos.POSITION_ALL).text
-			return end in " ".join(screen.split())
+			return end in letters(screen)
 		except Exception:
 			log.debugWarning("agentSpeech: could not look at the terminal's screen", exc_info=True)
 			return False
