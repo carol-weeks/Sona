@@ -1999,6 +1999,43 @@ def set_password(user, password):
     return "The password is changed."
 
 
+def is_administrator():
+    """Whether the person running this may change the system (they are in
+    the group "wheel")."""
+    import grp
+    try:
+        wheel = grp.getgrnam("wheel")
+    except KeyError:
+        return False
+    return wheel.gr_gid in os.getgroups() or \
+        pwd.getpwuid(os.getuid()).pw_name in wheel.gr_mem
+
+
+def own_password(old, new):
+    """Change the password of the person running this, the way the passwd
+    command does: by giving the password they have now. set_password,
+    above, runs as root, and getting to it takes an administrator's
+    password; so someone who is not an administrator could not change
+    their own password in Sona Manager at all."""
+    try:
+        r = subprocess.run(["passwd"], input=f"{old}\n{new}\n{new}\n", capture_output=True,
+                           text=True, errors="replace", timeout=60,
+                           env=dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C"))
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Changing the password took too long, so it was stopped. "
+                           "Nothing was changed.") from None
+    except OSError:
+        raise RuntimeError("The program that changes passwords (passwd) wasn't "
+                           "found.") from None
+    if r.returncode == 0:
+        return "Your password is changed."
+    said = r.stdout + r.stderr
+    if "Permission denied" in said or "Authentication" in said:
+        raise RuntimeError("The password you have now wasn't right, so nothing was "
+                           "changed.")
+    raise RuntimeError("The password wasn't changed. " + last_line(said))
+
+
 # ---------- Bluetooth ----------
 
 BT_KINDS = {
@@ -11552,16 +11589,37 @@ def run_gui(update=False, tab=None):
             if not self.free():
                 return
             me = pwd.getpwuid(os.getuid()).pw_name
+            # An administrator's is changed as root, after the usual
+            # password question. Someone who is not an administrator can't
+            # go that way (the question wants an administrator's password,
+            # which they don't have): theirs is changed the way the passwd
+            # command does it, with the password they have now.
+            admin = is_administrator()
+            fields = [("New password:", "password", ""),
+                      ("Type it again:", "password", "")]
+            if not admin:
+                fields.insert(0, ("The password you have now:", "password", ""))
+
+            def check(v):
+                if not admin and not v[0]:
+                    return "Type the password you have now."
+                if not v[-2]:
+                    return "Type a new password."
+                if v[-2] != v[-1]:
+                    return "The two new passwords aren't the same."
+                return None
             # Chan_ge, not _Change: Alt+C is Cancel's, and a letter that two
             # buttons share presses neither; it only moves between them.
-            got = self.form("Change my password", [
-                ("New password:", "password", ""),
-                ("Type it again:", "password", "")], ok="Chan_ge",
-                check=lambda v: None if v[0] and v[0] == v[1]
-                else "The two passwords aren't the same.")
-            if got:
+            got = self.form("Change my password", fields, ok="Chan_ge", check=check)
+            if not got:
+                return
+            if admin:
                 self.work("Changing your password. You may be asked for the old one.",
                           self.as_root(["password", me], stdin=got[0] + "\n"),
+                          lambda r, e: self.tell(r, e))
+            else:
+                self.work("Changing your password.",
+                          lambda log: own_password(got[0], got[1]),
                           lambda r, e: self.tell(r, e))
 
         # ----- Cloud Storage category -----
