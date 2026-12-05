@@ -1785,6 +1785,8 @@ def run_gui():
             self.pandora = None       # Pianobar while signed in
             self.pandora_stations = []
             self.browse_trail = []    # TuneIn folders opened, for Backspace
+            self.browse_items = []    # the rows of the TuneIn list on show
+            self.browse_wanted = None  # the TuneIn list being fetched
             self.wanted = None        # a station being connected to
             self.asked = None         # "pause" or "volume": say mpv's answer
             self.feeds = {}           # feed address: (title, author, episodes, when read)
@@ -2199,21 +2201,21 @@ def run_gui():
 
         # ----- lists of stations -----
         def fill(self, lb, items, placeholder=None):
-            had_focus = lb.get_focus_child() is not None or lb.is_focus()
+            # The focus goes to the list if it was there already, or was
+            # asked for. It is asked for one fill at a time: left set, it
+            # would pull the focus here at some later fill, long after
+            # anyone wanted it.
+            want = (lb.get_focus_child() is not None or lb.is_focus()
+                    or getattr(lb, "want_focus", False))
+            lb.want_focus = False
             for child in lb.get_children():
                 lb.remove(child)
             if placeholder:
                 lb.placeholder_label.set_text(placeholder)
-            for item in items:
+
+            def add(item, text):
                 row = Gtk.ListBoxRow()
                 row.item = item
-                text = item["name"]
-                if item.get("folder"):
-                    text += ", folder"
-                elif item.get("about"):
-                    text += ", " + item["about"]
-                if item.get("service") and lb is self.fav_list:
-                    text += ", " + SERVICES[item["service"]][0]
                 lab = Gtk.Label(label=text, xalign=0)
                 lab.set_line_wrap(True)
                 lab.set_margin_start(6)
@@ -2222,16 +2224,27 @@ def run_gui():
                 row.add(lab)
                 row.get_accessible().set_name(text)
                 lb.add(row)
+            for item in items:
+                text = item["name"]
+                if item.get("folder"):
+                    text += ", folder"
+                elif item.get("about"):
+                    text += ", " + item["about"]
+                if item.get("service") and lb is self.fav_list:
+                    text += ", " + SERVICES[item["service"]][0]
+                add(item, text)
+            if want and not items:
+                # An empty list can't hold the focus, and with the focus
+                # nowhere the keyboard is dead and the screen reader has
+                # nothing to say. One row that says why the list is empty
+                # ("Loading.", "No favorites yet.") holds it instead. Its
+                # item is None: it is not something to play.
+                add(None, lb.placeholder_label.get_text())
             lb.show_all()
             first = lb.get_row_at_index(0)
             if first:
                 lb.select_row(first)
-            # The focus is asked for one fill at a time. Left set after a
-            # fill with nothing in it, it would pull the focus here at some
-            # later fill, long after anyone wanted it.
-            want = getattr(lb, "want_focus", False)
-            lb.want_focus = False
-            if had_focus or (items and want):
+            if want:
                 GLib.idle_add(self.focus_list, lb)
 
         def focus_list(self, lb):
@@ -2257,6 +2270,8 @@ def run_gui():
             return getattr(row, "item", None) if row else None
 
         def activate_row(self, lb, row):
+            if getattr(row, "item", None) is None:
+                return   # the row that only says why the list is empty
             lb.select_row(row)
             self.play_selected()
 
@@ -2305,7 +2320,12 @@ def run_gui():
         def browse_open(self, url, title, speak=True, back=False):
             if speak:
                 self.say(f"Opening {title}.")
+            row = self.br_list.get_selected_row()
+            keep = row.get_index() if row else 0
             self.fill(self.br_list, [], "Loading.")
+            # Only the last list asked for is shown, however quickly
+            # several are.
+            self.browse_wanted = wanted = (url, back)
 
             def work():
                 try:
@@ -2316,12 +2336,24 @@ def run_gui():
                 GLib.idle_add(done, items, error)
 
             def done(items, error):
+                if self.browse_wanted is not wanted:
+                    return False
+                self.browse_wanted = None
                 if error is not None:
-                    self.fill(self.br_list, [], "Problem with TuneIn.")
+                    # Back to the list that was showing, on the folder
+                    # that was chosen. Left empty, there would be nothing
+                    # to go back from: at the top, not even with Back up.
+                    self.fill(self.br_list, self.browse_items, "Problem with TuneIn.")
+                    if 0 < keep < len(self.browse_items):
+                        self.br_list.select_row(self.br_list.get_row_at_index(keep))
                     self.say(f"Problem with TuneIn: {error}")
                     return False
-                if not back:
+                # The trail only changes once the list has arrived.
+                if back:
+                    self.browse_trail.pop()
+                else:
                     self.browse_trail.append((url, title))
+                self.browse_items = items
                 self.br_frame.set_label(title)
                 self.br_list.get_accessible().set_name(title)
                 self.br_list.want_focus = speak
@@ -2336,8 +2368,7 @@ def run_gui():
             if len(self.browse_trail) <= 1:
                 self.say("This is the top of TuneIn's lists.")
                 return
-            self.browse_trail.pop()
-            url, title = self.browse_trail[-1]
+            url, title = self.browse_trail[-2]
             self.browse_open(url, title, back=True)
 
         def on_browse_key(self, widget, event):
@@ -2385,7 +2416,7 @@ def run_gui():
 
         def favorite_remove(self):
             row = self.fav_list.get_selected_row()
-            if row is None:
+            if row is None or row.item is None:
                 self.say("Select a favorite first.")
                 return
             i = row.get_index()
@@ -2397,7 +2428,7 @@ def run_gui():
 
         def favorite_move(self, step):
             row = self.fav_list.get_selected_row()
-            if row is None:
+            if row is None or row.item is None:
                 return
             i = row.get_index()
             favs = self.favorites
@@ -2425,7 +2456,7 @@ def run_gui():
         def play_selected(self):
             if self.current_id() == "pandora":
                 row = self.pd_list.get_selected_row()
-                if row is None:
+                if row is None or row.item is None:
                     self.say("Select a Pandora station first.")
                 else:
                     self.pandora_play(row.get_index())
@@ -2999,8 +3030,21 @@ def run_gui():
         def youtube_open(self, target, title, search=False):
             """Fetch a search, playlist or channel and show it as a new list
             on top of the ones already opened."""
+            row = self.yt_list.get_selected_row()
+            keep = row.get_index() if row else 0
             self.fill(self.yt_list, [], "Searching." if search else "Opening.")
             self.yt_wanted = target
+
+            def again(why):
+                """Nothing came of it: back to the list that was showing, on
+                the row that was chosen. With no list (a search), why is
+                shown in its place."""
+                if not self.yt_trail:
+                    self.youtube_show(why)
+                    return
+                self.youtube_show()
+                if 0 < keep < len(self.yt_trail[-1][1]):
+                    self.yt_list.select_row(self.yt_list.get_row_at_index(keep))
 
             def work():
                 try:
@@ -3019,13 +3063,13 @@ def run_gui():
                 self.yt_wanted = None
                 if error is not None:
                     self.say(f"Problem with YouTube: {error}")
-                    self.youtube_show("Couldn't open it.")
+                    again("Couldn't open it.")
                     return False
                 name, items = found
                 if not items:
                     self.say("Nothing found. Try other words." if search
                              else "There is nothing there to play.")
-                    self.youtube_show("Nothing found. Try other words.")
+                    again("Nothing found. Try other words.")
                     return False
                 shown = f"Search: {title}" if search else (title or name or "YouTube")
                 self.yt_trail.append((shown, items, search))
@@ -3500,8 +3544,10 @@ def run_gui():
                 self.say(f"{title}, {len(self.feeds[feed][2])} episodes.", speak=False)
                 return
             self.ep_note.set_text(f"Getting the episodes of {title}.")
+            # The focus waits in the list (on the row that says why it
+            # is empty), so Backspace works meanwhile.
+            self.ep_list.want_focus = True
             self.fill(self.ep_list, [], "Getting the episodes.")
-            self.ep_list.grab_focus()
             self.say(f"Getting the episodes of {title}.")
 
             def work():
