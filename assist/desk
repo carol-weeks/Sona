@@ -148,13 +148,32 @@ def waiting():
     return [i for i in idents if os.path.exists(os.path.join(REQUESTS, i + ".json"))]
 
 
+def first_line():
+    """The request: one line, all of it within a minute; None if it takes
+    longer. (A minute for its first byte alone let a line that never
+    ended keep this program, and its place on the server, for ever.)"""
+    os.set_blocking(0, False)
+    raw, end = b"", time.monotonic() + 60
+    while b"\n" not in raw and len(raw) <= 4096:
+        left = end - time.monotonic()
+        if left <= 0 or not select.select([0], [], [], left)[0]:
+            return None
+        try:
+            more = os.read(0, 4097)
+        except BlockingIOError:
+            continue
+        if not more:
+            break
+        raw += more
+    return raw.split(b"\n")[0]
+
+
 def client():
     os.makedirs(REQUESTS, mode=0o700, exist_ok=True)
-    ready, _, _ = select.select([sys.stdin], [], [], 60)
-    if not ready:
+    raw = first_line()
+    if raw is None:
         say("error took too long")
         return 1
-    raw = sys.stdin.buffer.readline(4097)
     if len(raw) > 4096:
         say("error too long")
         return 1
@@ -190,8 +209,22 @@ def client():
     if served and served != hostkey:
         say("error wrong key for that line")
         return 1
+    # Where this request comes from, as sshd tells it.
+    address = (os.environ.get("SSH_CONNECTION") or "").split()[:1]
     for ident in idents:
         other = read(ident) or {}
+        if address and other.get("address") == address[0] and served is not None:
+            # One waiting request for each address, so that one computer
+            # can't fill the desk. But a person whose connection dropped
+            # must be able to ask again at once, though their first
+            # request may still be here: so the first one only counts if
+            # its tunnel still answers with its key. If not, it goes.
+            theirs = served if other.get("port") == port else key_served(other.get("port"))
+            if theirs == other.get("hostkey"):
+                say("error one request per address at a time")
+                return 1
+            forget(ident)
+            continue
         if other.get("port") == port:
             # One line, one request. The other one is only cleared away if
             # it is plainly left over: written by a desk from before
@@ -211,7 +244,7 @@ def client():
         # program lives, however it ends: see left_behind().
         fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
-        os.write(fd, json.dumps(dict(request, held=True)).encode())
+        os.write(fd, json.dumps(dict(request, held=True, address="".join(address))).encode())
         os.replace(path + ".new", path)
         say("queued " + ident)
         told = False
@@ -219,9 +252,12 @@ def client():
         while time.monotonic() < end:
             # The person's computer keeps this connection open. When it
             # closes (they stopped, or the network went), the request goes.
-            ready, _, _ = select.select([sys.stdin], [], [], 2)
-            if ready and not sys.stdin.buffer.read1(4096):
-                break
+            ready, _, _ = select.select([0], [], [], 2)
+            try:
+                if ready and not os.read(0, 4096):
+                    break
+            except BlockingIOError:
+                pass
             if not told and os.path.exists(accepted):
                 try:
                     with open(accepted) as f:
@@ -248,7 +284,8 @@ def watch():
             request = read(ident)
             if request is None:
                 continue
-            request.pop("held", None)       # the desk's own note
+            for note in ("held", "address"):        # the desk's own notes
+                request.pop(note, None)
             request["event"] = "new"
             say(json.dumps(request))
             known.add(ident)
