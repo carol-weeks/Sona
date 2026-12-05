@@ -12,7 +12,7 @@ Codex runs it when a reply is finished (notify in /etc/codex/config.toml):
 
 The text is handed to the screen reader (Linda's agentSpeech add-on), which
 speaks it with its own voice and keeps quiet about a reply it has already
-read in the window you are in. Without Linda, speech goes through
+read in the terminal you are in. Without Linda, speech goes through
 speech-dispatcher (spd-say); spd-say -C stops that. To switch it off for your account, create the
 file ~/.config/sona/agent-speech-off (delete it to switch back on).
 """
