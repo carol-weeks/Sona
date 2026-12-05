@@ -3048,7 +3048,10 @@ def startup_programs():
                 user[f] = desktop_entry(os.path.join(USER_AUTOSTART, f))
     out = []
     for f in sorted(set(system) | set(user)):
-        e = user.get(f) or system[f]
+        # A file of yours that says nothing (it is empty, can't be read, or
+        # is a link to a program that has since been removed) doesn't
+        # count: the system's own entry does, if there is one.
+        e = user.get(f) or system.get(f) or {}
         base = system.get(f, e)
         hidden = base.get("NoDisplay", "").lower() == "true" and not f.startswith("sona-")
         if not entry_for_mate(base) or hidden and f not in user:
@@ -3056,6 +3059,12 @@ def startup_programs():
         # Ones in ~/.config/autostart that link into /nix/store come with
         # Sona's home settings (home.nix), so they aren't yours to remove.
         managed = os.path.realpath(os.path.join(USER_AUTOSTART, f)).startswith("/nix/store/")
+        if not e:
+            # Nothing can be read from it, so it starts nothing. It is
+            # listed all the same, so that it can be removed.
+            out.append((f, f[:-8], "This file can't be read, so it starts nothing.", False,
+                        f not in system and not managed))
+            continue
         out.append((f, base.get("Name", f[:-8]), base.get("Comment", ""), entry_enabled(e),
                     f not in system and not managed))
     return sorted(out, key=lambda x: x[1].lower())
@@ -3071,12 +3080,16 @@ def startup_set(file, on):
                    if os.path.exists(os.path.join(d, file))), None)
     if source and on:
         # Back to how it comes: on.
-        if os.path.exists(target):
+        if os.path.lexists(target):
             os.remove(target)
         if entry_enabled(desktop_entry(source)):
             return
         source = None
-    if not os.path.exists(target) and source:
+    if source and not desktop_entry(target):
+        # No copy of yours yet, or one that says nothing (an empty file, a
+        # link to a file that is gone): a copy of the system's goes there.
+        if os.path.lexists(target):
+            os.remove(target)
         shutil.copy(source, target)
         os.chmod(target, 0o644)
     lines = []
@@ -3091,8 +3104,18 @@ def startup_set(file, on):
             out.append(f"Hidden={'false' if on else 'true'}")
             out.append(f"X-MATE-Autostart-enabled={'true' if on else 'false'}")
             done = True
-    with open(target, "w") as f:
+    if not done:
+        # Nothing to switch: the file is empty, can't be read, or isn't a
+        # program's entry. Written out again it would only be emptied.
+        raise RuntimeError(f"{file} can't be read, so it can't be switched on or off. "
+                           "If you added it, remove it and add the program again.")
+    # Written in one step: a write that is cut short must not leave an
+    # empty file, which starts nothing. (This also puts a file of your own
+    # in the place of a link, instead of changing what the link points to.)
+    tmp = target + ".new"
+    with open(tmp, "w") as f:
         f.write("\n".join(out) + "\n")
+    os.replace(tmp, target)
 
 
 def applications():
