@@ -2187,6 +2187,10 @@ def check_value(item, value):
         return None
     kind = kind.removeprefix("null-")
     if kind == "bool":
+        # In the terminal the words arrive as typed: sona set NAME on.
+        if isinstance(value, str) and value.lower() in ("on", "off", "yes", "no",
+                                                        "true", "false"):
+            value = value.lower() in ("on", "yes", "true")
         if not isinstance(value, bool):
             raise RuntimeError("That has to be on or off.")
     elif kind == "int":
@@ -2205,6 +2209,9 @@ def check_value(item, value):
         value = str(value)
         if value.isdigit() and not any(not c.isdigit() for c in item["choices"]):
             value = int(value)
+    elif isinstance(value, bool):
+        # The word true or false typed for a setting that takes text.
+        value = "true" if value else "false"
     else:
         value = str(value)
     return value
