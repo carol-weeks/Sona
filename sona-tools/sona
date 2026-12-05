@@ -3210,7 +3210,10 @@ def clear_cache():
     cache = os.path.expanduser("~/.cache")
     for d in os.listdir(cache) if os.path.isdir(cache) else []:
         p = os.path.join(cache, d)
-        if d in ("sona",):
+        # rclone's folder is left alone: a file saved into a Cloud folder
+        # is kept there until it has been uploaded, and nowhere else.
+        # Taking it out would lose it. rclone tidies this folder itself.
+        if d in ("sona", "rclone"):
             continue
         if os.path.isdir(p) and not os.path.islink(p):
             shutil.rmtree(p, ignore_errors=True)
@@ -3400,7 +3403,9 @@ def clean_old_cache(days=CLEAN_OLDER_THAN):
         top = os.path.join(cache, d)
         # Nix's cache is left alone: its downloads are kept in a Git
         # store, and taking files or empty folders out of it stops updates.
-        if d in ("sona", "nix") or os.path.islink(top):
+        # So is rclone's: what is old in there is a file from a Cloud folder
+        # that is still waiting to be uploaded (see clear_cache).
+        if d in ("sona", "nix", "rclone") or os.path.islink(top):
             continue
         if not os.path.isdir(top):
             tops = [(cache, [], [d])]
