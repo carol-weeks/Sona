@@ -41,6 +41,44 @@ December 5, 2026
     Nearby list. Saving a place with a name already in use keeps both.
     Leaving a roundabout is no longer read as one more turn.
 
+- Starting the computer no longer sometimes sits silent for five
+  minutes. Now and then Sona waited five minutes before logging in, with
+  no desktop and no speech for all that time. In our tests it happened
+  on about one start in four. A step that puts your settings in place at
+  every start was getting stuck. It can't any more. A small crash it
+  caused at every start (shown in the logs as gvfsd-fuse) is gone too.
+
+- NVIDIA graphics: the desktop now starts even when no monitor is
+  plugged in or switched on. Before, an installed Sona with NVIDIA's
+  driver started no desktop at all without a monitor, so there was no
+  speech either, although the USB stick had talked on the same computer.
+
+- Cloud Storage: a cloud folder whose helper program was stopped by the
+  system, for example when memory ran out, now comes back by itself
+  within a few seconds. Before, the folder stayed dead until you logged
+  out and in again.
+
+- A program you added that NixOS later renames or removes no longer
+  stops your computer from getting updates. It is left out, and the
+  update's log says so; remove it in Installed Programs.
+
+- If a file of your own is in the way of one of Sona's, Sona now moves
+  it aside, with ".kept-by-sona" added to its name, and carries on.
+  Before, it stopped, and none of your Sona settings were refreshed any
+  more, at any start or update. This happened to the two documents on
+  the Desktop after Restore My Files.
+
+- The keyring is made once for a new account. Since yesterday's change
+  a new account got another empty keyring at every login. Accounts that
+  were there before were not affected.
+
+- The welcome tour named the wrong key for showing the desktop. It is
+  Super+D (the Windows key and D).
+
+- The Sona README has a new section, "Keys worth knowing", with every
+  key that works anywhere on the desktop, and several corrections. How
+  Sona Assist works is now also in the file /etc/sona/sona-assist.txt.
+
 
 December 4, 2026
 ----------------

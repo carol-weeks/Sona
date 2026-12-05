@@ -41,7 +41,9 @@
   home.activation.claudeScreenReader = ''
     if [ -x /run/current-system/sw/bin/claude ] || [ -x "$HOME/.nix-profile/bin/claude" ] \
         || [ -x "/etc/profiles/per-user/$USER/bin/claude" ]; then
-      ${pkgs.python3}/bin/python3 -I - "$HOME/.claude/settings.json" <<'EOF'
+      # "|| true": whatever goes wrong here must not stop the rest of the
+      # person's settings from being put in place.
+      ${pkgs.python3}/bin/python3 -I - "$HOME/.claude/settings.json" <<'EOF' || true
     import json, os, sys, tempfile
     path = sys.argv[1]
     try:

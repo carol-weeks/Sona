@@ -214,9 +214,27 @@ let
       description = if about.success then about.value else "";
     }) (builtins.attrNames options.${top});
 
+  # The program behind a name someone added with Sona Manager, or null
+  # when it can't be had any more. Three things can happen to a program
+  # after it was added, and each used to stop the whole system building,
+  # so that the computer got no more updates of any kind until the program
+  # was taken out again:
+  #   - NixOS removes or renames it. The old name is kept there, but only
+  #     to stop with a message ("x has been renamed to y").
+  #   - NixOS marks it as unsafe or broken, and then refuses to build it.
+  #   - The name was never a program (a group of programs, for one).
+  # builtins.tryEval catches the first two; lib.isDerivation the third.
+  programFor = name:
+    let
+      found = builtins.tryEval (lib.attrByPath (lib.splitString "." name) null pkgs);
+      p = if found.success then found.value else null;
+    in
+    if p != null && lib.isDerivation p && (builtins.tryEval p.drvPath).success
+    then p else null;
+
   # Every program on the system (Sona's, the ones added with Sona Manager,
   # and the ones in home.nix), for the Installed Programs tab.
-  added = map (name: lib.attrByPath (lib.splitString "." name) null pkgs) config.sona.apps;
+  added = lib.filter (p: p != null) (map programFor config.sona.apps);
   homePackages = lib.optionals (config ? home-manager)
     (lib.concatMap (u: u.home.packages or [ ]) (lib.attrValues config.home-manager.users));
   describe = from: p:
@@ -359,11 +377,12 @@ in
       environment.systemPackages = [ sona-manager pkgs.pciutils pkgs.usbutils
         pkgs.pulseaudio ]
         ++ lib.concatMap (name:
-          let found = lib.attrByPath (lib.splitString "." name) null pkgs; in
-          # A program that has left NixOS, or been renamed there, is left
-          # out with a warning. Stopping here would stop every update.
+          let found = programFor name; in
+          # A program that has left NixOS, been renamed there, or that
+          # NixOS won't build any more, is left out with a warning.
+          # Stopping here would stop every update (see programFor).
           if found == null
-          then lib.warn "Sona Manager: there is no program called ${name} any more, so it was left out. Remove it in Installed Programs." [ ]
+          then lib.warn "Sona Manager: the program ${name} can't be installed any more (NixOS removed it, renamed it, or no longer builds it), so it was left out. Remove it in Installed Programs." [ ]
           else [ found ]) config.sona.apps;
 
       # AI coding helpers in the terminal read their replies aloud
