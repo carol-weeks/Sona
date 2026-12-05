@@ -1834,6 +1834,7 @@ def run_gui():
             self.announce_ok = self.can_announce()
             # Pages are shown while being built; their on_show waits for this.
             self.ready = False
+            self.shown_source = None  # the wait before a page's on_show
 
             accel = Gtk.AccelGroup()
             self.add_accel_group(accel)
@@ -1931,6 +1932,9 @@ def run_gui():
             self.connect("key-press-event", self.on_window_key)
             self.connect("destroy", self.on_destroy)
             self.refresh_favorites()
+            # Filled now, like Favorites: the page itself only does its
+            # work once you have stayed on it for a moment.
+            self.refresh_podcast_list()
             missing = [p for p in ("mpv", "pianobar") if not shutil.which(p)]
             if missing:
                 self.say(f"Not installed: {', '.join(missing)}. "
@@ -2195,9 +2199,20 @@ def run_gui():
                 self.tabs.set_visible_child_name(row.tab_id)
 
         def on_page_shown(self, stack, param):
-            page = stack.get_visible_child()
+            # A category does its work (reading the CD, signing in to
+            # Pandora, checking the podcasts) once you have stayed on it
+            # for a moment. Arrowing down the list of categories passes
+            # over the ones on the way without setting each of them off.
+            if self.shown_source:
+                GLib.source_remove(self.shown_source)
+            self.shown_source = GLib.timeout_add(500, self.page_settled)
+
+        def page_settled(self):
+            self.shown_source = None
+            page = self.tabs.get_visible_child()
             if self.ready and page is not None and hasattr(page, "on_show"):
                 page.on_show()
+            return False
 
         def on_window_key(self, widget, event):
             key = Gdk.keyval_name(event.keyval)
@@ -4306,11 +4321,14 @@ def run_gui():
                     self.cd_note.set_text("No audio CD in the drive, or it couldn't be read.")
                     self.fill(self.cd_list, [], "No audio CD.")
                     self.say(f"No audio CD could be read. Put one in and press Read the CD "
-                             f"again. ({error})")
+                             f"again. ({error})", speak=speak)
                     return False
                 cd["device"] = device
                 self.cd = cd
-                self.cd_show(focus=True)
+                # Read because the CD category was opened, not because it
+                # was asked for: the tracks are listed, but nothing is said
+                # and the focus stays where it is.
+                self.cd_show(focus=speak)
                 total = how_long(sum(t["length"] for t in cd["tracks"]))
                 if found:
                     guess = (" MusicBrainz doesn't know this exact CD; these names are its "
@@ -4318,12 +4336,13 @@ def run_gui():
                              if cd.get("guess") else "")
                     disc = f", disc {cd['disc']} of {cd['discs']}" if cd.get("disc") else ""
                     self.say(f"{cd['album']}, by {cd['artist']}{disc}. {len(cd['tracks'])} "
-                             f"tracks, {total}.{guess}")
+                             f"tracks, {total}.{guess}", speak=speak)
                 else:
                     why = (f" MusicBrainz couldn't be reached: {problem}." if problem
                            else " MusicBrainz doesn't know this CD.")
                     self.say(f"An audio CD with {len(cd['tracks'])} tracks, {total}.{why} "
-                             "Type the names gives the tracks their names before ripping.")
+                             "Type the names gives the tracks their names before ripping.",
+                             speak=speak)
                 return False
 
             threading.Thread(target=work, daemon=True).start()
