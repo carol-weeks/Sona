@@ -7,6 +7,41 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 5, 2026
+----------------
+
+- Talking Maps no longer gives wrong information with a straight face.
+  From a full review of the program:
+  - Weather and alerts are never read under another place's name. This
+    could happen after removing a place, after moving quickly through
+    the Location list, or with the internet down.
+  - A check for weather alerts that failed is no longer spoken as "No
+    weather alerts". It says the alerts couldn't be checked, and why.
+    Outside the United States without a Google key it says alerts aren't
+    available, instead of "none".
+  - A weather service being down can no longer hide a severe weather
+    alert, and "Check All Places Now" says which places couldn't be
+    checked instead of "Checked every place". If the background checks
+    keep failing for half an hour, one notification says so, and one
+    more when they work again.
+  - Find Places Here on the map searches around the middle of the map,
+    as it says, and directions from those places start from there. The
+    first line of every route now says where it starts.
+  - Watched routes no longer say "traffic is normal" when the traffic
+    could not be checked.
+  - Snow is called snow, not rain. The setting is now "Rain and snow
+    alerts"; your choice for it is kept.
+  - Sunrise, sunset and alert end times are given on the clock of the
+    place they are about, and say so when that is not your clock, as in
+    "Friday 6:15 PM Chicago time".
+  - The keyboard stays where it was when a list is filled again, and
+    someone reading the weather is no longer thrown back to the top of
+    it at every check.
+  - Phone numbers and opening hours are read with each place in the
+    Nearby list. Saving a place with a name already in use keeps both.
+    Leaving a roundabout is no longer read as one more turn.
+
+
 December 4, 2026
 ----------------
 
