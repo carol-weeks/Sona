@@ -22,6 +22,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zoneinfo
+from http.client import HTTPException
 
 NAME = "Talking Maps"
 VERSION = "1.0"
@@ -177,9 +179,14 @@ def http(url, params=None, data=None, headers=None, raw=False, timeout=25):
             if isinstance(err, list) and err:
                 err = err[0]
             if isinstance(err, dict):
+                # "error" can be the words themselves, a group that holds
+                # them, or just "true" with the words under "reason"
+                # (Open-Meteo), which must not be read out as "True".
                 inner = err.get("error", err)
-                msg = (inner.get("message") if isinstance(inner, dict) else str(inner)) \
-                    or err.get("detail") or err.get("title") or ""
+                if isinstance(inner, dict):
+                    inner = inner.get("message")
+                msg = (inner if isinstance(inner, str) else "") or err.get("reason") \
+                    or err.get("message") or err.get("detail") or err.get("title") or ""
         except (ValueError, AttributeError, OSError):
             pass
         who = "Google" if "google" in host else host
@@ -187,6 +194,11 @@ def http(url, params=None, data=None, headers=None, raw=False, timeout=25):
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         reason = getattr(e, "reason", e)
         raise NetError(f"Couldn't reach {host}: {reason}. Check the internet connection.") from None
+    except (HTTPException, ValueError) as e:
+        # An answer that was cut short, or a request that couldn't be sent.
+        # The error's own words are left out: they can hold the address or
+        # a header of the request, and with them the Google key.
+        raise NetError(f"Couldn't get an answer from {host} ({type(e).__name__}).") from None
     if raw:
         return content
     try:
@@ -199,6 +211,17 @@ def why(err):
     if isinstance(err, NetError):
         return str(err)
     return f"Something went wrong: {err}"
+
+
+def couldnt(what, failed):
+    """Sentences for things that failed. failed is a list of (name, reason).
+    Names with the same reason share a sentence, such as "Couldn't get
+    the weather for Home and Work. <reason>." """
+    by_reason = {}
+    for name, reason in failed:
+        by_reason.setdefault(reason, []).append(name)
+    return [f"Couldn't {what} {' and '.join(x for x in (', '.join(n[:-1]), n[-1]) if x)}. "
+            f"{reason.rstrip('.')}." for reason, n in by_reason.items()]
 
 
 def miles_between(a_lat, a_lon, b_lat, b_lon):
@@ -265,15 +288,46 @@ def fmt_hour(h):
     return f"{(h % 12) or 12} {'AM' if h < 12 else 'PM'}"
 
 
-def fmt_local_time(iso):
-    """An ISO time from a server, as a time on this computer's clock."""
+def clock_name(zone, when=None):
+    """What to call the clock at a place when it doesn't show the same
+    time as this computer's: "Chicago time" for the zone America/Chicago.
+    "" when the two clocks agree, or when the zone isn't known."""
+    try:
+        there = (when or dt.datetime.now(dt.timezone.utc)).astimezone(zoneinfo.ZoneInfo(zone))
+    except (KeyError, ValueError, TypeError, OSError):
+        return ""
+    if there.utcoffset() == there.astimezone().utcoffset():
+        return ""
+    if "/" in zone and not zone.startswith("Etc/"):
+        return zone.rsplit("/", 1)[-1].replace("_", " ") + " time"
+    return "local time there"
+
+
+def fmt_local_time(iso, zone=None, named=True):
+    """An ISO time from a server, on the clock of the place it is about.
+    zone is that place's time zone, such as America/Chicago. Without one,
+    the time stays on the clock the server sent it on, and plain UTC goes
+    on this computer's clock. A clock that isn't this computer's is named,
+    as in "Friday 6:15 PM Chicago time", so that the time can't be taken
+    for a time here."""
     try:
         t = dt.datetime.fromisoformat(iso.replace("Z", "+00:00"))
-        if t.tzinfo:
-            t = t.astimezone()
-        return t.strftime("%A %-I:%M %p")
     except (ValueError, AttributeError):
         return iso or "unknown"
+    if not t.tzinfo:
+        return t.strftime("%A %-I:%M %p")
+    here = t.astimezone()
+    try:
+        there = t.astimezone(zoneinfo.ZoneInfo(zone))
+    except (KeyError, ValueError, TypeError, OSError):
+        if not t.utcoffset():
+            # Plain UTC and no zone to put it in: this computer's clock.
+            return here.strftime("%A %-I:%M %p") + (" by this computer's clock" if named else "")
+        there = t
+    text = there.strftime("%A %-I:%M %p")
+    if named and there.utcoffset() != here.utcoffset():
+        text += " " + (clock_name(zone, t) or "local time there")
+    return text
 
 
 def humanize(word):
@@ -402,7 +456,7 @@ def locate_me(settings):
     how = ""
     if key:
         try:
-            d = http(f"https://www.googleapis.com/geolocation/v1/geolocate?key={key}",
+            d = http("https://www.googleapis.com/geolocation/v1/geolocate", {"key": key},
                      data={"considerIp": True})
             lat, lon = d["location"]["lat"], d["location"]["lng"]
             how = f"Google found you to within about {fmt_meters(d.get('accuracy', 0), settings['metric'])}."
@@ -452,7 +506,7 @@ def wmo_kind(code):
         return "snow"
     if code in (95, 96, 99):
         return "storm"
-    if code >= 51:
+    if code is not None and code >= 51:
         return "rain"
     return "other"
 
@@ -472,6 +526,22 @@ def google_kind(t):
     if "FOG" in t or "HAZE" in t:
         return "fog"
     return "other"
+
+
+WET = ("rain", "storm", "snow")  # the kinds of weather in which something falls
+
+
+def wet_word(kind, temp, unit):
+    """What to call what falls: "snow", "rain", or "rain or snow" when the
+    service only gave a chance and it is cold enough for either. The
+    services give one chance for all of them, so it can't be called rain
+    every time."""
+    if kind == "snow":
+        return "snow"
+    cold = 3 if unit == "°C" else 37
+    if kind not in WET and temp is not None and temp <= cold:
+        return "rain or snow"
+    return "rain"
 
 
 def google_weather(key, lat, lon, metric):
@@ -494,6 +564,7 @@ def google_weather(key, lat, lon, metric):
         return ((x or {}).get("probability") or {}).get("percent")
 
     text, kind = cond(cur.get("weatherCondition"))
+    zone = (cur.get("timeZone") or {}).get("id")
     wind = cur.get("wind") or {}
     speed = (wind.get("speed") or {}).get("value")
     card = humanize((wind.get("direction") or {}).get("cardinal"))
@@ -528,12 +599,15 @@ def google_weather(key, lat, lon, metric):
             "hi": deg(d.get("maxTemperature")), "lo": deg(d.get("minTemperature")),
             "rain_chance": max(chance(day.get("precipitation")) or 0,
                                chance(night.get("precipitation")) or 0),
-            "sunrise": fmt_local_time(sun.get("sunriseTime")).split(" ", 1)[-1]
+            "sunrise": fmt_local_time(sun.get("sunriseTime"), zone, False).split(" ", 1)[-1]
             if sun.get("sunriseTime") else "",
-            "sunset": fmt_local_time(sun.get("sunsetTime")).split(" ", 1)[-1]
+            "sunset": fmt_local_time(sun.get("sunsetTime"), zone, False).split(" ", 1)[-1]
             if sun.get("sunsetTime") else "",
         })
-    return {"now": now, "hours": hours, "days": out_days, "source": "Google Weather"}
+    # The unit goes with the numbers, so that a later change of the Units
+    # setting can't put the wrong name on numbers fetched before it.
+    return {"now": now, "hours": hours, "days": out_days, "source": "Google Weather",
+            "unit": "°C" if metric else "°F", "zone": zone}
 
 
 def open_meteo(lat, lon, metric):
@@ -566,12 +640,19 @@ def open_meteo(lat, lon, metric):
         "wind": "calm" if not speed else
         f"from the {compass(c.get('wind_direction_10m', 0), 16)} at {speed} {unit}",
         "rain_chance": pc[start] if start < len(pc) else None,
-        "uv": d["daily"]["uv_index_max"][0], "is_day": bool(c.get("is_day", 1)),
+        # Open-Meteo is asked for each day's highest UV index, not the
+        # one right now, so it goes with the day and not here.
+        "uv": None, "is_day": bool(c.get("is_day", 1)),
     }
+
+    def clock(t):
+        # "2026-12-04T07:02" as "7:02 AM". "" when there is no sunrise or
+        # sunset that day, as near the poles.
+        return fmt_hour(t[11:13]).replace(" ", ":" + t[14:16] + " ") if t else ""
     hours = []
     for i in range(start, min(start + 24, len(hourly["time"]))):
         code = hourly["weather_code"][i]
-        hours.append({"label": fmt_hour(hourly["time"][i][11:13]), "text": WMO.get(code, ""),
+        hours.append({"label": fmt_hour(hourly["time"][i][11:13]), "text": WMO.get(code, "unknown"),
                       "kind": wmo_kind(code), "temp": round(hourly["temperature_2m"][i]),
                       "rain_chance": pc[i] or 0})
     days = []
@@ -580,13 +661,14 @@ def open_meteo(lat, lon, metric):
         code = dd["weather_code"][i]
         days.append({
             "label": dt.date.fromisoformat(day).strftime("%A, %B %-d"),
-            "text": WMO.get(code, ""), "kind": wmo_kind(code),
+            "text": WMO.get(code, "unknown"), "kind": wmo_kind(code),
             "hi": round(dd["temperature_2m_max"][i]), "lo": round(dd["temperature_2m_min"][i]),
             "rain_chance": dd["precipitation_probability_max"][i] or 0,
-            "sunrise": fmt_hour(dd["sunrise"][i][11:13]).replace(" ", ":" + dd["sunrise"][i][14:16] + " "),
-            "sunset": fmt_hour(dd["sunset"][i][11:13]).replace(" ", ":" + dd["sunset"][i][14:16] + " "),
+            "sunrise": clock(dd["sunrise"][i]), "sunset": clock(dd["sunset"][i]),
+            "uv": dd["uv_index_max"][i],
         })
-    return {"now": now, "hours": hours, "days": days, "source": "Open-Meteo"}
+    return {"now": now, "hours": hours, "days": days, "source": "Open-Meteo",
+            "unit": "°C" if metric else "°F", "zone": d.get("timezone")}
 
 
 def get_weather(settings, lat, lon):
@@ -597,12 +679,16 @@ def get_weather(settings, lat, lon):
             return google_weather(key, lat, lon, metric)
         except (NetError, KeyError, TypeError) as e:
             note = f"Google Weather didn't work ({why(e)}), so this is from Open-Meteo."
-    w = open_meteo(lat, lon, metric)
+    try:
+        w = open_meteo(lat, lon, metric)
+    except (KeyError, TypeError, IndexError, ValueError):
+        # An answer with pieces missing. Say that in plain words.
+        raise NetError("Open-Meteo sent a forecast with pieces missing.") from None
     w["note"] = note
     return w
 
 
-def google_alerts(key, lat, lon):
+def google_alerts(key, lat, lon, zone=None):
     d = http("https://weather.googleapis.com/v1/publicAlerts:lookup",
              {"key": key, "location.latitude": lat, "location.longitude": lon,
               "languageCode": "en"})
@@ -615,12 +701,12 @@ def google_alerts(key, lat, lon):
             "severity": humanize(a.get("severity")), "area": a.get("areaName", ""),
             "desc": a.get("description", ""),
             "instruction": " ".join(instr) if isinstance(instr, list) else str(instr),
-            "ends": fmt_local_time(a.get("expirationTime")) if a.get("expirationTime") else "",
+            "ends": fmt_local_time(a.get("expirationTime"), zone) if a.get("expirationTime") else "",
         })
     return out
 
 
-def nws_alerts(lat, lon):
+def nws_alerts(lat, lon, zone=None):
     d = http("https://api.weather.gov/alerts/active",
              {"point": f"{lat:.4f},{lon:.4f}"}, headers={"Accept": "application/geo+json"})
     out = []
@@ -633,21 +719,30 @@ def nws_alerts(lat, lon):
             "severity": (p.get("severity") or "").lower(), "area": p.get("areaDesc", ""),
             "desc": (p.get("description") or "").replace("\n", " "),
             "instruction": (p.get("instruction") or "").replace("\n", " "),
-            "ends": fmt_local_time(p.get("ends") or p.get("expires")) if (p.get("ends") or p.get("expires")) else "",
+            "ends": fmt_local_time(p.get("ends") or p.get("expires"), zone) if (p.get("ends") or p.get("expires")) else "",
         })
     return out
 
 
-def get_alerts(settings, place):
+def get_alerts(settings, place, zone=None):
+    """The weather alerts for a place: a list, empty when there are none.
+    None when no service covers the place. That is not the same as none,
+    and neither is a failure, which is passed on to the caller. zone is
+    the place's time zone when it is known; the alerts' end times are
+    given on that clock."""
     key = settings.get("google_key")
+    us = (place.get("country") or "US").upper() == "US"
     if key:
         try:
-            return google_alerts(key, place["lat"], place["lon"])
+            return google_alerts(key, place["lat"], place["lon"], zone)
         except (NetError, KeyError, TypeError):
-            pass
-    if (place.get("country") or "US").upper() != "US":
-        return []
-    return nws_alerts(place["lat"], place["lon"])
+            # Inside the United States the Weather Service can still be
+            # asked. Anywhere else Google was the only one to ask.
+            if not us:
+                raise
+    if not us:
+        return None
+    return nws_alerts(place["lat"], place["lon"], zone)
 
 
 # ---------- places nearby ----------
@@ -936,6 +1031,14 @@ def osrm_step_text(step):
     if kind == "arrive":
         side = f". It's on the {mod}" if mod in ("left", "right") else ""
         return "Arrive at your destination" + side
+    if kind in ("exit roundabout", "exit rotary"):
+        # The step before said which exit to take. This step is leaving
+        # by that exit; it is not one more turn.
+        return f"Leave the roundabout{onto}"
+    if kind == "roundabout turn" and mod:
+        # A small roundabout that is taken like a plain turn.
+        way = {"straight": "go straight", "uturn": "make a U-turn"}.get(mod, f"turn {mod}")
+        return f"At the small roundabout, {way}{onto}"
     if kind in ("roundabout", "rotary", "roundabout turn"):
         ex = m.get("exit")
         return f"At the roundabout, take exit {ex}{onto}" if ex else f"Go around the roundabout{onto}"
@@ -949,7 +1052,7 @@ def osrm_step_text(step):
         return f"Keep {mod} at the fork{onto}"
     if kind == "end of road":
         return f"At the end of the road, turn {mod}{onto}"
-    if kind in ("continue", "new name"):
+    if kind in ("continue", "new name") and mod != "uturn":
         return f"Continue{(' ' + mod) if mod and mod != 'straight' else ''}{onto}"
     if mod == "uturn":
         return f"Make a U-turn{onto}"
@@ -1152,7 +1255,7 @@ Nearby: pick a kind of place, or type a name such as Dunkin or Krispy Kreme, the
 
 Directions: type where to go, pick how to travel, then press Get Directions. Directions to Nearest finds the nearest place with that name, such as the nearest Dunkin, and gives directions there. For a city in another state, choose Flying to hear the straight-line distance, the nearest airports and about how long the flight takes. Watch This Route sends traffic alerts when the drive is slower than usual (needs a Google key).
 
-Places: find and save places. Each saved place gets weather, rain, sunny day and severe weather alerts.
+Places: find and save places. Each saved place gets weather, rain and snow, sunny day and severe weather alerts.
 """
 
 
@@ -1186,9 +1289,19 @@ def run():
         return tv, sw
 
     def set_text(tv, text):
+        """Put new text in a read-only text area. Someone may be reading
+        it: text that hasn't changed is left alone, and when it has
+        changed the reader stays on the line they were on, instead of
+        being thrown back to the top."""
         buf = tv.get_buffer()
+        start, end = buf.get_bounds()
+        if buf.get_text(start, end, False) == text:
+            return
+        line = buf.get_iter_at_mark(buf.get_insert()).get_line() if tv.is_focus() else 0
         buf.set_text(text)
-        buf.place_cursor(buf.get_start_iter())
+        it = buf.get_start_iter()
+        it.set_line(line)
+        buf.place_cursor(it)
 
     def labeled(text, widget, expand=True):
         box = Gtk.Box(spacing=6)
@@ -1216,11 +1329,22 @@ def run():
         sw.set_vexpand(True)
         return lb, sw
 
-    def fill_list(lb, items, empty):
-        for row in lb.get_children():
-            lb.remove(row)
+    def fill_list(lb, items, empty, keep=False):
+        """Put new rows in a list. If the keyboard is in the list, it is
+        still in it afterwards: taking the row with the keyboard away
+        would leave the keyboard nowhere, with nothing spoken. keep is for
+        a list that is only brought up to date: the same row number stays
+        selected, and rows that haven't changed are left alone."""
         if not items:
             items = [(empty, None)]
+        old = lb.get_children()
+        if keep and [(getattr(r, "text", None), getattr(r, "data", None)) for r in old] == list(items):
+            return
+        had_focus = any(r.is_focus() for r in old)
+        sel = lb.get_selected_row()
+        index = sel.get_index() if sel and keep else 0
+        for row in old:
+            lb.remove(row)
         for text, data in items:
             row = Gtk.ListBoxRow()
             lab = Gtk.Label(label=text, xalign=0)
@@ -1230,12 +1354,15 @@ def run():
             lab.set_margin_bottom(3)
             row.add(lab)
             row.get_accessible().set_name(text)
+            row.text = text
             row.data = data
             lb.add(row)
         lb.show_all()
-        first = lb.get_row_at_index(0)
-        if first:
-            lb.select_row(first)
+        row = lb.get_row_at_index(min(index, len(items) - 1))
+        if row:
+            lb.select_row(row)
+            if had_focus:
+                row.grab_focus()
 
     def selected(lb):
         row = lb.get_selected_row()
@@ -1263,6 +1390,9 @@ def run():
             self.held = False
             self.timer = None
             self.checking = False
+            self.asked = False     # a check was asked for while one was running
+            self.trouble_since = 0     # when checks began to fail; 0 while they work
+            self.trouble_told = False  # whether the user has been told about that
             self.cache = {}        # place key: {"weather", "alerts", "when"}
             self.traffic_now = {}  # route name: what the traffic is like
 
@@ -1310,54 +1440,80 @@ def run():
             """Look at every saved place and watched route, away from the
             window, then decide what to tell the user."""
             if self.checking:
+                # The check that is running will say how it went.
+                self.asked = self.asked or manual
                 return
             s = json.loads(json.dumps(self.settings))
             if not s["places"] and not s["routes"]:
+                if manual and self.win:
+                    self.win.say("There is nothing to check yet. Save a place first, "
+                                 "on the Places page.")
                 return
             self.checking = True
 
             def work():
                 places, routes = {}, {}
                 for p in s["places"]:
-                    w = a = err = None
+                    # The weather and the alerts are asked for separately,
+                    # so that a weather service that is down can never
+                    # hide a severe weather alert.
+                    w = a = werr = aerr = None
                     try:
                         w = get_weather(s, p["lat"], p["lon"])
-                        if s["alert_severe"]:
-                            a = get_alerts(s, p)
                     except Exception as e:  # noqa: BLE001
-                        err = why(e)
-                    places[place_key(p)] = (p, w, a, err)
+                        werr = why(e)
+                    if s["alert_severe"]:
+                        try:
+                            a = get_alerts(s, p, (w or {}).get("zone"))
+                        except Exception as e:  # noqa: BLE001
+                            aerr = why(e)
+                    places[place_key(p)] = (p, w, a, werr, aerr)
                 if s["google_key"] and s["alert_traffic"]:
                     for r in s["routes"]:
                         try:
-                            routes[r["name"]] = (r, route(s, r["from"], r["to"], "DRIVE"), None)
+                            # Google only. The free router knows nothing
+                            # about traffic, so its answer must never be
+                            # read as "traffic is normal".
+                            routes[r["name"]] = (r, google_route(
+                                s["google_key"], r["from"], r["to"], "DRIVE", s["metric"]), None)
                         except Exception as e:  # noqa: BLE001
                             routes[r["name"]] = (r, None, why(e))
                 return places, routes
 
             def done(res, err):
                 self.checking = False
+                asked, self.asked = manual or self.asked, False
                 if err:
-                    if manual and self.win:
+                    if asked and self.win:
                         self.win.say(f"Checking failed: {why(err)}")
                     return
-                self.evaluate(*res, manual=manual)
+                self.evaluate(*res, manual=asked)
             bg(work, done)
 
         def evaluate(self, places, routes, manual=False):
             s, st = self.settings, self.state
             now = time.time()
             today = dt.date.today().isoformat()
-            unit = "°C" if s["metric"] else "°F"
             told = 0
-            for k, (p, w, alerts, err) in places.items():
+            # What couldn't be checked, as (name, reason), to be said later.
+            no_weather, no_alerts, no_traffic = [], [], []
+            for k, (p, w, alerts, werr, aerr) in places.items():
                 name = p.get("name") or p.get("city") or "your place"
-                if err:
-                    continue
+                if werr:
+                    no_weather.append((name, werr))
+                if aerr:
+                    no_alerts.append((name, aerr))
                 self.cache[k] = {"weather": w, "alerts": alerts, "when": now}
                 # Severe weather: tell about each alert once.
                 if alerts is not None:
-                    seen = set(st["seen_alerts"].get(k, []))
+                    # An alert is remembered for two days after it was last
+                    # there, not just until the next check. So it isn't told
+                    # again when one check comes back empty by mistake, or
+                    # when another service answers in between.
+                    seen = st["seen_alerts"].get(k, {})
+                    if not isinstance(seen, dict):  # older versions kept a list
+                        seen = {i: now for i in seen}
+                    seen = {i: t for i, t in seen.items() if now - t < 48 * 3600}
                     for a in alerts:
                         if a["id"] not in seen:
                             body = a["title"]
@@ -1368,25 +1524,35 @@ def run():
                             urgent = a.get("severity") in ("severe", "extreme")
                             self.notify(f"Weather alert for {name}", body, urgent)
                             told += 1
-                    st["seen_alerts"][k] = [a["id"] for a in alerts]
+                        seen[a["id"]] = now
+                    st["seen_alerts"][k] = seen
                 if not w:
                     continue
                 n = w["now"]
-                # Rain: tell when it starts, or is likely within 2 hours.
+                # The unit these numbers came in. The Units setting may have
+                # changed while they were being fetched.
+                unit = w.get("unit") or ("°C" if s["metric"] else "°F")
+                # Rain or snow: tell when it starts, or is likely within 2 hours.
                 if s["alert_rain"]:
                     r = st["rain"].setdefault(k, {"active": False, "at": 0})
-                    raining = n["kind"] in ("rain", "storm")
+                    raining = n["kind"] in WET
                     soon = next((h for h in w["hours"][1:3]
-                                 if h["kind"] in ("rain", "storm") or h["rain_chance"] >= 60), None)
+                                 if h["kind"] in WET or h["rain_chance"] >= 60), None)
                     if raining or soon:
                         if not r["active"] and now - r["at"] > 3 * 3600:
                             if raining:
-                                body = f"It's raining at {name} now: {n['text']}, {n['temp']}{unit}."
+                                what = wet_word(n["kind"], n["temp"], unit)
+                                body = (f"It's {'snowing' if what == 'snow' else 'raining'} at "
+                                        f"{name} now: {n['text']}, {n['temp']}{unit}.")
                             else:
-                                body = (f"Rain is likely at {name} around {soon['label']}, "
+                                what = wet_word(soon["kind"], soon["temp"], unit)
+                                # The hour is on the clock at the place, which
+                                # is named when it isn't this computer's.
+                                when = f"{soon['label']} {clock_name(w.get('zone'))}".strip()
+                                body = (f"{what.capitalize()} is likely at {name} around {when}, "
                                         f"{soon['rain_chance']} percent chance, about "
                                         f"{soon['temp']}{unit}. Now it's {n['temp']}{unit}.")
-                            self.notify(f"Rain at {name}", body)
+                            self.notify(f"{what.capitalize()} at {name}", body)
                             told += 1
                             r.update(active=True, at=now)
                     else:
@@ -1394,7 +1560,7 @@ def run():
                 # Sunny: once a day, when it's nice out.
                 if s["alert_sunny"] and st["sunny"].get(k) != today:
                     lo, hi = s["nice_min_f"], s["nice_max_f"]
-                    if s["metric"]:
+                    if unit == "°C":
                         lo, hi = (lo - 32) * 5 / 9, (hi - 32) * 5 / 9
                     dry = all(h["rain_chance"] < 20 for h in w["hours"][:3])
                     hour = dt.datetime.now().hour
@@ -1405,15 +1571,22 @@ def run():
                                     f"{n['temp']}{unit}. No rain expected soon.")
                         told += 1
                         st["sunny"][k] = today
-            # Traffic on watched routes.
+            # Traffic on watched routes. Only what this check found is kept:
+            # a route that wasn't checked says nothing about its traffic.
+            self.traffic_now = {}
+            roads = []
             for rname, (r, res, err) in routes.items():
+                if res and not err and not res["normal"]:
+                    err = "Google sent no usual travel time to compare with"
                 if err or not res:
                     self.traffic_now[rname] = f"Couldn't check: {err}"
+                    no_traffic.append((rname, err or "No answer"))
                     continue
-                delay = max(0, res["duration"] - (res["normal"] or res["duration"]))
+                delay = max(0, res["duration"] - res["normal"])
                 self.traffic_now[rname] = (
                     f"{fmt_duration(res['duration'])} now"
                     + (f", {fmt_duration(delay)} slower than usual" if delay >= 60 else ", traffic is normal"))
+                roads.append(f"{rname}: {self.traffic_now[rname]}.")
                 t = st["traffic"].setdefault(rname, {"at": 0, "delay": 0})
                 if delay >= s["traffic_minutes"] * 60:
                     if now - t["at"] > 45 * 60 or delay > t["delay"] + 600:
@@ -1426,12 +1599,48 @@ def run():
                         t.update(at=now, delay=delay)
                 elif delay < 300:
                     t.update(at=0, delay=0)
+            # What couldn't be checked, in plain sentences. When nothing at
+            # all worked, one sentence says so.
+            nothing = bool(places) and all(not w and a is None for _, w, a, _, _ in places.values())
+            bad = couldnt("check the traffic on", no_traffic)
+            if nothing:
+                who = "any place" if len(places) > 1 else no_weather[0][0]
+                bad.insert(0, f"Couldn't check {who}. {no_weather[0][1].rstrip('.')}.")
+            else:
+                bad = (couldnt("get the weather for", no_weather)
+                       + couldnt("check the weather alerts for", no_alerts) + bad)
+            # The watcher says so itself, once, when checks have been failing
+            # for half an hour, and once more when they work again. Its
+            # silence must not be taken to mean there is nothing to tell.
+            if bad:
+                self.trouble_since = self.trouble_since or now
+                if not manual and not self.trouble_told and now - self.trouble_since >= 30 * 60:
+                    since = dt.datetime.fromtimestamp(self.trouble_since).strftime("%A %-I:%M %p")
+                    self.notify("Talking Maps: some checks are failing",
+                                f"Since {since}: " + " ".join(bad))
+                    self.trouble_told = True
+            else:
+                if self.trouble_told and not manual:
+                    self.notify("Talking Maps can check again",
+                                "The checks that were failing work again.")
+                self.trouble_since, self.trouble_told = 0, False
             self.save_state()
             if self.win:
                 self.win.after_check(places)
                 if manual:
-                    self.win.say(f"Checked every place. {told} new alert"
-                                 + ("" if told == 1 else "s") + ".")
+                    count = f"{told} new alert" + ("" if told == 1 else "s") + "."
+                    # The traffic is said as well. It is otherwise only
+                    # written in the list of routes. So is why it wasn't checked.
+                    if s["routes"] and not s["google_key"]:
+                        roads = ["Traffic wasn't checked. It needs a Google key."]
+                    elif s["routes"] and not s["alert_traffic"]:
+                        roads = ["Traffic wasn't checked. Traffic alerts are turned off."]
+                    if not bad:
+                        self.win.say(" ".join(["Checked every place. " + count] + roads))
+                    else:
+                        # Never "checked every place" when that isn't so.
+                        self.win.say(" ".join(bad + ([] if nothing else ["Otherwise, " + count])
+                                              + roads))
 
         def notify(self, title, body, urgent=False):
             stamp = dt.datetime.now().strftime("%A %-I:%M %p")
@@ -1458,8 +1667,10 @@ def run():
             self.app = app
             self.s = app.settings
             self.set_default_size(900, 680)
-            self.weather = None
-            self.alerts = []
+            self.weather = None      # always the selected place's, or None
+            self.weather_error = ""  # why there is none; "" while it is being fetched
+            self.alerts = None       # a list, or None when they are not known
+            self.alerts_error = ""   # why the last alert check failed, if it did
             self.found = []          # places found on the Places page
             self.near = []           # places on the Nearby page
             self.map_center = None
@@ -1468,6 +1679,9 @@ def run():
             self.where_timer = None
             self.map_shown_for = None
             self.dest_pick = None    # (text, place) chosen from Nearby
+            self.from_pick = None    # (text, place) where that search was made
+            self.auto_find = True    # going to Nearby may start a search by itself
+            self.near_serial = 0     # counts the Nearby searches; the newest one counts
             self.from_auto = ""
             self.filling = False
             self.announce_ok = self.check_announce()
@@ -1536,6 +1750,8 @@ def run():
                 self.from_auto = self.place()["address"]
                 self.from_entry.set_text(self.from_auto)
                 self.book.set_current_page(0)
+                set_text(self.weather_view, f"Getting the weather for {self.place()['name']}...")
+                self.show_alerts(self.place())
                 self.refresh()
             else:
                 self.book.set_current_page(5)
@@ -1757,7 +1973,7 @@ def run():
             check("_Metric units (°C and kilometers)", self.s["metric"],
                   lambda on: self.units.set_active(1 if on else 0))
             check("Severe _weather alerts", self.s["alert_severe"], opt("alert_severe"))
-            check("R_ain alerts", self.s["alert_rain"], opt("alert_rain"))
+            check("R_ain and snow alerts", self.s["alert_rain"], opt("alert_rain"))
             check("Sunn_y day alerts", self.s["alert_sunny"], opt("alert_sunny"))
             check("Tra_ffic alerts", self.s["alert_traffic"], opt("alert_traffic"))
             check("Show desktop _notifications", self.s["notify"], opt("notify"))
@@ -1789,7 +2005,7 @@ def run():
         def on_switch_page(self, _book, _page, num):
             if num == 2 and self.place() and self.map_shown_for != place_key(self.place()):
                 self.map_home(say=False)
-            if num == 3 and not self.near and self.place():
+            if num == 3 and self.auto_find and not self.near and self.place():
                 GLib.idle_add(lambda: self.find_nearby(say=False) and False)
 
         def show_help(self):
@@ -1828,13 +2044,29 @@ def run():
                 return
             self.s["current"] = combo.get_active()
             self.app.save()
+            self.place_changed()
+
+        def place_changed(self):
+            """A different place is the selected one now. Forget what was
+            known about the old one, so that its weather, alerts, nearby
+            places and address are never given under the new place's name.
+            Then get the new place's weather."""
+            self.weather, self.weather_error = None, ""
+            self.alerts, self.alerts_error = None, ""
             self.near = []
+            self.near_serial += 1    # a search still on its way was for the old place
             fill_list(self.near_list, [], "Press Find to look for places near here.")
             p = self.place()
             frm = self.from_entry.get_text()
             if not frm or frm == self.from_auto:
-                self.from_auto = p["address"]
+                self.from_auto = p["address"] if p else ""
                 self.from_entry.set_text(self.from_auto)
+            if not p:
+                set_text(self.weather_view, "No weather yet. Save a place on the Places page.")
+                set_text(self.alerts_view, "No alerts yet.")
+                return
+            set_text(self.weather_view, f"Getting the weather for {p['name']}...")
+            self.show_alerts(p)
             if self.book.get_current_page() == 2:
                 self.map_home(say=False)
             self.refresh()
@@ -1848,38 +2080,73 @@ def run():
             s = self.s
 
             def work():
-                w = get_weather(s, p["lat"], p["lon"])
+                # The weather and the alerts are asked for separately, so
+                # that one of them failing never hides the other.
+                w = a = werr = aerr = None
                 try:
-                    a, aerr = get_alerts(s, p), None
-                except NetError as e:
-                    a, aerr = [], str(e)
-                return w, a, aerr
+                    w = get_weather(s, p["lat"], p["lon"])
+                except Exception as e:  # noqa: BLE001
+                    werr = why(e)
+                try:
+                    a = get_alerts(s, p, (w or {}).get("zone"))
+                except Exception as e:  # noqa: BLE001
+                    aerr = why(e)
+                return w, werr, a, aerr
 
             def done(res, err):
-                if err:
-                    set_text(self.weather_view, f"Couldn't get the weather. {why(err)}")
-                    self.say(why(err))
+                # An answer for a place that is no longer the selected one
+                # is dropped. It must never be shown or spoken under the
+                # name of the place that is selected now.
+                if self.place() != p:
                     return
-                self.weather, self.alerts, aerr = res
-                self.show_weather(p)
-                self.show_alerts(p, aerr)
-                n = len(self.alerts)
-                self.say(f"Weather for {p['name']}: {self.weather['now']['text']}, "
-                         f"{self.weather['now']['temp']} degrees."
-                         + (f" {n} weather alert{'s' if n != 1 else ''}." if n else ""),
-                         speak=self.is_active())
+                w, werr, a, aerr = (None, why(err), None, why(err)) if err else res
+                self.weather, self.weather_error = w, werr or ""
+                self.take_alerts(a, aerr)
+                if w:
+                    self.show_weather(p)
+                    text = f"Weather for {p['name']}: {w['now']['text']}, {w['now']['temp']} degrees."
+                else:
+                    text = f"Couldn't get the weather for {p['name']}. {werr}"
+                    set_text(self.weather_view, text)
+                self.show_alerts(p)
+                n = len(self.alerts or [])
+                if n:
+                    text += f" {n} weather alert{'s' if n != 1 else ''}."
+                if self.alerts_error:
+                    text += " The last check for weather alerts failed."
+                # A failure is always spoken. The weather itself is spoken
+                # only to someone who is in the window.
+                self.say(text, speak=self.is_active() or not w)
             bg(work, done)
+
+        def take_alerts(self, alerts, err):
+            """Keep the answer of an alert check. A check that failed never
+            becomes "no alerts": alerts already known stay, and "none" is
+            only said after a check that worked."""
+            if err:
+                self.alerts_error = err
+                if not self.alerts:
+                    self.alerts = None
+            else:
+                self.alerts, self.alerts_error = alerts, ""
 
         def after_check(self, places):
             p = self.place()
             if p and place_key(p) in places:
-                _, w, a, err = places[place_key(p)]
-                if w and not err:
-                    self.weather = w
-                    self.show_weather(p)
-                if a is not None and not err:
-                    self.alerts = a
-                    self.show_alerts(p, None)
+                _, w, a, _werr, aerr = places[place_key(p)]
+                before = (self.weather, self.alerts, self.alerts_error)
+                if a is not None or aerr:
+                    self.take_alerts(a, aerr)
+                if w:
+                    self.weather, self.weather_error = w, ""
+                # The pages are written again only when something is new, so
+                # that a check doesn't disturb someone who is reading them.
+                # The alerts come first: the Weather page says how many
+                # there are, so it has to be written after they are known.
+                if (self.weather, self.alerts, self.alerts_error) != before:
+                    self.show_alerts(p)
+                    if self.weather:
+                        self.show_weather(p)
             self.fill_routes()
 
         # ----- Weather page -----
@@ -1898,33 +2165,49 @@ def run():
             self.add_page("Weather", box, self.weather_view)
 
         def unit(self):
-            return "°C" if self.s["metric"] else "°F"
+            # The unit the weather on hand was fetched in. The Units setting
+            # may have changed since then.
+            return (self.weather or {}).get("unit") or ("°C" if self.s["metric"] else "°F")
 
         def rain_outlook(self):
             w = self.weather
             if not w:
                 return ""
-            n = w["now"]
-            if n["kind"] in ("rain", "storm"):
+            n, u = w["now"], self.unit()
+            there = clock_name(w.get("zone"))
+
+            def at(h):
+                # An hour on the clock at the place, which is named when it
+                # isn't this computer's: "3 PM Chicago time".
+                return f"{h['label']} {there}".strip()
+            if n["kind"] in WET:
+                ing = "snowing" if n["kind"] == "snow" else "raining"
                 dry = next((h for h in w["hours"][1:13]
-                            if h["kind"] not in ("rain", "storm") and h["rain_chance"] < 40), None)
-                return (f"It's raining now, {n['temp']}{self.unit()}."
-                        + (f" It should stop around {dry['label']}." if dry else
-                           " It looks like it will keep raining for a while."))
+                            if h["kind"] not in WET and h["rain_chance"] < 40), None)
+                return (f"It's {ing} now, {n['temp']}{u}."
+                        + (f" It should stop around {at(dry)}." if dry else
+                           f" It looks like it will keep {ing} for a while."))
             wet = next((h for h in w["hours"][1:13]
-                        if h["kind"] in ("rain", "storm") or h["rain_chance"] >= 50), None)
+                        if h["kind"] in WET or h["rain_chance"] >= 50), None)
             if wet:
-                return (f"Rain is likely around {wet['label']}, {wet['rain_chance']} percent "
-                        f"chance, at about {wet['temp']}{self.unit()}.")
+                return (f"{wet_word(wet['kind'], wet['temp'], u).capitalize()} is likely around "
+                        f"{at(wet)}, {wet['rain_chance']} percent "
+                        f"chance, at about {wet['temp']}{u}.")
+            # "No rain" when it is warm, "no rain or snow" when it is cold.
+            none = wet_word("", w["days"][0]["lo"] if w["days"] else None, u)
             day = next((d for d in w["days"][1:] if d["rain_chance"] >= 50), None)
             if day:
-                return (f"No rain expected in the next 12 hours. The next rainy day looks like "
+                return (f"No {none} expected in the next 12 hours. The next day with "
+                        f"{wet_word(day['kind'], day['lo'], u)} looks like "
                         f"{day['label']}, {day['rain_chance']} percent chance.")
-            return "No rain expected in the next 12 hours or the coming days."
+            return f"No {none} expected in the next 12 hours or the coming days."
 
         def show_weather(self, p):
             w, u = self.weather, self.unit()
             n = w["now"]
+            # The hours, sunrise and sunset are on the clock at the place.
+            # That clock is named when it isn't this computer's.
+            there = clock_name(w.get("zone"))
             lines = [f"Weather for {p['name']}", p["address"], ""]
             now = f"Now: {n['text']}, {n['temp']}{u}."
             if n["feels"] is not None and n["feels"] != n["temp"]:
@@ -1933,7 +2216,8 @@ def run():
                 now += f" Humidity {n['humidity']} percent."
             now += f" Wind {n['wind']}."
             if n["rain_chance"] is not None:
-                now += f" Chance of rain {n['rain_chance']} percent."
+                now += (f" Chance of {wet_word(n['kind'], n['temp'], u)} "
+                        f"{n['rain_chance']} percent.")
             if n["uv"] is not None:
                 now += f" UV index {round(n['uv'])}."
             lines.append(now)
@@ -1942,19 +2226,23 @@ def run():
             lines.append("Rain outlook: " + self.rain_outlook())
             if self.alerts:
                 lines.append(f"Weather alerts: {len(self.alerts)}. See the Alerts page.")
+            if self.alerts_error:
+                lines.append("The last check for weather alerts failed. See the Alerts page.")
             lines.append("")
-            lines.append("Next 12 hours:")
+            lines.append(f"Next 12 hours, {there}:" if there else "Next 12 hours:")
             for h in w["hours"][:12]:
-                lines.append(f"{h['label']}: {h['temp']}{u}, {h['text']}, "
-                             f"{h['rain_chance']} percent chance of rain.")
+                lines.append(f"{h['label']}: {h['temp']}{u}, {h['text']}, {h['rain_chance']} "
+                             f"percent chance of {wet_word(h['kind'], h['temp'], u)}.")
             lines.append("")
             lines.append("Next 7 days:")
             for i, d in enumerate(w["days"]):
                 label = "Today" if i == 0 else ("Tomorrow" if i == 1 else d["label"])
                 line = (f"{label}: {d['text']}. High {d['hi']}{u}, low {d['lo']}{u}. "
-                        f"{d['rain_chance']} percent chance of rain.")
-                if i == 0 and d.get("sunrise"):
-                    line += f" Sunrise {d['sunrise']}, sunset {d['sunset']}."
+                        f"{d['rain_chance']} percent chance of {wet_word(d['kind'], d['lo'], u)}.")
+                if i == 0 and d.get("uv") is not None:
+                    line += f" Highest UV index {round(d['uv'])}."
+                if i == 0 and d.get("sunrise") and d.get("sunset"):
+                    line += f" Sunrise {d['sunrise']}, sunset {d['sunset']}{' ' + there if there else ''}."
                 lines.append(line)
             lines.append("")
             lines.append(f"From {w['source']}, at {dt.datetime.now().strftime('%-I:%M %p')}.")
@@ -1964,18 +2252,27 @@ def run():
 
         def weather_summary(self):
             p, w = self.place(), self.weather
-            if not p or not w:
+            if not p:
                 return "No weather yet."
+            # The alerts are said even when the weather itself is missing.
+            tail = ""
+            if self.alerts:
+                tail = f" {len(self.alerts)} weather alert{'s' if len(self.alerts) != 1 else ''}: " \
+                       + "; ".join(a["title"] for a in self.alerts[:3]) + "."
+            if self.alerts_error:
+                tail += " The last check for weather alerts failed."
+            if not w:
+                # Say what is going on, never another place's numbers.
+                if self.weather_error:
+                    return f"Couldn't get the weather for {p['name']}. {self.weather_error}" + tail
+                return f"Still getting the weather for {p['name']}." + tail
             n, u = w["now"], " degrees"
             text = f"{p['name']}: {n['text']}, {n['temp']}{u}."
             if w["days"]:
                 d = w["days"][0]
                 text += f" High {d['hi']}, low {d['lo']}."
             text += " " + self.rain_outlook()
-            if self.alerts:
-                text += f" {len(self.alerts)} weather alert{'s' if len(self.alerts) != 1 else ''}: " \
-                        + "; ".join(a["title"] for a in self.alerts[:3]) + "."
-            return text
+            return text + tail
 
         def where_am_i(self):
             p = self.place()
@@ -2011,17 +2308,27 @@ def run():
             set_text(self.alerts_view, "No alerts yet.")
             self.add_page("Alerts", box, self.alerts_view)
 
-        def show_alerts(self, p, err):
-            if err:
-                set_text(self.alerts_view, f"Couldn't get weather alerts. {err}")
+        def alerts_unknown(self, p):
+            """What to say when the alerts for this place are not known.
+            Not known is never said as "no alerts"."""
+            if self.alerts_error:
+                return f"Weather alerts for {p['name']} couldn't be checked. {self.alerts_error}"
+            if not self.s["google_key"] and (p.get("country") or "US").upper() != "US":
+                return (f"Weather alerts aren't available for {p['name']}. "
+                        "Outside the United States they need a Google key.")
+            return f"Still checking the weather alerts for {p['name']}."
+
+        def show_alerts(self, p):
+            if self.alerts is None:
+                set_text(self.alerts_view, self.alerts_unknown(p))
                 return
             if not self.alerts:
-                extra = ""
-                if not self.s["google_key"] and (p.get("country") or "US") != "US":
-                    extra = " Outside the United States, severe weather alerts need a Google key."
-                set_text(self.alerts_view, f"No weather alerts for {p['name']} right now.{extra}")
+                set_text(self.alerts_view, f"No weather alerts for {p['name']} right now.")
                 return
             parts = []
+            if self.alerts_error:
+                parts.append("The last check for weather alerts failed, so this may be out of "
+                             f"date. {self.alerts_error}")
             for a in self.alerts:
                 t = a["title"]
                 info = []
@@ -2040,16 +2347,20 @@ def run():
             p = self.place()
             if not p:
                 return "No place saved yet."
+            if self.alerts is None:
+                return self.alerts_unknown(p)
             if not self.alerts:
                 return f"No weather alerts for {p['name']}."
             return (f"{len(self.alerts)} weather alert{'s' if len(self.alerts) != 1 else ''} for "
-                    f"{p['name']}: " + "; ".join(a["title"] for a in self.alerts) + ".")
+                    f"{p['name']}: " + "; ".join(a["title"] for a in self.alerts) + "."
+                    + (" The last check failed, so this may be out of date."
+                       if self.alerts_error else ""))
 
         def show_history(self):
             h = self.app.state["history"]
             if not h:
                 set_text(self.history_view, "No notifications yet. Talking Maps tells you about "
-                         "severe weather, rain, sunny days and traffic for your saved places.")
+                         "severe weather, rain and snow, sunny days and traffic for your saved places.")
                 return
             set_text(self.history_view, "\n".join(
                 f"{e['when']}: {e['title']}. {e['body']}" for e in reversed(h)))
@@ -2134,7 +2445,12 @@ def run():
             step_m = mpp * MAP_H / 3
             lat -= dy * step_m / 111320
             lon += dx * step_m / (111320 * math.cos(math.radians(lat)))
+            # East of 180 degrees comes -180 again. Without this the map
+            # runs off the edge of the world at the date line, and no
+            # service can say what is there.
+            lon = (lon + 180) % 360 - 180
             self.map_center = (lat, lon)
+            self.map_where = ""  # the address known so far was for the old spot
             direction = {(0, -1): "north", (0, 1): "south", (1, 0): "east", (-1, 0): "west"}[(dx, dy)]
             self.say(f"{direction}, {fmt_meters(step_m, self.s['metric'])}.")
             self.schedule_map(where=True)
@@ -2237,6 +2553,10 @@ def run():
             s = self.s
 
             def done(res, err):
+                # The map may have moved on while this was looked up. An
+                # address for the old spot must not be given as "here".
+                if (lat, lon) != self.map_center:
+                    return
                 if err:
                     self.say(f"Couldn't tell what's here. {why(err)}")
                     return
@@ -2260,7 +2580,12 @@ def run():
                 return
             self.near_center = (self.map_center[0], self.map_center[1],
                                 getattr(self, "map_where", "") or "the middle of the map")
+            # Going to the Nearby section starts a search around the saved
+            # place when its list is empty. Not this time: this search is
+            # around the middle of the map, and that one would replace it.
+            self.auto_find = False
             self.book.set_current_page(3)
+            self.auto_find = True
             self.find_nearby(keep_center=True)
 
         # ----- Nearby page -----
@@ -2316,8 +2641,14 @@ def run():
             what = query or kind.lower()
             self.say(f"Looking for {what} near {label}...", speak=say)
             s = self.s
+            self.near_serial += 1
+            serial = self.near_serial
 
             def done(res, err):
+                # Only the newest search counts. An older one that answers
+                # late must not put its places in the list.
+                if serial != self.near_serial:
+                    return
                 if err:
                     self.say(f"Couldn't search. {why(err)}")
                     return
@@ -2351,6 +2682,13 @@ def run():
                 text += ", closed now"
             if n.get("rating"):
                 text += f", rated {n['rating']}"
+            # The phone number and the opening hours are read with the row.
+            # The line under the list that also shows them can't be
+            # reached with the keyboard.
+            if n.get("phone"):
+                text += f", phone {n['phone']}"
+            if n.get("hours"):
+                text += f", hours {n['hours']}"
             return text
 
         def near_detail(self):
@@ -2372,9 +2710,18 @@ def run():
             text = n["name"] + (f", {n['address']}" if n.get("address") else "")
             self.dest_pick = (text, {"address": text, "lat": n["lat"], "lon": n["lon"]})
             self.to_entry.set_text(text)
+            # Start where the search was made, at that exact spot. Its
+            # address looked up again can land somewhere else, and a start
+            # left in the From box by an earlier search would be wrong.
+            lat, lon, label = self.near_center
             p = self.place()
-            if p and self.near_center[:2] != (p["lat"], p["lon"]):
-                self.from_entry.set_text(self.near_center[2])
+            if p and (lat, lon) == (p["lat"], p["lon"]):
+                start = p
+            else:
+                start = {"address": label, "lat": lat, "lon": lon}
+            self.from_pick = (start["address"], start)
+            self.from_auto = start["address"]
+            self.from_entry.set_text(self.from_auto)
             self.book.set_current_page(4)
             self.mode.set_active(1 if n["miles"] < 0.7 else 0)
             self.get_directions()
@@ -2453,6 +2800,8 @@ def run():
             """Turn typed text into a place with a position."""
             if self.dest_pick and text == self.dest_pick[0]:
                 return self.dest_pick[1]
+            if self.from_pick and text == self.from_pick[0]:
+                return self.from_pick[1]
             p = self.place()
             if p and text == p["address"]:
                 return p
@@ -2476,7 +2825,7 @@ def run():
                 self.say("Type where you're starting from and where you want to go.")
                 return
             mode = TRAVEL_MODES[max(0, self.mode.get_active())][1]
-            s, m = self.s, self.s["metric"]
+            s = self.s
             self.say(f"Getting directions to {to}...")
             set_text(self.dir_view, "Working...")
 
@@ -2535,8 +2884,9 @@ def run():
             m = self.s["metric"]
             verb = {"DRIVE": "Driving", "WALK": "Walking", "BICYCLE": "Bicycling",
                     "TRANSIT": "By bus and train"}[mode]
-            head = (f"{verb} to {b['address']}: {fmt_meters(r['meters'], m)}, "
-                    f"about {fmt_duration(r['duration'])}.")
+            # The start is named first: it is the easiest thing to get wrong.
+            head = (f"{verb} from {a.get('name') or a['address']} to {b['address']}: "
+                    f"{fmt_meters(r['meters'], m)}, about {fmt_duration(r['duration'])}.")
             lines = [head]
             if r.get("normal") and mode == "DRIVE":
                 delay = r["duration"] - r["normal"]
@@ -2581,7 +2931,8 @@ def run():
 
         def flight_text(self, a, b, straight, from_ports, to_ports):
             m = self.s["metric"]
-            lines = [f"Flying to {b['address']}: {fmt_distance(straight, m)} in a straight line, "
+            lines = [f"Flying from {a.get('name') or a['address']} to {b['address']}: "
+                     f"{fmt_distance(straight, m)} in a straight line, "
                      f"about {fmt_duration(flight_estimate(straight))} in the air."]
             where = self.where_text(b)
             if where:
@@ -2638,7 +2989,7 @@ def run():
                 if now:
                     text += f". {now}"
                 rows.append((text, r))
-            fill_list(self.route_list, rows, "No routes watched yet.")
+            fill_list(self.route_list, rows, "No routes watched yet.", keep=True)
 
         # ----- Places page -----
 
@@ -2750,12 +3101,24 @@ def run():
             p = {k: f.get(k, "") for k in ("address", "lat", "lon", "city", "state", "zip",
                                            "country")}
             p["name"] = name
-            self.s["places"] = [x for x in self.s["places"] if x["name"] != name]
+            # A different place may already have this name: two addresses in
+            # one city both get the city's name when none is typed. Keep
+            # both. Saving a place must never drop another one unasked.
+            note = ""
+            old = next((x for x in self.s["places"] if x["name"] == name), None)
+            if old and place_key(old) != place_key(p):
+                n = 2
+                while any(x["name"] == f"{name} {n}" for x in self.s["places"]):
+                    n += 1
+                p["name"] = f"{name} {n}"
+                note = f" {name} is already a saved place, so this one is called {p['name']}."
+            self.s["places"] = [x for x in self.s["places"] if x["name"] != p["name"]]
             self.s["places"].append(p)
             self.s["current"] = len(self.s["places"]) - 1
             self.app.save()
             self.fill_locations()
-            self.say(f"Saved {name}: {p['address']}. Getting its weather.")
+            self.say(f"Saved {p['name']}: {p['address']}.{note} Getting its weather.")
+            self.place_changed()
             self.app.check_all()
 
         def directions_to_found(self):
@@ -2772,7 +3135,7 @@ def run():
             rows = [(f"{p['name']}: {p['address']}" +
                      (f". {short_address(p)}" if short_address(p) and short_address(p) not in p["address"] else ""), i)
                     for i, p in enumerate(self.s["places"])]
-            fill_list(self.saved_list, rows, "No places saved yet.")
+            fill_list(self.saved_list, rows, "No places saved yet.", keep=True)
 
         def use_saved(self):
             i = selected(self.saved_list)
@@ -2786,12 +3149,19 @@ def run():
             i = selected(self.saved_list)
             if i is None:
                 return
+            cur = self.place()
             p = self.s["places"].pop(i)
             self.app.state["seen_alerts"].pop(place_key(p), None)
-            self.s["current"] = 0
+            # Stay on the place that was selected, unless it is the one
+            # removed: then the first place takes over, and is named.
+            self.s["current"] = next((n for n, x in enumerate(self.s["places"]) if x is cur), 0)
             self.app.save()
             self.fill_locations()
-            self.say(f"Removed {p['name']}.")
+            now = self.place()
+            if cur is p:
+                self.place_changed()
+            self.say(f"Removed {p['name']}."
+                     + (f" {now['name']} is the selected place now." if now and cur is p else ""))
 
         # ----- Settings page -----
 
@@ -2836,7 +3206,7 @@ def run():
             box.pack_start(labeled("Check for alerts _every:", self.every, False), False, False, 0)
 
             for key, text in (("alert_severe", "Severe _weather alerts"),
-                              ("alert_rain", "R_ain alerts"),
+                              ("alert_rain", "R_ain and snow alerts"),
                               ("alert_sunny", "Sunn_y day alerts, when it's nice outside"),
                               ("alert_traffic", "Tra_ffic alerts for watched routes"),
                               ("notify", "Show desktop _notifications"),
@@ -2915,7 +3285,8 @@ def run():
                 self.say("Talking Maps won't start when you log in.")
 
         def save_key(self):
-            key = self.key_entry.get_text().strip()
+            # A key has no blanks or line breaks in it; a pasted one can.
+            key = "".join(self.key_entry.get_text().split())
             self.set_opt("google_key", key)
             if not key:
                 self.key_result.set_text("No key. Free services will be used.")

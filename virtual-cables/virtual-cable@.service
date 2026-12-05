@@ -7,6 +7,9 @@ PartOf=pipewire.service
 ExecStart=/usr/bin/virtual-cables run %i
 Restart=on-failure
 RestartSec=2
+# The program exits with 78 when this cable is not in cables.json, for
+# example after it was deleted. Starting it again would only fail again.
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=pipewire.service

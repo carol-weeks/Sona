@@ -93,25 +93,37 @@
     };
     path = [ pkgs.kmod pkgs.coreutils ];
     script = ''
+      # With more than one NVIDIA card the newest decides, the one with the
+      # highest device id, as newest_nvidia does in
+      # installer/sona-hardware.py. The first card found used to decide, so
+      # an old card in the first slot put a new one beside it on nouveau.
+      newest=
       for card in /sys/bus/pci/devices/*; do
         case "$(cat "$card/class")" in
           0x03*) ;;
           *) continue ;;
         esac
         [ "$(cat "$card/vendor")" = 0x10de ] || continue
-        # The same rule as nvidia_driver in installer/sona-hardware.py:
-        # 0x1E00 and up are GTX 16, RTX and newer.
-        if [ "$(($(cat "$card/device")))" -ge "$((0x1E00))" ]; then
-          echo "NVIDIA card $(cat "$card/device"): NVIDIA's driver."
-          modprobe -a nvidia nvidia_modeset nvidia_uvm nvidia_drm \
-            || echo "NVIDIA's driver didn't load."
-        else
-          echo "NVIDIA card $(cat "$card/device"): the nouveau driver."
-          modprobe nouveau || echo "nouveau didn't load."
+        # A card whose id can't be read counts as the oldest there is, as
+        # it does in sona-hardware.py: alone, it gets nouveau as before.
+        device=$(cat "$card/device") || device=
+        [ -n "$device" ] || device=0
+        if [ -z "$newest" ] || [ "$((device))" -gt "$((newest))" ]; then
+          newest=$device
         fi
-        exit 0
       done
-      echo "No NVIDIA card: the usual drivers."
+      # The same rule as nvidia_driver in installer/sona-hardware.py:
+      # 0x1E00 and up are GTX 16, RTX and newer.
+      if [ -z "$newest" ]; then
+        echo "No NVIDIA card: the usual drivers."
+      elif [ "$((newest))" -ge "$((0x1E00))" ]; then
+        echo "NVIDIA card $newest: NVIDIA's driver."
+        modprobe -a nvidia nvidia_modeset nvidia_uvm nvidia_drm \
+          || echo "NVIDIA's driver didn't load."
+      else
+        echo "NVIDIA card $newest: the nouveau driver."
+        modprobe nouveau || echo "nouveau didn't load."
+      fi
     '';
   };
   # The display server gets no fixed driver. It picks one for each card

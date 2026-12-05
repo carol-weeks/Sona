@@ -27,24 +27,65 @@ import sys
 CONFIG_DIR = os.path.expanduser("~/.config/virtual-cables")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "cables.json")
 
+# Seconds to wait for pactl and systemctl. They are run on the window's own
+# thread, so one that never answered would freeze the window, and the
+# screen reader would get nothing out of it. Questions (what is playing,
+# is this cable on) are asked often and answered at once, or not at all:
+# they get TIMEOUT. Changes to a cable get longer: turning one on makes
+# systemd read its units again, which takes a while on a slow or busy
+# computer, and stopping that half way would leave the cable switched on
+# for next time but not started now.
+TIMEOUT = 3
+CHANGE_TIMEOUT = 10
+
 
 # ---------- storage ----------
 
-def load_cables():
+def read_cables():
+    """The cables in the file, or None if there is no file, it cannot be
+    read, or it is not shaped the way save_cables writes it. The shape is
+    checked here, once, so the rest of the program can count on it."""
     try:
         with open(CONFIG_FILE) as f:
             data = json.load(f)
-        return data.get("cables", [])
     except (OSError, ValueError):
-        return []
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("cables"), list):
+        return None
+    for c in data["cables"]:
+        if not isinstance(c, dict) or not isinstance(c.get("feeds", []), list):
+            return None
+        if not all(isinstance(c.get(k), str) for k in ("id", "name", "node")):
+            return None
+        for feed in c.get("feeds", []):
+            if not isinstance(feed, dict) or not all(
+                    isinstance(feed.get(k), str) for k in ("id", "source", "desc")):
+                return None
+    return data["cables"]
+
+
+def load_cables():
+    return read_cables() or []
 
 
 def save_cables(cables):
+    """Write the file. A file that cannot be read loads as "no cables", so
+    writing over it would lose what is in it for good. It is kept under
+    another name instead, and that name is returned."""
     os.makedirs(CONFIG_DIR, exist_ok=True)
     tmp = CONFIG_FILE + ".tmp"
     with open(tmp, "w") as f:
         json.dump({"cables": cables}, f, indent=2)
+    kept = None
+    if os.path.exists(CONFIG_FILE) and read_cables() is None:
+        kept = CONFIG_FILE + ".unreadable"
+        n = 1
+        while os.path.exists(kept):  # never over one kept earlier
+            n += 1
+            kept = f"{CONFIG_FILE}.unreadable{n}"
+        os.rename(CONFIG_FILE, kept)
     os.replace(tmp, CONFIG_FILE)
+    return kept
 
 
 def find_cable(cables, cid):
@@ -60,10 +101,21 @@ def spa_str(s):
 
 # ---------- runners (called by systemd) ----------
 
+# What a runner exits with when its cable or feed is not in cables.json.
+# The three units name it in RestartPreventExitStatus. Without that, a unit
+# left behind by a deleted cable is started again every 2 seconds for ever.
+EXIT_UNKNOWN = 78
+
+
+def unknown(what):
+    print(what, file=sys.stderr)
+    sys.exit(EXIT_UNKNOWN)
+
+
 def run_cable(cid):
     c = find_cable(load_cables(), cid)
     if not c:
-        sys.exit(f"no cable with id {cid}")
+        unknown(f"no cable with id {cid}")
     base, name = c["node"], c["name"]
     cap = (f"node.name={base}_input node.description={spa_str(name + ' Input')} "
            f"media.class=Audio/Sink audio.position=[FL,FR] priority.session=100")
@@ -76,7 +128,7 @@ def run_cable(cid):
 def run_listen(cid):
     c = find_cable(load_cables(), cid)
     if not c:
-        sys.exit(f"no cable with id {cid}")
+        unknown(f"no cable with id {cid}")
     base, name = c["node"], c["name"]
     cap = (f"node.name={base}_listen_in node.description={spa_str('Listen to ' + name)} "
            f"stream.capture.sink=true target.object={base}_input node.passive=true "
@@ -100,7 +152,7 @@ def run_feed(inst):
     c = find_cable(load_cables(), cid)
     f = find_feed(c, fid) if c else None
     if not f:
-        sys.exit(f"no feed {inst}")
+        unknown(f"no feed {inst}")
     base = c["node"]
     tag = f"vcfeed_{cid}_{fid}"
     desc = spa_str(f"{f['desc']} into {c['name']}")
@@ -124,9 +176,19 @@ def run_feed(inst):
 def feed_unit(cid, fid):
     return f"virtual-cable-feed@{cid}-{fid}.service"
 
-def sysd(*args):
-    return subprocess.run(["systemctl", "--user", *args],
-                          capture_output=True, text=True)
+
+def run_cmd(cmd, limit=TIMEOUT):
+    """Run a command and wait for it, but not for longer than limit
+    seconds. One that does not answer in time is stopped and counts as
+    failed."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 1, "", f"{cmd[0]} did not answer.")
+
+
+def sysd(*args, limit=CHANGE_TIMEOUT):
+    return run_cmd(["systemctl", "--user", *args], limit)
 
 
 def unit(cid, listen=False):
@@ -134,7 +196,7 @@ def unit(cid, listen=False):
 
 
 def is_active(u):
-    return sysd("is-active", "--quiet", u).returncode == 0
+    return sysd("is-active", "--quiet", u, limit=TIMEOUT).returncode == 0
 
 
 def turn_on(u):
@@ -200,7 +262,7 @@ In the cable list:
   Enter: turn the cable on or off.
   L: turn listening on or off (hear the cable on your default output).
   F2: rename the cable.
-  Insert or Control+N: add a cable.
+  Control+N: add a cable. This works anywhere in the window.
   Delete: delete the cable.
   Shift+F10 or the Menu key: actions for this cable.
 
@@ -245,14 +307,16 @@ def run_gui():
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, Gdk, GLib
 
-    # pick up unit files a package just installed
-    sysd("daemon-reload")
+    # pick up unit files a package just installed (not waited for long:
+    # the window is not open yet, and nothing has been said)
+    sysd("daemon-reload", limit=TIMEOUT)
 
     class CableWindow(Gtk.Window):
         def __init__(self):
             super().__init__(title="Virtual Cables")
             self.set_default_size(520, 380)
             self.rows = {}  # cable id -> (row, label)
+            self.announce_ok = self.can_announce()
 
             accel = Gtk.AccelGroup()
             self.add_accel_group(accel)
@@ -264,7 +328,7 @@ def run_gui():
             menubar = Gtk.MenuBar()
             vbox.pack_start(menubar, False, False, 0)
             self.actions = [
-                ("_Add Cable", self.add_cable, "Insert", None),
+                ("_Add Cable", self.add_cable, "<Control>n", None),
                 ("Turn _On or Off", self.toggle_cable, "Return", None),
                 ("_Listen On or Off", self.toggle_listen, "l", None),
                 ("Re_name", self.rename_cable, "F2", None),
@@ -297,12 +361,12 @@ def run_gui():
 
             # View 2: running apps (playback and recording streams).
             self.app_rows = {}  # (kind, index) -> (row, label)
+            self.no_apps = None  # the line shown while no program is listed
             self.apps = Gtk.ListBox()
             self.apps.set_selection_mode(Gtk.SelectionMode.BROWSE)
             self.apps.connect("key-press-event", self.on_apps_key)
             self.apps.connect("popup-menu", lambda w: self.move_app_menu() or True)
             self.apps.get_accessible().set_name("Apps")
-            self.apps.set_placeholder(Gtk.Label(label="No programs are playing or recording."))
             ascroll = Gtk.ScrolledWindow()
             ascroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             ascroll.add(self.apps)
@@ -351,10 +415,12 @@ def run_gui():
             self.connect("key-press-event", self.on_window_key)
             self.connect("destroy", Gtk.main_quit)
 
-            self.refresh()
+            self.refresh(take_focus=True)
             self.poll_apps()
-            GLib.timeout_add_seconds(2, self.poll_apps)
-            self.say("Press F1 for keyboard help, F10 for the Actions menu.")
+            GLib.timeout_add_seconds(2, self.poll_again)
+            # Written but not spoken: the window is not on screen yet, and
+            # its first line being read would cut this off.
+            self.say("Press F1 for keyboard help, F10 for the Actions menu.", speak=False)
 
         # ---------- building ----------
         def make_menu(self, title, items):
@@ -390,11 +456,26 @@ def run_gui():
             label.set_text(text)
             row.get_accessible().set_name(text)
 
-        def refresh(self, focus_id=None, focus_index=None):
+        def hint_row(self, text):
+            """A line for a list with nothing in it. An empty list cannot
+            take the focus, so Tab would skip it and nothing would be read.
+            This line can be reached, and has no cable or program behind it."""
+            row = Gtk.ListBoxRow()
+            lab = Gtk.Label(xalign=0)
+            lab.set_margin_top(3)
+            lab.set_margin_bottom(3)
+            lab.set_margin_start(6)
+            row.add(lab)
+            self.set_row(row, lab, text)
+            return row
+
+        def refresh(self, focus_id=None, focus_index=None, take_focus=False):
             """Rebuild rows, keeping the selected cable (like Barnard's
-            RebuildPreservingSelection) and only moving focus when asked."""
+            RebuildPreservingSelection). The focus goes to the selected cable
+            only if the cable list had it, or the caller asks: a refresh
+            must not pull someone out of the Devices list."""
             had_focus = self.listbox.has_focus() or any(
-                r.has_focus() for r, _ in self.rows.values())
+                r.has_focus() for r in self.listbox.get_children())
             if focus_id is None:
                 focus_id = self.selected_id()
             for child in self.listbox.get_children():
@@ -412,10 +493,9 @@ def run_gui():
                 self.set_row(row, lab, self.row_text(c))
                 self.listbox.add(row)
                 self.rows[c["id"]] = (row, lab)
-            self.listbox.show_all()
             if not cables:
-                self.say("No cables. Press Insert to add one.")
-                return
+                self.listbox.add(self.hint_row("No cables. Press Control+N to add one."))
+            self.listbox.show_all()
             target = None
             if focus_id in self.rows:
                 target = self.rows[focus_id][0]
@@ -424,7 +504,7 @@ def run_gui():
             if target is None:
                 target = self.listbox.get_row_at_index(0)
             self.listbox.select_row(target)
-            if had_focus or not self.messages.has_focus():
+            if had_focus or take_focus:
                 target.grab_focus()
 
         def update_row(self, cid):
@@ -435,7 +515,8 @@ def run_gui():
                 row, lab = self.rows[cid]
                 self.set_row(row, lab, self.row_text(c))
 
-        def say(self, text):
+        def say(self, text, speak=True):
+            """Add a line to Messages, and have the screen reader say it."""
             buf = self.messages.get_buffer()
             end = buf.get_end_iter()
             if buf.get_char_count():
@@ -443,6 +524,32 @@ def run_gui():
             buf.insert(buf.get_end_iter(), text)
             buf.place_cursor(buf.get_end_iter())
             self.messages.scroll_to_mark(buf.get_insert(), 0, False, 0, 0)
+            if speak:
+                self.speak(text)
+
+        def can_announce(self):
+            try:
+                gi.require_version("Atk", "1.0")
+                from gi.repository import Atk, GObject
+                return "announcement" in GObject.signal_list_names(Atk.Object)
+            except (ImportError, ValueError):
+                return False
+
+        def speak(self, text):
+            # A line in Messages is only heard by someone who tabs there. So,
+            # like the rest of Sona, also send an announcement, which the
+            # screen reader speaks. spd-say is only for where none can be sent.
+            if self.announce_ok:
+                try:
+                    self.get_accessible().emit("announcement", text)
+                    return
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
 
         def error(self, text):
             self.say("Error: " + text)
@@ -451,6 +558,14 @@ def run_gui():
                                   buttons=Gtk.ButtonsType.CLOSE, text=text)
             d.run()
             d.destroy()
+
+        def save(self, cables):
+            """Save the cables, and say so if the old file could not be read
+            and was kept under another name."""
+            kept = save_cables(cables)
+            if kept:
+                self.say("The old cables file could not be read. "
+                         f"It was kept as {os.path.basename(kept)}.")
 
         def selected_id(self):
             row = self.listbox.get_selected_row()
@@ -497,12 +612,12 @@ def run_gui():
             cid = f"cable{n}"
             node = "virtual_cable" if n == 1 else f"virtual_cable_{n}"
             cables.append({"id": cid, "name": name, "node": node})
-            save_cables(cables)
+            self.save(cables)
             ok, err = turn_on(unit(cid))
             if not ok:
                 self.error(f"Could not start {name}: {err}")
             self.say(f"Added {name}. Play into {name} Input, record from {name} Output.")
-            self.refresh(focus_id=cid)
+            self.refresh(focus_id=cid, take_focus=True)
 
         def toggle_cable(self):
             cid = self.need_selection()
@@ -555,7 +670,7 @@ def run_gui():
                 self.say("Rename canceled.")
                 return
             c["name"] = name
-            save_cables(cables)
+            self.save(cables)
             for listen in (False, True):
                 if is_active(unit(cid, listen)):
                     restart(unit(cid, listen))
@@ -583,9 +698,9 @@ def run_gui():
             for f in c.get("feeds", []):
                 turn_off(feed_unit(cid, f["id"]))
             turn_off(unit(cid))
-            save_cables([x for x in cables if x["id"] != cid])
+            self.save([x for x in cables if x["id"] != cid])
             self.say(f"Deleted {c['name']}.")
-            self.refresh(focus_id="", focus_index=index)
+            self.refresh(focus_id="", focus_index=index, take_focus=True)
 
         def open_pavucontrol(self):
             try:
@@ -633,8 +748,11 @@ def run_gui():
 
         # ---------- apps ----------
         def pactl_json(self, what):
+            """A list from pactl, or [] if pactl fails. If it does not answer
+            in time, subprocess.TimeoutExpired is left for the caller: [] would
+            wrongly mean that every program and device has gone."""
             r = subprocess.run(["pactl", "-f", "json", "list", what],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, timeout=TIMEOUT)
             try:
                 return json.loads(r.stdout) if r.returncode == 0 else []
             except ValueError:
@@ -687,22 +805,36 @@ def run_gui():
             return f"{st['app']}, recording from {dev}, {vol_text(st)}"
 
         def poll_apps(self):
-            streams = self.streams()
-            names = {}
-            # sink and source index numbers can overlap, so key by kind
-            for kind, what in (("play", "sinks"), ("rec", "sources")):
-                for d in self.pactl_json(what):
-                    names[(kind, d["index"])] = d.get("description") or d["name"]
+            try:
+                streams = self.streams()
+                names = {}
+                # sink and source index numbers can overlap, so key by kind
+                for kind, what in (("play", "sinks"), ("rec", "sources")):
+                    for d in self.pactl_json(what):
+                        names[(kind, d["index"])] = d.get("description") or d["name"]
+            except subprocess.TimeoutExpired:
+                # The sound system is not answering. Keep the lines as they
+                # are, and ask again at the next poll.
+                return True
+            old_info = getattr(self, "stream_info", {})
             self.stream_info = {st["key"]: st for st in streams}
-            focused = [k for k, (r, _) in self.app_rows.items() if r.has_focus()]
+            # is_focus, not has_focus: a line can go away while a dialog or
+            # another program is in front, and the focus must not be lost then.
+            # Someone on the Volume slider counts as on the selected line: the
+            # slider is switched off when that line goes, and drops the focus.
+            on_slider = self.app_vol.is_focus()
+            had_focus = on_slider or any(r.is_focus() for r in self.apps.get_children())
             sel = self.apps.get_selected_row()
             sel_key = getattr(sel, "stream_key", None) if sel else None
             old_order = list(self.app_rows.keys())
 
             # remove gone rows
+            gone = None  # the program whose line had the focus, if it went
             for key in old_order:
                 if key not in self.stream_info:
                     row, _ = self.app_rows.pop(key)
+                    if row.is_focus() or (on_slider and key == sel_key):
+                        gone = old_info[key]["label"]
                     self.apps.remove(row)
             # add new rows / update text in place
             for st in streams:
@@ -723,17 +855,39 @@ def run_gui():
                     self.apps.add(row)
                     row.show_all()
                     self.app_rows[st["key"]] = (row, lab)
+            # while nothing is listed, one line says so (see hint_row)
+            if streams and self.no_apps is not None:
+                self.apps.remove(self.no_apps)
+                self.no_apps = None
+            elif not streams and self.no_apps is None:
+                self.no_apps = self.hint_row("No programs are playing or recording.")
+                self.apps.add(self.no_apps)
+                self.no_apps.show_all()
 
             # keep a sensible selection/focus if the focused app went away
             if sel_key not in self.app_rows:
                 first = self.apps.get_row_at_index(0)
                 if first:
                     self.apps.select_row(first)
-                    if focused:
+                    if had_focus:
                         first.grab_focus()
+            if gone and self.is_active():
+                # The focus just jumped to another line. Say why, after the
+                # jump, so that the new line being read does not cut it off.
+                self.say(f"{gone} stopped.")
             self.sync_slider("app")
             self.poll_devices()
             return True  # keep polling
+
+        def poll_again(self):
+            """The 2 second poll. The 2 seconds are counted from the end of
+            a poll. A timer that repeats counts them from its start: while
+            the sound system does not answer, a poll takes TIMEOUT seconds,
+            the next would already be due, and the window would get no turn
+            between them."""
+            self.poll_apps()
+            GLib.timeout_add_seconds(2, self.poll_again)
+            return False
 
         def refresh_all(self):
             self.refresh()
@@ -774,15 +928,23 @@ def run_gui():
             return f"{d['desc']}, not connected, {vol_text(d)}"
 
         def poll_devices(self):
-            devs = self.input_devices()
+            try:
+                devs = self.input_devices()
+            except subprocess.TimeoutExpired:
+                return  # no answer: keep the lines as they are
             cables = load_cables()
+            old_info = getattr(self, "dev_info", {})
             self.dev_info = {d["source"]: d for d in devs}
-            had_focus = any(r.has_focus() for r, _ in self.dev_rows.values())
+            on_slider = self.dev_vol.is_focus()  # as in poll_apps
+            had_focus = on_slider or any(r.is_focus() for r, _ in self.dev_rows.values())
             sel = self.devlist.get_selected_row()
             sel_key = getattr(sel, "source", None) if sel else None
+            gone = None  # the device whose line had the focus, if it went
             for key in list(self.dev_rows):
                 if key not in self.dev_info:
                     row, _ = self.dev_rows.pop(key)
+                    if row.is_focus() or (on_slider and key == sel_key):
+                        gone = old_info[key]["label"]
                     self.devlist.remove(row)
             for d in devs:
                 text = self.dev_text(d, cables)
@@ -808,6 +970,14 @@ def run_gui():
                     self.devlist.select_row(first)
                     if had_focus:
                         first.grab_focus()
+                elif had_focus:
+                    # No line is left here to hold the focus, so the
+                    # selected cable takes it rather than nothing.
+                    row = self.listbox.get_selected_row()
+                    if row:
+                        row.grab_focus()
+            if gone and self.is_active():
+                self.say(f"{gone} is gone.")
             self.sync_slider("dev")
 
         def device_menu(self):
@@ -845,7 +1015,7 @@ def run_gui():
                 for f in existing:
                     turn_off(feed_unit(cid, f["id"]))
                 c["feeds"] = [f for f in feeds if f["source"] != d["source"]]
-                save_cables(cables)
+                self.save(cables)
                 self.say(f"{d['desc']} no longer feeds {c['name']}.")
             else:
                 n = 1
@@ -855,7 +1025,7 @@ def run_gui():
                 fid = f"f{n}"
                 feeds.append({"id": fid, "source": d["source"],
                               "desc": d["desc"], "monitor": d["monitor"]})
-                save_cables(cables)
+                self.save(cables)
                 if not is_active(unit(cid)):
                     turn_on(unit(cid))
                     self.update_row(cid)
@@ -892,8 +1062,13 @@ def run_gui():
             if not st:
                 self.say("No program selected. Tab to the Apps list first.")
                 return
+            try:
+                devices = self.devices(st["kind"])
+            except subprocess.TimeoutExpired:
+                self.say(f"Could not move {st['app']}: pactl did not answer.")
+                return
             menu = Gtk.Menu()
-            for d in self.devices(st["kind"]):
+            for d in devices:
                 label = d["desc"] + (", current" if d["index"] == st["device"] else "")
                 mi = Gtk.MenuItem(label=label)
                 mi.connect("activate", lambda w, dd=d: GLib.idle_add(
@@ -906,8 +1081,7 @@ def run_gui():
 
         def move_app(self, st, dev):
             cmd = "move-sink-input" if st["kind"] == "play" else "move-source-output"
-            r = subprocess.run(["pactl", cmd, str(st["index"]), dev["name"]],
-                               capture_output=True, text=True)
+            r = run_cmd(["pactl", cmd, str(st["index"]), dev["name"]])
             if r.returncode != 0:
                 self.error(f"Could not move {st['app']}: {r.stderr.strip()}")
                 return
@@ -983,13 +1157,13 @@ def run_gui():
         def slider_moved(self, which):
             sc = self.app_vol if which == "app" else self.dev_vol
             t = self.vol_target(which)
-            if not t:
-                return
-            pct = int(round(sc.get_value()))
+            if t:
+                self.set_volume(which, t, int(round(sc.get_value())))
+
+        def set_volume(self, which, t, pct):
             if pct == t.get("vol"):
                 return
-            r = subprocess.run(["pactl", f"set-{t['vcmd']}-volume", t["vid"], f"{pct}%"],
-                               capture_output=True, text=True)
+            r = run_cmd(["pactl", f"set-{t['vcmd']}-volume", t["vid"], f"{pct}%"])
             if r.returncode != 0:
                 self.say(f"Could not set the volume of {t['label']}: {r.stderr.strip()}")
                 return
@@ -999,9 +1173,12 @@ def run_gui():
         def update_vol_row(self, which, t):
             if which == "app":
                 names = {}
-                for kind, what in (("play", "sinks"), ("rec", "sources")):
-                    for d in self.pactl_json(what):
-                        names[(kind, d["index"])] = d.get("description") or d["name"]
+                try:
+                    for kind, what in (("play", "sinks"), ("rec", "sources")):
+                        for d in self.pactl_json(what):
+                            names[(kind, d["index"])] = d.get("description") or d["name"]
+                except subprocess.TimeoutExpired:
+                    return  # the next poll that gets an answer corrects the line
                 if t["key"] in self.app_rows:
                     row, lab = self.app_rows[t["key"]]
                     self.set_row(row, lab, self.app_text(t, names))
@@ -1013,16 +1190,18 @@ def run_gui():
             t = self.vol_target(which)
             if not t or t.get("vol") is None:
                 return
-            sc = self.app_vol if which == "app" else self.dev_vol
+            # Not by moving the slider: it stops at 100, so a volume boosted
+            # above that could never be turned down. Going up stops at 100,
+            # or where a boost already is, so the keys never raise a boost.
+            top = max(100, t["vol"])
+            self.set_volume(which, t, max(0, min(top, t["vol"] + delta)))
             self.sync_slider(which, force=True)
-            sc.set_value(max(0, min(100, t["vol"] + delta)))  # runs slider_moved
 
         def toggle_mute(self, which):
             t = self.vol_target(which)
             if not t:
                 return
-            r = subprocess.run(["pactl", f"set-{t['vcmd']}-mute", t["vid"], "toggle"],
-                               capture_output=True, text=True)
+            r = run_cmd(["pactl", f"set-{t['vcmd']}-mute", t["vid"], "toggle"])
             if r.returncode != 0:
                 self.say(f"Could not mute {t['label']}: {r.stderr.strip()}")
                 return
