@@ -377,14 +377,20 @@ def session():
     with open(os.path.join(RUN, "pid"), "w") as f:
         f.write(f"{os.getpid()} {started(os.getpid())}")
     # Whose desktop this is, for a helper who asks for Linda Remote.
+    person = os.environ.get("SUDO_USER", "")
     with open(os.path.join(RUN, "user"), "w") as f:
-        f.write(os.environ.get("SUDO_USER", ""))
+        f.write(person)
     sshd = tunnel = None
     for s in ENDINGS:
         signal.signal(s, end_now)
     # Control+Z would only freeze this part, with the tunnel still open.
     signal.signal(signal.SIGTSTP, signal.SIG_IGN)
     try:
+        # Linda Remote that an earlier session switched on and never got to
+        # switch off (the power went, say) goes off now. If that fails, it
+        # is tried again at the end, and then the person is told.
+        if remote_noted(person):
+            remote_off()
         host_key = os.path.join(RUN, "host_key")
         subprocess.run([tool("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-C", "sona-assist",
                         "-f", host_key], check=True, stdin=subprocess.DEVNULL)
@@ -525,18 +531,12 @@ def session():
         stop(tunnel)
         stop(sshd)
         # If the helper switched Linda Remote on, it goes off with the
-        # session.
-        if os.path.exists(os.path.join(RUN, "desktop")):
-            try:
-                with open(os.devnull, "w") as quiet:
-                    saved, sys.stdout = sys.stdout, quiet
-                    try:
-                        desktop(False)
-                    finally:
-                        sys.stdout = saved
-            except Exception:  # noqa: BLE001
-                pass
+        # session. If it can't be switched off, the person must hear of it.
+        remote_on = ((os.path.exists(os.path.join(RUN, "desktop")) or remote_noted(person))
+                     and not remote_off())
         shutil.rmtree(RUN, ignore_errors=True)
+        if remote_on:
+            out("REMOTEON")
         out("ENDED")
 
 
@@ -599,13 +599,38 @@ def as_person(user, env, command, wait=True):
                             start_new_session=True)
 
 
+# A note among the person's own files that a help session switched Linda
+# Remote on for them: a small file with the time it was switched on. It is
+# written before Remote goes on and removed only once Remote is off again.
+# So it is still there after a power cut, a crash or a switching off that
+# failed, when everything in RUN is gone. Sona Assist looks for it when a
+# session starts and when it ends, and Sona Manager when the person logs
+# in; whoever finds it switches Linda Remote off.
+REMOTE_NOTE = ".config/sona/assist-remote"
+
+
+def remote_noted(user):
+    try:
+        return os.path.lexists(os.path.join(pwd.getpwnam(user).pw_dir, REMOTE_NOTE))
+    except KeyError:
+        return False
+
+
+def note_remote(user, env, on):
+    """Writes that note, or removes it: as the person, since it is among
+    their files. Returns whether that worked."""
+    note = f'"$HOME/{REMOTE_NOTE}"'
+    script = f'mkdir -p "$(dirname {note})" && date +%s > {note}' if on else f"rm -f {note}"
+    return as_person(user, env, ["sh", "-c", script]).returncode == 0
+
+
 def desktop(on, key=None):
     """Runs as root, inside a session. Prints one plain sentence."""
     flag = os.path.join(RUN, "desktop")
     try:
         with open(os.path.join(RUN, "user")) as f:
             user = f.read().strip()
-        pwd.getpwnam(user)
+        person = pwd.getpwnam(user)
     except (OSError, KeyError):
         print("No help session is running on this computer, or it wasn't started from "
               "someone's own account.")
@@ -614,12 +639,24 @@ def desktop(on, key=None):
         print("That is not a Sona help key.")
         return 1
     env = desktop_env(user)
-    if env is None:
+    if env is None and on:
         print(f"{user} isn't logged in to the desktop, so there is no desktop to share.")
         return 1
+    if env is None:
+        # Switching off needs no desktop: it changes Linda's settings,
+        # which are among the person's files.
+        env = {"HOME": person.pw_dir, "USER": user, "LOGNAME": user,
+               "PATH": os.environ.get("PATH", os.defpath),
+               "XDG_RUNTIME_DIR": f"/run/user/{person.pw_uid}"}
     if on:
+        if not note_remote(user, env, True):
+            print("Linda Remote was not switched on: Sona Assist couldn't make a note that "
+                  "it is on, and without one it might be left on.")
+            return 1
         got = as_person(user, env, ["sona", "gethelp", key])
         if got.returncode != 0:
+            # The note stays: this may have got half way, and the note
+            # makes sure of a switching off when the session ends.
             print("Linda Remote couldn't be switched on: "
                   + (got.stdout.strip() or got.stderr.strip() or "no reason given")[-300:])
             return 1
@@ -636,9 +673,25 @@ def desktop(on, key=None):
         os.remove(flag)
     except OSError:
         pass
+    if got.returncode == 0:
+        note_remote(user, env, False)
     print("Linda Remote is off again." if got.returncode == 0 else
           "Linda Remote may still be on: " + (got.stdout.strip() or got.stderr.strip())[-300:])
     return 0 if got.returncode == 0 else 1
+
+
+def remote_off():
+    """Switches Linda Remote off for the person of this session, without a
+    word. Returns whether it is off now."""
+    try:
+        with open(os.devnull, "w") as quiet:
+            saved, sys.stdout = sys.stdout, quiet
+            try:
+                return desktop(False) == 0
+            finally:
+                sys.stdout = saved
+    except Exception:  # noqa: BLE001
+        return False
 
 
 # ---------- the part the person sees ----------
@@ -651,6 +704,18 @@ WORDS = {
     "LOST": "The connection to the help server was lost.",
     "TIMEUP": "Four hours have passed, so the session was ended.",
 }
+
+
+def last_words(began, remote_on):
+    """What is said when a session is over. began: the request reached the
+    helpers. remote_on: Linda Remote could not be switched off."""
+    if remote_on:
+        return (("The help session has ended and the tunnel is closed. But Linda Remote "
+                 if began else "Linda Remote, which an earlier help session switched on, ")
+                + "could not be switched off, so your desktop can still be reached. To switch "
+                  "it off, open Sona Manager, go to Get Support, and press Stop Getting Help.")
+    return ("The help session has ended. The tunnel is closed and nobody can connect."
+            if began else "Nothing was started.")
 
 
 # ---------- the window ----------
@@ -934,6 +999,7 @@ def window(speak_itself):
                 return
             self.child = child
             failed = None
+            remote_on = False
             try:
                 # Until it says it has cleared up (ENDED), or is gone. After
                 # "connection lost" and "four hours" it ends by itself.
@@ -944,6 +1010,8 @@ def window(speak_itself):
                         GLib.idle_add(self.say, rest)
                     elif word == "WAITING":
                         GLib.idle_add(self.now_waiting)
+                    elif word == "REMOTEON":
+                        remote_on = True
                     elif word == "ENDED":
                         break
                     elif word in WORDS:
@@ -964,10 +1032,8 @@ def window(speak_itself):
             finally:
                 # Whatever happened, the window comes back to life.
                 self.child = None
-                GLib.idle_add(self.finished, None if failed else
-                              ("The help session has ended. The tunnel is closed and nobody "
-                               "can connect." if self.waiting else "Nothing was started."),
-                              False)
+                GLib.idle_add(self.finished, None if failed and not remote_on else
+                              last_words(self.waiting, remote_on), False)
 
         def now_waiting(self):
             self.waiting = True
@@ -1122,7 +1188,7 @@ def terminal():
     child.stdin.write(json.dumps(request) + "\n")
     child.stdin.flush()
     tell("Contacting help, please wait.")
-    waiting = False
+    waiting = remote_on = False
     try:
         while True:
             ready = select.select([sys.stdin, child.stdout], [], [], 1)[0]
@@ -1138,6 +1204,8 @@ def terminal():
                     tell("Your request is with the helpers. This computer is ready for one "
                          "of them to connect. Stay here; you will be told when someone "
                          "does. To end it at any time, press Enter.")
+                elif word == "REMOTEON":
+                    remote_on = True
                 elif word == "ENDED":
                     break
                 elif word in WORDS:
@@ -1159,12 +1227,15 @@ def terminal():
     # stopped from here: it belongs to root, so it can't be, and stopping
     # it would leave the clearing up half done.
     try:
+        # What it still says while it clears up.
+        for line in child.stdout:
+            if line.strip() == "REMOTEON":
+                remote_on = True
         child.wait(timeout=240)
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
         pass
-    if waiting:
-        tell("The help session has ended. The tunnel is closed and nobody can connect.",
-             wait=True)
+    if waiting or remote_on:
+        tell(last_words(waiting, remote_on), wait=True)
     return 0
 
 
