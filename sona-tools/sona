@@ -5134,6 +5134,29 @@ def toast(title, text):
         pass
 
 
+def tour_open():
+    """Whether the welcome tour is on the screen, or about to be (sona
+    welcome waits a little before it opens)."""
+    return subprocess.run(
+        ["pgrep", "-u", str(os.getuid()), "-f", r"/\.?sona(-wrapped)? (welcome|tour)$"],
+        capture_output=True).returncode == 0
+
+
+def no_stray_answer(d):
+    """For a window that comes up by itself and takes the keyboard from
+    whatever the person was doing: for its first moment an answer doesn't
+    count and it can't be closed. Otherwise a Space or Enter typed for
+    something else would answer it, or send it away unread. Call it just
+    before the window is shown."""
+    import time
+    opened = time.monotonic()
+
+    def too_soon():
+        return time.monotonic() - opened < 1.5
+    d.connect("response", lambda w, r: too_soon() and w.stop_emission_by_name("response"))
+    d.connect("delete-event", lambda w, e: too_soon())
+
+
 def close_dialog(d):
     """Close a window of a program that then waits a long time without
     handling its windows: without this the closed window can stay on the
@@ -5201,6 +5224,7 @@ def old_help_key_once():
         "Nothing else was changed. When you want help again, press Control+H in Sona "
         "Manager: it now makes a new key each time. This message is shown once.")
     d.set_keep_above(True)
+    no_stray_answer(d)
     bring_forward(d)
     d.run()
     close_dialog(d)
@@ -5225,6 +5249,7 @@ def google_notice_once(accounts):
         GOOGLE_SLOW + "\n\n" + GOOGLE_MAY_STOP + "\n\nThere is a note saying the "
         "same in your Cloud folder. This message is shown once.")
     d.set_keep_above(True)
+    no_stray_answer(d)
     bring_forward(d)
     d.run()
     close_dialog(d)
@@ -5292,6 +5317,11 @@ def check_once(at_login=False):
         if at_login:
             toast("Sona is up to date", "There are no updates to install.")
         return 0
+    # Not over the welcome tour. At the very first login the tour is open
+    # by now, and the question would take the keyboard in the middle of
+    # it, with the next Enter meant for the tour's Next button.
+    while tour_open():
+        time.sleep(5)
     if at_login:
         toast("Updates are available for Sona",
               "A window is asking whether to install them now.")
@@ -5307,8 +5337,11 @@ def check_once(at_login=False):
                             "for your password.")
     d.add_button("_Not now", Gtk.ResponseType.NO)
     d.add_button("_Install now", Gtk.ResponseType.YES)
-    d.set_default_response(Gtk.ResponseType.YES)
+    # Nobody asked for this window, so the key that happens to be pressed
+    # as it appears must not start an update: it opens on "Not now".
+    d.set_default_response(Gtk.ResponseType.NO)
     d.set_keep_above(True)
+    no_stray_answer(d)
     bring_forward(d)
     answer = d.run()
     close_dialog(d)
