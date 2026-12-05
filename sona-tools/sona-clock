@@ -11,6 +11,9 @@ Speech goes through speech-dispatcher (spd-say); sounds play with paplay.
 The Westminster chime is made once with sox and kept in ~/.cache/sona-clock.
 """
 
+import contextlib
+import copy
+import fcntl
 import json
 import math
 import os
@@ -44,7 +47,9 @@ def load():
         data = {}
     if not isinstance(data, dict):
         data = {}
-    data = {**DEFAULTS, **data}
+    # A copy of the defaults: handed out as they are, their own lists of
+    # alarms and timers were added to, and so no longer empty.
+    data = {**copy.deepcopy(DEFAULTS), **data}
     # Only what can be worked with is kept. One odd line in the file (it
     # was mended by hand, say) must not stop every alarm from ringing, or
     # the window from opening.
@@ -76,6 +81,27 @@ def save(data):
         json.dump(data, f, indent=2)
         f.write("\n")
     os.replace(tmp, CONFIG)
+
+
+@contextlib.contextmanager
+def changing():
+    """One at a time, from reading the settings to saving them. The part
+    that runs from login, the window and every alarm's window each read,
+    change and save the whole file; without this, what one of them saved
+    between another's reading and saving was lost (a snooze, a new alarm).
+    Never held while a box is open or anything slow is done."""
+    lock = None
+    try:
+        os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+        lock = os.open(os.path.dirname(CONFIG), os.O_RDONLY)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError:
+        pass                # better without it than no alarms at all
+    try:
+        yield
+    finally:
+        if lock is not None:
+            os.close(lock)
 
 
 def new_id(items):
@@ -293,44 +319,45 @@ def daemon():
         # alarms have to go on ringing.
         try:
             now = datetime.now()
-            data = load()
             changed = rang = chime = False
             minute = now.replace(second=0, microsecond=0)
-            if minute != last_minute:
-                mode = data["chime"]
-                due = ((mode in ("hour", "half", "quarter") and now.minute == 0)
-                       or (mode in ("half", "quarter") and now.minute == 30)
-                       or (mode == "quarter" and now.minute in (15, 45)))
-                chime = due and not in_quiet_hours(data, now)
-                minutes = minutes_to_check(last_minute, minute)
-                last_minute = minute
-                for alarm in due_alarms(data["alarms"], minutes):
-                    ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
-                    changed = rang = True
-            stamp = time.time()
-            for alarm in data["alarms"]:
-                if alarm.get("snooze_until") and stamp >= alarm["snooze_until"]:
-                    mark = ("snooze", alarm["id"], alarm["snooze_until"])
-                    alarm["snooze_until"] = None
-                    changed = True
-                    if mark not in rung:
-                        rung.add(mark)
-                        rang = True
+            with changing():
+                data = load()
+                if minute != last_minute:
+                    mode = data["chime"]
+                    due = ((mode in ("hour", "half", "quarter") and now.minute == 0)
+                           or (mode in ("half", "quarter") and now.minute == 30)
+                           or (mode == "quarter" and now.minute in (15, 45)))
+                    chime = due and not in_quiet_hours(data, now)
+                    minutes = minutes_to_check(last_minute, minute)
+                    last_minute = minute
+                    for alarm in due_alarms(data["alarms"], minutes):
                         ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
-            for timer in list(data["timers"]):
-                if stamp >= timer["end"]:
-                    mark = ("timer", timer["id"], timer["end"])
-                    data["timers"].remove(timer)
-                    changed = True
-                    if mark not in rung:
-                        rung.add(mark)
-                        rang = True
-                        ring("timer", timer["id"], timer.get("label") or "Timer")
-            # Saved straight away, from what was read a moment ago, so
-            # nothing the window changed meanwhile is lost.
-            if changed:
-                save(data)
-                rung.clear()
+                        changed = rang = True
+                stamp = time.time()
+                for alarm in data["alarms"]:
+                    if alarm.get("snooze_until") and stamp >= alarm["snooze_until"]:
+                        mark = ("snooze", alarm["id"], alarm["snooze_until"])
+                        alarm["snooze_until"] = None
+                        changed = True
+                        if mark not in rung:
+                            rung.add(mark)
+                            rang = True
+                            ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
+                for timer in list(data["timers"]):
+                    if stamp >= timer["end"]:
+                        mark = ("timer", timer["id"], timer["end"])
+                        data["timers"].remove(timer)
+                        changed = True
+                        if mark not in rung:
+                            rung.add(mark)
+                            rang = True
+                            ring("timer", timer["id"], timer.get("label") or "Timer")
+                # Saved straight away, while nobody else can change the
+                # file, so nothing the window changed meanwhile is lost.
+                if changed:
+                    save(data)
+                    rung.clear()
             # The chime comes after the alarms and timers, and plays on its
             # own without holding them up: a full Westminster chime with
             # twelve strikes takes over half a minute. When an alarm or
@@ -413,15 +440,16 @@ def ring_window(kind, ident, label):
     subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "^paplay .*" +
                     os.path.basename(sound or "none")], capture_output=True)
     if answer == 1:
-        data = load()
-        if kind == "alarm":
-            for a in data["alarms"]:
-                if a["id"] == ident:
-                    a["snooze_until"] = time.time() + 600
-        else:
-            data["timers"].append({"id": new_id(data["timers"]), "end": time.time() + 600,
-                                   "label": label})
-        save(data)
+        with changing():
+            data = load()
+            if kind == "alarm":
+                for a in data["alarms"]:
+                    if a["id"] == ident:
+                        a["snooze_until"] = time.time() + 600
+            else:
+                data["timers"].append({"id": new_id(data["timers"]),
+                                       "end": time.time() + 600, "label": label})
+            save(data)
         speak("Snoozed for 10 minutes.")
 
 
@@ -657,9 +685,10 @@ def window():
             # Read again before saving. While a box was open, a timer may
             # have ended or an alarm rung, and saving the older copy would
             # bring it back to ring a second time.
-            data = load()
-            data[key] = got
-            save(data)
+            with changing():
+                data = load()
+                data[key] = got
+                save(data)
             self.refresh()
             self.tell(self.settings, key)
             return True
@@ -674,9 +703,20 @@ def window():
             if not sel:
                 return False
             kind, ident = sel
-            data = load()
-            items = data["alarms"] if kind == "alarm" else data["timers"]
-            item = next((i for i in items if i["id"] == ident), None)
+            done = None
+            with changing():
+                data = load()
+                items = data["alarms"] if kind == "alarm" else data["timers"]
+                item = next((i for i in items if i["id"] == ident), None)
+                if item is not None and key in ("Delete", "KP_Delete"):
+                    items.remove(item)
+                    save(data)
+                    done = "deleted"
+                elif item is not None and kind == "alarm" and key == "space":
+                    item["on"] = not item.get("on", True)
+                    item["snooze_until"] = None
+                    save(data)
+                    done = "switched"
             if item is None:
                 # It rang, or was removed, while the keyboard stayed on it
                 # (the list is left alone meanwhile). Say so, and not
@@ -686,16 +726,11 @@ def window():
                 self.refresh()
                 speak("That one is no longer there.")
                 return True
-            if key in ("Delete", "KP_Delete"):
-                items.remove(item)
-                save(data)
+            if done == "deleted":
                 speak("Deleted.")
                 self.refresh()
                 return True
-            if kind == "alarm" and key == "space":
-                item["on"] = not item.get("on", True)
-                item["snooze_until"] = None
-                save(data)
+            if done == "switched":
                 self.refresh()
                 self.tell(self.alarms, sel)
                 return True
@@ -718,17 +753,18 @@ def window():
             repeat = self.choose("Repeat", REPEATS, alarm.get("repeat", "once"))
             if not repeat:
                 return
-            data = load()
             alarm.update(time=t, label=label.strip(), repeat=repeat, on=True,
                          snooze_until=None)
             alarm.pop("rang", None)
-            if new:
-                alarm["id"] = new_id(data["alarms"])
-                data["alarms"].append(alarm)
-            else:
-                data["alarms"] = [alarm if a["id"] == alarm["id"] else a
-                                  for a in data["alarms"]]
-            save(data)
+            with changing():
+                data = load()
+                if new:
+                    alarm["id"] = new_id(data["alarms"])
+                    data["alarms"].append(alarm)
+                else:
+                    data["alarms"] = [alarm if a["id"] == alarm["id"] else a
+                                      for a in data["alarms"]]
+                save(data)
             self.refresh()
             speak(f"Alarm set for {hhmm_words(t, data['hour24'])}, "
                   f"{dict(REPEATS)[repeat].lower()}.")
@@ -749,11 +785,12 @@ def window():
             if minutes <= 0:
                 return
             label = self.ask_text("Timer name", "_Name (optional, for example Pizza):") or ""
-            data = load()
-            timer = {"id": new_id(data["timers"]), "end": time.time() + minutes * 60,
-                     "label": label.strip()}
-            data["timers"].append(timer)
-            save(data)
+            with changing():
+                data = load()
+                timer = {"id": new_id(data["timers"]), "end": time.time() + minutes * 60,
+                         "label": label.strip()}
+                data["timers"].append(timer)
+                save(data)
             self.refresh()
             speak(f"Timer set for {got.strip()} minutes.")
             self.tell(self.alarms, ("timer", timer["id"]))
