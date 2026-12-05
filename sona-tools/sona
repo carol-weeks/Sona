@@ -4459,7 +4459,10 @@ def set_autoconnect(value, key=None, path=None):
     tmp = path + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", newline="") as f:
-        os.fchmod(fd, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass  # a saved setup on a drive that keeps no permissions
         f.write(nl.join(lines) + nl)
         f.flush()
         os.fsync(f.fileno())
@@ -4545,6 +4548,26 @@ def get_help(on, log, key=None):
                    "Linda's Remote settings afterwards." if theirs else ""))
     return ("Linda Remote won't connect by itself any more, and the key you gave out "
             "no longer works.")
+
+
+def help_not_carried(path):
+    """Switch Get Help off in a copy of Linda's settings, if it is on
+    there, and say whether it was. Save My Setup and Restore My Setup copy
+    Linda's settings whole; with a setup saved while Get Help was on,
+    restoring it switched Get Help on again without a word, with the key
+    that was given out back then. A connection of the person's own, to
+    another server, is theirs and is left as it is."""
+    import re
+    try:
+        with open(path) as f:
+            part = remote_settings(f.read())
+    except (OSError, ValueError, RuntimeError):
+        return False
+    if not (re.search(r"^\s*autoconnect\s*=\s*True\s*$", part, re.M)
+            and re.search(rf"^\s*host\s*=\s*{re.escape(HELP_SERVER)}\s*$", part, re.M)):
+        return False
+    set_autoconnect(False, new_help_key(), path)
+    return True
 
 
 # ---------- backups and saving your setup ----------
@@ -4765,11 +4788,23 @@ def save_setup(dest, log):
     target = os.path.join(dest, "sona-setup")
     os.makedirs(target, exist_ok=True)
     for path in (APPS_FILE, SERVICES_FILE, EXTRA_FILE, "/etc/nixos/sona-settings.json"):
+        saved = os.path.join(target, os.path.basename(path))
         if os.path.exists(path):
             shutil.copy(path, target)
+        elif os.path.exists(saved):
+            # From an earlier save into this folder, and since put back to
+            # Sona's own here: Restore My Setup must not bring it back.
+            os.remove(saved)
     if os.path.isdir(os.path.dirname(LINDA_INI)):
-        shutil.copytree(os.path.dirname(LINDA_INI), os.path.join(target, "linda"),
-                        dirs_exist_ok=True)
+        # A fresh copy, swapped in when it is whole. Copying on top of an
+        # earlier save kept the add-ons and profiles removed since then,
+        # and Restore My Setup brought them back.
+        linda, fresh = os.path.join(target, "linda"), os.path.join(target, "linda.new")
+        shutil.rmtree(fresh, ignore_errors=True)
+        shutil.copytree(os.path.dirname(LINDA_INI), fresh)
+        help_not_carried(os.path.join(fresh, "nvda.ini"))
+        shutil.rmtree(linda, ignore_errors=True)
+        os.rename(fresh, linda)
     with open(os.path.join(target, "flatpaks.txt"), "w") as f:
         for app, _ in flatpak_installed():
             f.write(app.removeprefix("flatpak:") + "\n")
@@ -4895,9 +4930,15 @@ def restore_user(source, log):
     """The part of Restore My Setup for your account: Linda and Flathub."""
     folder = os.path.join(source, "sona-setup")
     linda = os.path.join(folder, "linda")
+    help_off = []
     if os.path.isdir(linda):
-        restart_linda(lambda: shutil.copytree(linda, os.path.dirname(LINDA_INI),
-                                              dirs_exist_ok=True), log)
+        def change():
+            shutil.copytree(linda, os.path.dirname(LINDA_INI), dirs_exist_ok=True)
+            # A setup saved before Sona took Get Help out of what it saves.
+            if help_not_carried(LINDA_INI):
+                help_off.append(" Get Help was on when this setup was saved. It is off "
+                                "here; ask for help again when you want it.")
+        restart_linda(change, log)
         log("Linda's settings are restored.")
     listed = os.path.join(folder, "flatpaks.txt")
     failed = []
@@ -4919,8 +4960,8 @@ def restore_user(source, log):
                 failed.append(app)
     if failed:
         return ("Your setup is restored, except for these Flathub programs, which "
-                "couldn't be installed: " + ", ".join(failed) + ".")
-    return "Your setup is restored."
+                "couldn't be installed: " + ", ".join(failed) + "." + "".join(help_off))
+    return "Your setup is restored." + "".join(help_off)
 
 
 # ---------- welcome ----------
