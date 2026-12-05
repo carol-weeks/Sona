@@ -1362,7 +1362,11 @@ def run():
                 if s["google_key"] and s["alert_traffic"]:
                     for r in s["routes"]:
                         try:
-                            routes[r["name"]] = (r, route(s, r["from"], r["to"], "DRIVE"), None)
+                            # Google only. The free router knows nothing
+                            # about traffic, so its answer must never be
+                            # read as "traffic is normal".
+                            routes[r["name"]] = (r, google_route(
+                                s["google_key"], r["from"], r["to"], "DRIVE", s["metric"]), None)
                         except Exception as e:  # noqa: BLE001
                             routes[r["name"]] = (r, None, why(e))
                 return places, routes
@@ -1442,16 +1446,22 @@ def run():
                                     f"{n['temp']}{unit}. No rain expected soon.")
                         told += 1
                         st["sunny"][k] = today
-            # Traffic on watched routes.
+            # Traffic on watched routes. Only what this check found is kept:
+            # a route that wasn't checked says nothing about its traffic.
+            self.traffic_now = {}
+            roads = []
             for rname, (r, res, err) in routes.items():
+                if res and not err and not res["normal"]:
+                    err = "Google sent no usual travel time to compare with"
                 if err or not res:
                     self.traffic_now[rname] = f"Couldn't check: {err}"
                     no_traffic.append((rname, err or "No answer"))
                     continue
-                delay = max(0, res["duration"] - (res["normal"] or res["duration"]))
+                delay = max(0, res["duration"] - res["normal"])
                 self.traffic_now[rname] = (
                     f"{fmt_duration(res['duration'])} now"
                     + (f", {fmt_duration(delay)} slower than usual" if delay >= 60 else ", traffic is normal"))
+                roads.append(f"{rname}: {self.traffic_now[rname]}.")
                 t = st["traffic"].setdefault(rname, {"at": 0, "delay": 0})
                 if delay >= s["traffic_minutes"] * 60:
                     if now - t["at"] > 45 * 60 or delay > t["delay"] + 600:
@@ -1494,11 +1504,18 @@ def run():
                 self.win.after_check(places)
                 if manual:
                     count = f"{told} new alert" + ("" if told == 1 else "s") + "."
+                    # The traffic is said as well. It is otherwise only
+                    # written in the list of routes. So is why it wasn't checked.
+                    if s["routes"] and not s["google_key"]:
+                        roads = ["Traffic wasn't checked. It needs a Google key."]
+                    elif s["routes"] and not s["alert_traffic"]:
+                        roads = ["Traffic wasn't checked. Traffic alerts are turned off."]
                     if not bad:
-                        self.win.say("Checked every place. " + count)
+                        self.win.say(" ".join(["Checked every place. " + count] + roads))
                     else:
                         # Never "checked every place" when that isn't so.
-                        self.win.say(" ".join(bad) + ("" if nothing else " Otherwise, " + count))
+                        self.win.say(" ".join(bad + ([] if nothing else ["Otherwise, " + count])
+                                              + roads))
 
         def notify(self, title, body, urgent=False):
             stamp = dt.datetime.now().strftime("%A %-I:%M %p")
