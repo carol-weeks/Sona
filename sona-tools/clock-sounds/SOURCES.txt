@@ -1,0 +1,28 @@
+Talking Clock's sound packs: where the sounds come from
+======================================================
+
+Every sound here is free for anyone to use, for anything, without asking
+(CC0: no rights reserved). Each was trimmed, faded and evened out in
+loudness for the clock. The chime_ files are one strike each (16-bit,
+one channel, 22050 Hz); the clock repeats a strike to strike the hour.
+The alarm_ files play over and over while an alarm rings.
+
+From BigSoundBank (https://bigsoundbank.com), by Joseph Sardin, CC0.
+The number is the sound's number there.
+- chime_grandfather.wav   "1 pendulum chime" (3360)
+- chime_church.wav        "Church bell" (0135), one toll
+- chime_digital.wav       "Digital watch beep 1" (2254)
+- chime_calm.wav          "Tibetan bowl struck" (1110)
+- alarm_grandfather.ogg   "Mechanical alarm clock ring 1" (2657)
+- alarm_church.ogg        "4 church bells" (0829), the first 20 seconds
+- alarm_farmyard.ogg      "Song of rooster" (0283) and "Cock song 1" (0440)
+- alarm_digital.ogg       "Digital watch alarm" (2256)
+- alarm_calm.ogg          "Common blackbird 13" (3486) and "Common
+                          blackbird 3" (3476)
+
+From Freesound (https://freesound.org), CC0. The number is the sound's
+number there.
+- chime_cuckoo.wav        "Cuckoo Clock.wav" by DiArchangeli (128177),
+                          one call
+- alarm_cuckoo.ogg        "Cuckoo Clock.wav" by DiArchangeli (128177)
+- chime_farmyard.wav      "Cow Bells 01.wav" by LilMati (481151)
