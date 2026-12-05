@@ -218,7 +218,16 @@ in
     Service = {
       Type = "notify";
       Environment = "PATH=/run/wrappers/bin";
-      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p %h/Cloud/%i";
+      # If the program behind a cloud folder is ever killed (the computer
+      # ran out of memory, say), the folder is left behind "not connected":
+      # nothing can be done with it, and starting again failed for ever,
+      # until the next login. So a leftover is let go of first, and again
+      # whenever the program stops for any reason. The "-" in front means:
+      # carry on when there was nothing to let go of (-q: and say nothing).
+      ExecStartPre = [
+        "-/run/wrappers/bin/fusermount3 -uzq %h/Cloud/%i"
+        "${pkgs.coreutils}/bin/mkdir -p %h/Cloud/%i"
+      ];
       # A folder's list of files is remembered for a day instead of five
       # minutes. Asking the service again is slow (Google Drive can take
       # half a minute), and meanwhile the folder looks empty. Changes made
@@ -227,6 +236,7 @@ in
       # Dropbox, Box, pCloud).
       ExecStart = "${pkgs.rclone}/bin/rclone mount %i: %h/Cloud/%i --vfs-cache-mode full --dir-cache-time 24h --poll-interval 1m";
       ExecStop = "/run/wrappers/bin/fusermount3 -u %h/Cloud/%i";
+      ExecStopPost = "-/run/wrappers/bin/fusermount3 -uzq %h/Cloud/%i";
       Restart = "on-failure";
       RestartSec = 15;
     };
