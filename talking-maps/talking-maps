@@ -639,14 +639,21 @@ def nws_alerts(lat, lon):
 
 
 def get_alerts(settings, place):
+    """The weather alerts for a place: a list, empty when there are none.
+    None when no service covers the place. That is not the same as none,
+    and neither is a failure, which is passed on to the caller."""
     key = settings.get("google_key")
+    us = (place.get("country") or "US").upper() == "US"
     if key:
         try:
             return google_alerts(key, place["lat"], place["lon"])
         except (NetError, KeyError, TypeError):
-            pass
-    if (place.get("country") or "US").upper() != "US":
-        return []
+            # Inside the United States the Weather Service can still be
+            # asked. Anywhere else Google was the only one to ask.
+            if not us:
+                raise
+    if not us:
+        return None
     return nws_alerts(place["lat"], place["lon"])
 
 
@@ -1460,7 +1467,8 @@ def run():
             self.set_default_size(900, 680)
             self.weather = None      # always the selected place's, or None
             self.weather_error = ""  # why there is none; "" while it is being fetched
-            self.alerts = []
+            self.alerts = None       # a list, or None when they are not known
+            self.alerts_error = ""   # why the last alert check failed, if it did
             self.found = []          # places found on the Places page
             self.near = []           # places on the Nearby page
             self.map_center = None
@@ -1538,6 +1546,7 @@ def run():
                 self.from_entry.set_text(self.from_auto)
                 self.book.set_current_page(0)
                 set_text(self.weather_view, f"Getting the weather for {self.place()['name']}...")
+                self.show_alerts(self.place())
                 self.refresh()
             else:
                 self.book.set_current_page(5)
@@ -1837,7 +1846,8 @@ def run():
             known about the old one, so that its weather, alerts, nearby
             places and address are never given under the new place's name.
             Then get the new place's weather."""
-            self.weather, self.weather_error, self.alerts = None, "", []
+            self.weather, self.weather_error = None, ""
+            self.alerts, self.alerts_error = None, ""
             self.near = []
             fill_list(self.near_list, [], "Press Find to look for places near here.")
             p = self.place()
@@ -1845,11 +1855,12 @@ def run():
             if not frm or frm == self.from_auto:
                 self.from_auto = p["address"] if p else ""
                 self.from_entry.set_text(self.from_auto)
-            set_text(self.alerts_view, "No alerts yet.")
             if not p:
                 set_text(self.weather_view, "No weather yet. Save a place on the Places page.")
+                set_text(self.alerts_view, "No alerts yet.")
                 return
             set_text(self.weather_view, f"Getting the weather for {p['name']}...")
+            self.show_alerts(p)
             if self.book.get_current_page() == 2:
                 self.map_home(say=False)
             self.refresh()
@@ -1863,12 +1874,18 @@ def run():
             s = self.s
 
             def work():
-                w = get_weather(s, p["lat"], p["lon"])
+                # The weather and the alerts are asked for separately, so
+                # that one of them failing never hides the other.
+                w = a = werr = aerr = None
                 try:
-                    a, aerr = get_alerts(s, p), None
-                except NetError as e:
-                    a, aerr = [], str(e)
-                return w, a, aerr
+                    w = get_weather(s, p["lat"], p["lon"])
+                except Exception as e:  # noqa: BLE001
+                    werr = why(e)
+                try:
+                    a = get_alerts(s, p)
+                except Exception as e:  # noqa: BLE001
+                    aerr = why(e)
+                return w, werr, a, aerr
 
             def done(res, err):
                 # An answer for a place that is no longer the selected one
@@ -1876,21 +1893,36 @@ def run():
                 # name of the place that is selected now.
                 if self.place() != p:
                     return
-                if err:
-                    self.weather, self.weather_error = None, why(err)
-                    set_text(self.weather_view, f"Couldn't get the weather. {why(err)}")
-                    self.say(why(err))
-                    return
-                self.weather, self.alerts, aerr = res
-                self.weather_error = ""
-                self.show_weather(p)
-                self.show_alerts(p, aerr)
-                n = len(self.alerts)
-                self.say(f"Weather for {p['name']}: {self.weather['now']['text']}, "
-                         f"{self.weather['now']['temp']} degrees."
-                         + (f" {n} weather alert{'s' if n != 1 else ''}." if n else ""),
-                         speak=self.is_active())
+                w, werr, a, aerr = (None, why(err), None, why(err)) if err else res
+                self.weather, self.weather_error = w, werr or ""
+                self.take_alerts(a, aerr)
+                if w:
+                    self.show_weather(p)
+                    text = f"Weather for {p['name']}: {w['now']['text']}, {w['now']['temp']} degrees."
+                else:
+                    text = f"Couldn't get the weather for {p['name']}. {werr}"
+                    set_text(self.weather_view, text)
+                self.show_alerts(p)
+                n = len(self.alerts or [])
+                if n:
+                    text += f" {n} weather alert{'s' if n != 1 else ''}."
+                if self.alerts_error:
+                    text += " The last check for weather alerts failed."
+                # A failure is always spoken. The weather itself is spoken
+                # only to someone who is in the window.
+                self.say(text, speak=self.is_active() or not w)
             bg(work, done)
+
+        def take_alerts(self, alerts, err):
+            """Keep the answer of an alert check. A check that failed never
+            becomes "no alerts": alerts already known stay, and "none" is
+            only said after a check that worked."""
+            if err:
+                self.alerts_error = err
+                if not self.alerts:
+                    self.alerts = None
+            else:
+                self.alerts, self.alerts_error = alerts, ""
 
         def after_check(self, places):
             p = self.place()
@@ -1899,8 +1931,8 @@ def run():
                 # The alerts come first: the Weather page says how many
                 # there are, so it has to be written after they are known.
                 if a is not None and not err:
-                    self.alerts = a
-                    self.show_alerts(p, None)
+                    self.take_alerts(a, None)
+                    self.show_alerts(p)
                 if w and not err:
                     self.weather, self.weather_error = w, ""
                     self.show_weather(p)
@@ -1966,6 +1998,8 @@ def run():
             lines.append("Rain outlook: " + self.rain_outlook())
             if self.alerts:
                 lines.append(f"Weather alerts: {len(self.alerts)}. See the Alerts page.")
+            if self.alerts_error:
+                lines.append("The last check for weather alerts failed. See the Alerts page.")
             lines.append("")
             lines.append("Next 12 hours:")
             for h in w["hours"][:12]:
@@ -1990,21 +2024,25 @@ def run():
             p, w = self.place(), self.weather
             if not p:
                 return "No weather yet."
+            # The alerts are said even when the weather itself is missing.
+            tail = ""
+            if self.alerts:
+                tail = f" {len(self.alerts)} weather alert{'s' if len(self.alerts) != 1 else ''}: " \
+                       + "; ".join(a["title"] for a in self.alerts[:3]) + "."
+            if self.alerts_error:
+                tail += " The last check for weather alerts failed."
             if not w:
                 # Say what is going on, never another place's numbers.
                 if self.weather_error:
-                    return f"Couldn't get the weather for {p['name']}. {self.weather_error}"
-                return f"Still getting the weather for {p['name']}."
+                    return f"Couldn't get the weather for {p['name']}. {self.weather_error}" + tail
+                return f"Still getting the weather for {p['name']}." + tail
             n, u = w["now"], " degrees"
             text = f"{p['name']}: {n['text']}, {n['temp']}{u}."
             if w["days"]:
                 d = w["days"][0]
                 text += f" High {d['hi']}, low {d['lo']}."
             text += " " + self.rain_outlook()
-            if self.alerts:
-                text += f" {len(self.alerts)} weather alert{'s' if len(self.alerts) != 1 else ''}: " \
-                        + "; ".join(a["title"] for a in self.alerts[:3]) + "."
-            return text
+            return text + tail
 
         def where_am_i(self):
             p = self.place()
@@ -2040,17 +2078,27 @@ def run():
             set_text(self.alerts_view, "No alerts yet.")
             self.add_page("Alerts", box, self.alerts_view)
 
-        def show_alerts(self, p, err):
-            if err:
-                set_text(self.alerts_view, f"Couldn't get weather alerts. {err}")
+        def alerts_unknown(self, p):
+            """What to say when the alerts for this place are not known.
+            Not known is never said as "no alerts"."""
+            if self.alerts_error:
+                return f"Weather alerts for {p['name']} couldn't be checked. {self.alerts_error}"
+            if not self.s["google_key"] and (p.get("country") or "US").upper() != "US":
+                return (f"Weather alerts aren't available for {p['name']}. "
+                        "Outside the United States they need a Google key.")
+            return f"Still checking the weather alerts for {p['name']}."
+
+        def show_alerts(self, p):
+            if self.alerts is None:
+                set_text(self.alerts_view, self.alerts_unknown(p))
                 return
             if not self.alerts:
-                extra = ""
-                if not self.s["google_key"] and (p.get("country") or "US") != "US":
-                    extra = " Outside the United States, severe weather alerts need a Google key."
-                set_text(self.alerts_view, f"No weather alerts for {p['name']} right now.{extra}")
+                set_text(self.alerts_view, f"No weather alerts for {p['name']} right now.")
                 return
             parts = []
+            if self.alerts_error:
+                parts.append("The last check for weather alerts failed, so this may be out of "
+                             f"date. {self.alerts_error}")
             for a in self.alerts:
                 t = a["title"]
                 info = []
@@ -2069,10 +2117,14 @@ def run():
             p = self.place()
             if not p:
                 return "No place saved yet."
+            if self.alerts is None:
+                return self.alerts_unknown(p)
             if not self.alerts:
                 return f"No weather alerts for {p['name']}."
             return (f"{len(self.alerts)} weather alert{'s' if len(self.alerts) != 1 else ''} for "
-                    f"{p['name']}: " + "; ".join(a["title"] for a in self.alerts) + ".")
+                    f"{p['name']}: " + "; ".join(a["title"] for a in self.alerts) + "."
+                    + (" The last check failed, so this may be out of date."
+                       if self.alerts_error else ""))
 
         def show_history(self):
             h = self.app.state["history"]
