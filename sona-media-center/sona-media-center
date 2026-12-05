@@ -2226,13 +2226,20 @@ def run_gui():
             first = lb.get_row_at_index(0)
             if first:
                 lb.select_row(first)
-            if had_focus or (items and getattr(lb, "want_focus", False)):
-                lb.want_focus = False
+            # The focus is asked for one fill at a time. Left set after a
+            # fill with nothing in it, it would pull the focus here at some
+            # later fill, long after anyone wanted it.
+            want = getattr(lb, "want_focus", False)
+            lb.want_focus = False
+            if had_focus or (items and want):
                 GLib.idle_add(self.focus_list, lb)
 
         def focus_list(self, lb):
+            # Only on the page that is showing: results that arrive after
+            # you have moved to another category mustn't take the focus
+            # away to a list you can't see.
             row = lb.get_selected_row() or lb.get_row_at_index(0)
-            if row:
+            if row and lb.get_mapped():
                 row.grab_focus()
             return False
 
@@ -2809,7 +2816,8 @@ def run_gui():
                     pandora_forget()
                     self.pandora_layout()
                     self.pd_user.set_text(user)
-                    self.pd_pass.grab_focus()
+                    if self.current_id() == "pandora":
+                        self.pd_pass.grab_focus()
                     self.say(f"Pandora sign in failed: {data}. Check the email "
                              "address and password, and sign in again.")
                 else:
