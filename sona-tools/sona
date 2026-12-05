@@ -11226,21 +11226,34 @@ def run_gui(update=False, tab=None):
             frame.set_size_request(-1, 90)
             page.pack_start(frame, False, True, 0)
             sbtns = self.buttons(page, [("Scan a page", self.scan),
-                                        ("Look for scanners again", self.refresh_scanners)])
+                                        ("Look for scanners again",
+                                         lambda: self.refresh_scanners(True))])
             page.on_show = self.refresh_printers
             self.add_tab(page, "Printers and S_canners",
                          [self.printers] + pbtns + [self.scanners] + sbtns, "printers")
 
+        def switched_off(self, what):
+            """The sentence for printing ("printing") or scanners ("scanning")
+            being switched off in Recommended Services, or None when on."""
+            if service_states().get(what):
+                return None
+            return ("Printing is off. Turn it on in Recommended Services."
+                    if what == "printing" else
+                    "Scanners are off. Turn them on in Recommended Services.")
+
         def refresh_printers(self):
-            states = service_states()
-            notes = []
-            if not states.get("printing"):
-                notes.append("Printing is off. Turn it on in Recommended Services.")
-            if not states.get("scanning"):
-                notes.append("Scanners are off. Turn them on in Recommended Services.")
+            notes = [off for off in (self.switched_off("printing"),
+                                     self.switched_off("scanning")) if off]
             self.printer_note.set_text(" ".join(notes) or
                                        "Most printers on your network or plugged in with "
                                        "USB can be added without a driver.")
+            # The note is a line of text that no key reaches, so when
+            # something is off it is said too: once, when it is first seen
+            # or has changed, not at every visit.
+            if notes != getattr(self, "printer_note_said", []):
+                self.printer_note_said = notes
+                if notes:
+                    self.say(" ".join(notes))
 
             def done(found, error):
                 if error:
@@ -11257,12 +11270,35 @@ def run_gui(update=False, tab=None):
                 self.scanned_once = True
                 self.refresh_scanners()
 
-        def refresh_scanners(self):
-            self.background(scanners, lambda found, e: self.fill(
-                self.scanners, [] if e else [(dev, name) for dev, name in found]))
+        def refresh_scanners(self, announce=False):
+            """announce: from the Look for scanners again button, which says
+            that it is looking and then what it found. The search takes
+            some seconds, and the button was silent before and after."""
+            if announce:
+                off = self.switched_off("scanning")
+                if off:
+                    self.say(off)
+                    return
+                self.say("Looking for scanners. This takes a few seconds.")
+
+            def done(found, e):
+                self.fill(self.scanners, [] if e else [(dev, name) for dev, name in found])
+                if announce and e:
+                    self.say("Couldn't look for scanners: " + found)
+                elif announce:
+                    self.say(f"Found {len(found)} scanner{'s' if len(found) != 1 else ''}."
+                             if found else "No scanners found. Check the scanner is on, "
+                             "and plugged in or on the same network.")
+            self.background(scanners, done)
 
         def printer_add(self):
             if not self.need_installed():
+                return
+            off = self.switched_off("printing")
+            if off:
+                # Otherwise the search runs, finds nothing, and the answer
+                # blames the printer ("Check the printer is on...").
+                self.tell(off, True)
                 return
             got = []
 
@@ -11294,7 +11330,7 @@ def run_gui(update=False, tab=None):
         def printer_selected(self):
             name = self.selected(self.printers)
             if not name:
-                self.say("Pick a printer first.")
+                self.say(self.switched_off("printing") or "Pick a printer first.")
             return name
 
         def printer_test(self):
@@ -11318,7 +11354,8 @@ def run_gui(update=False, tab=None):
         def scan(self):
             dev = self.selected(self.scanners)
             if not dev:
-                self.say("Pick a scanner first. If the list is empty, press Look for "
+                self.say(self.switched_off("scanning") or
+                         "Pick a scanner first. If the list is empty, press Look for "
                          "scanners again.")
                 return
             self.work("Scanning. Leave the paper in until it's done.",
