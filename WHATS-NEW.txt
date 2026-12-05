@@ -10,6 +10,13 @@ says.
 December 5, 2026
 ----------------
 
+- When checking for updates fails because GitHub will not answer, Sona
+  now says so in plain words. GitHub answers only so many requests an
+  hour from one internet address, and many home connections share
+  their address with other people. Before, you were told "HTTP error
+  403". Now you are told that nothing is wrong with your computer and
+  to try again in an hour.
+
 - New way to install Sona: a small network-install image, next to the
   usual one. It is text-only, with no desktop, and about 1.6 gigabytes.
   It starts talking straight away with Fenrir and asks its questions one
