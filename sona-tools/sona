@@ -4569,13 +4569,38 @@ def backup_files(dest, log):
                 # Go on with the other folders: one bad folder shouldn't
                 # cost the rest of the backup.
                 failed.append(name)
-    return backup_words(done, partly, failed, target)
+    return backup_words(done, partly, failed, target, not_backed_up(home, target))
 
 
-def backup_words(done, partly, failed, target):
-    """How a backup went, said honestly. Raises if a whole folder failed."""
+def not_backed_up(home, target):
+    """A sentence naming what is in the home folder and not in the backup,
+    or "". Only the six folders above are backed up, and nobody should find
+    that out on the day they need a file from another one."""
+    names = [n for n in os.listdir(home) if not n.startswith(".")
+             and n not in HOME_FOLDERS and not n.startswith("sona-backup-")]
+    # (Not the folder the backup itself is being made in.)
+    folders = sorted((n for n in names if os.path.isdir(os.path.join(home, n))
+                      and not (os.path.realpath(target) + os.sep).startswith(
+                          os.path.realpath(os.path.join(home, n)) + os.sep)),
+                     key=str.lower)
+    files = sum(1 for n in names if os.path.isfile(os.path.join(home, n)))
+    said = []
+    if folders:
+        said.append(("the folder " if len(folders) == 1 else "the folders ")
+                    + ", ".join(folders[:12])
+                    + (f" and {len(folders) - 12} more" if len(folders) > 12 else ""))
+    if files:
+        said.append("1 file that is in no folder" if files == 1
+                    else f"{files} files that are in no folder")
+    return (" Also in your home folder, and not in the backup: " + ", and ".join(said) + "."
+            if said else "")
+
+
+def backup_words(done, partly, failed, target, left_out=""):
+    """How a backup went, said honestly. Raises if a whole folder failed.
+    left_out: the sentence about what the backup doesn't cover."""
     if not (done or partly or failed):
-        return "There were no files to back up."
+        return "There were no files to back up." + left_out
     said = []
     if done:
         said.append(f"Backed up {', '.join(done)} to {target}.")
@@ -4588,7 +4613,7 @@ def backup_words(done, partly, failed, target):
             f"Copying {', '.join(failed)} didn't work. The drive may be full, unplugged "
             "or read-only; the Log category says what rsync reported. "
             + (" ".join(said) if said else "Nothing was backed up."))
-    return " ".join(said)
+    return " ".join(said) + left_out
 
 
 def restore_files(source, log):
