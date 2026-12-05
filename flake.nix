@@ -94,6 +94,15 @@
             {
               home-manager.useGlobalPkgs = true;
               home-manager.useUserPackages = true;
+              # When a file of the person's own is in the way of one of
+              # Sona's (a copy of the README put back from a backup, say,
+              # where Sona keeps a link to the newest one), it is moved
+              # aside as NAME.kept-by-sona and Sona's goes in. Left to
+              # itself Home Manager stops there instead, and then none of
+              # the person's Sona settings were put in place: not at that
+              # start, and not at any start or update after it.
+              home-manager.backupFileExtension = "kept-by-sona";
+              home-manager.overwriteBackup = true;
               home-manager.users = lib.genAttrs (lib.unique (users ++ added)) (user: {
                 imports = [ ./home.nix ./sona-home.nix ] ++ (homeModules.${user} or [ ]);
               });
@@ -119,6 +128,9 @@
           {
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
+            # As on an installed computer (sonaSystem above).
+            home-manager.backupFileExtension = "kept-by-sona";
+            home-manager.overwriteBackup = true;
             # The live user gets Sona's desktop settings too.
             home-manager.users.nixos = {
               imports = [ ./home.nix ./sona-home.nix ];
