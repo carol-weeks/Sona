@@ -31,6 +31,9 @@ import time
 from pathlib import Path
 
 OFF = Path.home() / ".config/sona/agent-speech-off"
+# A reply that is nothing but code has no words left to read once the code
+# is taken out. This is said then, rather than nothing at all.
+ONLY_CODE = "The reply is only code."
 
 
 def parents():
@@ -128,13 +131,17 @@ def claude():
     started = None
     session = payload.get("session_id")
     if isinstance(session, str) and session:
-        path = state_file(session)
         if event == "UserPromptSubmit":
+            path = state_file(session)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w") as f:
                 f.write(str(time.monotonic()))
             return
+        # When the work began is only kept for "Work finished." below.
+        # Trouble with that note, or with the folder it is kept in, must not
+        # keep the reply itself from being read.
         try:
+            path = state_file(session)
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
             with os.fdopen(fd) as f:
                 started = float(f.read(100))
@@ -143,7 +150,7 @@ def claude():
             pass
     message = payload.get("last_assistant_message")
     if isinstance(message, str) and message.strip():
-        speak(clean(message), "reply", "Claude")
+        speak(clean(message) or ONLY_CODE, "reply", "Claude")
     elif started is not None and math.isfinite(started) and started <= time.monotonic() - 30:
         speak("Work finished.", "alert", "Claude")
 
@@ -153,7 +160,7 @@ def codex(arg):
     if payload.get("type") == "agent-turn-complete":
         message = payload.get("last-assistant-message")
         if isinstance(message, str) and message.strip():
-            speak(clean(message), "reply", "Codex")
+            speak(clean(message) or ONLY_CODE, "reply", "Codex")
 
 
 def main():
