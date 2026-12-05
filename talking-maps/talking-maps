@@ -1275,9 +1275,19 @@ def run():
         return tv, sw
 
     def set_text(tv, text):
+        """Put new text in a read-only text area. Someone may be reading
+        it: text that hasn't changed is left alone, and when it has
+        changed the reader stays on the line they were on, instead of
+        being thrown back to the top."""
         buf = tv.get_buffer()
+        start, end = buf.get_bounds()
+        if buf.get_text(start, end, False) == text:
+            return
+        line = buf.get_iter_at_mark(buf.get_insert()).get_line() if tv.is_focus() else 0
         buf.set_text(text)
-        buf.place_cursor(buf.get_start_iter())
+        it = buf.get_start_iter()
+        it.set_line(line)
+        buf.place_cursor(it)
 
     def labeled(text, widget, expand=True):
         box = Gtk.Box(spacing=6)
@@ -2106,15 +2116,19 @@ def run():
             p = self.place()
             if p and place_key(p) in places:
                 _, w, a, _werr, aerr = places[place_key(p)]
-                # The alerts come first: the Weather page says how many
-                # there are, so it has to be written after they are known.
+                before = (self.weather, self.alerts, self.alerts_error)
                 if a is not None or aerr:
                     self.take_alerts(a, aerr)
-                    self.show_alerts(p)
                 if w:
                     self.weather, self.weather_error = w, ""
-                if self.weather:
-                    self.show_weather(p)
+                # The pages are written again only when something is new, so
+                # that a check doesn't disturb someone who is reading them.
+                # The alerts come first: the Weather page says how many
+                # there are, so it has to be written after they are known.
+                if (self.weather, self.alerts, self.alerts_error) != before:
+                    self.show_alerts(p)
+                    if self.weather:
+                        self.show_weather(p)
             self.fill_routes()
 
         # ----- Weather page -----
