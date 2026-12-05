@@ -10,6 +10,15 @@ says.
 December 5, 2026
 ----------------
 
+- The look of your desktop, the screensaver and screen lock settings,
+  and Num Lock are now yours to keep. Until now every update put them
+  back to Sona's own: the Windows XP look, no screensaver, no screen
+  lock, and Num Lock off. Someone who had chosen a high-contrast look
+  in the Control Center's Appearance lost it at each update. From now
+  on Sona only sets these for a new account and then leaves them alone.
+  Nothing on your desktop changes with this update; whatever they are
+  now, they stay, and so does what you choose later.
+
 - Starting the computer no longer sometimes sits silent for five
   minutes. Now and then Sona waited five minutes before logging in, with
   no desktop and no speech for all that time. In our tests it happened
