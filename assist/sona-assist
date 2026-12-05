@@ -827,8 +827,25 @@ def system_name():
 
 
 def needs_password():
-    return os.geteuid() != 0 and subprocess.run(["sudo", "-n", "true"],
+    # -k: not counting a password typed a moment ago in the same terminal.
+    # That would have run out by the time a long form is filled in, and
+    # then there would be no field to type it in.
+    return os.geteuid() != 0 and subprocess.run(["sudo", "-n", "-k", "true"],
                                                 capture_output=True).returncode != 0
+
+
+# sudo is asked in English, so that its reason for saying no can be read:
+# a wrong password, or an account that may not use it at all.
+ENGLISH = {**os.environ, "LC_ALL": "C", "LANGUAGE": "C"}
+NOT_ADMIN = ("This account is not an administrator's, so it can't ask a helper to connect. "
+             "Ask an administrator of this computer to open Sona Assist from their own "
+             "account.")
+NOT_STARTED = "The administrator's part did not start, so nothing was started."
+
+
+def not_admin(said):
+    return any(words in said for words in ("not in the sudoers", "not allowed to run sudo",
+                                           "may not run sudo"))
 
 
 def session_command():
@@ -1061,12 +1078,16 @@ def window(speak_itself):
             session, passing on what the administrator's part says."""
             if password is not None:
                 try:
-                    accepted = subprocess.run(["sudo", "-S", "-p", "", "-v"],
-                                              input=password + "\n", text=True,
-                                              capture_output=True, timeout=60).returncode == 0
+                    check = subprocess.run(["sudo", "-S", "-p", "", "-v"],
+                                           input=password + "\n", text=True,
+                                           capture_output=True, timeout=60, env=ENGLISH)
+                    accepted, why = check.returncode == 0, check.stderr
                 except (OSError, subprocess.TimeoutExpired):
-                    accepted = False
+                    accepted, why = False, ""
                 password = None
+                if not accepted and not_admin(why):
+                    GLib.idle_add(self.finished, NOT_ADMIN, False)
+                    return
                 if not accepted:
                     GLib.idle_add(self.finished, "The password wasn't accepted, so nothing "
                                                  "was started.", True)
@@ -1074,18 +1095,22 @@ def window(speak_itself):
             try:
                 child = subprocess.Popen(session_command(), stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, text=True)
-                child.stdin.write(json.dumps(request) + "\n")
-                child.stdin.flush()
             except OSError as e:
                 GLib.idle_add(self.finished, f"Sona Assist couldn't start: {e}", False)
                 return
+            try:
+                child.stdin.write(json.dumps(request) + "\n")
+                child.stdin.flush()
+            except OSError:
+                pass        # it has gone already; that shows below, as no word from it
             self.child = child
             failed = None
-            remote_on = False
+            remote_on = heard = False
             try:
                 # Until it says it has cleared up (ENDED), or is gone. After
                 # "connection lost" and "four hours" it ends by itself.
                 for line in child.stdout:
+                    heard = True
                     word, _, rest = line.strip().partition(" ")
                     if word == "FAILED":
                         failed = rest
@@ -1114,7 +1139,11 @@ def window(speak_itself):
             finally:
                 # Whatever happened, the window comes back to life.
                 self.child = None
-                GLib.idle_add(self.finished, None if failed and not remote_on else
+                # Not a word from it: sudo would not start it (it wants the
+                # password again, say). A new window asks afresh.
+                GLib.idle_add(self.finished, NOT_STARTED + " Close this window, open Sona "
+                              "Assist again, and try once more." if not heard else
+                              None if failed and not remote_on else
                               last_words(self.waiting, remote_on), False)
 
         def now_waiting(self):
@@ -1259,23 +1288,32 @@ def terminal():
         tell("Your password is asked for next. If someone could overhear your computer, "
              "for example on a call, mute your microphone first. Nothing is spoken "
              "while you type it. Type it and press Enter.", wait=True)
-        if subprocess.run(["sudo", "-v"]).returncode != 0:
-            tell("The password wasn't accepted, so nothing was started.")
+        # sudo asks on the terminal itself; only what it says at the end is
+        # read here, and shown as before.
+        check = subprocess.run(["sudo", "-v"], stderr=subprocess.PIPE, text=True, env=ENGLISH)
+        sys.stderr.write(check.stderr)
+        if check.returncode != 0:
+            tell(NOT_ADMIN if not_admin(check.stderr) else
+                 "The password wasn't accepted, so nothing was started.")
             return 1
     command = [sys.executable, os.path.realpath(__file__), "--session",
                os.path.realpath(SHARE)]
     if os.geteuid() != 0:
         command = ["sudo", "-n"] + command
     child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    child.stdin.write(json.dumps(request) + "\n")
-    child.stdin.flush()
+    try:
+        child.stdin.write(json.dumps(request) + "\n")
+        child.stdin.flush()
+    except OSError:
+        pass            # it has gone already; that shows below, as no word from it
     tell("Contacting help, please wait.")
     said = Lines(child.stdout)
-    waiting = remote_on = over = False
+    waiting = remote_on = over = heard = False
     try:
         while not over and not said.ended:
             ready = select.select([sys.stdin, said], [], [], 1)[0]
             for line in said.read():
+                heard = True
                 word, _, rest = line.strip().partition(" ")
                 if word == "FAILED":
                     tell(rest)
@@ -1309,11 +1347,14 @@ def terminal():
         while not said.ended and time.monotonic() < end:
             select.select([said], [], [], 1)
             for line in said.read():
+                heard = True
                 remote_on = remote_on or line.strip() == "REMOTEON"
         child.wait(timeout=10)
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
         pass
-    if waiting or remote_on:
+    if not heard:
+        tell(NOT_STARTED)
+    elif waiting or remote_on:
         tell(last_words(waiting, remote_on), wait=True)
     return 0
 
