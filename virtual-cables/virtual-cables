@@ -737,16 +737,22 @@ def run_gui():
             for kind, what in (("play", "sinks"), ("rec", "sources")):
                 for d in self.pactl_json(what):
                     names[(kind, d["index"])] = d.get("description") or d["name"]
+            old_info = getattr(self, "stream_info", {})
             self.stream_info = {st["key"]: st for st in streams}
-            had_focus = any(r.has_focus() for r in self.apps.get_children())
+            # is_focus, not has_focus: a line can go away while a dialog or
+            # another program is in front, and the focus must not be lost then
+            had_focus = any(r.is_focus() for r in self.apps.get_children())
             sel = self.apps.get_selected_row()
             sel_key = getattr(sel, "stream_key", None) if sel else None
             old_order = list(self.app_rows.keys())
 
             # remove gone rows
+            gone = None  # the program whose line had the focus, if it went
             for key in old_order:
                 if key not in self.stream_info:
                     row, _ = self.app_rows.pop(key)
+                    if row.is_focus():
+                        gone = old_info[key]["label"]
                     self.apps.remove(row)
             # add new rows / update text in place
             for st in streams:
@@ -783,6 +789,10 @@ def run_gui():
                     self.apps.select_row(first)
                     if had_focus:
                         first.grab_focus()
+            if gone and self.is_active():
+                # The focus just jumped to another line. Say why, after the
+                # jump, so that the new line being read does not cut it off.
+                self.say(f"{gone} stopped.")
             self.sync_slider("app")
             self.poll_devices()
             return True  # keep polling
@@ -828,13 +838,17 @@ def run_gui():
         def poll_devices(self):
             devs = self.input_devices()
             cables = load_cables()
+            old_info = getattr(self, "dev_info", {})
             self.dev_info = {d["source"]: d for d in devs}
-            had_focus = any(r.has_focus() for r, _ in self.dev_rows.values())
+            had_focus = any(r.is_focus() for r, _ in self.dev_rows.values())
             sel = self.devlist.get_selected_row()
             sel_key = getattr(sel, "source", None) if sel else None
+            gone = None  # the device whose line had the focus, if it went
             for key in list(self.dev_rows):
                 if key not in self.dev_info:
                     row, _ = self.dev_rows.pop(key)
+                    if row.is_focus():
+                        gone = old_info[key]["label"]
                     self.devlist.remove(row)
             for d in devs:
                 text = self.dev_text(d, cables)
@@ -860,6 +874,14 @@ def run_gui():
                     self.devlist.select_row(first)
                     if had_focus:
                         first.grab_focus()
+                elif had_focus:
+                    # No line is left here to hold the focus, so the
+                    # selected cable takes it rather than nothing.
+                    row = self.listbox.get_selected_row()
+                    if row:
+                        row.grab_focus()
+            if gone and self.is_active():
+                self.say(f"{gone} is gone.")
             self.sync_slider("dev")
 
         def device_menu(self):
