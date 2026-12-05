@@ -922,7 +922,12 @@ def do_service(key, value, log):
             old = json.load(f)
     except (OSError, ValueError):
         old = {}
-    if service_states().get(key) == value:
+    # Already so only if the file says so too. While a change waits for a
+    # restart, the running system and the file differ, and the file is what
+    # the next system is built from: a service switched on a moment ago
+    # could otherwise not be switched off again ("is already off").
+    wanted = old.get(key, value) if isinstance(old, dict) else value
+    if service_states().get(key) == value and wanted == value:
         return f"{names[key]} is already {'on' if value else 'off'}."
     new = dict(old)
     new[key] = value
@@ -1005,7 +1010,8 @@ def do_extra(name, value, log):
     if name not in found:
         raise RuntimeError(f"There is no service called {name}. Try sona service --all WORDS.")
     on, added = found[name]
-    if on == value:
+    # Already off only if it isn't in the file either (see do_service).
+    if on == value and (value or not added):
         return f"{name} is already {'on' if value else 'off'}."
     if not value and not added:
         raise RuntimeError(f"{name} is part of Sona itself, so it can't be switched "
