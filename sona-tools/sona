@@ -7088,6 +7088,11 @@ def run_gui(update=False, tab=None):
         def scrolled(self, child):
             sc = Gtk.ScrolledWindow()
             sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            # Never a stop of its own. GTK gives a scrolled window the
+            # focus when what is in it can't take it, such as a list that
+            # is still empty: Sona Manager opened on a category (--tab)
+            # then started on a "scroll pane" with no name.
+            sc.set_can_focus(False)
             sc.add(child)
             return sc
 
@@ -9183,6 +9188,10 @@ def run_gui(update=False, tab=None):
                 b = Gtk.Button.new_with_label(label)
                 b.connect("clicked", lambda w, f=cb: f())
                 flow.add(b)
+                # The flow box wraps each button in a holder that can take
+                # the focus itself. The arrow keys stopped on it: a "list
+                # item" with no name, where Enter and Space did nothing.
+                b.get_parent().set_can_focus(False)
                 out.append(b)
             page.pack_start(flow, False, False, 0)
             return out
