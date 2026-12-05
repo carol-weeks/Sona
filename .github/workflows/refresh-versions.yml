@@ -10,24 +10,28 @@
 # It works in two parts, each with its own pull request, because the two
 # carry very different risks:
 #
-#   1. The programs: Sona Media Center, Postroom, Station and GitHub
-#      Notifier. A fault in
-#      one of these is a fault in that program. They are built, and if
-#      they build, the new versions are merged.
+#   1. The programs that have a GitHub home of their own: Postroom,
+#      Station and GitHub Notifier. (Sona Media Center and Talking Maps
+#      live in this repository, so they have no version to look up.) A
+#      fault in one of these is a fault in that program. They are built,
+#      and if they build, the new versions are merged.
 #
 #   2. The system: NixOS and its programs, Linda and Home Manager. A
 #      fault here can take speech away or stop a computer starting, and
 #      would reach every Sona computer with its next update. So a whole
-#      installed Sona system is built first, and the new versions are
-#      only merged if that works. If it doesn't, the pull request is left
-#      open, saying so, for a person to look at, and this job fails so
-#      GitHub sends an email.
+#      installed Sona system is built first, and then started in a virtual
+#      machine, as a person logging in for the first time (checks/vm-test.py):
+#      it must reach the desktop by itself, the screen reader must be
+#      running, and speech must really come out, from the screen reader
+#      and from every Speech Dispatcher voice (the sound is recorded and
+#      measured). The new versions are only merged if all of that works.
+#      If it doesn't, the pull request is left open, saying so, for a
+#      person to look at, and this job fails so GitHub sends an email.
 #
-# What it can't check: that the new system works when it runs, above all
-# that Linda talks. Building catches programs that no longer build and
-# settings that were renamed or removed. If a bad version gets through,
-# "Undo last change" in Sona Manager goes back, and so does choosing the
-# previous system when the computer starts.
+# What it still can't check: real hardware (sound cards, graphics cards,
+# Wi-Fi), and whether what is spoken is right, only that something is. If
+# a bad version gets through, "Undo last change" in Sona Manager goes back,
+# and so does choosing the previous system when the computer starts.
 name: Refresh versions
 
 on:
@@ -49,6 +53,15 @@ concurrency:
   group: refresh-versions
   cancel-in-progress: false
 
+# Naming the shell makes GitHub run each step with "pipefail": a command
+# whose output is piped into tee or tail then fails the step when it
+# fails. Left unnamed, the last program in the pipe decides, and tee and
+# tail always succeed. That is how a system that did not build was merged
+# on December 3 and 4, 2026: the build failed, and the step still passed.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   programs:
     name: Programs
@@ -68,7 +81,7 @@ jobs:
       - name: Look for newer programs
         id: update
         run: |
-          nix flake update sona-media-center postroom station github-notifier 2>&1 | tee update.log
+          nix flake update postroom station github-notifier 2>&1 | tee update.log
           if git diff --quiet flake.lock; then
             echo "changed=no" >> "$GITHUB_OUTPUT"
             echo "The programs are already the newest versions."
@@ -78,7 +91,7 @@ jobs:
       - name: Build the programs, and check that Sona still evaluates
         if: steps.update.outputs.changed == 'yes'
         run: |
-          nix build --no-link --print-build-logs .#sona-media-center .#postroom .#station .#github-notifier
+          nix build --no-link --print-build-logs .#postroom .#station .#github-notifier
           nix eval --raw .#sona-system.drvPath
       - name: Put the new versions into main
         if: steps.update.outputs.changed == 'yes' && github.ref_name == 'main'
@@ -95,7 +108,7 @@ jobs:
             echo "The daily look for newer versions of Sona's own programs found these:"
             echo
             echo '```'
-            grep -E "Updated input|→" update.log | sed 's/?narHash=[^ ]*//'
+            { grep -E "Updated input|→" update.log || true; } | sed 's/?narHash=[^ ]*//'
             echo '```'
             echo
             echo "They build, and Sona's system evaluates with them, so this is merged by itself."
@@ -117,9 +130,25 @@ jobs:
           # main, except when this job is run by hand from another branch
           # to try a change to it: then it builds but opens and merges nothing.
           ref: ${{ github.ref_name }}
+      - name: Let a virtual machine run at full speed
+        # The test further down starts Sona in a virtual machine. Without
+        # the processor's own support for that (KVM) it would take hours.
+        # GitHub's computers have it, but only for administrators; this
+        # opens it to the build. It comes before Nix is set up, so that Nix
+        # sees it.
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm-for-builds.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          # What this computer may be asked to do: run tests in virtual
+          # machines (nixos-test) with the processor's support (kvm).
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
       - name: Look for a newer system
         id: update
         run: |
@@ -139,6 +168,18 @@ jobs:
             /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift
           sudo docker image prune --all --force > /dev/null 2>&1 || true
           df -h /
+      - name: Let a build use a sandbox of its own
+        if: steps.update.outputs.changed == 'yes' || inputs.build_anyway
+        # VMware Workstation unpacks itself inside a small sandbox of its
+        # own (bubblewrap) while it is built. GitHub's Ubuntu forbids
+        # ordinary programs to make one, and the build stopped there with
+        # "bwrap: setting up uid map: Permission denied", so a whole Sona
+        # system could never build here. Sona computers allow it, and so
+        # does this computer from here on. (The second setting is not on
+        # every Ubuntu, so it may say there is no such thing.)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0 || true
       - name: Build a whole Sona system
         id: build
         if: steps.update.outputs.changed == 'yes' || inputs.build_anyway
@@ -146,11 +187,18 @@ jobs:
         run: |
           nix build --no-link --print-build-logs .#sona-system 2>&1 | tee build.log | tail -n 400
           df -h /
-      - name: Open the pull request, and merge it if the system built
+      - name: Start it in a virtual machine and check that it talks
+        id: talks
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          nix build --no-link --print-build-logs .#sona-vm-test 2>&1 | tee talks.log | tail -n 200
+      - name: Open the pull request, and merge it if the system built and talks
         if: steps.update.outputs.changed == 'yes' && github.ref_name == 'main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUILT: ${{ steps.build.outcome }}
+          TALKS: ${{ steps.talks.outcome }}
         run: |
           git config user.name "Sona version refresh"
           git config user.email "noreply@github.com"
@@ -162,11 +210,19 @@ jobs:
             echo "The daily look for newer versions of what Sona's system is built from found these:"
             echo
             echo '```'
-            grep -E "Updated input|→" update.log | sed 's/?narHash=[^ ]*//'
+            { grep -E "Updated input|→" update.log || true; } | sed 's/?narHash=[^ ]*//'
             echo '```'
             echo
-            if [ "$BUILT" = success ]; then
-              echo "A whole Sona system builds with them, so this is merged by itself. Nothing was run, so nothing checked that Linda talks."
+            if [ "$BUILT" = success ] && [ "$TALKS" = success ]; then
+              echo "A whole Sona system builds with them. Started in a virtual machine, it reached the desktop by itself, the screen reader was running, and speech came out of the screen reader and of every Speech Dispatcher voice. So this is merged by itself. Real sound cards and graphics cards were not tried."
+            elif [ "$BUILT" = success ]; then
+              echo "**A whole Sona system builds with them, but started in a virtual machine it did not pass the test, so this was NOT merged.** The end of the test (the lines with three exclamation marks say what failed):"
+              echo
+              echo '```'
+              { grep -E '!!!|subtest' talks.log || true; } | tail -n 40
+              echo '```'
+              echo
+              echo "It is tried again every day and merges by itself once the test passes. The test is checks/vm-test.py; run it on a Sona computer with: nix build -L .#sona-vm-test"
             else
               echo "**A whole Sona system does not build with them, so this was NOT merged.** The end of the build:"
               echo
@@ -180,11 +236,11 @@ jobs:
           gh pr create --base main --head refresh-system \
             --title "Refresh the system: $(date -u +'%B %-d, %Y')" --body-file body.md \
             || gh pr edit refresh-system --body-file body.md
-          if [ "$BUILT" = success ]; then
+          if [ "$BUILT" = success ] && [ "$TALKS" = success ]; then
             gh pr merge refresh-system --merge --delete-branch
           fi
-      - name: Say so if the system didn't build
-        if: steps.build.outcome == 'failure'
+      - name: Say so if the system didn't build, or didn't pass the test
+        if: steps.build.outcome == 'failure' || steps.talks.outcome == 'failure'
         run: |
-          echo "A whole Sona system did not build. See the step above, and the open pull request if there is one."
+          echo "A whole Sona system did not build, or did not pass the test in the virtual machine. See the steps above, and the open pull request if there is one."
           exit 1

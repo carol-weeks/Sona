@@ -816,7 +816,7 @@ SERVICES = [
     ("scanning", "Scanners", "scanners, including ones on the network"),
     ("fingerprint", "Fingerprint reader", "your finger instead of typing your password"),
     ("braille", "Braille displays", "BRLTTY, for braille displays"),
-    ("fenrir", "Fenrir", "a screen reader for the text consoles, Control+Alt+F1 to F6"),
+    ("fenrir", "Fenrir", "a screen reader for the text consoles, Control+Alt+F2 to F6"),
     ("vmware", "VMware", "the background services VMware Workstation needs"),
     ("flatpak", "Flatpak", "many more programs from Flathub, found by Find programs"),
     ("tailscale", "Tailscale", "reach your computers from anywhere; after switching "
@@ -4729,8 +4729,9 @@ TOUR = [
      "Tap the Super key (the Windows key) to open the Sona Main Menu: "
      "Programs, Settings, Files, Search, and Shut Down. Arrow keys move, Enter "
      "chooses, Escape closes. Alt+F1 opens MATE's own menu. Alt+Tab switches between "
-     "open windows. Control+Alt+D shows the desktop, where the Sona README "
-     "and What's new in Sona are. Control+Alt+T opens a terminal."),
+     "open windows. Super+D (the Windows key and D) shows the desktop, where "
+     "the Sona README and What's new in Sona are. Control+Alt+T opens a "
+     "terminal."),
     ("Sona Manager",
      "Sona Manager is the control panel: System, Administration, Sona "
      "Manager. Its categories are in a list on the left: software, sound, "

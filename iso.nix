@@ -3,8 +3,8 @@
 # Boots straight into MATE with Linda talking, as the user "nixos" (no
 # password). It has the normal NixOS graphical installer (Calamares) on it.
 #
-# Build it with:
-#     nix build ~/nixos-setup#sona-iso
+# Build it in the Sona folder with:
+#     nix build .#sona-iso
 # The ISO ends up in the "result/iso" folder, named sona-....iso.
 
 { config, lib, pkgs, modulesPath, ... }:
