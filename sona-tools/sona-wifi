@@ -424,6 +424,11 @@ def transfer_rate(upload, first, biggest, most, seconds):
         if not got or len(got) < 4:
             break
         code, count, total, begun = got
+        # Bytes are whole numbers. curl's come back as 500000.0, and left
+        # that way they made the size of a later piece 9500000.0, which
+        # can't be the length of anything: the upload test crashed on
+        # every fast connection.
+        count = int(count)
         took = total - begun
         # A whole piece needs the server's yes (200) and all of its bytes. A
         # piece cut off at the time limit counts for what got through.
