@@ -1398,7 +1398,14 @@ def run():
                 self.cache[k] = {"weather": w, "alerts": alerts, "when": now}
                 # Severe weather: tell about each alert once.
                 if alerts is not None:
-                    seen = set(st["seen_alerts"].get(k, []))
+                    # An alert is remembered for two days after it was last
+                    # there, not just until the next check. So it isn't told
+                    # again when one check comes back empty by mistake, or
+                    # when another service answers in between.
+                    seen = st["seen_alerts"].get(k, {})
+                    if not isinstance(seen, dict):  # older versions kept a list
+                        seen = {i: now for i in seen}
+                    seen = {i: t for i, t in seen.items() if now - t < 48 * 3600}
                     for a in alerts:
                         if a["id"] not in seen:
                             body = a["title"]
@@ -1409,7 +1416,8 @@ def run():
                             urgent = a.get("severity") in ("severe", "extreme")
                             self.notify(f"Weather alert for {name}", body, urgent)
                             told += 1
-                    st["seen_alerts"][k] = [a["id"] for a in alerts]
+                        seen[a["id"]] = now
+                    st["seen_alerts"][k] = seen
                 if not w:
                     continue
                 n = w["now"]
