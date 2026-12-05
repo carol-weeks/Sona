@@ -10,10 +10,11 @@
 # It works in two parts, each with its own pull request, because the two
 # carry very different risks:
 #
-#   1. The programs: Sona Media Center, Postroom, Station and GitHub
-#      Notifier. A fault in
-#      one of these is a fault in that program. They are built, and if
-#      they build, the new versions are merged.
+#   1. The programs that have a GitHub home of their own: Postroom,
+#      Station and GitHub Notifier. (Sona Media Center and Talking Maps
+#      live in this repository, so they have no version to look up.) A
+#      fault in one of these is a fault in that program. They are built,
+#      and if they build, the new versions are merged.
 #
 #   2. The system: NixOS and its programs, Linda and Home Manager. A
 #      fault here can take speech away or stop a computer starting, and
@@ -49,6 +50,15 @@ concurrency:
   group: refresh-versions
   cancel-in-progress: false
 
+# Naming the shell makes GitHub run each step with "pipefail": a command
+# whose output is piped into tee or tail then fails the step when it
+# fails. Left unnamed, the last program in the pipe decides, and tee and
+# tail always succeed. That is how a system that did not build was merged
+# on December 3 and 4, 2026: the build failed, and the step still passed.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   programs:
     name: Programs
@@ -68,7 +78,7 @@ jobs:
       - name: Look for newer programs
         id: update
         run: |
-          nix flake update sona-media-center postroom station github-notifier 2>&1 | tee update.log
+          nix flake update postroom station github-notifier 2>&1 | tee update.log
           if git diff --quiet flake.lock; then
             echo "changed=no" >> "$GITHUB_OUTPUT"
             echo "The programs are already the newest versions."
@@ -78,7 +88,7 @@ jobs:
       - name: Build the programs, and check that Sona still evaluates
         if: steps.update.outputs.changed == 'yes'
         run: |
-          nix build --no-link --print-build-logs .#sona-media-center .#postroom .#station .#github-notifier
+          nix build --no-link --print-build-logs .#postroom .#station .#github-notifier
           nix eval --raw .#sona-system.drvPath
       - name: Put the new versions into main
         if: steps.update.outputs.changed == 'yes' && github.ref_name == 'main'
@@ -95,7 +105,7 @@ jobs:
             echo "The daily look for newer versions of Sona's own programs found these:"
             echo
             echo '```'
-            grep -E "Updated input|→" update.log | sed 's/?narHash=[^ ]*//'
+            { grep -E "Updated input|→" update.log || true; } | sed 's/?narHash=[^ ]*//'
             echo '```'
             echo
             echo "They build, and Sona's system evaluates with them, so this is merged by itself."
@@ -139,6 +149,18 @@ jobs:
             /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift
           sudo docker image prune --all --force > /dev/null 2>&1 || true
           df -h /
+      - name: Let a build use a sandbox of its own
+        if: steps.update.outputs.changed == 'yes' || inputs.build_anyway
+        # VMware Workstation unpacks itself inside a small sandbox of its
+        # own (bubblewrap) while it is built. GitHub's Ubuntu forbids
+        # ordinary programs to make one, and the build stopped there with
+        # "bwrap: setting up uid map: Permission denied", so a whole Sona
+        # system could never build here. Sona computers allow it, and so
+        # does this computer from here on. (The second setting is not on
+        # every Ubuntu, so it may say there is no such thing.)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0 || true
       - name: Build a whole Sona system
         id: build
         if: steps.update.outputs.changed == 'yes' || inputs.build_anyway
@@ -162,7 +184,7 @@ jobs:
             echo "The daily look for newer versions of what Sona's system is built from found these:"
             echo
             echo '```'
-            grep -E "Updated input|→" update.log | sed 's/?narHash=[^ ]*//'
+            { grep -E "Updated input|→" update.log || true; } | sed 's/?narHash=[^ ]*//'
             echo '```'
             echo
             if [ "$BUILT" = success ]; then

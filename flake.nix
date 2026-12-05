@@ -145,11 +145,29 @@
           # The package set of an ordinary installed Sona computer (not the
           # ISO's, which changes the installer), so what GitHub builds is
           # exactly what Sona computers ask the download server for.
+          #
+          # It has one person, set up the way the installer sets up the
+          # person who installs Sona. Without anyone, the half of Sona that
+          # lives in each person's home folder (home.nix and sona-home.nix:
+          # the sound packs, the desktop settings, Linda's add-ons) was never
+          # built here, so a fault in it would have passed the daily check
+          # and then stopped the update on every real computer.
           system = sonaSystem {
             dir = ./.;
+            users = [ "sona" ];
             modules = [{
               fileSystems."/" = { device = "/dev/disk/by-label/root"; fsType = "ext4"; };
               boot.loader.grub.enable = false;
+              users.users.sona = {
+                isNormalUser = true;
+                description = "Sona";
+                extraGroups = [ "networkmanager" "wheel" "audio" "video" "brlapi" ];
+              };
+              services.displayManager.autoLogin = {
+                enable = true;
+                user = "sona";
+              };
+              system.stateVersion = "26.11";
             }];
           };
           pkgs = system.pkgs;
@@ -180,6 +198,30 @@
           # Linda and OpenEVV, so GitHub can check new versions build.
           linda = linda.packages.x86_64-linux.default;
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
+        };
+
+      # Quick checks of Sona itself. "nix flake check" runs them, and so
+      # does GitHub on every pull request (.github/workflows/checks.yml),
+      # so a mistake a computer can find is found before it is merged and
+      # sent to every Sona computer. They build no system and no install
+      # disc, and take a few minutes.
+      checks.x86_64-linux =
+        let pkgs = nixpkgs.legacyPackages.x86_64-linux; in
+        {
+          # Every Python program parses and uses no name that isn't there,
+          # the shell scripts pass shellcheck, the JSON files are valid,
+          # and no merge markers are left in a file (checks/programs.sh).
+          programs = pkgs.runCommand "sona-programs-check"
+            { nativeBuildInputs = [ pkgs.python3 pkgs.python3Packages.pyflakes pkgs.shellcheck ]; }
+            ''
+              bash ${./checks/programs.sh} ${self}
+              touch $out
+            '';
+          # The installer still takes Sona's changes (installer.nix). Each
+          # one is fitted to a line of the NixOS installer and stops this
+          # build if that line has moved, and the installer that comes out
+          # must still be a program Python can read.
+          installer = self.nixosConfigurations.sona-iso.pkgs.calamares-nixos-extensions;
         };
     };
 }
