@@ -28,6 +28,7 @@
 #     python3 sona-netinstall.py --dry-run     # real menus, no disk writes
 #     python3 sona-netinstall.py --check        # self-test, then exit
 
+import json
 import os
 import re
 import shutil
@@ -469,7 +470,10 @@ def installer_disk():
     return ""
 
 
-MIN_BYTES = 40 * 1000 ** 3      # Sona needs about 24 GiB, and room to update
+# Measured on a test install: 35 gigabytes in use at the end of the install,
+# 22 once what was only needed to build Sona is cleared away. Updates need
+# room on top of that.
+MIN_BYTES = 50 * 1000 ** 3
 
 
 def disk_bytes(dev):
@@ -479,25 +483,41 @@ def disk_bytes(dev):
         return 0
 
 
+# How a disk is connected, in words. Two disks of the same make and size
+# are easy to mix up by name alone (/dev/sda, /dev/sdb), and one of them
+# may be a USB drive with someone's files on it.
+KINDS = {"nvme": "NVMe drive", "sata": "SATA drive", "ata": "SATA drive",
+         "usb": "USB drive", "mmc": "built-in storage or memory card",
+         "virtio": "virtual disk"}
+
+
 def disks():
     """Whole disks: [(path, label)]. The disk the installer runs from is
-    left out, so it can't be picked by mistake."""
-    found = []
+    left out, so it can't be picked by mistake. Each is named by its size,
+    how it is connected and its model, and by the end of its serial number
+    when two would otherwise read the same."""
     own = installer_disk()
-    # NAME, SIZE and TYPE are single words; MODEL may have spaces, so it is
-    # kept last and split off separately.
-    data = out(["lsblk", "-dn", "-o", "NAME,SIZE,TYPE,MODEL"])
-    for line in data.splitlines():
-        parts = line.split(None, 3)
-        if len(parts) < 3 or parts[2] != "disk":
-            continue
-        name, size = parts[0], parts[1]
+    try:
+        listed = json.loads(out(["lsblk", "-dJ", "-o", "NAME,SIZE,TYPE,TRAN,MODEL,SERIAL"])
+                            or "{}").get("blockdevices") or []
+    except ValueError:
+        listed = []
+    rows = []
+    for d in listed:
+        name = d.get("name") or ""
         # Not real install targets: RAM swap, loop files, optical drives.
-        if name.startswith(("zram", "loop", "sr", "fd")) or name == own:
+        if (d.get("type") != "disk" or name == own
+                or name.startswith(("zram", "loop", "sr", "fd"))):
             continue
-        model = parts[3].strip() if len(parts) > 3 else ""
-        label = f"/dev/{name}  {size}  {model or 'disk'}"
-        found.append((f"/dev/{name}", label))
+        kind = KINDS.get((d.get("tran") or "").lower(), "disk")
+        model = " ".join((d.get("model") or "").split())
+        words = f"{d.get('size') or ''} {kind}".strip() + (f", {model}" if model else "")
+        rows.append((name, words, (d.get("serial") or "").strip()))
+    found = []
+    for name, words, serial in rows:
+        if serial and len([r for r in rows if r[1] == words]) > 1:
+            words += f", serial number ending in {serial[-4:]}"
+        found.append((f"/dev/{name}", f"{words} (/dev/{name})"))
     return found
 
 
@@ -546,16 +566,18 @@ def pick_disk():
     print("WARNING: the disk you choose will be completely erased.")
     say("Warning. The disk you choose will be completely erased.")
     dev = menu("Which disk should Sona be installed on?", found)
+    what = dict(found)[dev]
     size = disk_bytes(dev)
     if 0 < size < MIN_BYTES:
-        print(f"\n{dev} is smaller than 40 gigabytes. Sona needs about 24, and room "
-              "to update, so the install will probably run out of space.")
-        say("This disk is smaller than 40 gigabytes. The install will probably run "
+        print("\nThis disk is smaller than 50 gigabytes. Sona needs about 35 while it "
+              "installs and 22 afterwards, and updates need room on top of that, so "
+              "the install will probably run out of space.")
+        say("This disk is smaller than 50 gigabytes. The install will probably run "
             "out of space.")
         if not ask_yes("Use it anyway?", default=False):
             return pick_disk()
-    print(f"\nEverything on {dev} will be erased.")
-    say(f"Everything on {dev} will be erased.")
+    print(f"\nEverything on this disk will be erased: {what}.")
+    say(f"Everything on this disk will be erased: {what}.")
     if not ask_yes(f"Erase {dev} and install Sona on it?", default=False):
         print("Nothing was changed.")
         sys.exit(0)
@@ -665,6 +687,17 @@ def install(mnt):
             mins = int((time.time() - start) / 60)
             say(f"Still installing. {mins} minutes so far.")
     if proc.returncode == 0:
+        # What was only needed to build Sona (compilers and the like) is
+        # cleared away: 12 gigabytes on a test install. If this fails
+        # nothing is lost; Sona's own weekly cleaning does it later.
+        print("\nTidying up: removing what was only needed while installing.")
+        say("Tidying up.")
+        try:
+            run(["nixos-enter", "--root", mnt, "-c", "nix-collect-garbage"], root=True,
+                check=False, timeout=1800, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
         say("Sona is installed.")
         return True
     say("The install did not finish. The last messages are on the screen.")
