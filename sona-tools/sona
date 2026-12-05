@@ -4183,8 +4183,12 @@ def flathub_ready(log=print):
     if "flathub" in have:
         return
     log("Connecting to Flathub for the first time. This takes a minute.")
-    flatpak_quiet(["flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
-                   "https://dl.flathub.org/repo/flathub.flatpakrepo"])
+    r = flatpak_quiet(["flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
+                       "https://dl.flathub.org/repo/flathub.flatpakrepo"])
+    if r.returncode != 0:
+        # Said now, with flatpak's own reason. Going on ended later in
+        # "Nothing found" or "Couldn't install", with no reason at all.
+        raise RuntimeError("Couldn't connect to Flathub: " + last_line(r.stderr or r.stdout))
     flatpak_quiet(["flatpak", "update", "--user", "--appstream", "-y"])
 
 
@@ -4197,8 +4201,9 @@ def flatpak_search(words):
     text = run()
     if "\t" not in text:
         # Nothing found: Flathub's catalog may be missing or old. Fetch it
-        # and look again.
-        flatpak_quiet(["flatpak", "update", "--user", "--appstream", "-y"])
+        # and look again. (For a minute at most: a search shouldn't wait
+        # five for it.)
+        flatpak_quiet(["flatpak", "update", "--user", "--appstream", "-y"], timeout=60)
         text = run()
     found = []
     for line in text.splitlines():
@@ -4208,13 +4213,18 @@ def flatpak_search(words):
     return found
 
 
-def search_all(words):
+def search_all(words, log=None):
     """Regular programs and, when Flatpak is on, Flathub programs, best
     matches first."""
     found = search(words)
     if not flatpak_on():
         return found
-    found += flatpak_search(words)
+    try:
+        found += flatpak_search(words)
+    except RuntimeError as e:
+        # Flathub not answering must not cost the programs already found.
+        if log:
+            log(f"Flathub couldn't be searched, so only regular programs are listed. {e}")
     first = words[0].lower() if words else ""
 
     def shown(item):
@@ -4279,16 +4289,31 @@ def flatpak_add(app_id, log):
         raise RuntimeError("Switch on Flatpak in Services first.")
     flathub_ready(log)
     log(f"Installing {app_id} from Flathub. This can take a few minutes.")
+    said = []
     if not run_logged(["flatpak", "install", "--user", "-y", "--noninteractive",
-                       "flathub", app_id], lambda line: None, timeout=3600):
-        raise RuntimeError(f"Couldn't install {app_id} from Flathub.")
+                       "flathub", app_id], said.append, timeout=3600):
+        raise RuntimeError(f"Couldn't install {app_id} from Flathub: "
+                           + flatpak_reason(said, log))
     return f"Installed: {app_id}. It's in the menu."
 
 
+def flatpak_reason(said, log):
+    """Why flatpak failed, in its own last line, with all it said put in
+    the log. What it says while things go well isn't worth keeping, but
+    when it failed its reason used to be thrown away with the rest, and
+    "Couldn't install" was all anyone heard."""
+    for line in said[-20:]:
+        log(line)
+    return last_line("\n".join(said))
+
+
 def flatpak_remove(app_id, log):
+    if not flatpak_on():
+        raise RuntimeError("Switch on Flatpak in Services first.")
+    said = []
     if not run_logged(["flatpak", "uninstall", "--user", "-y", "--noninteractive",
-                       app_id], lambda line: None, timeout=600):
-        raise RuntimeError(f"Couldn't remove {app_id}.")
+                       app_id], said.append, timeout=600):
+        raise RuntimeError(f"Couldn't remove {app_id}: " + flatpak_reason(said, log))
     return f"Removed: {app_id}."
 
 
@@ -6382,7 +6407,7 @@ def cli(argv):
                 print("Say what to look for, for example: sona find email")
                 return 2
             print("Searching. The first search takes about 15 seconds.")
-            found = search_all(args)
+            found = search_all(args, log)
             if not found:
                 print("Nothing found.")
             for name, version, desc in found[:40]:
