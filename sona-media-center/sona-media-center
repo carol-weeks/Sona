@@ -1090,14 +1090,14 @@ class Mpv:
 
     name = "mpv"
 
-    def __init__(self, glib, url, title, on_event, start=0, volume=80, extra=()):
+    def __init__(self, glib, url, title, on_event, start=0, volume=80, extra=(), speed=1.0):
         self.glib = glib
         self.parent = os.getpid()
         self.url = url
         self.started = time.monotonic()
         self.position = float(start or 0)
         self.duration = 0.0
-        self.rate = 1.0
+        self.rate = float(speed)
         self.size = 0.0           # the file's length in bytes, and how far
         self.read = 0.0           # into it playing has got (see at_end)
         self.on_event = on_event
@@ -1116,7 +1116,7 @@ class Mpv:
             ["mpv", "--no-video", "--no-terminal", "--idle=no", "--really-quiet",
              f"--input-ipc-server={self.path}", f"--title={title}",
              f"--user-agent={AGENT}", f"--volume={int(volume)}", f"--start={int(start or 0)}",
-             *MPV_EXTRA, "--", url],
+             f"--speed={self.rate:g}", *MPV_EXTRA, "--", url],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True,
             preexec_fn=lambda: die_with_us(self.parent))
@@ -1311,7 +1311,7 @@ class Vlc:
 
     name = "VLC"
 
-    def __init__(self, glib, url, title, on_event, start=0, volume=80, extra=()):
+    def __init__(self, glib, url, title, on_event, start=0, volume=80, extra=(), speed=1.0):
         self.glib = glib
         self.parent = os.getpid()
         self.url = url
@@ -1321,7 +1321,7 @@ class Vlc:
         self.title = None
         self.on_event = on_event
         self.vol = int(volume)
-        self.rate = 1.0
+        self.rate = max(0.5, min(3.0, float(speed)))
         self.paused = False
         self.folder = temp_folder("player")
         self.path = os.path.join(self.folder, "vlc.sock")
@@ -1339,7 +1339,7 @@ class Vlc:
             ["vlc", "-I", "oldrc", f"--rc-unix={self.path}", "--rc-fake-tty",
              "--no-video", "--play-and-exit", "--quiet", "--no-interact",
              f"--http-user-agent={AGENT}", f"--start-time={int(start or 0)}",
-             *extra, *VLC_EXTRA, "--", url],
+             f"--rate={self.rate:g}", *extra, *VLC_EXTRA, "--", url],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True, env=env,
             preexec_fn=lambda: die_with_us(self.parent))
@@ -1797,6 +1797,7 @@ def run_gui():
             self.browse_wanted = None  # the TuneIn list being fetched
             self.wanted = None        # a station being connected to
             self.asked = None         # "pause" or "volume": say mpv's answer
+            self.rate = 1.0           # the speed chosen, for the rest of the list
             self.feeds = {}           # feed address: (title, author, episodes, when read)
             self.shown_feed = None    # the podcast on the Episodes page
             self.downloading = set()  # episode keys being downloaded
@@ -2562,7 +2563,8 @@ def run_gui():
             self.now = None
             self.asked = None
             self.player = kind(GLib, source, title, self.on_mpv, start=start,
-                               volume=self.prefs.get("volume", 80), extra=extra)
+                               volume=self.prefs.get("volume", 80), extra=extra,
+                               speed=self.rate)
             self.player.retry = None if use_vlc or youtube else (
                 source, title, playing, start, extra)
 
@@ -2623,12 +2625,17 @@ def run_gui():
                 # Kept for next time.
                 self.prefs["volume"] = data
                 save_json(PREFS, self.prefs)
-            elif kind == "speed" and self.asked == "speed":
-                self.asked = None
-                self.say("Normal speed." if data == 1 else f"Speed {data:g}.")
+            elif kind == "speed":
+                # Kept, so the next part, track or video of the same list
+                # starts at the speed this one was set to.
+                self.rate = data
+                if self.asked == "speed":
+                    self.asked = None
+                    self.say("Normal speed." if data == 1 else f"Speed {data:g}.")
 
         def stop(self, quiet=False):
             self.wanted = None
+            self.rate = 1.0
             self.keep_position()
             self.queue = []
             if self.player is None:
