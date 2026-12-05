@@ -273,11 +273,16 @@ def struck_file(sound, minute, hour):
     times = (hour % 12 or 12) if gap and minute == 0 else 1
     if times == 1:
         return one
-    # Named after where the strike came from too: a newer Sona with a new
+    # Named after the strike sound itself too: a newer Sona with a new
     # strike sound makes its own chimes, and doesn't use the old ones.
-    tag = hashlib.sha1(one.encode()).hexdigest()[:8]
+    # (After the sound, not after where it is kept. That place changes at
+    # every Sona update, and each update then left a new set of chimes
+    # behind, up to eleven files and seven megabytes, for good.)
+    with open(one, "rb") as f:
+        tag = hashlib.sha1(f.read()).hexdigest()[:8]
     os.makedirs(CACHE, exist_ok=True)
-    path = os.path.join(CACHE, f"{sound}-{times:02d}-{tag}.wav")
+    mine = f"{sound}-{times:02d}-"
+    path = os.path.join(CACHE, f"{mine}{tag}.wav")
     if os.path.exists(path):
         return path
     with wave.open(one) as w:
@@ -302,6 +307,19 @@ def struck_file(sound, minute, hour):
     finally:
         if os.path.exists(work):
             os.remove(work)
+    # Cleared away: this chime as made from an older strike sound (or
+    # named the old way), and what a making that was cut off left behind
+    # an hour or more ago.
+    for name in os.listdir(CACHE):
+        old = os.path.join(CACHE, name)
+        try:
+            if name.startswith(mine) and old != path:
+                os.remove(old)
+            elif (name.startswith("making-") and name.endswith(".wav")
+                    and time.time() - os.path.getmtime(old) > 3600):
+                os.remove(old)
+        except OSError:
+            pass
     return path
 
 
