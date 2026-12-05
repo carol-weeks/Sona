@@ -115,6 +115,16 @@ old = """    libcalamares.job.setprogress(INSTALL_PROGRESS_END)
 assert s.count(old) == 1
 s = s.replace(old, """    libcalamares.utils.debug("SONA-SAY: Sona is installed.")
 """ + old, 1)
+# When installing Sona fails, that is said too, at once and whatever
+# Calamares writes in its log afterwards. The words are the ones
+# sona-install-speech uses for any failed installation (FAILED there), so
+# that the sentence is said once.
+for old in ('            return (_("nixos-install failed"), _(output))\n',
+            '        return (_("nixos-install failed"), _("Installation failed to complete"))\n'):
+    assert s.count(old) == 1
+    indent = old[:len(old) - len(old.lstrip())]
+    s = s.replace(old, indent + '''libcalamares.utils.debug("SONA-SAY: The installation failed. The installer's window says why.")
+''' + old, 1)
 
 # The result must still be a program Python can read. A mistake here would
 # otherwise only show when someone presses Install.
