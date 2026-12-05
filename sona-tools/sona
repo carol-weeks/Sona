@@ -5710,14 +5710,18 @@ def game_setup(source, log, name=None):
         if not found:
             raise RuntimeError("No Windows program was found in it. If it has an installer, "
                                "pick the installer instead.")
-        if has_screen_reader_route(base):
+        talks = has_screen_reader_route(base)
+        if talks:
             # Games that talk to screen readers often try Windows' own voices
             # (SAPI) too, and Wine's incomplete SAPI makes some of them crash
             # before they speak. Linda answers them as a screen reader.
             for key in (r"HKEY_CLASSES_ROOT\SAPI.SpVoice", r"HKEY_CLASSES_ROOT\SAPI.SpVoice.1"):
                 wine_run(["reg", "delete", key, "/f"], prefix)
         subprocess.run(["wineserver", "-k"], env=wine_env(prefix))
-        info = {"name": name, "program": found[0], "prefix": prefix, "source": source}
+        # "sapi": whether Windows' own voices were left in. Kept here so
+        # that asking later (game_sapi) doesn't have to start Wine.
+        info = {"name": name, "program": found[0], "prefix": prefix, "source": source,
+                "sapi": not talks}
         save_game(slug, info)
         game_menu_entry(slug, name)
     except BaseException:
@@ -5857,7 +5861,15 @@ def game_sapi(slug):
     info = load_game(slug)
     if "sapi" in info:
         return info["sapi"]
-    return wine_run(["reg", "query", SAPI_KEYS[0]], info["prefix"])
+    # A game set up before Sona kept this: Wine is asked, once, and the
+    # answer kept. Wine takes seconds to answer, and Sona Manager's window
+    # asks each time it lists the fixes for a game.
+    on = wine_run(["reg", "query", SAPI_KEYS[0]], info["prefix"])
+    try:
+        save_game(slug, dict(info, sapi=on))
+    except OSError:
+        pass
+    return on
 
 
 def game_set_sapi(slug, on):
