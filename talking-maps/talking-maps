@@ -23,6 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zoneinfo
+from http.client import HTTPException
 
 NAME = "Talking Maps"
 VERSION = "1.0"
@@ -193,6 +194,11 @@ def http(url, params=None, data=None, headers=None, raw=False, timeout=25):
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         reason = getattr(e, "reason", e)
         raise NetError(f"Couldn't reach {host}: {reason}. Check the internet connection.") from None
+    except (HTTPException, ValueError) as e:
+        # An answer that was cut short, or a request that couldn't be sent.
+        # The error's own words are left out: they can hold the address or
+        # a header of the request, and with them the Google key.
+        raise NetError(f"Couldn't get an answer from {host} ({type(e).__name__}).") from None
     if raw:
         return content
     try:
@@ -450,7 +456,7 @@ def locate_me(settings):
     how = ""
     if key:
         try:
-            d = http(f"https://www.googleapis.com/geolocation/v1/geolocate?key={key}",
+            d = http("https://www.googleapis.com/geolocation/v1/geolocate", {"key": key},
                      data={"considerIp": True})
             lat, lon = d["location"]["lat"], d["location"]["lng"]
             how = f"Google found you to within about {fmt_meters(d.get('accuracy', 0), settings['metric'])}."
@@ -3275,7 +3281,8 @@ def run():
                 self.say("Talking Maps won't start when you log in.")
 
         def save_key(self):
-            key = self.key_entry.get_text().strip()
+            # A key has no blanks or line breaks in it; a pasted one can.
+            key = "".join(self.key_entry.get_text().split())
             self.set_opt("google_key", key)
             if not key:
                 self.key_result.set_text("No key. Free services will be used.")
