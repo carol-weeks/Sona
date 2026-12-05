@@ -11540,15 +11540,35 @@ def run_gui(update=False, tab=None):
                 ("Scheduled cleaning", self.disk_schedule),
                 ("Look again", self.refresh_disk),
             ])
-            page.on_show = lambda: None if self.disk.get_row_at_index(0) else self.refresh_disk()
+            # The number of the newest count of the disk space, and whether
+            # it is still running. Coming back to the category while it
+            # runs must not start one more count beside it.
+            self.disk_run, self.disk_busy = 0, False
+            page.on_show = lambda: None if (self.disk.get_row_at_index(0)
+                                            or self.disk_busy) else self.refresh_disk()
             self.add_tab(page, "_Disk Space", [self.disk] + btns, "disk")
 
         def refresh_disk(self):
+            # Asked for again while a count is running (after cleaning up,
+            # or with Look again): only the newest count's answer is shown
+            # and said, so the list is never from before the cleaning.
+            self.disk_run += 1
+            run = self.disk_run
+            self.disk_busy = True
             self.fill(self.disk, [])
             self.say("Working out the disk space. This can take a minute.")
-            self.background(disk_report, lambda rows, e: (
+
+            def done(rows, e):
+                if run != self.disk_run:
+                    return
+                self.disk_busy = False
+                if e:
+                    # And not "Disk space is ready." after it, as it used to.
+                    self.say("Couldn't work out the disk space: " + rows)
+                    return
                 self.fill(self.disk, [(i, f"{k}: {v}") for i, (k, v) in enumerate(rows)])
-                if not e else self.say("Error: " + rows), self.say("Disk space is ready.")))
+                self.say("Disk space is ready.")
+            self.background(disk_report, done)
 
         def disk_clean(self):
             if not self.need_installed():
