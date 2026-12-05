@@ -5174,8 +5174,8 @@ LAST_CHECK = os.path.join(STATE_DIR, "last-update-check")
 # Updates that were found and not installed ("Not now"): what they are, so
 # Sona Manager can show its Install pending updates button.
 PENDING_UPDATES = os.path.join(STATE_DIR, "updates-pending.json")
-WHERE_TO_UPDATE = ("To install them later, open Sona Manager, go to the Update and "
-                   "Help category, and press Install pending updates.")
+WHERE_TO_UPDATE = ("To install them later, open Sona Manager, go to the Updates "
+                   "category, and press Install pending updates.")
 
 
 def pending_updates():
