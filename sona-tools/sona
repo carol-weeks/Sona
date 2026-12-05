@@ -5555,23 +5555,39 @@ def fingerprint_run(cmd, texts, prefix):
     """Run an fprintd tool and print its results in plain English."""
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, bufsize=1)
-    ok = False
+    ok = said = False
+    last = ""
     for line in p.stdout:
         line = line.strip()
         if line.startswith(prefix):
             result = line[len(prefix):].split()[0]
             print(texts.get(result, result))
             ok = ok or result in ("enroll-completed", "verify-match")
+            said = True
         elif "No devices available" in line or "Impossible to" in line:
             print("No fingerprint reader was found, or it is busy.")
+            said = True
         elif "not authorized" in line.lower() or "PermissionDenied" in line:
             print("Not allowed: the password was not accepted.")
-    p.wait()
+            said = True
+        elif line:
+            last = line
+    if p.wait() != 0 and not said:
+        # Whatever else stopped it (the reader taken by another program, no
+        # finger set up yet to test). Saying nothing left the person
+        # waiting with a finger on the reader.
+        print("That didn't work. The fingerprint program said: "
+              + (last or "nothing at all."))
     return ok
 
 
 def fingerprint(args):
     what = args[0] if args else "add"
+    if not shutil.which("fprintd-enroll"):
+        # The fingerprint programs come with the service.
+        print("The fingerprint reader's service is switched off. Switch on "
+              "Fingerprint reader in Services first.")
+        return
     if what == "remove":
         out = subprocess.run(["fprintd-delete", os.environ.get("USER", "")],
                              capture_output=True, text=True)
@@ -6375,9 +6391,20 @@ def cli(argv):
                 return 10
             print("Everything is up to date.")
         elif cmd == "fingerprint":
-            fingerprint(args)
+            failed = False
+            try:
+                fingerprint(args)
+            except OSError as e:
+                # Said here, not by the handlers at the end. Sona Manager
+                # opens this in a terminal that closes when it ends, so an
+                # error has to be said before the wait below, not after it.
+                print(f"Error: {e.strerror or e}"
+                      + (f": {e.filename}" if e.filename else "") + ".")
+                failed = True
             if "--wait" in argv:
                 input("Press Enter to close this window.")
+            if failed:
+                return 1
         elif cmd in ("info", "summary"):
             print(summary_text())
         elif cmd == "list":
