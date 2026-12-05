@@ -178,9 +178,14 @@ def http(url, params=None, data=None, headers=None, raw=False, timeout=25):
             if isinstance(err, list) and err:
                 err = err[0]
             if isinstance(err, dict):
+                # "error" can be the words themselves, a group that holds
+                # them, or just "true" with the words under "reason"
+                # (Open-Meteo), which must not be read out as "True".
                 inner = err.get("error", err)
-                msg = (inner.get("message") if isinstance(inner, dict) else str(inner)) \
-                    or err.get("detail") or err.get("title") or ""
+                if isinstance(inner, dict):
+                    inner = inner.get("message")
+                msg = (inner if isinstance(inner, str) else "") or err.get("reason") \
+                    or err.get("message") or err.get("detail") or err.get("title") or ""
         except (ValueError, AttributeError, OSError):
             pass
         who = "Google" if "google" in host else host
@@ -495,7 +500,7 @@ def wmo_kind(code):
         return "snow"
     if code in (95, 96, 99):
         return "storm"
-    if code >= 51:
+    if code is not None and code >= 51:
         return "rain"
     return "other"
 
@@ -629,12 +634,19 @@ def open_meteo(lat, lon, metric):
         "wind": "calm" if not speed else
         f"from the {compass(c.get('wind_direction_10m', 0), 16)} at {speed} {unit}",
         "rain_chance": pc[start] if start < len(pc) else None,
-        "uv": d["daily"]["uv_index_max"][0], "is_day": bool(c.get("is_day", 1)),
+        # Open-Meteo is asked for each day's highest UV index, not the
+        # one right now, so it goes with the day and not here.
+        "uv": None, "is_day": bool(c.get("is_day", 1)),
     }
+
+    def clock(t):
+        # "2026-12-04T07:02" as "7:02 AM". "" when there is no sunrise or
+        # sunset that day, as near the poles.
+        return fmt_hour(t[11:13]).replace(" ", ":" + t[14:16] + " ") if t else ""
     hours = []
     for i in range(start, min(start + 24, len(hourly["time"]))):
         code = hourly["weather_code"][i]
-        hours.append({"label": fmt_hour(hourly["time"][i][11:13]), "text": WMO.get(code, ""),
+        hours.append({"label": fmt_hour(hourly["time"][i][11:13]), "text": WMO.get(code, "unknown"),
                       "kind": wmo_kind(code), "temp": round(hourly["temperature_2m"][i]),
                       "rain_chance": pc[i] or 0})
     days = []
@@ -643,11 +655,11 @@ def open_meteo(lat, lon, metric):
         code = dd["weather_code"][i]
         days.append({
             "label": dt.date.fromisoformat(day).strftime("%A, %B %-d"),
-            "text": WMO.get(code, ""), "kind": wmo_kind(code),
+            "text": WMO.get(code, "unknown"), "kind": wmo_kind(code),
             "hi": round(dd["temperature_2m_max"][i]), "lo": round(dd["temperature_2m_min"][i]),
             "rain_chance": dd["precipitation_probability_max"][i] or 0,
-            "sunrise": fmt_hour(dd["sunrise"][i][11:13]).replace(" ", ":" + dd["sunrise"][i][14:16] + " "),
-            "sunset": fmt_hour(dd["sunset"][i][11:13]).replace(" ", ":" + dd["sunset"][i][14:16] + " "),
+            "sunrise": clock(dd["sunrise"][i]), "sunset": clock(dd["sunset"][i]),
+            "uv": dd["uv_index_max"][i],
         })
     return {"now": now, "hours": hours, "days": days, "source": "Open-Meteo",
             "unit": "°C" if metric else "°F", "zone": d.get("timezone")}
@@ -661,7 +673,11 @@ def get_weather(settings, lat, lon):
             return google_weather(key, lat, lon, metric)
         except (NetError, KeyError, TypeError) as e:
             note = f"Google Weather didn't work ({why(e)}), so this is from Open-Meteo."
-    w = open_meteo(lat, lon, metric)
+    try:
+        w = open_meteo(lat, lon, metric)
+    except (KeyError, TypeError, IndexError, ValueError):
+        # An answer with pieces missing. Say that in plain words.
+        raise NetError("Open-Meteo sent a forecast with pieces missing.") from None
     w["note"] = note
     return w
 
@@ -2177,7 +2193,9 @@ def run():
                 label = "Today" if i == 0 else ("Tomorrow" if i == 1 else d["label"])
                 line = (f"{label}: {d['text']}. High {d['hi']}{u}, low {d['lo']}{u}. "
                         f"{d['rain_chance']} percent chance of {wet_word(d['kind'], d['lo'], u)}.")
-                if i == 0 and d.get("sunrise"):
+                if i == 0 and d.get("uv") is not None:
+                    line += f" Highest UV index {round(d['uv'])}."
+                if i == 0 and d.get("sunrise") and d.get("sunset"):
                     line += f" Sunrise {d['sunrise']}, sunset {d['sunset']}{' ' + there if there else ''}."
                 lines.append(line)
             lines.append("")
