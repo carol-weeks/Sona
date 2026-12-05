@@ -320,7 +320,9 @@ def ring_window(kind, ident, label):
     d.set_keep_above(True)
     d.set_urgency_hint(True)
     d.format_secondary_text("Enter or S stops it. Z snoozes it for 10 minutes.")
-    d.add_button("_Snooze 10 minutes", 1)
+    # Marked with Z, the key that snoozes. It was marked with S, like Stop:
+    # a screen reader then gave Alt+S as the way to snooze, and Alt+S stops.
+    d.add_button("Snoo_ze 10 minutes", 1)
     stop = d.add_button("_Stop", 2)
     stop.grab_default()
     d.set_default_response(2)
@@ -397,7 +399,7 @@ def window():
             buttons = Gtk.Box(spacing=6)
             for text, fn in (("_Add an alarm", self.add_alarm),
                              ("Start a _timer", self.add_timer),
-                             ("Say the _time", say_now), ("_Close", self.destroy)):
+                             ("Sa_y the time", say_now), ("_Close", self.destroy)):
                 b = Gtk.Button.new_with_mnemonic(text)
                 b.connect("clicked", lambda w, f=fn: f())
                 buttons.pack_start(b, True, True, 0)
