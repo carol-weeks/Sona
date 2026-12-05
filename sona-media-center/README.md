@@ -102,7 +102,10 @@ Everything Sona Media Center says is also written in the Log category.
   `~/.config/sona-media-center/podcasts.json`
 - Downloaded episodes: the `Podcasts` folder in your home folder, one
   folder for each podcast.
-- Ripped CDs: the Music folder, as Artist, then Album.
+- Ripped CDs: the Music folder, as Artist, then Album. The tracks of a
+  disc that is one of a set start with the disc's number, as in
+  `2-01`, so the discs stay in order and apart. A file that is already
+  there is only replaced if you say so.
 - YouTube downloads: sound in the `YouTube` folder in your Music folder,
   videos in the `YouTube` folder in your Videos folder. A playlist gets
   a folder of its own.
