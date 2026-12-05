@@ -48,6 +48,9 @@ let
       install -Dm755 sona-sound $out/bin/sona-sound
       install -Dm755 sona-wifi $out/bin/sona-wifi
       install -Dm755 sona-keyring $out/bin/sona-keyring
+      # Talking Clock's sound packs (clock-sounds/SOURCES.txt says where
+      # each sound comes from; all are CC0).
+      install -Dm644 -t $out/share/sona-clock/sounds clock-sounds/*
       # Talking Clock: its window in the menu, and its background part
       # (chimes, alarms, timers) from login on.
       mkdir -p $out/share/applications
