@@ -6545,6 +6545,24 @@ def run_gui(update=False, tab=None):
     # Work done in this window's own process says how far along it is too.
     PERCENT_LINES = True
 
+    def manager_prefs():
+        """Sona Manager's own settings, from its file. A file that holds
+        something other than what Sona Manager writes there (changed by
+        hand, or damaged) counts as empty, or loses the part that is wrong.
+        Otherwise the window would not open at all, and say nothing."""
+        prefs = load_json(MANAGER_PREFS, {})
+        if not isinstance(prefs, dict):
+            return {}
+        for key in ("open_groups", "hidden_tabs", "shown_tabs"):
+            names = prefs.get(key, [])
+            if not (isinstance(names, list) and all(isinstance(n, str) for n in names)):
+                del prefs[key]
+        headsets = prefs.get("headset", {})
+        if not (isinstance(headsets, dict)
+                and all(isinstance(h, dict) for h in headsets.values())):
+            del prefs["headset"]
+        return prefs
+
     class Pages(Gtk.Stack):
         """The categories' pages, one shown at a time. It answers to the few
         Gtk.Notebook calls Sona Manager uses, but it is not a notebook: a
@@ -6926,7 +6944,7 @@ def run_gui(update=False, tab=None):
             page.on_show = self.refresh_pending
             self.speak_check = Gtk.CheckButton.new_with_label(
                 "Speak progress of updates and installs (while Linda is running)")
-            self.speak_check.set_active(load_json(MANAGER_PREFS, {}).get("speak_progress", True))
+            self.speak_check.set_active(manager_prefs().get("speak_progress", True))
             self.speak_check.connect("toggled", self.on_speak_toggled)
             page.pack_start(self.speak_check, False, False, 0)
             buttons.append(self.speak_check)
@@ -8760,6 +8778,20 @@ def run_gui(update=False, tab=None):
             page = self.tabs.get_nth_page(self.tabs.get_current_page())
             return getattr(page, "tab_id", None)
 
+        def save_prefs(self, prefs):
+            """Save Sona Manager's own settings. If that can't be done (the
+            disk is full, say), the window still does what was asked; it
+            just isn't remembered, which is said once. Without this, going
+            to a category in a closed group stopped half-way."""
+            try:
+                os.makedirs(os.path.dirname(self.PREFS), exist_ok=True)
+                save_json(self.PREFS, prefs)
+            except OSError:
+                if not getattr(self, "prefs_unsaved", False):
+                    self.prefs_unsaved = True
+                    self.say("Sona Manager couldn't save its own settings, so this "
+                             "won't be remembered next time. The disk may be full.")
+
         def finish_tabs(self):
             for i, tab_id in enumerate(self.TAB_ORDER):
                 if tab_id in self.page_of:
@@ -8768,7 +8800,7 @@ def run_gui(update=False, tab=None):
             # while the group is open, a line for each of its categories.
             # A group has a page of its own too, with a button for each of
             # its categories, shown while the group's line is selected.
-            prefs = load_json(self.PREFS, {})
+            prefs = manager_prefs()
             self.open_groups = set(prefs.get("open_groups", []))
             self.group_of, self.group_rows, self.group_pages = {}, {}, {}
             self.group_buttons = {}
@@ -8884,10 +8916,9 @@ def run_gui(update=False, tab=None):
                 return
             (self.open_groups.add if is_open else self.open_groups.discard)(gid)
             self.update_rows()
-            prefs = load_json(self.PREFS, {})
+            prefs = manager_prefs()
             prefs["open_groups"] = sorted(self.open_groups)
-            os.makedirs(os.path.dirname(self.PREFS), exist_ok=True)
-            save_json(self.PREFS, prefs)
+            self.save_prefs(prefs)
             if announce:
                 name = self.group_pages[gid].tab_title
                 self.say(f"{name} {'open' if is_open else 'closed'}.")
@@ -8938,7 +8969,7 @@ def run_gui(update=False, tab=None):
             self.update_rows()
             if self.tab_items[tab_id].get_active() != show:
                 self.tab_items[tab_id].set_active(show)
-            prefs = load_json(self.PREFS, {})
+            prefs = manager_prefs()
             hidden = set(prefs.get("hidden_tabs", []))
             (hidden.discard if show else hidden.add)(tab_id)
             prefs["hidden_tabs"] = sorted(hidden)
@@ -8946,8 +8977,7 @@ def run_gui(update=False, tab=None):
                 shown = set(prefs.get("shown_tabs", []))
                 (shown.add if show else shown.discard)(tab_id)
                 prefs["shown_tabs"] = sorted(shown)
-            os.makedirs(os.path.dirname(self.PREFS), exist_ok=True)
-            save_json(self.PREFS, prefs)
+            self.save_prefs(prefs)
             self.say(f"The {page.tab_title} category is {'shown' if show else 'hidden'}.")
 
         def on_switch_page(self, notebook, page, num):
@@ -9234,7 +9264,7 @@ def run_gui(update=False, tab=None):
                     "That was the microphone test."))
 
         def on_speak_toggled(self, w):
-            prefs = load_json(MANAGER_PREFS, {})
+            prefs = manager_prefs()
             prefs["speak_progress"] = w.get_active()
             os.makedirs(os.path.dirname(MANAGER_PREFS), exist_ok=True)
             save_json(MANAGER_PREFS, prefs)
@@ -9283,7 +9313,7 @@ def run_gui(update=False, tab=None):
                 lines.append(("volume", f"Volume dial on the headset: "
                                         f"{round(volume * 100 / 128)} percent"))
             caps = dev.get("capabilities", [])
-            chosen = load_json(MANAGER_PREFS, {}).get("headset", {}).get(
+            chosen = manager_prefs().get("headset", {}).get(
                 dev.get("device", ""), {})
             for key, name, cap, _option, choices in HEADSET_SETTINGS:
                 if cap in caps:
@@ -9326,7 +9356,7 @@ def run_gui(update=False, tab=None):
                 if problem:
                     self.tell(f"The headset didn't take the change. {problem}", error=True)
                     return
-                prefs = load_json(MANAGER_PREFS, {})
+                prefs = manager_prefs()
                 prefs.setdefault("headset", {}).setdefault(device, {})[key] = got
                 os.makedirs(os.path.dirname(MANAGER_PREFS), exist_ok=True)
                 save_json(MANAGER_PREFS, prefs)
