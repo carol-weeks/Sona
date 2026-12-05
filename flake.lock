@@ -23,11 +23,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796067365,
-        "narHash": "sha256-GMsuhRbsixRg99kZt8tELXirgzTHQw5YYjYPiJDjjvE=",
+        "lastModified": 1796442867,
+        "narHash": "sha256-vc76y0ChESUL4pTXJ+PNvgVJLDvauOrU27hgawpK3bQ=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "475da2fb56cd614867ca5609822d0423463df245",
+        "rev": "945015d13ccc171a2d58cc5dff9c0ed4331549e1",
         "type": "github"
       },
       "original": {
@@ -46,11 +46,11 @@
         "openevv": "openevv"
       },
       "locked": {
-        "lastModified": 1796495861,
-        "narHash": "sha256-f1iB86gYFEmMEy7ef9M984YdBdSn/ArviXZ4V897BK4=",
+        "lastModified": 1796499448,
+        "narHash": "sha256-zpvv/pG7l/7FYKAP3Q0kegvSeNy7TbeUu6DSWx+EjKs=",
         "owner": "getlinda",
         "repo": "linda",
-        "rev": "1dc98bb40ff0170fe3648fc240ff7e1182edd9d1",
+        "rev": "b835dd3826ac1c86213134ec33013b93fcbd1651",
         "type": "github"
       },
       "original": {
