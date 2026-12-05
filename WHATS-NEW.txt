@@ -10,6 +10,11 @@ says.
 December 5, 2026
 ----------------
 
+- Talking Clock keeps your place as you return to its window. Press Z
+  to snooze a ringing alarm or Alt+Y to say the time in the clock window.
+  Alarms recover more reliably from clock changes and errors, timers
+  accept up to a day, and trying a chime keeps the window responsive.
+
 - The Wi-Fi speed test now finishes on fast uploads. The connection
   check tells you when Wi-Fi has yet to come back or when your account
   cannot read the connection history.
