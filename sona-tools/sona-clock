@@ -426,10 +426,23 @@ def window():
             # takes the keyboard focus away from the one you are on.
             if getattr(lb, "rows", None) == rows:
                 return
+            old = lb.get_children()
+            if [row.key for row in old] == [key for key, _ in rows]:
+                # The same lines with other words (a timer counting down):
+                # the words are changed where they stand.
+                for row, (_, text) in zip(old, rows):
+                    row.get_child().set_text(text)
+                    row.get_accessible().set_name(text)
+                lb.rows = list(rows)
+                return
             lb.rows = list(rows)
             keep = self.key_of(lb)
-            had_focus = any(r.has_focus() for r in lb.get_children())
-            for child in lb.get_children():
+            # is_focus: the row the keyboard is on in this window, also
+            # while another window, or one of this window's own boxes, has
+            # the keyboard. (has_focus says no then; the focus was not put
+            # back, and coming back to this window found it nowhere.)
+            had_focus = any(r.is_focus() for r in old)
+            for child in old:
                 lb.remove(child)
             for key, text in rows:
                 row = Gtk.ListBoxRow()
@@ -615,7 +628,14 @@ def window():
             items = data["alarms"] if kind == "alarm" else data["timers"]
             item = next((i for i in items if i["id"] == ident), None)
             if item is None:
-                return False
+                # It rang, or was removed, while the keyboard stayed on it
+                # (the list is left alone meanwhile). Say so, and not
+                # nothing at all, when something is asked of it.
+                if key not in ("Delete", "KP_Delete", "space", "Return", "KP_Enter"):
+                    return False
+                self.refresh()
+                speak("That one is no longer there.")
+                return True
             if key in ("Delete", "KP_Delete"):
                 items.remove(item)
                 save(data)
