@@ -4309,6 +4309,14 @@ def linda_running():
     return subprocess.run(["linda", "-k"], capture_output=True).returncode == 0
 
 
+def orca_running():
+    """Whether Orca, the screen reader a person can choose instead of
+    Linda, is running for them."""
+    return subprocess.run(
+        ["pgrep", "-u", str(os.getuid()), "-f", r"(^|/)(orca|\.orca-wrapped)( |$)"],
+        capture_output=True).returncode == 0
+
+
 MANAGER_PREFS = os.path.expanduser("~/.config/sona/manager.json")
 
 # Headset settings Sona Manager can change, through headsetcontrol:
@@ -4363,13 +4371,17 @@ ANNOUNCE = None
 
 
 def say_aloud(text):
-    """Say a progress message while Linda is running and "Speak progress"
-    is on. From Sona Manager's window Linda says it itself; otherwise, or
-    if that can't be done, Speech Dispatcher says it. Without a screen
-    reader it stays quiet."""
-    if not load_json(MANAGER_PREFS, {}).get("speak_progress", True):
+    """Say a progress message while a screen reader is running (Linda, or
+    Orca for someone who chose it) and "Speak progress" is on. From Sona
+    Manager's window the screen reader says it itself; otherwise, or if
+    that can't be done, Speech Dispatcher says it. Without a screen reader
+    it stays quiet."""
+    prefs = load_json(MANAGER_PREFS, {})
+    # (A settings file that isn't what Sona Manager writes must not stop
+    # the work this is called from: then progress is simply said.)
+    if isinstance(prefs, dict) and not prefs.get("speak_progress", True):
         return
-    if not linda_running():
+    if not (linda_running() or orca_running()):
         return
     if ANNOUNCE is not None:
         try:
@@ -6138,9 +6150,7 @@ def support_key():
     except OSError:
         again = False
     assist = shutil.which("sona-assist")
-    if assist and (again or not linda_running() and subprocess.run(
-            ["pgrep", "-u", str(os.getuid()), "-f", r"(^|/)(orca|\.orca-wrapped)( |$)"],
-            capture_output=True).returncode != 0):
+    if assist and (again or not linda_running() and not orca_running()):
         try:
             os.unlink(stamp)
         except OSError:
