@@ -1874,12 +1874,14 @@ def run():
             p = self.place()
             if p and place_key(p) in places:
                 _, w, a, err = places[place_key(p)]
-                if w and not err:
-                    self.weather = w
-                    self.show_weather(p)
+                # The alerts come first: the Weather page says how many
+                # there are, so it has to be written after they are known.
                 if a is not None and not err:
                     self.alerts = a
                     self.show_alerts(p, None)
+                if w and not err:
+                    self.weather = w
+                    self.show_weather(p)
             self.fill_routes()
 
         # ----- Weather page -----
