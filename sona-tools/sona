@@ -11658,7 +11658,11 @@ def run_gui(update=False, tab=None):
     w.show_all()
     w.apply_hidden()
     if tab:
-        w.go_to(tab)
+        # With the focus on the category's name, as when changing category
+        # inside the window, so the screen reader says where you are. go_to()
+        # alone sends the focus into the page, whose lists are still empty
+        # then, and it ended up on the nameless frame around the first list.
+        w.go_to_category(tab)
     Gtk.main()
     return 0
 
