@@ -111,6 +111,13 @@ def save_apps(apps, path=APPS_FILE):
     write_file(path, json.dumps(sorted(set(apps)), indent=2) + "\n")
 
 
+# Groups in NixOS's package list that hold programs for people: every KDE
+# program is in kdePackages (kdePackages.okular), and so on. They are found
+# and added by that full name.
+PROGRAM_GROUPS = ("kdePackages", "lxqt", "pantheon", "enlightenment", "CuboCore",
+                  "eclipses", "jetbrains", "xfce", "mate")
+
+
 def search(words):
     """Programs matching all the words, best matches first, as a list of
     (name, version, description)."""
@@ -119,18 +126,26 @@ def search(words):
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip().splitlines()[-1] if out.stderr.strip()
                            else "the search failed")
-    found = []
+    found, grouped = [], []
     for key, info in json.loads(out.stdout or "{}").items():
         name = key.split(".", 2)[-1]
-        if "." in name:
-            # Skip programming libraries (pythonPackages.x and so on).
-            continue
-        found.append((name, info.get("version", ""), info.get("description", "")))
+        item = (name, info.get("version", ""), info.get("description", ""))
+        if "." not in name:
+            found.append(item)
+        elif name.count(".") == 1 and name.split(".")[0] in PROGRAM_GROUPS:
+            grouped.append(item)
+        # Other names with a dot are skipped: programming libraries
+        # (pythonPackages.x and so on).
+    # A program that is listed by its own name as well is shown once, by that.
+    own = {name for name, _, _ in found}
+    found += [item for item in grouped if item[0].split(".")[1] not in own]
     first = words[0].lower() if words else ""
 
     def rank(item):
         name = item[0].lower()
-        return (name != first, not name.startswith(first), first not in name, name)
+        # kdePackages.kate is ranked as kate.
+        short = name.rsplit(".", 1)[-1]
+        return (short != first, not short.startswith(first), first not in name, name)
     found.sort(key=rank)
     return found
 
@@ -157,18 +172,21 @@ def main_program(name):
                          capture_output=True, text=True)
     if out.returncode == 0 and out.stdout.strip():
         return out.stdout.strip()
-    return name
+    # A program in a group (kdePackages.kate) is started by its own name.
+    return name.split(".")[-1]
 
 
-def run_logged(cmd, log, codes=False, timeout=None):
+def run_logged(cmd, log, codes=False, timeout=None, env=None):
     """Run a command, passing each output line to log. True if it worked,
     or with codes=True, the command's exit code. With timeout (seconds), a
     command that is still going after that long is stopped, and that is an
     error: a download on a connection that went dead would otherwise wait
     for ever."""
     import threading
+    # errors="replace": one byte in a build's output that isn't proper text
+    # must not stop the reading here, with the command left running.
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, bufsize=1)
+                         text=True, errors="replace", bufsize=1, env=env)
     late = threading.Event()
 
     def stop():
@@ -182,6 +200,12 @@ def run_logged(cmd, log, codes=False, timeout=None):
         for line in p.stdout:
             log(line.rstrip())
         code = p.wait()
+    except BaseException:
+        # Stopped ourselves (Control+C, or told to stop): the command must
+        # not carry on behind our back, building a system from files that
+        # whoever called is about to put back.
+        p.terminate()
+        raise
     finally:
         if timer:
             timer.cancel()
@@ -401,6 +425,9 @@ def refresh_menus():
             env.pop("DESKTOP_AUTOSTART_ID", None)
 
             def become(user=user):
+                # As root a hang-up is ignored (root_signals). The panel, and
+                # everything started from it, must not inherit that.
+                signal.signal(signal.SIGHUP, signal.SIG_DFL)
                 os.setgid(user.pw_gid)
                 os.initgroups(user.pw_name, user.pw_gid)
                 os.setuid(user.pw_uid)
@@ -484,6 +511,10 @@ def parts_changed(old, new):
     between two flake.lock "nodes"."""
     changed = []
     for key in old:
+        if key not in new:
+            # A part that is no longer its own part (it moved into Sona,
+            # say) has no new version of its own to announce.
+            continue
         a = old[key].get("locked", {})
         b = new.get(key, {}).get("locked", {})
         if a.get("narHash") != b.get("narHash"):
@@ -627,6 +658,13 @@ def do_update(log):
                            os.path.realpath(SYSTEM_PROFILE), log)
     start = ("The update is done. " + report if report else
              "Everything was already up to date, so nothing changed.")
+    if WAITS_FOR_RESTART:
+        # Built for the next start only (see login_change_waiting): nothing
+        # of it is in use yet, so "No restart is needed" would be wrong.
+        return start + (" It is used after the computer is restarted, because a "
+                        "change to how it logs in is waiting for a restart." if report
+                        else " The change to how this computer logs in still waits "
+                             "for a restart.")
     later = restart_needed()
     if later:
         return (f"{start} Restart the computer to finish: {later} "
@@ -798,11 +836,49 @@ def do_try(name, log, wait=True):
     prog = main_program(name)
     log(f"Starting {name} for a trial. The first time it has to download, "
         "which can take a minute. When you close it, it is not installed.")
-    cmd = ["nix", "shell", f"nixpkgs#{name}", "-c", prog]
-    if wait:
-        subprocess.run(cmd)
+    # Sona lets programs that are not free software be installed (sona.nix),
+    # so they can be tried too. Nix wants both of these said for that.
+    env = dict(os.environ, NIXPKGS_ALLOW_UNFREE="1")
+    ref = f"nixpkgs#{name}"
+    # The program is fetched first, and waited for, so that one that can't
+    # be had (no internet, a broken package) is said. Started straight away
+    # in the background, it failed without a word. Of what Nix prints, only
+    # how far along it is gets passed on.
+    said = []
+
+    def note(line):
+        said.append(line)
+        if line.startswith(("Progress:", "Percent:")):
+            log(line)
+    if not run_logged(["nix", "build", "--impure", "--no-link", "--print-out-paths", ref],
+                      Progress(note), timeout=3600, env=env):
+        errors = [ln.split("error:", 1)[1].strip() for ln in said if "error:" in ln]
+        why = next((e for e in reversed(errors) if e), "")
+        raise RuntimeError(f"Couldn't get {name} ready to try. "
+                           + ("Is the internet connected?"
+                              if not why or "unable to download" in why
+                              else f"This may be why: {why}"))
+    # The command has to be in what was fetched, where "nix shell" looks for
+    # it: the program's own folders, and the ones those name to go with them.
+    todo = [ln.strip() for ln in said if ln.startswith("/") and os.path.isdir(ln.strip())]
+    seen = set()
+    while todo:
+        folder = todo.pop()
+        if folder in seen:
+            continue
+        seen.add(folder)
+        if os.path.exists(os.path.join(folder, "bin", prog)):
+            break
+        todo += read(os.path.join(folder, "nix-support",
+                                  "propagated-user-env-packages")).split()
     else:
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        raise RuntimeError(f"{name} has no command called {prog} to start, so it can't "
+                           "be tried here. It can still be installed.")
+    cmd = ["nix", "shell", "--impure", ref, "-c", prog]
+    if wait:
+        subprocess.run(cmd, env=env)
+    else:
+        subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
 
 
@@ -848,7 +924,12 @@ def do_service(key, value, log):
             old = json.load(f)
     except (OSError, ValueError):
         old = {}
-    if service_states().get(key) == value:
+    # Already so only if the file says so too. While a change waits for a
+    # restart, the running system and the file differ, and the file is what
+    # the next system is built from: a service switched on a moment ago
+    # could otherwise not be switched off again ("is already off").
+    wanted = old.get(key, value) if isinstance(old, dict) else value
+    if service_states().get(key) == value and wanted == value:
         return f"{names[key]} is already {'on' if value else 'off'}."
     new = dict(old)
     new[key] = value
@@ -931,7 +1012,8 @@ def do_extra(name, value, log):
     if name not in found:
         raise RuntimeError(f"There is no service called {name}. Try sona service --all WORDS.")
     on, added = found[name]
-    if on == value:
+    # Already off only if it isn't in the file either (see do_service).
+    if on == value and (value or not added):
         return f"{name} is already {'on' if value else 'off'}."
     if not value and not added:
         raise RuntimeError(f"{name} is part of Sona itself, so it can't be switched "
@@ -1161,10 +1243,22 @@ def menu_save(key, value):
     os.replace(MENU_CONFIG + ".new", MENU_CONFIG)
 
 
+def run_quick(cmd):
+    """Run a command that is over at once: True if it worked. For what the
+    window does itself, with nothing else going while it waits. A sound
+    server or settings service that doesn't answer gets ten seconds, not
+    for ever, and counts as not having worked."""
+    try:
+        return subprocess.run(cmd, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def dconf_read(path):
-    """A dconf value as Python (a string, a list...), or None if unset."""
+    """A dconf value as Python (a string, a list...), or None if unset, or
+    if it couldn't be read (run_text gives it ten seconds)."""
     import ast
-    out = subprocess.run(["dconf", "read", path], capture_output=True, text=True).stdout.strip()
+    out = run_text(["dconf", "read", path]).strip()
     if not out:
         return None
     try:
@@ -1177,12 +1271,12 @@ def dconf_write(path, value):
     """Set a dconf value (a string or a list of strings); None puts back
     the default."""
     if value is None:
-        subprocess.run(["dconf", "reset", path])
+        run_quick(["dconf", "reset", path])
     elif isinstance(value, str):
-        subprocess.run(["dconf", "write", path, "'" + value.replace("'", "\\'") + "'"])
+        run_quick(["dconf", "write", path, "'" + value.replace("'", "\\'") + "'"])
     else:
         text = "[" + ", ".join("'" + v + "'" for v in value) + "]"
-        subprocess.run(["dconf", "write", path, text if value else "@as []"])
+        run_quick(["dconf", "write", path, text if value else "@as []"])
 
 
 PANEL_OBJECTS = "/org/mate/panel/general/object-id-list"
@@ -1208,20 +1302,24 @@ def mate_menu_switch(on):
     """Takes MATE's own menu off the panel and gives its key, Alt+F1, to
     the Sona Main Menu; or puts both back. What was taken off is kept in
     menu.json, so it goes back in the same place."""
-    objects = dconf_read(PANEL_OBJECTS) or []
+    objects = dconf_read(PANEL_OBJECTS)
     if on:
         removed = menu_settings().get("mate_menu_removed") or []
-        for position, oid in sorted(removed):
-            if oid not in objects:
-                objects.insert(min(position, len(objects)), oid)
-        dconf_write(PANEL_OBJECTS, objects)
+        # Only with the panel's own list in hand. When it couldn't be read
+        # (the settings service didn't answer), a list made from nothing
+        # would take everything else off the panel.
+        if objects is not None:
+            for position, oid in sorted(removed):
+                if oid not in objects:
+                    objects.insert(min(position, len(objects)), oid)
+            dconf_write(PANEL_OBJECTS, objects)
+            menu_save("mate_menu_removed", [])
         dconf_write(MARCO_KEYS + "panel-main-menu", None)
         dconf_write(MARCO_KEYS + "run-command-5", None)
         dconf_write(MARCO_COMMANDS + "command-5", None)
-        menu_save("mate_menu_removed", [])
     else:
         menus = mate_menus_on_panel()
-        if menus:
+        if menus and objects:
             menu_save("mate_menu_removed", [[objects.index(m), m] for m in menus])
             dconf_write(PANEL_OBJECTS, [o for o in objects if o not in menus])
         dconf_write(MARCO_KEYS + "panel-main-menu", "disabled")
@@ -1251,7 +1349,9 @@ def screens():
     name, connected, primary, on, mode (WxH), rate (Hz, float), x, y, rotation,
     reflect ("", "X", "Y", "XY"), modes [(WxH, rate, mate_rate, preferred)] and
     edid (bytes)."""
-    out = subprocess.run(["xrandr", "--verbose"], capture_output=True, text=True).stdout
+    # run_text gives it ten seconds: the window asks this itself, and a
+    # screen that doesn't answer gave no screens before, too.
+    out = run_text(["xrandr", "--verbose"])
     found, cur, mode, in_edid = [], None, None, False
     for line in out.splitlines():
         m = re.match(r"^(\S+) (connected|disconnected)( primary)?"
@@ -1294,8 +1394,12 @@ def screens():
         m = re.match(r"^\s+v: .* total\s+(\d+)", line)
         if m and mode and mode["h"]:
             exact = mode["clock"] / (mode["h"] * int(m.group(1)))
-            # MATE's monitors.xml keeps whole Hz, cut off, not rounded.
-            mate = int(int(exact * 1000) / 1000)
+            # MATE's monitors.xml keeps whole Hz, rounded to the nearest
+            # (59.94 is 60, 164.83 is 165), as MATE's own library names the
+            # mode. Cut off instead (59, 164), the rate matched none of
+            # MATE's, and at the next login MATE took the first mode of
+            # that size, whatever rate had been chosen.
+            mate = int(exact + 0.5)
             entry = (mode["size"], round(exact, 2), mate, mode["preferred"])
             if entry[:2] not in [e[:2] for e in cur["modes"]]:
                 cur["modes"].append(entry)
@@ -1347,7 +1451,7 @@ def save_screens(state, path=None):
         for size, rate, mate, _ in s["modes"]:
             if size == s["mode"] and rate == s["rate"]:
                 return mate
-        return int(s["rate"] or 60)
+        return int((s["rate"] or 60) + 0.5)
 
     def screens_key(outputs):
         return sorted(outputs)
@@ -2113,6 +2217,10 @@ def check_value(item, value):
         return None
     kind = kind.removeprefix("null-")
     if kind == "bool":
+        # In the terminal the words arrive as typed: sona set NAME on.
+        if isinstance(value, str) and value.lower() in ("on", "off", "yes", "no",
+                                                        "true", "false"):
+            value = value.lower() in ("on", "yes", "true")
         if not isinstance(value, bool):
             raise RuntimeError("That has to be on or off.")
     elif kind == "int":
@@ -2131,6 +2239,9 @@ def check_value(item, value):
         value = str(value)
         if value.isdigit() and not any(not c.isdigit() for c in item["choices"]):
             value = int(value)
+    elif isinstance(value, bool):
+        # The word true or false typed for a setting that takes text.
+        value = "true" if value else "false"
     else:
         value = str(value)
     return value
@@ -2351,16 +2462,30 @@ CHASSIS = {3: "desktop", 4: "desktop", 6: "desktop", 7: "tower", 8: "portable",
 
 def read(path, default=""):
     try:
-        with open(path) as f:
+        # errors="replace": some computers' makers fill their name and
+        # model (/sys/class/dmi) with bytes that aren't text.
+        with open(path, errors="replace") as f:
             return f.read().strip()
     except OSError:
         return default
 
 
-def run_text(cmd):
+def run_text(cmd, timeout=10, late=""):
+    """What a command prints, or "" if it couldn't be run. A command still
+    going after timeout seconds is stopped and late is given back: "" too,
+    unless whoever asks has to tell "took too long" from "printed nothing".
+    The command is asked for plain English, whatever language this computer
+    is set to: what it prints is picked apart here, not shown, and lpstat,
+    lpinfo and others otherwise answer in German, Spanish and so on, where
+    nothing here finds the words it looks for. (C.UTF-8 and not C: with C,
+    CUPS still follows an LC_MESSAGES that is set.)"""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.TimeoutExpired):
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                              timeout=timeout,
+                              env=dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C")).stdout
+    except subprocess.TimeoutExpired:
+        return late
+    except OSError:
         return ""
 
 
@@ -2656,31 +2781,40 @@ def sound_devices():
 
 def sound_set_default(kind, name):
     if kind == "output":
-        subprocess.run(["pactl", "set-default-sink", name])
+        run_quick(["pactl", "set-default-sink", name])
         for stream in pactl_json("list", "sink-inputs"):
-            subprocess.run(["pactl", "move-sink-input", str(stream["index"]), name])
+            run_quick(["pactl", "move-sink-input", str(stream["index"]), name])
     else:
-        subprocess.run(["pactl", "set-default-source", name])
+        run_quick(["pactl", "set-default-source", name])
         for stream in pactl_json("list", "source-outputs"):
-            subprocess.run(["pactl", "move-source-output", str(stream["index"]), name])
+            run_quick(["pactl", "move-source-output", str(stream["index"]), name])
 
 
 def sound_volume(kind, name, change):
     """change: "+5%", "-5%", "50%" or "toggle" (mute)."""
     what = "sink" if kind == "output" else "source"
     if change == "toggle":
-        subprocess.run(["pactl", f"set-{what}-mute", name, "toggle"])
+        run_quick(["pactl", f"set-{what}-mute", name, "toggle"])
     else:
-        subprocess.run(["pactl", f"set-{what}-volume", name, change])
+        run_quick(["pactl", f"set-{what}-volume", name, change])
+
+
+def own_temp_folder():
+    """A folder for short-lived files that only this person can get at
+    (/run/user/NUMBER). In /tmp, which everyone on the computer shares, a
+    file with a fixed name can be put there first by someone else, and then
+    the test sound can't be written and stays silent; and the recording of
+    the microphone test could be read by anyone while it was there."""
+    import tempfile
+    return os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
 
 
 def test_tone_file():
     """A short, friendly two-note chime, as a WAV file."""
     import math
     import struct
-    import tempfile
     import wave
-    path = os.path.join(tempfile.gettempdir(), f"sona-test-{os.getuid()}.wav")
+    path = os.path.join(own_temp_folder(), f"sona-test-{os.getuid()}.wav")
     rate = 44100
     frames = bytearray()
     for freq, length in ((660, 0.25), (880, 0.35)):
@@ -2701,8 +2835,7 @@ def sound_test(name):
 
 
 def mic_test(name, seconds=4):
-    import tempfile
-    path = os.path.join(tempfile.gettempdir(), f"sona-mic-{os.getuid()}.wav")
+    path = os.path.join(own_temp_folder(), f"sona-mic-{os.getuid()}.wav")
     subprocess.run(["timeout", str(seconds), "parecord", f"--device={name}",
                     "--file-format=wav", path])
     subprocess.run(["paplay", path])
@@ -2808,7 +2941,17 @@ def wifi_forget(name):
 
 
 def wifi_switch(on):
-    subprocess.run(["nmcli", "radio", "wifi", "on" if on else "off"])
+    word = "on" if on else "off"
+    # Looked at, so that "Wi-Fi is on." is only said when it was switched.
+    try:
+        r = subprocess.run(["nmcli", "radio", "wifi", word], capture_output=True,
+                           text=True, errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError(f"Couldn't switch Wi-Fi {word}: the network service "
+                           "didn't answer.") from None
+    if r.returncode != 0:
+        raise RuntimeError(f"Couldn't switch Wi-Fi {word}: "
+                           + last_line(r.stderr).removeprefix("Error: "))
     return "Wi-Fi is on." if on else "Wi-Fi is off."
 
 
@@ -2824,8 +2967,6 @@ def printers():
             states[parts[1]] = "ready" if "idle" in line else (
                 "printing" if "printing" in line else "not ready")
     out = []
-    for line in run_text(["lpstat", "-l", "-e"]).splitlines() or []:
-        pass
     for name in run_text(["lpstat", "-e"]).split():
         desc = ""
         for line in run_text(["lpstat", "-l", "-p", name]).splitlines():
@@ -2838,7 +2979,12 @@ def printers():
 def find_printers():
     """(uri, description) for printers that can be added (run as root)."""
     out = []
-    text = run_text(["lpinfo", "-l", "-v"])
+    # The search asks the network and waits for answers. Given up on after
+    # ten seconds, it came back as "no printers" when it had only not been
+    # waited for.
+    text = run_text(["lpinfo", "-l", "-v"], timeout=60, late=None)
+    if text is None:
+        raise RuntimeError("The search for printers didn't finish. Try again.")
     uri = None
     info = make = ""
     for line in text.splitlines() + ["Device:"]:
@@ -2859,6 +3005,17 @@ def find_printers():
 def printer_add(uri, description, log):
     import re
     name = re.sub(r"[^A-Za-z0-9_-]+", "-", description).strip("-")[:40] or "Printer"
+    # A printer of this name that is already there, at another address, is
+    # a second printer of the same kind. lpadmin would change that one
+    # instead of adding this one, so this one gets a number. (The same
+    # printer added again keeps its name.)
+    taken = set(run_text(["lpstat", "-e"]).split())
+    base, number = name, 1
+    while name in taken and run_text(["lpstat", "-v", name]).partition(": ")[2].strip() != uri:
+        number += 1
+        name = f"{base}-{number}"
+    if number > 1:
+        description = f"{description} ({number})"
     for model in ("everywhere", "driverless:" + uri, "raw"):
         if model == "raw" and not uri.startswith("socket"):
             continue
@@ -2881,7 +3038,17 @@ def printer_remove(name):
 
 
 def printer_default(name):
-    subprocess.run(["lpoptions", "-d", name], capture_output=True)
+    # The window calls this itself and shows what comes back, so it must
+    # not wait for ever on a printing service that doesn't answer, and what
+    # comes back says so when it didn't work.
+    try:
+        r = subprocess.run(["lpoptions", "-d", name], capture_output=True, text=True,
+                           errors="replace", timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return (f"Couldn't make {name} the printer things print to: the printing "
+                "service didn't answer.")
+    if r.returncode != 0:
+        return f"Couldn't make {name} the printer things print to: {last_line(r.stderr)}"
     return f"{name} is now the printer things print to."
 
 
@@ -2900,8 +3067,18 @@ def printer_test(name):
 
 
 def scanners():
+    # Looking for scanners asks every kind of scanner in turn, on USB and on
+    # the network. That takes seven seconds on a fast computer with no
+    # scanner at all, and longer with one. Given up on after ten seconds,
+    # it came back as "No scanners found."
+    found = run_text(["scanimage", "-f", "%d\t%v %m%n"], timeout=60, late=None)
+    if found is None:
+        # One line in the list, where it is read out. It has no scanner
+        # behind it, so it can't be scanned from.
+        return [("", "The search for scanners didn't finish. Press Look for scanners "
+                     "again.")]
     out = []
-    for line in run_text(["scanimage", "-f", "%d\t%v %m%n"]).splitlines():
+    for line in found.splitlines():
         dev, _, name = line.partition("\t")
         if dev and not dev.startswith("v4l:"):  # cameras aren't scanners
             out.append((dev, name.strip() or dev))
@@ -2976,7 +3153,10 @@ def startup_programs():
                 user[f] = desktop_entry(os.path.join(USER_AUTOSTART, f))
     out = []
     for f in sorted(set(system) | set(user)):
-        e = user.get(f) or system[f]
+        # A file of yours that says nothing (it is empty, can't be read, or
+        # is a link to a program that has since been removed) doesn't
+        # count: the system's own entry does, if there is one.
+        e = user.get(f) or system.get(f) or {}
         base = system.get(f, e)
         hidden = base.get("NoDisplay", "").lower() == "true" and not f.startswith("sona-")
         if not entry_for_mate(base) or hidden and f not in user:
@@ -2984,6 +3164,12 @@ def startup_programs():
         # Ones in ~/.config/autostart that link into /nix/store come with
         # Sona's home settings (home.nix), so they aren't yours to remove.
         managed = os.path.realpath(os.path.join(USER_AUTOSTART, f)).startswith("/nix/store/")
+        if not e:
+            # Nothing can be read from it, so it starts nothing. It is
+            # listed all the same, so that it can be removed.
+            out.append((f, f[:-8], "This file can't be read, so it starts nothing.", False,
+                        f not in system and not managed))
+            continue
         out.append((f, base.get("Name", f[:-8]), base.get("Comment", ""), entry_enabled(e),
                     f not in system and not managed))
     return sorted(out, key=lambda x: x[1].lower())
@@ -2999,12 +3185,16 @@ def startup_set(file, on):
                    if os.path.exists(os.path.join(d, file))), None)
     if source and on:
         # Back to how it comes: on.
-        if os.path.exists(target):
+        if os.path.lexists(target):
             os.remove(target)
         if entry_enabled(desktop_entry(source)):
             return
-        source = None
-    if not os.path.exists(target) and source:
+        # It comes switched off: a copy of yours, made below, switches it on.
+    if source and not desktop_entry(target):
+        # No copy of yours yet, or one that says nothing (an empty file, a
+        # link to a file that is gone): a copy of the system's goes there.
+        if os.path.lexists(target):
+            os.remove(target)
         shutil.copy(source, target)
         os.chmod(target, 0o644)
     lines = []
@@ -3019,8 +3209,18 @@ def startup_set(file, on):
             out.append(f"Hidden={'false' if on else 'true'}")
             out.append(f"X-MATE-Autostart-enabled={'true' if on else 'false'}")
             done = True
-    with open(target, "w") as f:
+    if not done:
+        # Nothing to switch: the file is empty, can't be read, or isn't a
+        # program's entry. Written out again it would only be emptied.
+        raise RuntimeError(f"{file} can't be read, so it can't be switched on or off. "
+                           "If you added it, remove it and add the program again.")
+    # Written in one step: a write that is cut short must not leave an
+    # empty file, which starts nothing. (This also puts a file of your own
+    # in the place of a link, instead of changing what the link points to.)
+    tmp = target + ".new"
+    with open(tmp, "w") as f:
         f.write("\n".join(out) + "\n")
+    os.replace(tmp, target)
 
 
 def applications():
@@ -3057,8 +3257,26 @@ def startup_remove(file):
 # ---------- Disk space ----------
 
 def folder_size(path):
+    """How much the files in a folder take up on its own drive. Folders
+    inside it that are another drive or a network place are not gone into:
+    they are not on this drive, and listing a cloud account in the Cloud
+    folder asks the service for every folder in it, which takes many
+    minutes."""
     total = 0
+    try:
+        drive = os.stat(path).st_dev
+    except OSError:
+        return 0
     for root, dirs, files in os.walk(path, onerror=lambda e: None):
+        # os.walk goes into what is left in dirs.
+        here = []
+        for d in dirs:
+            try:
+                if os.lstat(os.path.join(root, d)).st_dev == drive:
+                    here.append(d)
+            except OSError:
+                pass
+        dirs[:] = here
         for f in files:
             try:
                 total += os.lstat(os.path.join(root, f)).st_size
@@ -3110,7 +3328,10 @@ def disk_report():
     sizes = []
     for d in os.listdir(home):
         p = os.path.join(home, d)
-        if os.path.isdir(p) and not os.path.islink(p) and not d.startswith("."):
+        # The Cloud folder is left out: what is in it is in the cloud
+        # accounts, not on this computer.
+        if (os.path.isdir(p) and not os.path.islink(p) and not d.startswith(".")
+                and p != CLOUD_DIR):
             sizes.append((folder_size(p), d))
     for size, d in sorted(sizes, reverse=True)[:12]:
         if size:
@@ -3210,7 +3431,10 @@ def clear_cache():
     cache = os.path.expanduser("~/.cache")
     for d in os.listdir(cache) if os.path.isdir(cache) else []:
         p = os.path.join(cache, d)
-        if d in ("sona",):
+        # rclone's folder is left alone: a file saved into a Cloud folder
+        # is kept there until it has been uploaded, and nowhere else.
+        # Taking it out would lose it. rclone tidies this folder itself.
+        if d in ("sona", "rclone"):
             continue
         if os.path.isdir(p) and not os.path.islink(p):
             shutil.rmtree(p, ignore_errors=True)
@@ -3400,7 +3624,9 @@ def clean_old_cache(days=CLEAN_OLDER_THAN):
         top = os.path.join(cache, d)
         # Nix's cache is left alone: its downloads are kept in a Git
         # store, and taking files or empty folders out of it stops updates.
-        if d in ("sona", "nix") or os.path.islink(top):
+        # So is rclone's: what is old in there is a file from a Cloud folder
+        # that is still waiting to be uploaded (see clear_cache).
+        if d in ("sona", "nix", "rclone") or os.path.islink(top):
             continue
         if not os.path.isdir(top):
             tops = [(cache, [], [d])]
@@ -3487,10 +3713,20 @@ def health_check():
         ok(f"Sound is on: {default[2] if default else outs[0][2]}"
            f"{f', volume {default[3]}%' if default else ''}.")
 
-    if linda_running():
-        ok("Linda is running.")
+    # The screen reader this person chose (sona-reader keeps the choice, and
+    # looks for Orca the same way).
+    orca = read_word(READER_FILE, READERS, "linda") == "orca"
+    try:
+        running = (subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "orca"],
+                                  capture_output=True, timeout=10).returncode == 0
+                   if orca else linda_running())
+    except (OSError, subprocess.TimeoutExpired):
+        running = False
+    reader = "Orca" if orca else "Linda"
+    if running:
+        ok(f"{reader} is running.")
     else:
-        bad("Linda isn't running.", "Press Control+Alt+N, or log out and back in.")
+        bad(f"{reader} isn't running.", "Press Control+Alt+N, or log out and back in.")
     modules = run_text(["timeout", "10", "spd-say", "-O"])
     if "espeak" in modules:
         ok("Speech Dispatcher works.")
@@ -3650,8 +3886,18 @@ def ini_set(path, key, value):
                 if inside:
                     i = inside[-1] + 1
             lines[i:i] = [header, entry]
-    with open(LINDA_INI, "w", newline="") as f:
+    # Written in one step. Written in place, a full disk or a power cut at
+    # the wrong moment left Linda with an empty settings file: voice, speed
+    # and everything else in it gone. The file stays readable only by its
+    # owner (Linda Remote's key is in it), and a link stays a link.
+    target = os.path.realpath(LINDA_INI)
+    tmp = target + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", newline="") as f:
         f.write("\r\n".join(lines) + "\r\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, target)
 
 
 def linda_speech():
@@ -6322,13 +6568,114 @@ def tt_sound_remove(name):
 
 # ---------- terminal ----------
 
+def root_signals():
+    """For the part that changes the system, as root. A terminal that
+    closes, or an SSH line that drops, hangs up on it. That used to kill it
+    on the spot, with the files in /etc/nixos already changed and nothing
+    built from them: a program then showed as installed that wasn't. The
+    hang-up is ignored now. nixos-rebuild inherits that, so the build
+    finishes, and the files and the system agree. (What can't be printed
+    any more is dropped: print_safely, and say() in rebuild_now.)
+
+    Being told to stop, as when the computer shuts down, is treated as
+    Control+C while the new system isn't in place yet: rebuild() then
+    counts it as not working, and whoever called puts their files back.
+    Once the new system is in place, or is being switched to, the files as
+    they are belong to it, and stopping stops at once, as it always did."""
+    import signal
+    started_with = os.path.realpath(SYSTEM_PROFILE)
+
+    def stop(signum, frame):
+        if REBUILT or os.path.realpath(SYSTEM_PROFILE) != started_with:
+            # nixos-rebuild has made the new system the one this computer
+            # starts with: leave the files as they are, and stop.
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return
+        # Only the first time: putting the files back must not be cut short.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, stop)
+
+
+# Held by the part that changes the system, as root, for as long as it runs.
+LOCK_FILE = "/run/sona-manager.lock"
+LOCK = None
+# What that part also does without touching the system's own files and
+# versions. These don't wait for a change that is being made: an update
+# must not keep anyone from changing a password, adding a printer or
+# ending sighted help.
+UNLOCKED = {"password", "passwd", "printer-find", "printer-add", "printer-remove",
+            "vmware-tools", "clean-schedule"}
+
+
+def one_change_at_a_time(argv):
+    """Two changes to the system must not be made at once (an update that
+    is still building, and a program added from a second window). Each
+    keeps the files as they were when it started and puts them back if its
+    build fails, which would undo what the other one did, and only one new
+    system can be switched to at a time: the other's switch fails.
+
+    Asked by a person (sudo, or the password window), a second change is
+    turned down at once, with the reason. Started by a timer (the nightly
+    update, the scheduled cleaning), it waits its turn, for an hour at
+    most. The lock goes when this program ends, however it ends, so one
+    that was killed can't leave it behind."""
+    global LOCK
+    import fcntl
+    import time
+    if LOCK is not None or argv[0] in UNLOCKED or argv[:2] == ["face", "add"] or (
+            argv[0] in ("sighted-help", "sightedhelp") and argv[1:2] in (["stop"], ["off"])):
+        return
+    try:
+        fd = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        # No lock to be had. Making the change is better than refusing
+        # every change.
+        return
+    person = "SUDO_USER" in os.environ or "PKEXEC_UID" in os.environ
+    waited = 0
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if person or waited >= 3600:
+                os.close(fd)
+                raise RuntimeError("The system is still being changed: an update or "
+                                   "another change is running. Wait until it is done, "
+                                   "then try again.") from None
+            if not waited:
+                print_safely("Another change to the system is being made. Waiting for "
+                             "it to finish.")
+            time.sleep(5)
+            waited += 5
+    LOCK = fd
+
+
 def as_root(argv):
     """Run this program again as root, for changes to the system."""
     if os.geteuid() == 0:
+        # In this order: once it is this change's turn, the system as it is
+        # then is what root_signals and remember go by.
+        one_change_at_a_time(argv)
+        root_signals()
         remember()  # for Recent Changes
         return None
     me = os.path.realpath(sys.argv[0])
     return subprocess.run(["sudo", me, *argv]).returncode
+
+
+def print_safely(line=""):
+    """print, for the lines of a change to the system. When nobody can be
+    told any more (the window was closed, the terminal has gone), the change
+    carries on all the same: stopped there, it would be left half done, or
+    done and missing from Recent Changes."""
+    try:
+        print(line)
+    except OSError:
+        pass
 
 
 def result_out(text):
@@ -6338,8 +6685,12 @@ def result_out(text):
         # "Installed" or "Turned on" isn't true yet.
         text += (" This takes effect after the computer is restarted, because a "
                  "change to how it logs in is waiting for a restart.")
-    print(text)
-    record(text)
+    # Recent Changes first: the change is made, whether or not anyone is
+    # still there to hear how it went. Undo goes by this list.
+    try:
+        record(text)
+    finally:
+        print_safely(text)
 
 
 # The window puts this first when it starts this program through the
@@ -6394,7 +6745,9 @@ def cli(argv):
     if argv[0] == "welcome":
         return welcome()
     cmd, args = argv[0], argv[1:]
-    log = print
+    # As root, this is the part that changes the system: a line that can't
+    # be printed must not stop it (print_safely).
+    log = print_safely if os.geteuid() == 0 else print
     # What these commands need after their name. Checked here, before the
     # password is asked for, so a slip gets a plain answer and not an error
     # from deep inside.
@@ -8083,7 +8436,7 @@ def run_gui(update=False, tab=None):
 
             def fn(log):
                 do_try(name, log, wait=False)
-                return f"{name} is starting. It can take a minute the first time."
+                return f"{name} is starting."
             self.work(f"Getting {name} ready to try.", fn,
                       lambda r, e: self.say(("Error: " if e else "") + r))
 
@@ -9025,7 +9378,7 @@ def run_gui(update=False, tab=None):
             elif name:
                 self.work(f"Getting {name} ready to try.",
                           lambda log: do_try(name, log, wait=False) or
-                          f"{name} is starting. It can take a minute the first time.",
+                          f"{name} is starting.",
                           lambda r, e: self.say(("Error: " if e else "") + r))
             else:
                 self.say("Pick a program first.")
@@ -12642,4 +12995,11 @@ if __name__ == "__main__":
         # Started by the window, which shows how far along the work is.
         arguments = arguments[1:]
         PERCENT_LINES = True
-    sys.exit(cli(arguments))
+    try:
+        code = cli(arguments)
+    except KeyboardInterrupt:
+        # Control+C. One word for it, not a page of program text for the
+        # screen reader to read out.
+        print_safely("Stopped.")
+        code = 130
+    sys.exit(code)
