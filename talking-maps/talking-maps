@@ -1025,6 +1025,14 @@ def osrm_step_text(step):
     if kind == "arrive":
         side = f". It's on the {mod}" if mod in ("left", "right") else ""
         return "Arrive at your destination" + side
+    if kind in ("exit roundabout", "exit rotary"):
+        # The step before said which exit to take. This step is leaving
+        # by that exit; it is not one more turn.
+        return f"Leave the roundabout{onto}"
+    if kind == "roundabout turn" and mod:
+        # A small roundabout that is taken like a plain turn.
+        way = {"straight": "go straight", "uturn": "make a U-turn"}.get(mod, f"turn {mod}")
+        return f"At the small roundabout, {way}{onto}"
     if kind in ("roundabout", "rotary", "roundabout turn"):
         ex = m.get("exit")
         return f"At the roundabout, take exit {ex}{onto}" if ex else f"Go around the roundabout{onto}"
@@ -1038,7 +1046,7 @@ def osrm_step_text(step):
         return f"Keep {mod} at the fork{onto}"
     if kind == "end of road":
         return f"At the end of the road, turn {mod}{onto}"
-    if kind in ("continue", "new name"):
+    if kind in ("continue", "new name") and mod != "uturn":
         return f"Continue{(' ' + mod) if mod and mod != 'straight' else ''}{onto}"
     if mod == "uturn":
         return f"Make a U-turn{onto}"
