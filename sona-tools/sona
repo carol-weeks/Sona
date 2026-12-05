@@ -8670,7 +8670,17 @@ def run_gui(update=False, tab=None):
 
             def put(value):
                 if unset is not None:
+                    # Ticking Not set greys out the Value box. If the focus
+                    # is in that box, GTK then takes it away altogether:
+                    # nothing was read, typing went nowhere and Enter pressed
+                    # Save. So the focus moves to Not set, which says what
+                    # was found.
+                    focus = d.get_focus()
+                    in_value = focus is not None and (focus is field
+                                                      or focus.is_ancestor(field))
                     unset.set_active(value is None)
+                    if value is None and in_value:
+                        unset.grab_focus()
                 if value is None:
                     return
                 text = ("on" if value else "off") if isinstance(value, bool) else str(value)
