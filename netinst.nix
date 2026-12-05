@@ -85,7 +85,32 @@ in
   # Plain-text boot menu, for the same reason as the graphical ISO: some
   # computers hang switching GRUB to its picture mode.
   isoImage.forceTextMode = true;
-  isoImage.squashfsCompression = "zstd -Xcompression-level 6";
+  # Squeezed hard: the download is to stay under 2 gigabytes. It takes
+  # longer to build, and no longer to start.
+  isoImage.squashfsCompression = "zstd -Xcompression-level 19";
+
+  # ===== Kept small =====
+  #
+  # Nothing here is needed to ask the questions and install from the
+  # internet. Together it was about 700 MB of the image.
+  # - The copy of all of NixOS's package descriptions (the install takes
+  #   them from the internet, through the flake).
+  system.installer.channel.enable = false;
+  nixpkgs.flake.setNixPath = false;
+  nixpkgs.flake.setFlakeRegistry = false;
+  # - The manuals. Nobody reads them from a talking console installer.
+  documentation.enable = false;
+  documentation.doc.enable = false;
+  documentation.nixos.enable = false;
+  # - The MBROLA voices (270 MB) that eSpeak NG can borrow, and the Flite
+  #   voice in Speech Dispatcher. The installer offers three voices and
+  #   these are not among them.
+  nixpkgs.overlays = [
+    (final: prev: {
+      espeak-ng = prev.espeak-ng.override { mbrolaSupport = false; };
+      speechd = prev.speechd.override { withFlite = false; };
+    })
+  ];
 
   # ===== The live user and automatic login on the console =====
 

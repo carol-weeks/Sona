@@ -28,7 +28,6 @@
 #     python3 sona-netinstall.py --dry-run     # real menus, no disk writes
 #     python3 sona-netinstall.py --check        # self-test, then exit
 
-import json
 import os
 import re
 import shutil
@@ -369,7 +368,11 @@ def timezones():
 def pick_timezone():
     banner("Time zone")
     zones = timezones()
-    regions = sorted({z.split("/", 1)[0] for z in zones})
+    # Only the parts of the world. The list also holds some fifty old
+    # names (MET, PRC, ROK, Zulu and so on), and each one was read out.
+    world = ("Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic",
+             "Australia", "Europe", "Indian", "Pacific", "UTC")
+    regions = [r for r in world if any(z.split("/", 1)[0] == r for z in zones)]
     region = menu("Which part of the world are you in?",
                   [(r, r.replace("_", " ")) for r in regions])
     cities = [z for z in zones if z.split("/", 1)[0] == region]
@@ -396,6 +399,27 @@ def pick_keymap():
 
 
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]*$")
+HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+# Console keymap -> the desktop's layout and variant. Without this the
+# console had the chosen layout and the desktop was always US.
+XKB = {"us": ("us", ""), "uk": ("gb", ""), "de": ("de", ""), "fr": ("fr", ""),
+       "es": ("es", ""), "it": ("it", ""), "dvorak": ("us", "dvorak")}
+
+
+def nix_str(text):
+    """Text made safe to stand between double quotes in configuration.nix.
+    A name with a quote in it (Jim "Bo" Smith) or with ${ broke the file,
+    and the install failed after the disk was already erased."""
+    return text.replace("\\", "\\\\").replace('"', '\\"').replace("${", "\\${")
+
+
+def pick_hostname():
+    while True:
+        host = ask_line("A name for this computer", default="sona").lower()
+        if HOST_RE.match(host):
+            return host
+        print("Use letters, digits and dashes only, starting with a letter or digit.")
 
 
 def pick_account():
@@ -418,9 +442,15 @@ def pick_account():
 
 
 def hashed(password):
-    r = run(["mkpasswd", "-m", "sha-512", password], capture=True, check=False)
-    if r.returncode == 0 and r.stdout.strip():
-        return r.stdout.strip()
+    # Handed over on its input, not as a word on the command line, where
+    # anything else running could read it.
+    try:
+        r = subprocess.run(["mkpasswd", "-m", "sha-512", "--stdin"], input=password,
+                           text=True, capture_output=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except OSError:
+        pass
     # Fallback: hash it with Python's crypt if mkpasswd isn't there.
     import crypt
     return crypt.crypt(password, crypt.mksalt(crypt.METHOD_SHA512))
@@ -428,10 +458,32 @@ def hashed(password):
 
 # ---------- 6. disk ----------
 
+def installer_disk():
+    """The disk this installer was started from (the USB stick), as "sdb",
+    or "". Erasing it would pull the installer out from under itself."""
+    for mount in ("/iso", "/run/rootfsbase", "/nix/.ro-store"):
+        source = out(["findmnt", "-n", "-o", "SOURCE", mount]).strip()
+        if source.startswith("/dev/"):
+            parent = out(["lsblk", "-no", "PKNAME", source]).split()
+            return parent[0] if parent else os.path.basename(source)
+    return ""
+
+
+MIN_BYTES = 40 * 1000 ** 3      # Sona needs about 24 GiB, and room to update
+
+
+def disk_bytes(dev):
+    try:
+        return int(out(["lsblk", "-dnb", "-o", "SIZE", dev]).split()[0])
+    except (IndexError, ValueError):
+        return 0
+
+
 def disks():
-    """Whole disks: [(path, label)]. Removable media (the installer USB) is
-    marked so it isn't picked by mistake."""
+    """Whole disks: [(path, label)]. The disk the installer runs from is
+    left out, so it can't be picked by mistake."""
     found = []
+    own = installer_disk()
     # NAME, SIZE and TYPE are single words; MODEL may have spaces, so it is
     # kept last and split off separately.
     data = out(["lsblk", "-dn", "-o", "NAME,SIZE,TYPE,MODEL"])
@@ -441,7 +493,7 @@ def disks():
             continue
         name, size = parts[0], parts[1]
         # Not real install targets: RAM swap, loop files, optical drives.
-        if name.startswith(("zram", "loop", "sr", "fd")):
+        if name.startswith(("zram", "loop", "sr", "fd")) or name == own:
             continue
         model = parts[3].strip() if len(parts) > 3 else ""
         label = f"/dev/{name}  {size}  {model or 'disk'}"
@@ -494,6 +546,14 @@ def pick_disk():
     print("WARNING: the disk you choose will be completely erased.")
     say("Warning. The disk you choose will be completely erased.")
     dev = menu("Which disk should Sona be installed on?", found)
+    size = disk_bytes(dev)
+    if 0 < size < MIN_BYTES:
+        print(f"\n{dev} is smaller than 40 gigabytes. Sona needs about 24, and room "
+              "to update, so the install will probably run out of space.")
+        say("This disk is smaller than 40 gigabytes. The install will probably run "
+            "out of space.")
+        if not ask_yes("Use it anyway?", default=False):
+            return pick_disk()
     print(f"\nEverything on {dev} will be erased.")
     say(f"Everything on {dev} will be erased.")
     if not ask_yes(f"Erase {dev} and install Sona on it?", default=False):
@@ -524,6 +584,12 @@ def write_config(mnt, host, tz, keymap, full, user, pwhash):
         # GRUB on the whole disk for old BIOS computers.
         boot = ('  boot.loader.grub.enable = true;\n'
                 f'  boot.loader.grub.device = "{os.environ.get("SONA_DISK", "nodev")}";\n')
+    layout, variant = XKB.get(keymap, (None, None))
+    xkb = ""
+    if layout:
+        xkb = f'  services.xserver.xkb.layout = "{layout}";\n'
+        if variant:
+            xkb += f'  services.xserver.xkb.variant = "{variant}";\n'
     config = f'''# configuration.nix: this computer's own settings, written by the Sona
 # network installer. Sona itself comes from flake.nix.
 {{ config, lib, pkgs, ... }}:
@@ -535,17 +601,18 @@ def write_config(mnt, host, tz, keymap, full, user, pwhash):
   # Update everything in Sona Manager brings new Sona features too.
 {extras}
 {boot}
-  networking.hostName = "{host}";
-  time.timeZone = "{tz}";
-  console.keyMap = "{keymap}";
+  networking.hostName = "{nix_str(host)}";
+  time.timeZone = "{nix_str(tz)}";
+  console.keyMap = "{nix_str(keymap)}";
+{xkb}
   i18n.defaultLocale = "en_US.UTF-8";
 
   # Your account.
   users.users."{user}" = {{
     isNormalUser = true;
-    description = "{full}";
+    description = "{nix_str(full)}";
     extraGroups = [ "wheel" "networkmanager" "audio" "video" "brlapi" ];
-    hashedPassword = "{pwhash}";
+    hashedPassword = "{nix_str(pwhash)}";
   }};
 
   # Log in automatically, so Linda starts talking without a silent,
@@ -625,7 +692,7 @@ def main():
     connect_network()
     tz = pick_timezone()
     keymap = pick_keymap()
-    host = ask_line("A name for this computer", default="sona")
+    host = pick_hostname()
     full, user, password = pick_account()
     dev = pick_disk()
     os.environ["SONA_DISK"] = dev
@@ -668,6 +735,9 @@ def self_check():
     assert part("/dev/sda", 1) == "/dev/sda1"
     assert part("/dev/nvme0n1", 2) == "/dev/nvme0n1p2"
     assert USER_RE.match("josh") and not USER_RE.match("Bad Name")
+    assert HOST_RE.match("sona-1") and not HOST_RE.match("my computer")
+    assert nix_str('Jim "Bo" ${x}') == 'Jim \\"Bo\\" \\${x}'
+    print("Installer's own disk:", installer_disk() or "(not on an installer image)")
     print("Self-check passed.")
 
 
