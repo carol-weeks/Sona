@@ -7,6 +7,17 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 5, 2026
+----------------
+
+- Starting the computer no longer sometimes sits silent for five
+  minutes. Now and then Sona waited five minutes before logging in, with
+  no desktop and no speech for all that time. In our tests it happened
+  on about one start in four. A step that puts your settings in place at
+  every start was getting stuck. It can't any more. A small crash it
+  caused at every start (shown in the logs as gvfsd-fuse) is gone too.
+
+
 December 4, 2026
 ----------------
 
