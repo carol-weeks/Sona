@@ -2397,8 +2397,15 @@ def read(path, default=""):
 
 
 def run_text(cmd):
+    """What a command prints, or "" if it couldn't be run or took too long.
+    The command is asked for plain English, whatever language this computer
+    is set to: what it prints is picked apart here, not shown, and lpstat,
+    lpinfo and others otherwise answer in German, Spanish and so on, where
+    nothing here finds the words it looks for. (C.UTF-8 and not C: with C,
+    CUPS still follows an LC_MESSAGES that is set.)"""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10,
+                              env=dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C")).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
@@ -2863,8 +2870,6 @@ def printers():
             states[parts[1]] = "ready" if "idle" in line else (
                 "printing" if "printing" in line else "not ready")
     out = []
-    for line in run_text(["lpstat", "-l", "-e"]).splitlines() or []:
-        pass
     for name in run_text(["lpstat", "-e"]).split():
         desc = ""
         for line in run_text(["lpstat", "-l", "-p", name]).splitlines():
