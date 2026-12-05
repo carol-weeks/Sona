@@ -49,6 +49,7 @@ import sys
 import termios
 import time
 import tty
+import urllib.request
 
 # The flake it installs from and the hardware finder sit next to this
 # script (netinst.nix puts all three in the same folder).
@@ -387,11 +388,16 @@ def online():
     """True if the internet can be reached (needed to pull Sona)."""
     for host in ("cache.nixos.org", "github.com"):
         try:
-            with socket.create_connection((host, 443), timeout=6):
+            with socket.create_connection((host, 443), timeout=4):
                 return True
         except OSError:
             continue
     return False
+
+
+def has_wifi():
+    """Whether this computer has Wi-Fi that NetworkManager can use."""
+    return "wifi" in out(["nmcli", "-t", "-f", "TYPE", "device"]).split()
 
 
 def wifi_list():
@@ -412,26 +418,43 @@ def wifi_list():
     return nets
 
 
+ANYWAY = "Carry on anyway? The install needs the internet, so this will probably fail"
+
+
 def connect_network():
     banner("Network")
-    if online():
-        print("The internet is reachable. Good.")
-        return
-    print("No internet yet. Looking for Wi-Fi networks.")
+    # Said first: finding out can take some seconds, with nothing to hear.
+    print("Checking for the internet.")
+    told = False
     while True:
+        # Looked at afresh each time round, so that a network cable plugged
+        # in meanwhile is found. (It only ever looked for Wi-Fi again.)
+        if online():
+            print("The internet is reachable. Good.")
+            return
+        if not told:
+            print("No internet yet.")
+            told = True
+        if not has_wifi():
+            print("This computer has no Wi-Fi the installer can use. Plug in a network cable.")
+            if ask_yes("Look for the internet again?", default=True):
+                continue
+            if ask_yes(ANYWAY, default=False):
+                return
+            continue
+        print("Looking for Wi-Fi networks.")
         nets = wifi_list()
         if not nets:
-            print("No Wi-Fi networks found.")
-            if ask_yes("Scan again?", default=True):
+            print("No Wi-Fi networks found. If you have a network cable, plug it in.")
+            if ask_yes("Look again?", default=True):
                 continue
-            if ask_yes("Carry on anyway? The install needs the internet, so this "
-                       "will probably fail", default=False):
+            if ask_yes(ANYWAY, default=False):
                 return
             continue
         # The strongest ones only: in a block of flats there can be fifty.
         options = [(n, f"{n[0]}, signal {n[1]}, {'locked' if n[2] else 'open'}")
                    for n in nets[:LONG_LIST - 1]]
-        options.append((None, "Scan again"))
+        options.append((None, "Look again"))
         choice = menu("Wi-Fi networks, strongest first:", options)
         if choice is None:
             continue
@@ -449,6 +472,43 @@ def connect_network():
         print("That didn't connect. Try again.")
         if r.stdout:
             print(r.stdout.strip()[:300])
+
+
+# Sona is fetched from GitHub, and GitHub answers only 60 requests an hour
+# from one internet address that has not signed in. One install makes
+# about twenty. An address shared with other people (many home connections
+# are), or a second try soon after a first, can have none left: then the
+# install fails, and it failed after the disk had been erased. So it is
+# looked at before the disk step. (Asking how many are left is free.)
+GITHUB_NEEDS = 25
+
+
+def github_wait():
+    """How many seconds until GitHub will answer enough requests from this
+    address; 0 if it will now, or if that can't be found out."""
+    try:
+        with urllib.request.urlopen("https://api.github.com/rate_limit", timeout=8) as reply:
+            core = json.load(reply)["resources"]["core"]
+        if int(core["remaining"]) >= GITHUB_NEEDS:
+            return 0
+        return max(60, int(core["reset"] - time.time()))
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def check_github():
+    while not DRY_RUN:
+        wait = github_wait()
+        if not wait:
+            return
+        minutes = wait // 60 + 1
+        print(f"\nSona is fetched from GitHub, and GitHub answers only so many requests an "
+              "hour from one internet address. This address has used nearly all of them. "
+              f"In about {minutes} minute{'' if minutes == 1 else 's'} it starts afresh.")
+        print("Nothing on this computer has been changed. Wait, then press Enter to look")
+        print("again. Or type go and press Enter to carry on now, which will probably fail.")
+        if ask_line("Enter to look again, or go", allow_empty=True).lower() == "go":
+            return
 
 
 # ---------- 4. time zone ----------
@@ -846,6 +906,7 @@ def main():
     keymap = pick_keymap()
     host = pick_hostname()
     full, user, password = pick_account()
+    check_github()
     dev = pick_disk()
     os.environ["SONA_DISK"] = dev
 
@@ -870,7 +931,11 @@ def main():
         give_up("The settings for the new system could not be written.")
 
     if not install("/mnt"):
-        give_up("Sona could not be installed. Nothing on this computer starts Sona yet.")
+        why = "Sona could not be installed. Nothing on this computer starts Sona yet."
+        if any("HTTP error 403" in line for line in last_lines(40)):
+            why += (" GitHub refused: it answers only so many requests an hour from one "
+                    "internet address. Wait an hour, then start the installer again.")
+        give_up(why)
 
     banner("Sona is installed")
     print("Sona is installed on this computer. When the computer restarts, take")
