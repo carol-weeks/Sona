@@ -531,6 +531,14 @@ def forget_podcast(feed):
     save_podcasts(data)
 
 
+def podcast_has_history(feed):
+    """Whether unsubscribing would lose anything: an episode marked
+    played, or a place to carry on from."""
+    prefix = feed + "|"
+    return any(k.startswith(prefix) and (v.get("played") or v.get("pos"))
+               for k, v in load_podcasts()["episodes"].items())
+
+
 def opml_read(path):
     """The podcasts in an OPML file: [{"title", "feed"}]."""
     import xml.etree.ElementTree as ET
@@ -3336,6 +3344,8 @@ def run_gui():
             if item is None:
                 self.say("Select a podcast first.")
                 return
+            if not self.unsubscribe_ok(item["feed"], item["name"]):
+                return
             row = self.pc_list.get_selected_row().get_index()
             forget_podcast(item["feed"])
             self.refresh_podcast_list()
@@ -3346,6 +3356,13 @@ def run_gui():
                 r.grab_focus()
             self.say(f"Unsubscribed from {item['name']}. Downloaded episodes are kept "
                      "in the Podcasts folder.")
+
+        def unsubscribe_ok(self, feed, name):
+            """Unsubscribing forgets what was played and where you stopped,
+            for good: if there is any of that, ask first."""
+            return not podcast_has_history(feed) or self.confirm(
+                f"Unsubscribe from {name}? What you have played, and where you "
+                "stopped, will be forgotten.", "Unsubscribe")
 
         def selected_on(self, lb):
             row = lb.get_selected_row()
@@ -3433,6 +3450,20 @@ def run_gui():
             text = entry.get_text().strip() if d.run() == Gtk.ResponseType.OK else ""
             d.destroy()
             return text
+
+        def confirm(self, question, yes):
+            """Ask before doing something that can't be undone; yes is the
+            button that does it. Cancel is the default and has the focus,
+            so Enter pressed by mistake changes nothing."""
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION, text=question)
+            d.set_title(NAME)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, yes, Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.CANCEL)
+            d.get_widget_for_response(Gtk.ResponseType.CANCEL).grab_focus()
+            ok = d.run() == Gtk.ResponseType.OK
+            d.destroy()
+            return ok
 
         def podcast_add_address(self):
             url = self.ask_text("Add a podcast by address",
@@ -3689,6 +3720,8 @@ def run_gui():
             key = self.podcast_key(feed, ep["id"])
             st = self.episode_state(feed, ep["id"])
             if st.get("file") and os.path.exists(st["file"]):
+                if not self.confirm(f"Delete the download of {ep['title']}?", "Delete"):
+                    return
                 try:
                     os.remove(st["file"])
                 except OSError as e:
@@ -3752,6 +3785,8 @@ def run_gui():
             if not self.shown_feed:
                 return
             if self.subscribed(self.shown_feed):
+                if not self.unsubscribe_ok(self.shown_feed, self.shown_title):
+                    return
                 forget_podcast(self.shown_feed)
                 self.refresh_podcast_list()
                 self.ep_sub.set_label("Subscribe")
@@ -4157,8 +4192,16 @@ def run_gui():
                 self.say("Select a book first.")
                 return
             b = item["book"]
-            st = {} if from_start else load_json(AUDIOBOOK_STATE, {}).get(b["path"], {})
+            st = load_json(AUDIOBOOK_STATE, {}).get(b["path"], {})
             if st.get("finished"):
+                st = {}
+            if from_start:
+                # The saved place is written over as soon as the book
+                # plays again, so this can't be taken back: ask first.
+                if (st.get("file") or st.get("pos")) and not self.confirm(
+                        f"Start {b['title']} from the beginning? Where you stopped "
+                        "will be forgotten.", "Start from the beginning"):
+                    return
                 st = {}
             index = min(st.get("file", 0), len(b["files"]) - 1)
             start = max(0, st.get("pos", 0) - 3)
