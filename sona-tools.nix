@@ -377,6 +377,8 @@ in
       # pciutils and usbutils name the hardware in the System tab's summary;
       # pactl and paplay (from pulseaudio, which works with PipeWire) run
       # the Sound tab.
+      # Offered ready-built (ready-built.nix).
+      sona.readyBuilt = [ sona-manager ];
       environment.systemPackages = [ sona-manager pkgs.pciutils pkgs.usbutils
         pkgs.pulseaudio ]
         ++ lib.concatMap (name:

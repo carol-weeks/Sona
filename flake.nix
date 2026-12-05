@@ -271,6 +271,13 @@
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
           talking-maps = pkgs.callPackage ./talking-maps/package.nix { };
+          # Sona's own parts that GitHub builds, signs and puts in the store
+          # of ready-built parts, one link to each. ready-built.nix says
+          # what the store is for; sona.nix and sona-tools.nix say which
+          # parts (sona.readyBuilt).
+          sona-ready-built = pkgs.linkFarm "sona-ready-built"
+            (lib.imap0 (i: p: { name = "${toString i}-${lib.getName p}"; path = p; })
+              system.config.sona.readyBuilt);
           # Linda and OpenEVV, so GitHub can check new versions build.
           linda = linda.packages.x86_64-linux.default;
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };

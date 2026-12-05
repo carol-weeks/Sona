@@ -700,6 +700,12 @@ Good to know
 ------------
 
 - sudo asks for your password.
+- Sona's own programs (Linda, the voices, Sona Manager and the others)
+  are downloaded ready-built from Sona's own server, so an update does
+  not have to build them on your computer. Each one is signed, and a
+  changed one is refused. If the server is down, they are built on your
+  computer instead. To switch this off: Sona Manager, Settings, search
+  for ready-built.
 - SSH is on, so you can log in to your computer from another computer on
   your network with your user name and password.
 - Syncthing runs for your user. Open it from the menu (Syncthing Web UI).
