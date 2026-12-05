@@ -6676,7 +6676,7 @@ def run_gui(update=False, tab=None):
                 ("Get Help from a _Sighted Helper (TeamViewer)...", self.sighted_help, None, None),
                 ("Stop Sighted _Help", self.sighted_help_stop, None, None),
                 (None, None, None, None),
-                ("_Quit", self.destroy, "<Control>q", accel),
+                ("_Quit", self.close, "<Control>q", accel),
             ]))
             menubar.append(self.make_menu("_Backup", [
                 ("_Back Up My Files...", self.backup, None, None),
@@ -6990,6 +6990,7 @@ def run_gui(update=False, tab=None):
                               flush=True)
                 self.connect("set-focus", focus_log)
 
+            self.connect("delete-event", self.on_close)
             self.connect("destroy", Gtk.main_quit)
             self.refresh_mine()
             self.refresh_services()
@@ -7394,9 +7395,29 @@ def run_gui(update=False, tab=None):
             self.progress_hide = GLib.timeout_add(1500, hide)
 
         # ----- background work -----
-        def work(self, start_text, fn, done=None):
+        def on_close(self, *_):
+            """Quit, Control+Q and Alt+F4 all come here. While Sona Manager
+            is working, the window stays. Closing it would not stop the
+            work: it went on where nobody could see it, nobody was told how
+            it ended or to restart, and the change was missing from Recent
+            Changes and Undo."""
+            if self.busy:
+                self.say("Sona Manager is still working, so it stays open. "
+                         "You can close it when the work is done.")
+                return True
+            return False
+
+        def free(self):
+            """True if Sona Manager isn't working; if it is, says so. Asked
+            first by everything that shows a question or a form before its
+            work starts: when "Please wait" only came after the form, what
+            had been typed in it was thrown away."""
             if self.busy:
                 self.say("Please wait, Sona Manager is still working.")
+            return not self.busy
+
+        def work(self, start_text, fn, done=None):
+            if not self.free():
                 return
             self.busy = True
             self.progress_start()
@@ -7537,6 +7558,8 @@ def run_gui(update=False, tab=None):
                       self.as_root(["add", name]))
 
         def remove_selected(self):
+            if not self.free():
+                return
             name = self.selected(self.mine)
             if not name:
                 self.say("Pick a program in Installed programs first.")
@@ -7676,7 +7699,7 @@ def run_gui(update=False, tab=None):
             self.work("Checking for updates.", lambda log: check_updates(), found)
 
         def linda_updates(self):
-            if not self.need_installed():
+            if not self.free() or not self.need_installed():
                 return
             now = linda_direct()
             if now is None:
@@ -7713,7 +7736,7 @@ def run_gui(update=False, tab=None):
                           self.after_update)
 
         def track(self):
-            if not self.need_installed():
+            if not self.free() or not self.need_installed():
                 return
             now = update_track()
             if now is None:
@@ -7746,7 +7769,7 @@ def run_gui(update=False, tab=None):
                           self.as_root(["track", other]), self.after_update)
 
         def undo(self):
-            if not self.need_installed():
+            if not self.free() or not self.need_installed():
                 return
             d = Gtk.MessageDialog(transient_for=self, modal=True,
                                   message_type=Gtk.MessageType.QUESTION,
@@ -7791,7 +7814,7 @@ def run_gui(update=False, tab=None):
 
         def toggle_service(self):
             key = self.selected(self.services)
-            if not key or not self.need_installed():
+            if not key or not self.free() or not self.need_installed():
                 return
             label = dict((k, l) for k, l, _ in SERVICES)[key]
             turn_on = not service_states().get(key)
@@ -7860,7 +7883,7 @@ def run_gui(update=False, tab=None):
 
         def toggle_all(self):
             name = self.selected(self.all_list)
-            if not name or not self.need_installed():
+            if not name or not self.free() or not self.need_installed():
                 return
             info = {i[0]: i for i in all_services()}.get(name)
             turn_on = not info[1]
@@ -7905,6 +7928,8 @@ def run_gui(update=False, tab=None):
             self.say("Sona Assist is opening in a window of its own.", speak=False)
 
         def get_help(self, on):
+            if not self.free():
+                return
             need = contact = ""
             if on:
                 # Two questions first, so the developer hears what is wrong
@@ -7951,25 +7976,31 @@ def run_gui(update=False, tab=None):
             return folder
 
         def backup(self):
+            if not self.free():
+                return
             dest = self.choose_folder("Back up my files to (for example a USB drive)")
             if dest:
                 self.work("Backing up your files.", lambda log: backup_files(dest, log),
                           lambda r, e: self.tell(r, e))
 
         def restore_files(self):
+            if not self.free():
+                return
             src = self.choose_folder("Where is the backup?")
             if src:
                 self.work("Copying your files back.", lambda log: restore_files(src, log),
                           lambda r, e: self.tell(r, e))
 
         def save_setup(self):
+            if not self.free():
+                return
             dest = self.choose_folder("Save my setup to (for example a USB drive)")
             if dest:
                 self.work("Saving your setup.", lambda log: save_setup(dest, log),
                           lambda r, e: self.tell(r, e))
 
         def restore_setup(self):
-            if not self.need_installed():
+            if not self.free() or not self.need_installed():
                 return
             src = self.choose_folder("Where is the saved setup?")
             if not src:
@@ -8144,7 +8175,7 @@ def run_gui(update=False, tab=None):
             entry.grab_focus()
 
         def add_person(self):
-            if not self.need_installed():
+            if not self.free() or not self.need_installed():
                 return
             import re
 
@@ -8175,7 +8206,7 @@ def run_gui(update=False, tab=None):
 
         def change_password(self):
             name = self.person()
-            if not name or not self.need_installed():
+            if not name or not self.free() or not self.need_installed():
                 return
 
             def check(v):
@@ -8194,7 +8225,7 @@ def run_gui(update=False, tab=None):
 
         def toggle_admin(self):
             name = self.person()
-            if not name or not self.need_installed():
+            if not name or not self.free() or not self.need_installed():
                 return
             admin = {n: a for n, _, a, _ in people()}.get(name)
             text = (f"Make {name} not an administrator? They won't be able to change "
@@ -8207,7 +8238,7 @@ def run_gui(update=False, tab=None):
                           self.after_people)
 
         def autologin(self):
-            if not self.need_installed():
+            if not self.free() or not self.need_installed():
                 return
             name = self.selected(self.people)
             # What the computer does the next time it starts, which is what
@@ -8247,7 +8278,7 @@ def run_gui(update=False, tab=None):
             subprocess.Popen(["sona-keyring", "blank"], start_new_session=True)
 
         def admin_password(self):
-            if not self.need_installed():
+            if not self.free() or not self.need_installed():
                 return
             asks = load_json(SYSTEM_STATE, {}).get(ADMIN_PASSWORD, True)
             d = Gtk.MessageDialog(transient_for=self, modal=True,
@@ -8279,7 +8310,7 @@ def run_gui(update=False, tab=None):
 
         def remove_person(self):
             name = self.person()
-            if not name or not self.need_installed():
+            if not name or not self.free() or not self.need_installed():
                 return
             if self.ask(f"Remove {name}? They won't be able to log in any more. Their "
                         "home folder and files stay on the computer."):
@@ -8329,7 +8360,7 @@ def run_gui(update=False, tab=None):
             if name.startswith("service:"):
                 service = name.removeprefix("service:")
                 turn_on = st != "on"
-                if self.ask(f"Turn {label} {'on' if turn_on else 'off'}?"):
+                if self.free() and self.ask(f"Turn {label} {'on' if turn_on else 'off'}?"):
                     self.work(f"Turning {label} {'on' if turn_on else 'off'}. You may be "
                               "asked for your password.",
                               self.as_root(["service", service, "on" if turn_on else "off"]),
@@ -8349,7 +8380,7 @@ def run_gui(update=False, tab=None):
                 self.say(f"{label} wasn't installed by you, so there is nothing to "
                          "uninstall.")
                 return
-            if self.ask(f"Uninstall {label}?"):
+            if self.free() and self.ask(f"Uninstall {label}?"):
                 self.work(f"Uninstalling {label}. You may be asked for your password.",
                           self.as_root(["remove", name]), self.after_popular)
 
@@ -8403,6 +8434,8 @@ def run_gui(update=False, tab=None):
         def install_picked(self):
             if not self.picked:
                 self.say("Nothing is picked yet. In a list, Space picks a program.")
+                return
+            if not self.free():
                 return
             names = list(self.picked)
             flat = [n.removeprefix("flatpak:") for n in names if n.startswith("flatpak:")]
@@ -8543,7 +8576,7 @@ def run_gui(update=False, tab=None):
                         row.grab_focus()
 
         def edit_setting(self, name):
-            if not self.need_installed():
+            if not self.free() or not self.need_installed():
                 return
             item = setting_info(name)
             if item is None:
