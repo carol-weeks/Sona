@@ -35,9 +35,18 @@ anchor = "\ndef run():"
 assert s.count(anchor) == 1
 s = s.replace(anchor, cfgsona + "\n" + hardware + "\n" + anchor, 1)
 
+# A fault in finding the hardware must never stop an installation: then the
+# installer goes on without those lines and notes it in its log.
 old = '    if gs.value("packagechooser_packagechooser") == "gnome":'
 assert s.count(old) == 1
-s = s.replace(old, '    if gs.value("packagechooser_packagechooser") == "sona":\n        cfg += cfgsona\n        # NVIDIA graphics and virtual machines (sona-hardware.py).\n        cfg += sona_hardware()\n    elif gs.value("packagechooser_packagechooser") == "gnome":', 1)
+s = s.replace(old, '''    if gs.value("packagechooser_packagechooser") == "sona":
+        cfg += cfgsona
+        # NVIDIA graphics and virtual machines (sona-hardware.py).
+        try:
+            cfg += sona_hardware()
+        except Exception as e:
+            libcalamares.utils.warning("Sona: this computer's hardware could not be looked at, so no lines were added for its graphics or virtual machine: {!r}".format(e))
+    elif gs.value("packagechooser_packagechooser") == "gnome":''', 1)
 
 # Sound, graphics and braille display permissions for the Sona user.
 old = '        groups = ["networkmanager", "wheel"]'
