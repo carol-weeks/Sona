@@ -1305,11 +1305,22 @@ def run():
         sw.set_vexpand(True)
         return lb, sw
 
-    def fill_list(lb, items, empty):
-        for row in lb.get_children():
-            lb.remove(row)
+    def fill_list(lb, items, empty, keep=False):
+        """Put new rows in a list. If the keyboard is in the list, it is
+        still in it afterwards: taking the row with the keyboard away
+        would leave the keyboard nowhere, with nothing spoken. keep is for
+        a list that is only brought up to date: the same row number stays
+        selected, and rows that haven't changed are left alone."""
         if not items:
             items = [(empty, None)]
+        old = lb.get_children()
+        if keep and [(getattr(r, "text", None), getattr(r, "data", None)) for r in old] == list(items):
+            return
+        had_focus = any(r.is_focus() for r in old)
+        sel = lb.get_selected_row()
+        index = sel.get_index() if sel and keep else 0
+        for row in old:
+            lb.remove(row)
         for text, data in items:
             row = Gtk.ListBoxRow()
             lab = Gtk.Label(label=text, xalign=0)
@@ -1319,12 +1330,15 @@ def run():
             lab.set_margin_bottom(3)
             row.add(lab)
             row.get_accessible().set_name(text)
+            row.text = text
             row.data = data
             lb.add(row)
         lb.show_all()
-        first = lb.get_row_at_index(0)
-        if first:
-            lb.select_row(first)
+        row = lb.get_row_at_index(min(index, len(items) - 1))
+        if row:
+            lb.select_row(row)
+            if had_focus:
+                row.grab_focus()
 
     def selected(lb):
         row = lb.get_selected_row()
@@ -2903,7 +2917,7 @@ def run():
                 if now:
                     text += f". {now}"
                 rows.append((text, r))
-            fill_list(self.route_list, rows, "No routes watched yet.")
+            fill_list(self.route_list, rows, "No routes watched yet.", keep=True)
 
         # ----- Places page -----
 
@@ -3038,7 +3052,7 @@ def run():
             rows = [(f"{p['name']}: {p['address']}" +
                      (f". {short_address(p)}" if short_address(p) and short_address(p) not in p["address"] else ""), i)
                     for i, p in enumerate(self.s["places"])]
-            fill_list(self.saved_list, rows, "No places saved yet.")
+            fill_list(self.saved_list, rows, "No places saved yet.", keep=True)
 
         def use_saved(self):
             i = selected(self.saved_list)
