@@ -72,6 +72,13 @@ in
 
   networking.hostName = "sona-netinst";
 
+  # What stands on the console before the installer starts. Fenrir reads
+  # all of it aloud, so it is one short line. NixOS's own notice there
+  # (its version number, the empty passwords, where SSH keys go, nmtui)
+  # took forty seconds to hear before the installer's first word.
+  services.getty.greetingLine = lib.mkForce "Sona network installer.";
+  services.getty.helpLine = lib.mkForce "";
+
   # A serial console as well as the screen, so the installer can be driven
   # headless (over a serial line, or a remote console) as well as at the
   # keyboard. It still auto-runs on the screen's first console; a serial

@@ -5,8 +5,9 @@
 # read aloud by Fenrir on a plain console, with no desktop. It asks its
 # questions one screen at a time:
 #
-#   1. Sound card    cycle through the sound cards; the one you can hear,
-#                    at the volume you like, is the one it uses.
+#   1. Sound card    only when there is more than one: each is tried in
+#                    turn, by itself, until you press Enter on the one
+#                    you can hear.
 #   2. Voice         OpenEVV, RHVoice or eSpeak NG, heard before you pick.
 #   3. Network       uses the wired network if it is there; otherwise it
 #                    lists the Wi-Fi networks and connects to the one you
@@ -18,11 +19,20 @@
 #   7. Install       partitions, mounts, and runs nixos-install from the
 #                    net flake, saying how it is going, then offers to restart.
 #
-# It talks to the sound cards and voices through PipeWire and Speech
-# Dispatcher (pactl, spd-say), the network through NetworkManager (nmcli),
-# and does the install with the ordinary NixOS tools (parted, the mkfs
-# commands, nixos-generate-config, nixos-install). Privileged steps go
-# through sudo, which the live user may run without a password.
+# How it talks. One voice only: Fenrir, which reads what is written on the
+# console. So this program only writes plain sentences, and never speaks by
+# itself. (It used to do both. Its own speech went through another speech
+# server than Fenrir's, the two talked at the same time, and neither could
+# be understood.) For the same reason nothing but those sentences reaches
+# the screen: what parted, mkfs and nixos-install print goes to a file,
+# LOG below. Read aloud, it was block numbers and hash codes for ten
+# minutes, with Fenrir falling further and further behind.
+#
+# It talks to the sound cards through PipeWire (pactl), the network through
+# NetworkManager (nmcli), and does the install with the ordinary NixOS
+# tools (parted, the mkfs commands, nixos-generate-config, nixos-install).
+# Privileged steps go through sudo, which the live user may run without a
+# password.
 #
 # Run on a dev machine to try the questions without touching anything:
 #     python3 sona-netinstall.py --dry-run     # real menus, no disk writes
@@ -31,7 +41,7 @@
 import json
 import os
 import re
-import shutil
+import select
 import signal
 import socket
 import subprocess
@@ -43,9 +53,12 @@ import tty
 # The flake it installs from and the hardware finder sit next to this
 # script (netinst.nix puts all three in the same folder).
 SHARE = os.path.dirname(os.path.abspath(__file__))
-# Fenrir reads this file for the speech module to talk in; the voice step
-# writes the chosen one here and restarts Fenrir (netinst.nix).
+# Fenrir reads this file for the voice to talk in when it starts
+# (netinst.nix); the voice step writes the chosen one here and starts
+# Fenrir again.
 VOICE_FILE = "/run/sona-voice"
+# Everything the tools say while they work. Not shown: see "How it talks".
+LOG = "/tmp/sona-netinstall.log"
 # The disk layout the installer writes.
 STATE_VERSION = "26.11"
 # The three voices Sona offers, in Speech Dispatcher's module names.
@@ -54,16 +67,19 @@ VOICES = [
     ("rhvoice", "RHVoice"),
     ("espeak-ng", "eSpeak NG"),
 ]
+# A list longer than this is not read out whole: you are asked to type
+# part of a name first. (The cities of America are 169 lines.)
+LONG_LIST = 12
 
 DRY_RUN = False
-VOICE = "openevv"   # the module the installer speaks its own prompts in
 
 
 # ---------- running commands ----------
 
-def run(cmd, root=False, check=True, capture=False, **kw):
-    """Run a command. root=True puts sudo in front. In a dry run, the
-    commands that change the computer are printed, not run."""
+def run(cmd, root=False, check=True, capture=False, quiet=False, **kw):
+    """Run a command. root=True puts sudo in front. quiet=True sends what
+    it prints to LOG and not to the screen. In a dry run, the commands
+    that change the computer are printed, not run."""
     if root:
         cmd = ["sudo"] + cmd
     if DRY_RUN and root:
@@ -72,6 +88,12 @@ def run(cmd, root=False, check=True, capture=False, **kw):
     if capture:
         return subprocess.run(cmd, check=check, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+    if quiet:
+        with open(LOG, "ab") as log:
+            log.write(("\n$ " + " ".join(cmd) + "\n").encode())
+            log.flush()
+            return subprocess.run(cmd, check=check, stdout=log, stderr=subprocess.STDOUT,
+                                  **kw)
     return subprocess.run(cmd, check=check, **kw)
 
 
@@ -84,42 +106,48 @@ def out(cmd, default=""):
         return default
 
 
-# ---------- speech ----------
-
-def have(cmd):
-    return shutil.which(cmd) is not None
-
-
-def say(text, module=None, wait=True):
-    """Say something through Speech Dispatcher, in the installer's voice (or
-    another module, for the voice previews). Fenrir also reads the screen;
-    this is for the steps where the words must come out of a particular
-    sound card or a particular voice."""
-    if not have("spd-say"):
-        return
-    cmd = ["spd-say"]
-    if wait:
-        cmd.append("-w")
-    cmd += ["-o", module or VOICE, "--", text]
+def last_lines(count=6):
+    """The last things the tools said, for when one of them fails."""
     try:
-        subprocess.run(cmd, timeout=30, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+        with open(LOG, errors="replace") as log:
+            lines = [line.strip() for line in log if line.strip()]
+    except OSError:
+        return []
+    return [line[:200] for line in lines[-count:]]
+
+
+def give_up(what):
+    """Stop, saying in a sentence what could not be done, then the tools'
+    own last words, which someone helping will want to hear."""
+    print(f"\n{what} The installer has stopped.")
+    lines = last_lines()
+    if lines:
+        print("The last messages were:")
+        for line in lines:
+            print("  " + line)
+    print(f"Everything the tools said is in the file {LOG}.")
+    sys.exit(1)
 
 
 # ---------- reading the keyboard ----------
 
-def get_key():
-    """One keypress. Returns 'enter', 'up', 'down', or the character."""
+def get_key(timeout=None):
+    """One keypress: 'enter', 'up', 'down', 'left', 'right', 'esc', or the
+    character. With a timeout in seconds, None if no key comes in time."""
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
+        if timeout is not None and not select.select([fd], [], [], timeout)[0]:
+            return None
         ch = os.read(fd, 1).decode("utf-8", "replace")
-        if ch == "\x1b":  # an arrow key or other escape sequence
-            seq = os.read(fd, 2).decode("utf-8", "replace")
-            return {"[A": "up", "[B": "down", "[C": "right", "[D": "left"}.get(seq, "esc")
+        if ch == "\x1b":
+            # An arrow key sends two more bytes at once. Escape by itself
+            # sends none, and must not wait for two more keys.
+            if select.select([fd], [], [], 0.05)[0]:
+                seq = os.read(fd, 2).decode("utf-8", "replace")
+                return {"[A": "up", "[B": "down", "[C": "right", "[D": "left"}.get(seq, "esc")
+            return "esc"
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
     if ch in ("\r", "\n"):
@@ -136,7 +164,9 @@ def ask_line(prompt, default=None, allow_empty=False):
         try:
             got = input(f"{prompt}{hint}: ").strip()
         except EOFError:
-            got = ""
+            # No keyboard any more (it used to ask again, for ever).
+            print("\nThere is nothing to read answers from, so the installer has stopped.")
+            sys.exit(1)
         if got:
             return got
         if default is not None:
@@ -163,12 +193,27 @@ def ask_yes(prompt, default=False):
 def menu(title, options, filterable=False):
     """A numbered list. options is a list of (value, label). Returns the
     chosen value. When filterable, typing letters instead of a number
-    narrows the list by label."""
+    narrows the list by label, and a long list is not read out at all
+    until it has been narrowed, or asked for."""
     items = list(options)
     shown = items
+    whole = False       # a long list was asked for in full
     while True:
         print()
         print(title)
+        if filterable and len(shown) > LONG_LIST and not whole:
+            got = ask_line(f"There are {len(shown)} to choose from. Type part of the name "
+                           "and press Enter, or press Enter alone to hear them all",
+                           allow_empty=True)
+            if not got:
+                whole = True
+                continue
+            match = [it for it in items if got.lower() in it[1].lower()]
+            if match:
+                shown = match
+            else:
+                print(f"Nothing has {got} in its name.")
+            continue
         for i, (_, label) in enumerate(shown, 1):
             print(f"  {i}. {label}")
         extra = ", or type part of a name to narrow the list" if filterable else ""
@@ -180,10 +225,11 @@ def menu(title, options, filterable=False):
             print("That number isn't in the list.")
             continue
         if filterable and got:
-            needle = got.lower()
-            shown = [it for it in items if needle in it[1].lower()] or items
-            if shown is items:
-                print("Nothing matched; here is the whole list again.")
+            match = [it for it in items if got.lower() in it[1].lower()]
+            if match:
+                shown, whole = match, False
+            else:
+                print(f"Nothing has {got} in its name.")
         else:
             print("Please type a number from the list.")
 
@@ -194,6 +240,14 @@ def banner(title):
 
 
 # ---------- 1. sound card ----------
+
+# How long each sound card is tried for before the next one, and how many
+# times they are all gone through. The same idea as the sound card chooser
+# of an installed Sona: nobody can be asked to press a key for "next" on a
+# card they can't hear.
+CARD_SECONDS = 9
+CARD_ROUNDS = 3
+
 
 def sinks():
     """The sound cards PipeWire can play to: [(name, description)]."""
@@ -211,73 +265,120 @@ def sinks():
     return found
 
 
+def use_card(name):
+    """Everything plays through this sound card from now on, Fenrir's
+    speech too: what is playing already is moved over to it."""
+    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    run(["pactl", "set-default-sink", name], check=False, **quiet)
+    for line in out(["pactl", "list", "short", "sink-inputs"]).splitlines():
+        stream = line.split()[0] if line.split() else ""
+        if stream.isdigit():
+            run(["pactl", "move-sink-input", stream, name], check=False, **quiet)
+
+
+def volume(change):
+    """Louder ("+5%") or softer ("-5%") on the card in use, and say where
+    it is now."""
+    run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", change], check=False,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    m = re.search(r"(\d+)%", out(["pactl", "get-sink-volume", "@DEFAULT_SINK@"]))
+    print(f"Volume {m.group(1)} percent." if m else "Volume changed.")
+
+
 def pick_sound():
-    banner("Sound card")
+    """With more than one sound card: each is tried in turn, by itself,
+    until Enter is pressed on one. Returns its name, or None when there
+    was nothing to choose or nobody chose."""
     cards = sinks()
-    if not cards:
-        print("No sound cards were found. The installer will use whatever is set.")
-        say("No sound cards were found.")
-        return
-    print("You will hear each sound card in turn. Press Enter on the one you")
-    print("can hear clearly. Press N for the next card. Press the plus key for")
-    print("louder, or the minus key for softer.")
-    i = 0
-    while True:
-        name, desc = cards[i]
-        run(["pactl", "set-default-sink", name], check=False)
-        vol = out(["pactl", "get-sink-volume", name]).strip()
-        m = re.search(r"(\d+)%", vol)
-        level = f" The volume is {m.group(1)} percent." if m else ""
-        print(f"\nSound card {i + 1} of {len(cards)}: {desc}.")
-        say(f"Sound card {i + 1} of {len(cards)}: {desc}.{level} "
-            "Press Enter if this is loud and clear. Press N for the next card. "
-            "Plus for louder, minus for softer.")
-        key = get_key()
-        if key == "enter":
-            run(["pactl", "set-default-sink", name], check=False)
-            print(f"Using {desc}.")
-            say(f"Using {desc}.")
-            return name
-        if key in ("n", "right", "down"):
-            i = (i + 1) % len(cards)
-        elif key in ("p", "left", "up"):
-            i = (i - 1) % len(cards)
-        elif key == "+":
-            run(["pactl", "set-sink-volume", name, "+5%"], check=False)
-        elif key == "-":
-            run(["pactl", "set-sink-volume", name, "-5%"], check=False)
+    if len(cards) < 2:
+        return None
+    first = out(["pactl", "get-default-sink"]).strip()
+    banner("Sound card")
+    print(f"This computer has {len(cards)} sound cards. Each one is tried in turn.")
+    print("When you hear one clearly, press Enter.")
+    time.sleep(7)       # time for that to be read, perhaps on a card nobody hears
+    for _ in range(CARD_ROUNDS):
+        for i, (name, desc) in enumerate(cards):
+            use_card(name)
+            time.sleep(0.5)
+            print(f"\nSound card {i + 1} of {len(cards)}: {desc}. Press Enter to use this card.")
+            end = time.monotonic() + CARD_SECONDS
+            while time.monotonic() < end:
+                key = get_key(end - time.monotonic())
+                if key is None:         # nobody pressed anything: the next card
+                    break
+                if key == "enter":
+                    print(f"Using {desc}.")
+                    return name
+                if key in ("+", "="):
+                    volume("+5%")
+                    end = time.monotonic() + CARD_SECONDS
+                elif key in ("-", "_"):
+                    volume("-5%")
+                    end = time.monotonic() + CARD_SECONDS
+                elif key in ("n", "N", "right", "down", " "):
+                    break
+    if first:
+        use_card(first)
+    print("\nNo sound card was chosen, so the sound stays as it was.")
+    return None
 
 
 # ---------- 2. voice ----------
 
+# How long Fenrir is given to be ready again after it is started in
+# another voice, before the next line is written for it to read.
+FENRIR_SECONDS = 4
+
+
+def set_voice(module):
+    """Fenrir speaks in this voice from now on. It takes the voice from
+    VOICE_FILE when it starts, so the voice is written there and Fenrir is
+    started again. (The file belongs to root. Written without sudo, it was
+    never written, the error was passed over, and Fenrir kept its voice.)
+    The screen is cleared first, so that Fenrir has nothing old to read
+    out again in the new voice."""
+    if DRY_RUN:
+        return
+    print("\033[2J\033[H", end="", flush=True)
+    try:
+        run(["tee", VOICE_FILE], root=True, input=(module + "\n").encode(),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run(["systemctl", "restart", "fenrir"], root=True, check=False,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        return
+    time.sleep(FENRIR_SECONDS)
+
+
 def pick_voice():
-    global VOICE
     banner("Voice")
-    print("You will hear each voice in turn. Press Enter to choose the one")
-    print("speaking. Press N for the next voice.")
+    print("Sona has three voices. Press Enter to keep the voice you are hearing,")
+    print("or N to hear the next one. Plus and minus change the volume.")
     i = 0
+    speaking = VOICES[0][0]         # the voice Fenrir starts with (netinst.nix)
     while True:
         module, name = VOICES[i]
-        sample = f"This is {name}. Press Enter to choose this voice, or N for the next voice."
-        print(f"\nVoice {i + 1} of {len(VOICES)}: {name}.")
-        say(sample, module=module)
-        key = get_key()
-        if key == "enter":
-            VOICE = module
-            print(f"Using {name}.")
-            # Fenrir reads this file for its voice; netinst.nix restarts it.
-            try:
-                with open(VOICE_FILE, "w") as f:
-                    f.write(module + "\n")
-                run(["systemctl", "restart", "fenrir"], root=True, check=False)
-            except OSError:
-                pass
-            say(f"Using {name}.", module=module)
-            return module
-        if key in ("n", "right", "down"):
-            i = (i + 1) % len(VOICES)
-        elif key in ("p", "left", "up"):
-            i = (i - 1) % len(VOICES)
+        if module != speaking:
+            set_voice(module)
+            speaking = module
+        print(f"\nVoice {i + 1} of {len(VOICES)}: {name}. "
+              "Enter keeps this voice. N is the next voice.")
+        while True:
+            key = get_key()
+            if key == "enter":
+                print(f"Using {name}.")
+                return module
+            if key in ("n", "N", "right", "down"):
+                i = (i + 1) % len(VOICES)
+                break
+            if key in ("p", "P", "left", "up"):
+                i = (i - 1) % len(VOICES)
+                break
+            if key in ("+", "="):
+                volume("+5%")
+            elif key in ("-", "_"):
+                volume("-5%")
 
 
 # ---------- 3. network ----------
@@ -295,7 +396,8 @@ def online():
 
 def wifi_list():
     """Wi-Fi networks in range: [(ssid, signal, secured)]."""
-    run(["nmcli", "device", "wifi", "rescan"], root=True, check=False)
+    run(["nmcli", "device", "wifi", "rescan"], root=True, check=False,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(3)
     nets = []
     seen = set()
@@ -314,10 +416,8 @@ def connect_network():
     banner("Network")
     if online():
         print("The internet is reachable. Good.")
-        say("The internet is reachable.")
         return
     print("No internet yet. Looking for Wi-Fi networks.")
-    say("No internet was found yet. Looking for Wi-Fi networks.")
     while True:
         nets = wifi_list()
         if not nets:
@@ -328,28 +428,27 @@ def connect_network():
                        "will probably fail", default=False):
                 return
             continue
-        options = [(n, f"{n[0]}  (signal {n[1]}, {'locked' if n[2] else 'open'})")
-                   for n in nets]
+        # The strongest ones only: in a block of flats there can be fifty.
+        options = [(n, f"{n[0]}, signal {n[1]}, {'locked' if n[2] else 'open'}")
+                   for n in nets[:LONG_LIST - 1]]
         options.append((None, "Scan again"))
-        choice = menu("Wi-Fi networks:", options)
+        choice = menu("Wi-Fi networks, strongest first:", options)
         if choice is None:
             continue
         ssid, _, secured = choice
         cmd = ["nmcli", "device", "wifi", "connect", ssid]
         if secured:
+            print("Nothing is shown or spoken while you type the password.")
             cmd += ["password", ask_secret(f"Password for {ssid}")]
-        print(f"Connecting to {ssid}...")
-        say(f"Connecting to {ssid}.")
+        print(f"Connecting to {ssid}.")
         r = run(cmd, root=True, check=False, capture=True)
         time.sleep(2)
         if online():
             print("Connected.")
-            say("Connected.")
             return
-        print("That didn't connect.")
+        print("That didn't connect. Try again.")
         if r.stdout:
-            print(r.stdout.strip())
-        say("That did not connect. Try again.")
+            print(r.stdout.strip()[:300])
 
 
 # ---------- 4. time zone ----------
@@ -379,10 +478,11 @@ def pick_timezone():
     cities = [z for z in zones if z.split("/", 1)[0] == region]
     if len(cities) == 1:
         return cities[0]
-    city = menu(f"Which city in {region.replace('_', ' ')} is in your time zone?",
+    city = menu(f"Which city in {region.replace('_', ' ')} is in your time zone? "
+                "For example a big city near you.",
                 [(z, z.split("/", 1)[1].replace("_", " ")) for z in sorted(cities)],
                 filterable=True)
-    print(f"Time zone: {city}.")
+    print(f"Time zone: {city.split('/', 1)[1].replace('_', ' ')}.")
     return city
 
 
@@ -431,6 +531,7 @@ def pick_account():
         if USER_RE.match(user) and user not in ("root", "nixos"):
             break
         print("Use lowercase letters, digits, dash or underscore; not 'root'.")
+    print("Nothing is shown or spoken while you type a password.")
     while True:
         p1 = ask_secret("A password for this account")
         if not p1:
@@ -533,26 +634,28 @@ def uefi():
 def partition_disk(dev):
     """Erase the disk and make an EFI (or BIOS) boot partition and a root
     partition. Returns (esp_or_None, root_partition)."""
-    print(f"\nErasing {dev} and partitioning it.")
-    say("Partitioning the disk.")
-    run(["wipefs", "-a", dev], root=True, check=False)
-    run(["parted", "-s", dev, "mklabel", "gpt"], root=True)
+    print("\nErasing the disk and preparing it.")
+    run(["wipefs", "-a", dev], root=True, check=False, quiet=True)
+    run(["parted", "-s", dev, "mklabel", "gpt"], root=True, quiet=True)
     if uefi():
-        run(["parted", "-s", dev, "mkpart", "ESP", "fat32", "1MiB", "513MiB"], root=True)
-        run(["parted", "-s", dev, "set", "1", "esp", "on"], root=True)
-        run(["parted", "-s", dev, "mkpart", "root", "ext4", "513MiB", "100%"], root=True)
+        run(["parted", "-s", dev, "mkpart", "ESP", "fat32", "1MiB", "513MiB"], root=True,
+            quiet=True)
+        run(["parted", "-s", dev, "set", "1", "esp", "on"], root=True, quiet=True)
+        run(["parted", "-s", dev, "mkpart", "root", "ext4", "513MiB", "100%"], root=True,
+            quiet=True)
         esp, rootp = part(dev, 1), part(dev, 2)
         time.sleep(2)
-        run(["mkfs.fat", "-F", "32", "-n", "BOOT", esp], root=True)
-        run(["mkfs.ext4", "-F", "-L", "nixos", rootp], root=True)
+        run(["mkfs.fat", "-F", "32", "-n", "BOOT", esp], root=True, quiet=True)
+        run(["mkfs.ext4", "-F", "-L", "nixos", rootp], root=True, quiet=True)
         return esp, rootp
     # Old BIOS computers: a tiny BIOS-boot partition for GRUB, then root.
-    run(["parted", "-s", dev, "mkpart", "bios", "1MiB", "2MiB"], root=True)
-    run(["parted", "-s", dev, "set", "1", "bios_grub", "on"], root=True)
-    run(["parted", "-s", dev, "mkpart", "root", "ext4", "2MiB", "100%"], root=True)
+    run(["parted", "-s", dev, "mkpart", "bios", "1MiB", "2MiB"], root=True, quiet=True)
+    run(["parted", "-s", dev, "set", "1", "bios_grub", "on"], root=True, quiet=True)
+    run(["parted", "-s", dev, "mkpart", "root", "ext4", "2MiB", "100%"], root=True,
+        quiet=True)
     rootp = part(dev, 2)
     time.sleep(2)
-    run(["mkfs.ext4", "-F", "-L", "nixos", rootp], root=True)
+    run(["mkfs.ext4", "-F", "-L", "nixos", rootp], root=True, quiet=True)
     return None, rootp
 
 
@@ -561,10 +664,8 @@ def pick_disk():
     found = disks()
     if not found:
         print("No disks were found to install on.")
-        say("No disks were found.")
         sys.exit(1)
     print("WARNING: the disk you choose will be completely erased.")
-    say("Warning. The disk you choose will be completely erased.")
     dev = menu("Which disk should Sona be installed on?", found)
     what = dict(found)[dev]
     size = disk_bytes(dev)
@@ -572,12 +673,9 @@ def pick_disk():
         print("\nThis disk is smaller than 50 gigabytes. Sona needs about 35 while it "
               "installs and 22 afterwards, and updates need room on top of that, so "
               "the install will probably run out of space.")
-        say("This disk is smaller than 50 gigabytes. The install will probably run "
-            "out of space.")
         if not ask_yes("Use it anyway?", default=False):
             return pick_disk()
     print(f"\nEverything on this disk will be erased: {what}.")
-    say(f"Everything on this disk will be erased: {what}.")
     if not ask_yes(f"Erase {dev} and install Sona on it?", default=False):
         print("Nothing was changed.")
         sys.exit(0)
@@ -663,46 +761,65 @@ def _write_root(path, text):
         stdout=subprocess.DEVNULL)
 
 
+def progress():
+    """How far the install is: how many parts of Sona have been fetched
+    and how many built so far, counted from what the tools wrote to LOG."""
+    fetched = built = 0
+    try:
+        with open(LOG, "rb") as log:
+            for line in log:
+                if line.startswith(b"copying path "):
+                    fetched += 1
+                elif line.startswith(b"building '"):
+                    built += 1
+    except OSError:
+        pass
+    return fetched, built
+
+
 def install(mnt):
     banner("Installing Sona")
-    print("Downloading and installing Sona from the internet. This takes a")
-    print("while. Progress is said as it goes.")
-    say("Installing Sona from the internet. This takes a while.")
+    print("Downloading and installing Sona from the internet. This takes a while:")
+    print("from ten minutes on a fast computer to an hour or more on a slow one.")
+    print("Once a minute you are told how far it is.")
     nixdir = os.path.join(mnt, "etc/nixos")
     # Lock the flake once, now, so nixos-install doesn't write flake.lock
     # while it builds: that would change this folder underneath Nix, which
     # then refuses it with a "NAR hash mismatch".
-    run(["nix", "flake", "lock", nixdir], root=True, check=False)
+    run(["nix", "flake", "lock", nixdir], root=True, check=False, quiet=True)
     flake = nixdir + "#sona"
     cmd = ["sudo", "nixos-install", "--no-root-passwd", "--flake", flake]
     if DRY_RUN:
         print("    would run:", " ".join(cmd))
         return True
-    # Say "still going" now and then while it runs, so it isn't silent.
-    proc = subprocess.Popen(cmd)
-    start = time.time()
-    while proc.poll() is None:
-        time.sleep(60)
-        if proc.poll() is None:
-            mins = int((time.time() - start) / 60)
-            say(f"Still installing. {mins} minutes so far.")
-    if proc.returncode == 0:
-        # What was only needed to build Sona (compilers and the like) is
-        # cleared away: 12 gigabytes on a test install. If this fails
-        # nothing is lost; Sona's own weekly cleaning does it later.
-        print("\nTidying up: removing what was only needed while installing.")
-        say("Tidying up.")
-        try:
-            run(["nixos-enter", "--root", mnt, "-c", "nix-collect-garbage"], root=True,
-                check=False, timeout=1800, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        say("Sona is installed.")
-        return True
-    say("The install did not finish. The last messages are on the screen.")
-    print("\nThe install failed. See the messages above.")
-    return False
+    with open(LOG, "ab") as log:
+        log.write(("\n$ " + " ".join(cmd) + "\n").encode())
+        log.flush()
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=subprocess.STDOUT)
+        start = time.time()
+        while proc.poll() is None:
+            # One short line a minute, so that it is never silent for long
+            # and never more than Fenrir can read before the next one.
+            try:
+                proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                mins = int((time.time() - start) / 60)
+                fetched, built = progress()
+                print(f"Still installing. {mins} minute{'' if mins == 1 else 's'} so far. "
+                      f"{fetched} parts fetched, {built} built.")
+    if proc.returncode != 0:
+        return False
+    # What was only needed to build Sona (compilers and the like) is
+    # cleared away: 12 gigabytes on a test install. If this fails
+    # nothing is lost; Sona's own weekly cleaning does it later.
+    print("Tidying up: removing what was only needed while installing.")
+    try:
+        run(["nixos-enter", "--root", mnt, "-c", "nix-collect-garbage"], root=True,
+            check=False, quiet=True, timeout=1800)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return True
 
 
 # ---------- putting it together ----------
@@ -714,13 +831,15 @@ def main():
         return self_check()
     DRY_RUN = "--dry-run" in args
 
+    # The sound card comes before the welcome: whoever could not hear the
+    # first card hears the welcome once they have found one they can.
+    pick_sound()
+
     banner("Welcome to the Sona network installer")
     print("This installs Sona onto this computer over the internet. It will")
-    print("ask a few questions. You can leave at any time with Control+C; until")
+    print("ask a few questions. You can leave at any time with Control+C. Until")
     print("the disk step, nothing is changed.")
-    say("Welcome to the Sona network installer.")
 
-    pick_sound()
     pick_voice()
     connect_network()
     tz = pick_timezone()
@@ -730,28 +849,32 @@ def main():
     dev = pick_disk()
     os.environ["SONA_DISK"] = dev
 
-    esp, rootp = (None, None)
     if not DRY_RUN:
-        esp, rootp = partition_disk(dev)
-        run(["mount", rootp, "/mnt"], root=True)
-        if esp:
-            run(["mkdir", "-p", "/mnt/boot"], root=True)
-            run(["mount", esp, "/mnt/boot"], root=True)
-        print("Scanning this computer's hardware.")
-        say("Scanning this computer's hardware.")
-        run(["nixos-generate-config", "--root", "/mnt"], root=True)
+        try:
+            esp, rootp = partition_disk(dev)
+            run(["mount", rootp, "/mnt"], root=True, quiet=True)
+            if esp:
+                run(["mkdir", "-p", "/mnt/boot"], root=True, quiet=True)
+                run(["mount", esp, "/mnt/boot"], root=True, quiet=True)
+            print("Looking at this computer's hardware.")
+            run(["nixos-generate-config", "--root", "/mnt"], root=True, quiet=True)
+        except subprocess.CalledProcessError:
+            give_up("The disk could not be prepared.")
     else:
         partition_disk(dev)
 
     pwhash = hashed(password) if not DRY_RUN else "DRY-RUN-HASH"
-    write_config("/mnt" if not DRY_RUN else "/mnt", host, tz, keymap, full, user, pwhash)
+    try:
+        write_config("/mnt", host, tz, keymap, full, user, pwhash)
+    except (OSError, subprocess.CalledProcessError):
+        give_up("The settings for the new system could not be written.")
 
     if not install("/mnt"):
-        sys.exit(1)
+        give_up("Sona could not be installed. Nothing on this computer starts Sona yet.")
 
     banner("Sona is installed")
-    print("Sona is installed on this computer.")
-    say("Sona is installed. You can take out the installer and restart.")
+    print("Sona is installed on this computer. When the computer restarts, take")
+    print("out the installer, and Sona starts and talks.")
     if ask_yes("Restart now?", default=True):
         run(["reboot"], root=True, check=False)
 
