@@ -34,6 +34,7 @@ import select
 import shlex
 import signal
 import socket
+import subprocess
 import sys
 import time
 
@@ -73,6 +74,25 @@ def tunnel_is_up(port):
             return True
     except OSError:
         return False
+
+
+def key_served(port):
+    """The host key that whatever listens on this tunnel port shows, as
+    "ssh-ed25519 AAAA...". "" if it shows none within a few seconds; None
+    if this server has no way to look (no ssh-keyscan)."""
+    try:
+        out = subprocess.run(["ssh-keyscan", "-T", "5", "-t", "ed25519", "-p", str(port),
+                              "127.0.0.1"], stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, errors="replace", timeout=10).stdout
+    except subprocess.TimeoutExpired:
+        return ""
+    except OSError:
+        return None
+    for line in out.splitlines():
+        words = line.split()
+        if len(words) == 3 and words[1] == "ssh-ed25519":
+            return " ".join(words[1:])
+    return ""
 
 
 def read(ident):
@@ -151,15 +171,36 @@ def client():
     if not isinstance(port, int) or isinstance(port, bool) or port not in PORTS:
         say("error bad port")
         return 1
-    if not isinstance(hostkey, str) or not HOSTKEY.match(hostkey):
+    if not isinstance(hostkey, str) or not HOSTKEY.fullmatch(hostkey):
         say("error bad key")
         return 1
-    if len(waiting()) >= MAX_WAITING:
+    idents = waiting()
+    if len(idents) >= MAX_WAITING:
         say("error busy")
         return 1
     if not tunnel_is_up(port):
         say("error no tunnel")
         return 1
+    # The key a request names has to be the key its port serves. A request
+    # that names someone else's port with a key of its own is turned away
+    # here, and not left for the helper's computer to stumble on. (If the
+    # port shows no key in time, the request is let through: the helper's
+    # computer checks the key again when it connects.)
+    served = key_served(port)
+    if served and served != hostkey:
+        say("error wrong key for that line")
+        return 1
+    for ident in idents:
+        other = read(ident) or {}
+        if other.get("port") == port:
+            # One line, one request. The other one is only cleared away if
+            # it is plainly left over: written by a desk from before
+            # requests were locked, and for another key than the line
+            # serves now.
+            if other.get("held") or served != hostkey or other.get("hostkey") == hostkey:
+                say("error that line is taken")
+                return 1
+            forget(ident)
     request = {k: clean(got.get(k), n) for k, n in LIMITS.items()}
     ident = secrets.token_hex(4)
     request.update(id=ident, port=port, hostkey=hostkey, time=int(time.time()))
@@ -221,7 +262,7 @@ def watch():
 
 
 def accept(ident, name):
-    if not ID.match(ident) or ident not in waiting():
+    if not ID.fullmatch(ident) or ident not in waiting():
         print("That request is no longer waiting.")
         return 1
     with open(os.path.join(REQUESTS, ident + ".accepted"), "w") as f:
