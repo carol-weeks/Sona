@@ -8048,8 +8048,14 @@ def run_gui(update=False, tab=None):
             system = self.as_root(["restore-system", src])
 
             def fn(log):
-                system(log)
-                return restore_user(src, log)
+                first = system(log)
+                try:
+                    return restore_user(src, log)
+                except Exception as e:  # noqa: BLE001
+                    # The programs and services are back by now. Say so,
+                    # or the error alone reads as if nothing was restored.
+                    raise RuntimeError(f"{first} But Linda's settings and the Flathub "
+                                       f"programs were not restored: {e}") from None
             self.work("Restoring your setup. You may be asked for your password.", fn,
                       self.after_everything)
 
@@ -8488,10 +8494,18 @@ def run_gui(update=False, tab=None):
 
             def fn(log):
                 said = []
-                for app in flat:
-                    said.append(flatpak_add(app, log))
-                if root_add:
-                    said.append(root_add(log))
+                try:
+                    for app in flat:
+                        said.append(flatpak_add(app, log))
+                    if root_add:
+                        said.append(root_add(log))
+                except Exception as e:  # noqa: BLE001
+                    if not said:
+                        raise
+                    # Some went in before this one failed. Say which, or
+                    # the error alone reads as if nothing was installed.
+                    raise RuntimeError(" ".join(said) + " The others were not "
+                                       f"installed: {e}") from None
                 return " ".join(x for x in said if x) or "Done."
 
             def done(result, error):
