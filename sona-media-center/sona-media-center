@@ -4155,10 +4155,7 @@ def run_gui():
                 items = [self.song_item(s_) for s_ in songs if s_["artist"] == what]
             else:
                 title = f"Songs matching {what}"
-                w = what.lower()
-                items = [self.song_item(s_) for s_ in songs
-                         if w in s_["title"].lower() or w in s_["artist"].lower()
-                         or w in s_["album"].lower() or w in s_["track_artist"].lower()]
+                items = [self.song_item(s_) for s_ in self.library_matching(what)]
                 for it in items:
                     it["about"] = ", ".join(x for x in (it["song"]["artist"], it["song"]["album"],
                                                         it["about"]) if x)
@@ -4181,6 +4178,13 @@ def run_gui():
             title, n = self.library_show(focus=True)
             self.say(f"{title}.")
 
+        def library_matching(self, words):
+            """The songs with these words in their title, artist or album."""
+            w = words.lower()
+            return [s_ for s_ in self.library or []
+                    if w in s_["title"].lower() or w in s_["artist"].lower()
+                    or w in s_["album"].lower() or w in s_["track_artist"].lower()]
+
         def library_search(self):
             words = self.lib_find.get_text().strip()
             if not words:
@@ -4189,10 +4193,16 @@ def run_gui():
             if self.library is None:
                 self.say("Still looking through the Music folder. Try again in a moment.")
                 return
+            if not self.library_matching(words):
+                # Nothing found: the list that is showing stays as it is, and
+                # the focus stays in the search box, to type other words. (An
+                # empty list in its place would be a dead end: Tab passes
+                # over an empty list, so there would be no way back from it.)
+                self.say(f"No songs match {words}.")
+                return
             self.lib_trail = [("top", None), ("search", words)]
             title, n = self.library_show(focus=True)
-            self.say(f"{n} song matches {words}." if n == 1 else
-                     f"{n} songs match {words}." if n else f"No songs match {words}.")
+            self.say(f"{n} song matches {words}." if n == 1 else f"{n} songs match {words}.")
 
         def library_songs_of(self, item):
             songs = self.library or []
