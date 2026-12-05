@@ -12,6 +12,7 @@ The Westminster chime is made once with sox and kept in ~/.cache/sona-clock.
 """
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -41,7 +42,31 @@ def load():
             data = json.load(f)
     except (OSError, ValueError):
         data = {}
-    return {**DEFAULTS, **data}
+    if not isinstance(data, dict):
+        data = {}
+    data = {**DEFAULTS, **data}
+    # Only what can be worked with is kept. One odd line in the file (it
+    # was mended by hand, say) must not stop every alarm from ringing, or
+    # the window from opening.
+    for key, choices in (("chime", CHIMES), ("style", STYLES)):
+        if data[key] not in [choice for choice, _ in choices]:
+            data[key] = DEFAULTS[key]
+    for key in ("quiet_from", "quiet_to"):
+        if not isinstance(data[key], str) or parse_time(data[key]) != data[key]:
+            data[key] = DEFAULTS[key]
+    alarms, timers = data["alarms"], data["timers"]
+    data["alarms"] = [a for a in alarms if isinstance(a, dict) and isinstance(a.get("id"), int)
+                      and isinstance(a.get("time"), str) and parse_time(a["time"]) == a["time"]
+                      ] if isinstance(alarms, list) else []
+    for alarm in data["alarms"]:
+        if alarm.get("repeat", "once") not in [repeat for repeat, _ in REPEATS]:
+            alarm["repeat"] = "once"
+        if not isinstance(alarm.get("snooze_until"), (int, float)):
+            alarm["snooze_until"] = None
+    data["timers"] = [t for t in timers if isinstance(t, dict) and isinstance(t.get("id"), int)
+                      and isinstance(t.get("end"), (int, float)) and math.isfinite(t["end"])
+                      ] if isinstance(timers, list) else []
+    return data
 
 
 def save(data):
@@ -258,43 +283,66 @@ def due_alarms(alarms, minutes):
 
 def daemon():
     last_minute = datetime.now().replace(second=0, microsecond=0)
+    # The timers and snoozes that have rung but could not be written down
+    # as done (the disk is full, say): they are still in the file at the
+    # next look, and must not ring again every second.
+    rung = set()
+    fault = None
     while True:
-        now = datetime.now()
-        data = load()
-        changed = rang = chime = False
-        minute = now.replace(second=0, microsecond=0)
-        if minute != last_minute:
-            mode = data["chime"]
-            due = ((mode in ("hour", "half", "quarter") and now.minute == 0)
-                   or (mode in ("half", "quarter") and now.minute == 30)
-                   or (mode == "quarter" and now.minute in (15, 45)))
-            chime = due and not in_quiet_hours(data, now)
-            minutes = minutes_to_check(last_minute, minute)
-            last_minute = minute
-            for alarm in due_alarms(data["alarms"], minutes):
-                ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
-                changed = rang = True
-        stamp = time.time()
-        for alarm in data["alarms"]:
-            if alarm.get("snooze_until") and stamp >= alarm["snooze_until"]:
-                alarm["snooze_until"] = None
-                changed = rang = True
-                ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
-        for timer in list(data["timers"]):
-            if stamp >= timer["end"]:
-                data["timers"].remove(timer)
-                changed = rang = True
-                ring("timer", timer["id"], timer.get("label") or "Timer")
-        # Saved straight away, from what was read a moment ago, so nothing
-        # the window changed meanwhile is lost.
-        if changed:
-            save(data)
-        # The chime comes after the alarms and timers, and plays on its own
-        # without holding them up: a full Westminster chime with twelve
-        # strikes takes over half a minute. When an alarm or timer rings at
-        # the same moment, it says the time itself, so the chime is left out.
-        if chime and not rang:
-            threading.Thread(target=do_chime, args=(data, now), daemon=True).start()
+        # Whatever goes wrong in one look, the next one still happens:
+        # alarms have to go on ringing.
+        try:
+            now = datetime.now()
+            data = load()
+            changed = rang = chime = False
+            minute = now.replace(second=0, microsecond=0)
+            if minute != last_minute:
+                mode = data["chime"]
+                due = ((mode in ("hour", "half", "quarter") and now.minute == 0)
+                       or (mode in ("half", "quarter") and now.minute == 30)
+                       or (mode == "quarter" and now.minute in (15, 45)))
+                chime = due and not in_quiet_hours(data, now)
+                minutes = minutes_to_check(last_minute, minute)
+                last_minute = minute
+                for alarm in due_alarms(data["alarms"], minutes):
+                    ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
+                    changed = rang = True
+            stamp = time.time()
+            for alarm in data["alarms"]:
+                if alarm.get("snooze_until") and stamp >= alarm["snooze_until"]:
+                    mark = ("snooze", alarm["id"], alarm["snooze_until"])
+                    alarm["snooze_until"] = None
+                    changed = True
+                    if mark not in rung:
+                        rung.add(mark)
+                        rang = True
+                        ring("alarm", alarm["id"], alarm.get("label") or "Alarm")
+            for timer in list(data["timers"]):
+                if stamp >= timer["end"]:
+                    mark = ("timer", timer["id"], timer["end"])
+                    data["timers"].remove(timer)
+                    changed = True
+                    if mark not in rung:
+                        rung.add(mark)
+                        rang = True
+                        ring("timer", timer["id"], timer.get("label") or "Timer")
+            # Saved straight away, from what was read a moment ago, so
+            # nothing the window changed meanwhile is lost.
+            if changed:
+                save(data)
+                rung.clear()
+            # The chime comes after the alarms and timers, and plays on its
+            # own without holding them up: a full Westminster chime with
+            # twelve strikes takes over half a minute. When an alarm or
+            # timer rings at the same moment, it says the time itself, so
+            # the chime is left out.
+            if chime and not rang:
+                threading.Thread(target=do_chime, args=(data, now), daemon=True).start()
+            fault = None
+        except Exception as e:  # noqa: BLE001
+            if str(e) != fault:        # said once, not every second
+                fault = str(e)
+                print(f"sona-clock daemon: {e}", file=sys.stderr)
         time.sleep(1)
 
 
