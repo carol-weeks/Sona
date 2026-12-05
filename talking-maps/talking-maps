@@ -201,6 +201,17 @@ def why(err):
     return f"Something went wrong: {err}"
 
 
+def couldnt(what, failed):
+    """Sentences for things that failed. failed is a list of (name, reason).
+    Names with the same reason share a sentence, such as "Couldn't get
+    the weather for Home and Work. <reason>." """
+    by_reason = {}
+    for name, reason in failed:
+        by_reason.setdefault(reason, []).append(name)
+    return [f"Couldn't {what} {' and '.join(x for x in (', '.join(n[:-1]), n[-1]) if x)}. "
+            f"{reason.rstrip('.')}." for reason, n in by_reason.items()]
+
+
 def miles_between(a_lat, a_lon, b_lat, b_lon):
     r = 3958.8
     p1, p2 = math.radians(a_lat), math.radians(b_lat)
@@ -1270,6 +1281,9 @@ def run():
             self.held = False
             self.timer = None
             self.checking = False
+            self.asked = False     # a check was asked for while one was running
+            self.trouble_since = 0     # when checks began to fail; 0 while they work
+            self.trouble_told = False  # whether the user has been told about that
             self.cache = {}        # place key: {"weather", "alerts", "when"}
             self.traffic_now = {}  # route name: what the traffic is like
 
@@ -1317,23 +1331,34 @@ def run():
             """Look at every saved place and watched route, away from the
             window, then decide what to tell the user."""
             if self.checking:
+                # The check that is running will say how it went.
+                self.asked = self.asked or manual
                 return
             s = json.loads(json.dumps(self.settings))
             if not s["places"] and not s["routes"]:
+                if manual and self.win:
+                    self.win.say("There is nothing to check yet. Save a place first, "
+                                 "on the Places page.")
                 return
             self.checking = True
 
             def work():
                 places, routes = {}, {}
                 for p in s["places"]:
-                    w = a = err = None
+                    # The weather and the alerts are asked for separately,
+                    # so that a weather service that is down can never
+                    # hide a severe weather alert.
+                    w = a = werr = aerr = None
                     try:
                         w = get_weather(s, p["lat"], p["lon"])
-                        if s["alert_severe"]:
-                            a = get_alerts(s, p)
                     except Exception as e:  # noqa: BLE001
-                        err = why(e)
-                    places[place_key(p)] = (p, w, a, err)
+                        werr = why(e)
+                    if s["alert_severe"]:
+                        try:
+                            a = get_alerts(s, p)
+                        except Exception as e:  # noqa: BLE001
+                            aerr = why(e)
+                    places[place_key(p)] = (p, w, a, werr, aerr)
                 if s["google_key"] and s["alert_traffic"]:
                     for r in s["routes"]:
                         try:
@@ -1344,11 +1369,12 @@ def run():
 
             def done(res, err):
                 self.checking = False
+                asked, self.asked = manual or self.asked, False
                 if err:
-                    if manual and self.win:
+                    if asked and self.win:
                         self.win.say(f"Checking failed: {why(err)}")
                     return
-                self.evaluate(*res, manual=manual)
+                self.evaluate(*res, manual=asked)
             bg(work, done)
 
         def evaluate(self, places, routes, manual=False):
@@ -1357,10 +1383,14 @@ def run():
             today = dt.date.today().isoformat()
             unit = "°C" if s["metric"] else "°F"
             told = 0
-            for k, (p, w, alerts, err) in places.items():
+            # What couldn't be checked, as (name, reason), to be said later.
+            no_weather, no_alerts, no_traffic = [], [], []
+            for k, (p, w, alerts, werr, aerr) in places.items():
                 name = p.get("name") or p.get("city") or "your place"
-                if err:
-                    continue
+                if werr:
+                    no_weather.append((name, werr))
+                if aerr:
+                    no_alerts.append((name, aerr))
                 self.cache[k] = {"weather": w, "alerts": alerts, "when": now}
                 # Severe weather: tell about each alert once.
                 if alerts is not None:
@@ -1416,6 +1446,7 @@ def run():
             for rname, (r, res, err) in routes.items():
                 if err or not res:
                     self.traffic_now[rname] = f"Couldn't check: {err}"
+                    no_traffic.append((rname, err or "No answer"))
                     continue
                 delay = max(0, res["duration"] - (res["normal"] or res["duration"]))
                 self.traffic_now[rname] = (
@@ -1433,12 +1464,41 @@ def run():
                         t.update(at=now, delay=delay)
                 elif delay < 300:
                     t.update(at=0, delay=0)
+            # What couldn't be checked, in plain sentences. When nothing at
+            # all worked, one sentence says so.
+            nothing = bool(places) and all(not w and a is None for _, w, a, _, _ in places.values())
+            bad = couldnt("check the traffic on", no_traffic)
+            if nothing:
+                who = "any place" if len(places) > 1 else no_weather[0][0]
+                bad.insert(0, f"Couldn't check {who}. {no_weather[0][1].rstrip('.')}.")
+            else:
+                bad = (couldnt("get the weather for", no_weather)
+                       + couldnt("check the weather alerts for", no_alerts) + bad)
+            # The watcher says so itself, once, when checks have been failing
+            # for half an hour, and once more when they work again. Its
+            # silence must not be taken to mean there is nothing to tell.
+            if bad:
+                self.trouble_since = self.trouble_since or now
+                if not manual and not self.trouble_told and now - self.trouble_since >= 30 * 60:
+                    since = dt.datetime.fromtimestamp(self.trouble_since).strftime("%A %-I:%M %p")
+                    self.notify("Talking Maps: some checks are failing",
+                                f"Since {since}: " + " ".join(bad))
+                    self.trouble_told = True
+            else:
+                if self.trouble_told and not manual:
+                    self.notify("Talking Maps can check again",
+                                "The checks that were failing work again.")
+                self.trouble_since, self.trouble_told = 0, False
             self.save_state()
             if self.win:
                 self.win.after_check(places)
                 if manual:
-                    self.win.say(f"Checked every place. {told} new alert"
-                                 + ("" if told == 1 else "s") + ".")
+                    count = f"{told} new alert" + ("" if told == 1 else "s") + "."
+                    if not bad:
+                        self.win.say("Checked every place. " + count)
+                    else:
+                        # Never "checked every place" when that isn't so.
+                        self.win.say(" ".join(bad) + ("" if nothing else " Otherwise, " + count))
 
         def notify(self, title, body, urgent=False):
             stamp = dt.datetime.now().strftime("%A %-I:%M %p")
@@ -1927,14 +1987,15 @@ def run():
         def after_check(self, places):
             p = self.place()
             if p and place_key(p) in places:
-                _, w, a, err = places[place_key(p)]
+                _, w, a, _werr, aerr = places[place_key(p)]
                 # The alerts come first: the Weather page says how many
                 # there are, so it has to be written after they are known.
-                if a is not None and not err:
-                    self.take_alerts(a, None)
+                if a is not None or aerr:
+                    self.take_alerts(a, aerr)
                     self.show_alerts(p)
-                if w and not err:
+                if w:
                     self.weather, self.weather_error = w, ""
+                if self.weather:
                     self.show_weather(p)
             self.fill_routes()
 
