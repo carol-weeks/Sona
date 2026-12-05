@@ -368,7 +368,7 @@ def run_gui():
 
             self.refresh(take_focus=True)
             self.poll_apps()
-            GLib.timeout_add_seconds(2, self.poll_apps)
+            GLib.timeout_add_seconds(2, self.poll_again)
             # Written but not spoken: the window is not on screen yet, and
             # its first line being read would cut this off.
             self.say("Press F1 for keyboard help, F10 for the Actions menu.", speak=False)
@@ -821,6 +821,16 @@ def run_gui():
             self.sync_slider("app")
             self.poll_devices()
             return True  # keep polling
+
+        def poll_again(self):
+            """The 2 second poll. The 2 seconds are counted from the end of
+            a poll. A timer that repeats counts them from its start: while
+            the sound system does not answer, a poll takes TIMEOUT seconds,
+            the next would already be due, and the window would get no turn
+            between them."""
+            self.poll_apps()
+            GLib.timeout_add_seconds(2, self.poll_again)
+            return False
 
         def refresh_all(self):
             self.refresh()
