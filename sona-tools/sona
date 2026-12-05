@@ -5974,6 +5974,17 @@ def as_root(argv):
     return subprocess.run(["sudo", me, *argv]).returncode
 
 
+def print_safely(line=""):
+    """print, for the lines of a change to the system. When nobody can be
+    told any more (the window was closed, the terminal has gone), the change
+    carries on all the same: stopped there, it would be left half done, or
+    done and missing from Recent Changes."""
+    try:
+        print(line)
+    except OSError:
+        pass
+
+
 def result_out(text):
     """Say how a change went, and add it to Recent Changes."""
     if WAITS_FOR_RESTART and "restart" not in text.lower():
@@ -5981,8 +5992,12 @@ def result_out(text):
         # "Installed" or "Turned on" isn't true yet.
         text += (" This takes effect after the computer is restarted, because a "
                  "change to how it logs in is waiting for a restart.")
-    print(text)
-    record(text)
+    # Recent Changes first: the change is made, whether or not anyone is
+    # still there to hear how it went. Undo goes by this list.
+    try:
+        record(text)
+    finally:
+        print_safely(text)
 
 
 # The window puts this first when it starts this program through the
@@ -6039,7 +6054,9 @@ def cli(argv):
     if argv[0] == "welcome":
         return welcome()
     cmd, args = argv[0], argv[1:]
-    log = print
+    # As root, this is the part that changes the system: a line that can't
+    # be printed must not stop it (print_safely).
+    log = print_safely if os.geteuid() == 0 else print
     # What these commands need after their name. Checked here, before the
     # password is asked for, so a slip gets a plain answer and not an error
     # from deep inside.
