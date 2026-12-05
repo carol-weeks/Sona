@@ -9438,7 +9438,9 @@ def run_gui(update=False, tab=None):
                     (m, POWER_MODE_NAMES.get(m, m) + (", in use" if m == current else ""))
                     for m in modes])
                 self.reselect(self.power_modes, keep or current)
+                keep = self.selected(self.power_info)
                 self.fill(self.power_info, [(str(i), t) for i, t in enumerate(battery)])
+                self.reselect(self.power_info, keep)
                 self.refresh_power_opts()
             self.background(read, done)
 
@@ -9561,7 +9563,9 @@ def run_gui(update=False, tab=None):
                 if error:
                     self.say("Couldn't read the list: " + str(items))
                     return
+                keep = self.selected(self.adv_list)
                 self.fill(self.adv_list, [(n, f"{n}, {w}") for n, w in items])
+                self.reselect(self.adv_list, keep)
             self.background(profile_items, done)
 
         def adv_after(self, result, error):
@@ -10402,7 +10406,9 @@ def run_gui(update=False, tab=None):
                         ("camera", "IR camera for face recognition: "
                                    + (cam[0] if cam else "none found")),
                         ("face", "Face recognition: " + ("on" if face else "off"))]
+                keep = self.selected(self.sec_list)
                 self.fill(self.sec_list, rows)
+                self.reselect(self.sec_list, keep)
             self.background(read_state, done)
 
         def face_setup(self):
@@ -10711,10 +10717,16 @@ def run_gui(update=False, tab=None):
                     return
                 found, overview = result
                 self.hw_found = {f["id"]: f for f in found}
+                # The lines selected stay selected, so that reading down a
+                # list isn't thrown back to its top when the check lands.
+                keep = self.selected(self.hw_problems)
                 self.fill(self.hw_problems, [(f["id"], f"{f['title']} Fix: {f['fix']}")
                                              for f in found]
                           or [("", "No problems found.")])
+                self.reselect(self.hw_problems, keep)
+                keep = self.selected(self.hw_list)
                 self.fill(self.hw_list, [(str(i), r) for i, r in enumerate(overview)])
+                self.reselect(self.hw_list, keep)
                 if announce:
                     self.say(f"Found {len(found)} problem{'s' if len(found) != 1 else ''}."
                              if found else "No problems found.")
@@ -11123,16 +11135,23 @@ def run_gui(update=False, tab=None):
                     self.say("Couldn't look at the network: " + result)
                     return
                 status, nets, saved, on = result
+                keep = self.selected(self.net_status)
                 self.fill(self.net_status, [(i, t) for i, t in enumerate(
                     status + ([] if on else ["Wi-Fi is off."]))])
+                self.reselect(self.net_status, keep)
                 keep = self.selected(self.wifi)
                 self.fill(self.wifi, [(ssid, f"{ssid}{', connected' if used else ''}, "
                                              f"signal {sig}%, "
                                              f"{'secured' if sec and sec != '--' else 'open'}")
                                       for ssid, sig, sec, used in nets])
                 self.reselect(self.wifi, keep)
+                # The saved network that was selected stays selected: Forget
+                # the selected saved network must not turn to another one
+                # because the lists were read again in between.
+                keep = self.selected(self.saved)
                 self.fill(self.saved, [(n, f"{n}, {k}{', in use' if dev else ''}")
                                        for n, k, dev in saved])
+                self.reselect(self.saved, keep)
                 # It may have been changed elsewhere (sona wifi ask off).
                 self.wifi_ask_show()
                 if rescan:
@@ -11609,8 +11628,10 @@ def run_gui(update=False, tab=None):
                     self.say("The check failed: " + results)
                     return
                 self.health_results = results
+                keep = self.selected(self.health)
                 self.fill(self.health, [(i, f"{r}: {w}" + (f" {a}" if a else ""))
                                         for i, (r, w, a) in enumerate(results)])
+                self.reselect(self.health, keep)
                 problems = sum(1 for r in results if r[0] == "Problem")
                 warnings = sum(1 for r in results if r[0] == "Warning")
                 if problems or warnings:
