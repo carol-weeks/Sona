@@ -25,8 +25,52 @@ let
     exec ${pkgs.python3.withPackages (p: [ p.pygobject3 p.pyudev p.xlib ])}/bin/python3 ${./sona-sounds.py} "$@"
   '';
 
-  # The sound packs. Pick one in System, Preferences, Sound, under Sound
-  # Theme. Add your own by putting a sound theme folder in
+  # sona-dconf: reads or sets one of this account's desktop settings (they
+  # are kept in a store called dconf) from a place where no desktop is
+  # running: Home Manager's steps, at startup and at every update.
+  #
+  #   sona-dconf read KEY           prints the value; nothing if it has none
+  #   sona-dconf default KEY VALUE  gives KEY this value only if it has none
+  #
+  # Why it exists. The settings tool used to be started with a message bus
+  # of its own (dbus-run-session), inside "$( )" to catch what it printed.
+  # The tool asks that bus for the desktop's file helpers (gvfs), which
+  # nothing here needs, and they outlive the bus. Sometimes one of them
+  # kept the "$( )" open, and the step never finished. Home Manager gave up
+  # after five minutes, and logging in waits for Home Manager, so the
+  # computer sat silent for five minutes at startup. That happened on one
+  # start in four in the test virtual machine (checks/vm-test.py). On other
+  # starts the helper crashed instead: the "gvfsd-fuse" crash in the logs
+  # after every start.
+  #
+  # So reading is done without a bus, which it never needed. Setting needs
+  # the bus, but what it prints goes nowhere, so nothing can wait on it.
+  # The file helpers are switched off for both. And every call has a time
+  # limit, so whatever else goes wrong, startup carries on.
+  sona-dconf = pkgs.writeShellScript "sona-dconf" ''
+    export GIO_USE_VFS=local
+    dconf=${pkgs.dconf}/bin/dconf
+    limit="${pkgs.coreutils}/bin/timeout 20"
+    case "''${1:-}" in
+      read)
+        $limit $dconf read "$2" 2>/dev/null < /dev/null || true
+        ;;
+      default)
+        if [ -z "$($limit $dconf read "$2" 2>/dev/null < /dev/null || true)" ]; then
+          if [ -n "''${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+            $limit $dconf write "$2" "$3" > /dev/null 2>&1 < /dev/null || true
+          else
+            $limit ${pkgs.dbus}/bin/dbus-run-session --dbus-daemon=${pkgs.dbus}/bin/dbus-daemon \
+              $dconf write "$2" "$3" > /dev/null 2>&1 < /dev/null || true
+          fi
+        fi
+        ;;
+    esac
+    exit 0
+  '';
+
+  # The sound packs. Pick one in Sona Manager's Sound category, under Sound
+  # pack. Add your own by putting a sound theme folder in
   # ~/.local/share/sounds.
   soundPacks = [
     xp                                   # Windows XP
@@ -174,7 +218,16 @@ in
     Service = {
       Type = "notify";
       Environment = "PATH=/run/wrappers/bin";
-      ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p %h/Cloud/%i";
+      # If the program behind a cloud folder is ever killed (the computer
+      # ran out of memory, say), the folder is left behind "not connected":
+      # nothing can be done with it, and starting again failed for ever,
+      # until the next login. So a leftover is let go of first, and again
+      # whenever the program stops for any reason. The "-" in front means:
+      # carry on when there was nothing to let go of (-q: and say nothing).
+      ExecStartPre = [
+        "-/run/wrappers/bin/fusermount3 -uzq %h/Cloud/%i"
+        "${pkgs.coreutils}/bin/mkdir -p %h/Cloud/%i"
+      ];
       # A folder's list of files is remembered for a day instead of five
       # minutes. Asking the service again is slow (Google Drive can take
       # half a minute), and meanwhile the folder looks empty. Changes made
@@ -183,6 +236,7 @@ in
       # Dropbox, Box, pCloud).
       ExecStart = "${pkgs.rclone}/bin/rclone mount %i: %h/Cloud/%i --vfs-cache-mode full --dir-cache-time 24h --poll-interval 1m";
       ExecStop = "/run/wrappers/bin/fusermount3 -u %h/Cloud/%i";
+      ExecStopPost = "-/run/wrappers/bin/fusermount3 -uzq %h/Cloud/%i";
       Restart = "on-failure";
       RestartSec = 15;
     };
@@ -263,21 +317,22 @@ in
 
   # ===== The sound pack, log in and log out sounds, USB sounds =====
 
+  # Home Manager's own settings step (dconfSettings) starts the settings
+  # tool with a message bus of its own, too. This runs before it and
+  # switches the desktop's file helpers off for the rest of the run, so
+  # that step no longer starts them either, only for them to crash when
+  # the bus goes away (see sona-dconf at the top of this file).
+  home.activation.noFileHelpers = lib.hm.dag.entryBefore [ "dconfSettings" ] ''
+    export GIO_USE_VFS=local
+  '';
+
   # A new account starts with the Oxygen sound pack. Once a pack is picked,
   # it is left alone, even by rebuilds.
   home.activation.soundPackDefault = lib.hm.dag.entryAfter [ "dconfSettings" ] ''
-    dconf=${pkgs.dconf}/bin/dconf
-    if [ -z "''${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-      dconf="${pkgs.dbus}/bin/dbus-run-session --dbus-daemon=${pkgs.dbus}/bin/dbus-daemon $dconf"
-    fi
-    if [ -z "$($dconf read /org/mate/desktop/sound/theme-name)" ]; then
-      $dconf write /org/mate/desktop/sound/theme-name "'oxygen'"
-    fi
+    ${sona-dconf} default /org/mate/desktop/sound/theme-name "'oxygen'"
     # Event sounds start on (MATE's own default is off). Once someone
     # switches them off in Sona Manager's Sound category, that stays.
-    if [ -z "$($dconf read /org/mate/desktop/sound/event-sounds)" ]; then
-      $dconf write /org/mate/desktop/sound/event-sounds true
-    fi
+    ${sona-dconf} default /org/mate/desktop/sound/event-sounds true
   '';
 
   # The log in sound. This makes a MATE startup entry.
