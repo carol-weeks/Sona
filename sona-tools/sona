@@ -3084,7 +3084,7 @@ def startup_set(file, on):
             os.remove(target)
         if entry_enabled(desktop_entry(source)):
             return
-        source = None
+        # It comes switched off: a copy of yours, made below, switches it on.
     if source and not desktop_entry(target):
         # No copy of yours yet, or one that says nothing (an empty file, a
         # link to a file that is gone): a copy of the system's goes there.
