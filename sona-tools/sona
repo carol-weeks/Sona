@@ -3816,6 +3816,15 @@ def speechd_choices():
     return choices
 
 
+def speechd_own_file():
+    """True if the personal speechd.conf is one the person made themselves
+    (by hand, with spd-conf, brought from another computer) and not one
+    Sona Manager wrote: each of Sona's has a line saying so. Their own file
+    is never removed or rebuilt. It used to be deleted at the next update."""
+    lines = read(SPEECHD_USER).splitlines()
+    return bool(lines) and not any(ln.startswith("# Set by Sona Manager") for ln in lines)
+
+
 def write_speechd(choices):
     """Your personal speechd.conf: the system's, which knows where this
     version's engines are, plus your choices. Rewritten after every change
@@ -3840,19 +3849,33 @@ def write_speechd(choices):
 
 
 def set_speechd(values):
-    choices = speechd_choices()
-    system = {}
-    for line in read(SPEECHD_SYSTEM).splitlines():
-        parts = line.split(None, 1)
-        if len(parts) == 2 and parts[0] in SPEECHD_KEYS:
-            system[parts[0]] = parts[1].strip().strip('"')
-    for k, v in values.items():
-        # The same as the system's: nothing of your own to keep.
-        if system.get(k) == str(v):
-            choices.pop(k, None)
-        else:
-            choices[k] = str(v)
-    write_speechd(choices)
+    if speechd_own_file():
+        # Their own file: these settings are changed in it (the last line
+        # for a setting is the one that counts), and the rest of it stays.
+        lines = read(SPEECHD_USER).splitlines()
+        for k, v in values.items():
+            entry = f'{k} "{v}"' if k == "DefaultVoiceType" else f"{k} {v}"
+            at = [i for i, ln in enumerate(lines) if ln.split(None, 1)[:1] == [k]]
+            if at:
+                lines[at[-1]] = entry
+            else:
+                lines.append(entry)
+        with open(SPEECHD_USER, "w") as f:
+            f.write("\n".join(lines) + "\n")
+    else:
+        choices = speechd_choices()
+        system = {}
+        for line in read(SPEECHD_SYSTEM).splitlines():
+            parts = line.split(None, 1)
+            if len(parts) == 2 and parts[0] in SPEECHD_KEYS:
+                system[parts[0]] = parts[1].strip().strip('"')
+        for k, v in values.items():
+            # The same as the system's: nothing of your own to keep.
+            if system.get(k) == str(v):
+                choices.pop(k, None)
+            else:
+                choices[k] = str(v)
+        write_speechd(choices)
     # Restart speech-dispatcher so it reads the change. (pkill -x can't
     # match it: its process name is longer than the 15 letters pkill sees.)
     subprocess.run(["systemctl", "--user", "stop", "speech-dispatcher.service"],
@@ -3933,7 +3956,10 @@ def speechd_voice_label(engine, voice_type):
 
 
 def speechd_refresh():
-    """After an update: rebuild the personal file from the new system one."""
+    """After an update: rebuild the personal file from the new system one.
+    Only a file Sona Manager wrote: the person's own is left as it is."""
+    if speechd_own_file():
+        return
     if os.path.exists(SPEECHD_USER) or os.path.exists(SPEECHD_CHOICES):
         write_speechd(speechd_choices())
 
