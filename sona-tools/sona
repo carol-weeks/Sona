@@ -4551,9 +4551,45 @@ def restore_files(source, log):
         folder = os.path.join(source, candidates[0])
         log(f"Using the backup {candidates[0]}.")
     log("Copying your files back. Files you changed since the backup are kept.")
-    if not run_logged(["rsync", "-a", "--update", folder + "/",
-                       os.path.expanduser("~") + "/"], log):
-        raise RuntimeError("Copying the files back failed.")
+    home = os.path.expanduser("~")
+    done, partly, failed = [], [], []
+    for name in sorted(os.listdir(folder)):
+        # Each folder of the backup by itself, never the backup folder as a
+        # whole: rsync would then give the home folder itself the backup
+        # folder's permissions, and those of a folder on a USB stick let
+        # everyone on the computer in.
+        code = run_logged(["rsync", "-a", "--update", os.path.join(folder, name),
+                           home + "/"], log, codes=True)
+        if code == 0:
+            done.append(name)
+        elif code in (23, 24):
+            # rsync's "some files could not be copied": the rest were.
+            partly.append(name)
+        else:
+            # Go on with the other folders, as the backup does.
+            failed.append(name)
+    return restore_words(done, partly, failed)
+
+
+def restore_words(done, partly, failed):
+    """How copying a backup back went, said as honestly as backup_words
+    says how the backup went. Raises if a whole folder failed."""
+    if not (done or partly or failed):
+        return "That backup is empty, so there was nothing to copy back."
+    said = []
+    if done:
+        said.append(f"Copied back: {', '.join(done)}.")
+    if partly:
+        said.append(f"Copied back in part: {', '.join(partly)}. The Log category lists "
+                    "the files that could not be copied.")
+    if failed:
+        raise RuntimeError(
+            f"Copying {', '.join(failed)} back didn't work. The drive with the backup "
+            "may be unplugged or damaged, or this computer's drive may be full; the Log "
+            "category says what rsync reported. "
+            + (" ".join(said) if said else "Nothing was copied back."))
+    if partly:
+        return "Most of your files are back. " + said[-1]
     return "Your files are back."
 
 
