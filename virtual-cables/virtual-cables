@@ -27,6 +27,11 @@ import sys
 CONFIG_DIR = os.path.expanduser("~/.config/virtual-cables")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "cables.json")
 
+# Seconds to wait for systemctl or pactl. They are run on the window's own
+# thread, so one that never answered would freeze the window, and the
+# screen reader would get nothing out of it.
+TIMEOUT = 3
+
 
 # ---------- storage ----------
 
@@ -124,9 +129,18 @@ def run_feed(inst):
 def feed_unit(cid, fid):
     return f"virtual-cable-feed@{cid}-{fid}.service"
 
+
+def run_cmd(cmd):
+    """Run a command and wait for it, but not for longer than TIMEOUT.
+    One that does not answer in time is stopped and counts as failed."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 1, "", f"{cmd[0]} did not answer.")
+
+
 def sysd(*args):
-    return subprocess.run(["systemctl", "--user", *args],
-                          capture_output=True, text=True)
+    return run_cmd(["systemctl", "--user", *args])
 
 
 def unit(cid, listen=False):
@@ -677,8 +691,11 @@ def run_gui():
 
         # ---------- apps ----------
         def pactl_json(self, what):
+            """A list from pactl, or [] if pactl fails. If it does not answer
+            in time, subprocess.TimeoutExpired is left for the caller: [] would
+            wrongly mean that every program and device has gone."""
             r = subprocess.run(["pactl", "-f", "json", "list", what],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, timeout=TIMEOUT)
             try:
                 return json.loads(r.stdout) if r.returncode == 0 else []
             except ValueError:
@@ -731,12 +748,17 @@ def run_gui():
             return f"{st['app']}, recording from {dev}, {vol_text(st)}"
 
         def poll_apps(self):
-            streams = self.streams()
-            names = {}
-            # sink and source index numbers can overlap, so key by kind
-            for kind, what in (("play", "sinks"), ("rec", "sources")):
-                for d in self.pactl_json(what):
-                    names[(kind, d["index"])] = d.get("description") or d["name"]
+            try:
+                streams = self.streams()
+                names = {}
+                # sink and source index numbers can overlap, so key by kind
+                for kind, what in (("play", "sinks"), ("rec", "sources")):
+                    for d in self.pactl_json(what):
+                        names[(kind, d["index"])] = d.get("description") or d["name"]
+            except subprocess.TimeoutExpired:
+                # The sound system is not answering. Keep the lines as they
+                # are, and ask again at the next poll.
+                return True
             old_info = getattr(self, "stream_info", {})
             self.stream_info = {st["key"]: st for st in streams}
             # is_focus, not has_focus: a line can go away while a dialog or
@@ -839,7 +861,10 @@ def run_gui():
             return f"{d['desc']}, not connected, {vol_text(d)}"
 
         def poll_devices(self):
-            devs = self.input_devices()
+            try:
+                devs = self.input_devices()
+            except subprocess.TimeoutExpired:
+                return  # no answer: keep the lines as they are
             cables = load_cables()
             old_info = getattr(self, "dev_info", {})
             self.dev_info = {d["source"]: d for d in devs}
@@ -970,8 +995,13 @@ def run_gui():
             if not st:
                 self.say("No program selected. Tab to the Apps list first.")
                 return
+            try:
+                devices = self.devices(st["kind"])
+            except subprocess.TimeoutExpired:
+                self.say(f"Could not move {st['app']}: pactl did not answer.")
+                return
             menu = Gtk.Menu()
-            for d in self.devices(st["kind"]):
+            for d in devices:
                 label = d["desc"] + (", current" if d["index"] == st["device"] else "")
                 mi = Gtk.MenuItem(label=label)
                 mi.connect("activate", lambda w, dd=d: GLib.idle_add(
@@ -984,8 +1014,7 @@ def run_gui():
 
         def move_app(self, st, dev):
             cmd = "move-sink-input" if st["kind"] == "play" else "move-source-output"
-            r = subprocess.run(["pactl", cmd, str(st["index"]), dev["name"]],
-                               capture_output=True, text=True)
+            r = run_cmd(["pactl", cmd, str(st["index"]), dev["name"]])
             if r.returncode != 0:
                 self.error(f"Could not move {st['app']}: {r.stderr.strip()}")
                 return
@@ -1067,8 +1096,7 @@ def run_gui():
         def set_volume(self, which, t, pct):
             if pct == t.get("vol"):
                 return
-            r = subprocess.run(["pactl", f"set-{t['vcmd']}-volume", t["vid"], f"{pct}%"],
-                               capture_output=True, text=True)
+            r = run_cmd(["pactl", f"set-{t['vcmd']}-volume", t["vid"], f"{pct}%"])
             if r.returncode != 0:
                 self.say(f"Could not set the volume of {t['label']}: {r.stderr.strip()}")
                 return
@@ -1078,9 +1106,12 @@ def run_gui():
         def update_vol_row(self, which, t):
             if which == "app":
                 names = {}
-                for kind, what in (("play", "sinks"), ("rec", "sources")):
-                    for d in self.pactl_json(what):
-                        names[(kind, d["index"])] = d.get("description") or d["name"]
+                try:
+                    for kind, what in (("play", "sinks"), ("rec", "sources")):
+                        for d in self.pactl_json(what):
+                            names[(kind, d["index"])] = d.get("description") or d["name"]
+                except subprocess.TimeoutExpired:
+                    return  # the next poll that gets an answer corrects the line
                 if t["key"] in self.app_rows:
                     row, lab = self.app_rows[t["key"]]
                     self.set_row(row, lab, self.app_text(t, names))
@@ -1103,8 +1134,7 @@ def run_gui():
             t = self.vol_target(which)
             if not t:
                 return
-            r = subprocess.run(["pactl", f"set-{t['vcmd']}-mute", t["vid"], "toggle"],
-                               capture_output=True, text=True)
+            r = run_cmd(["pactl", f"set-{t['vcmd']}-mute", t["vid"], "toggle"])
             if r.returncode != 0:
                 self.say(f"Could not mute {t['label']}: {r.stderr.strip()}")
                 return
