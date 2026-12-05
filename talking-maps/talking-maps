@@ -544,7 +544,10 @@ def google_weather(key, lat, lon, metric):
             "sunset": fmt_local_time(sun.get("sunsetTime")).split(" ", 1)[-1]
             if sun.get("sunsetTime") else "",
         })
-    return {"now": now, "hours": hours, "days": out_days, "source": "Google Weather"}
+    # The unit goes with the numbers, so that a later change of the Units
+    # setting can't put the wrong name on numbers fetched before it.
+    return {"now": now, "hours": hours, "days": out_days, "source": "Google Weather",
+            "unit": "°C" if metric else "°F"}
 
 
 def open_meteo(lat, lon, metric):
@@ -597,7 +600,8 @@ def open_meteo(lat, lon, metric):
             "sunrise": fmt_hour(dd["sunrise"][i][11:13]).replace(" ", ":" + dd["sunrise"][i][14:16] + " "),
             "sunset": fmt_hour(dd["sunset"][i][11:13]).replace(" ", ":" + dd["sunset"][i][14:16] + " "),
         })
-    return {"now": now, "hours": hours, "days": days, "source": "Open-Meteo"}
+    return {"now": now, "hours": hours, "days": days, "source": "Open-Meteo",
+            "unit": "°C" if metric else "°F"}
 
 
 def get_weather(settings, lat, lon):
@@ -1385,7 +1389,6 @@ def run():
             s, st = self.settings, self.state
             now = time.time()
             today = dt.date.today().isoformat()
-            unit = "°C" if s["metric"] else "°F"
             told = 0
             # What couldn't be checked, as (name, reason), to be said later.
             no_weather, no_alerts, no_traffic = [], [], []
@@ -1421,6 +1424,9 @@ def run():
                 if not w:
                     continue
                 n = w["now"]
+                # The unit these numbers came in. The Units setting may have
+                # changed while they were being fetched.
+                unit = w.get("unit") or ("°C" if s["metric"] else "°F")
                 # Rain: tell when it starts, or is likely within 2 hours.
                 if s["alert_rain"]:
                     r = st["rain"].setdefault(k, {"active": False, "at": 0})
@@ -1443,7 +1449,7 @@ def run():
                 # Sunny: once a day, when it's nice out.
                 if s["alert_sunny"] and st["sunny"].get(k) != today:
                     lo, hi = s["nice_min_f"], s["nice_max_f"]
-                    if s["metric"]:
+                    if unit == "°C":
                         lo, hi = (lo - 32) * 5 / 9, (hi - 32) * 5 / 9
                     dry = all(h["rain_chance"] < 20 for h in w["hours"][:3])
                     hour = dt.datetime.now().hour
@@ -2040,7 +2046,9 @@ def run():
             self.add_page("Weather", box, self.weather_view)
 
         def unit(self):
-            return "°C" if self.s["metric"] else "°F"
+            # The unit the weather on hand was fetched in. The Units setting
+            # may have changed since then.
+            return (self.weather or {}).get("unit") or ("°C" if self.s["metric"] else "°F")
 
         def rain_outlook(self):
             w = self.weather
