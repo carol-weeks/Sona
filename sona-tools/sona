@@ -10303,7 +10303,23 @@ def run_gui(update=False, tab=None):
             name = self.need(self.screen_list, "No screens found.")
             if not name:
                 return
-            self.xrandr(["xrandr", "--output", name, "--primary"])
+            s = next((x for x in screens() if x["name"] == name), None)
+            if not s:
+                self.say(f"{name} isn't there any more.")
+                self.refresh_display()
+                return
+            if not s["on"] or not s["mode"]:
+                # xrandr takes the order for a screen that is off as well,
+                # and the screen that is on then stops being the main one.
+                self.say(f"{name} is off, so it can't be the main screen. Turn it on "
+                         "first.")
+                return
+            r = self.xrandr(["xrandr", "--output", name, "--primary"])
+            if r is None or r.returncode != 0:
+                self.say("That didn't work: "
+                         + ((r.stderr.strip() if r else "") or "the screen refused it")
+                         + ". Nothing changed.")
+                return
             try:
                 save_screens(screens())
             except OSError:
@@ -10316,8 +10332,12 @@ def run_gui(update=False, tab=None):
             q = Gtk.MessageDialog(transient_for=self, modal=True,
                                   message_type=Gtk.MessageType.QUESTION,
                                   buttons=Gtk.ButtonsType.NONE, text=text)
-            q.add_button("_Keep", Gtk.ResponseType.YES)
+            # Go back comes first, so it has the focus and is what Enter
+            # presses, as No is in the other questions. An Enter too many
+            # must not keep a picture that nobody has checked.
             q.add_button("_Go back", Gtk.ResponseType.NO)
+            q.add_button("_Keep", Gtk.ResponseType.YES)
+            q.set_default_response(Gtk.ResponseType.NO)
             timer = GLib.timeout_add_seconds(
                 seconds, lambda: q.response(Gtk.ResponseType.NO) or False)
             answer = q.run()
