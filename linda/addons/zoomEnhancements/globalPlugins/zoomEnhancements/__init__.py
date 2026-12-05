@@ -46,7 +46,7 @@ from . import patterns
 
 CATEGORY = "Zoom Enhancements"
 APP_NAME = "zoom"
-#: The modes, in the order Linda+Shift+Z goes through them, and what each is called.
+#: The modes, in the order Linda+Alt+Shift+Z goes through them, and what each is called.
 MODES = ["all", "custom", "beep", "off"]
 MODE_NAMES = {
 	"all": "Speak all Zoom alerts",
@@ -462,10 +462,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			log.debugWarning("zoomEnhancements: could not write the event log", exc_info=True)
 
 	# --- Keys ---
+	# An add-on's key is found before Linda's own command on the same key, in every program. So none of
+	# these may be a key Linda uses in either keyboard layout: Linda+Shift+Z and Linda+Shift+A, which these
+	# first had, are sleep mode and "say all from the review cursor" in the laptop layout, the one Sona
+	# starts Linda with.
 
 	@script(
 		description="Switches what is done with Zoom meeting alerts: speak all, speak the kinds you chose, beep, or off.",
-		gesture="kb:NVDA+shift+z",
+		gesture="kb:NVDA+alt+shift+z",
 	)
 	def script_cycleMode(self, gesture):
 		settings = _settings()
@@ -493,7 +497,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@script(
 		description="Moves to Zoom's Admit button for someone in the waiting room.",
-		gesture="kb:NVDA+shift+a",
+		gesture="kb:NVDA+alt+shift+a",
 	)
 	def script_focusPopup(self, gesture):
 		if not self.tellWatcher("focus-admit"):
