@@ -230,10 +230,12 @@ hear, the computer seems dead.
 
 - When the live USB starts on a computer with more than one output, and
   the first time you log in on one after installing, Sona goes through
-  the outputs one at a time. On each it plays a chime and says "Press
-  Enter to use this sound card", and waits a few seconds. Press Enter
-  when you hear it, or Escape to keep the sound as it was. It goes round
-  three times, then leaves things as they were.
+  the outputs one at a time. It first says "Choose a sound card. Escape
+  leaves the sound as it was." Then, on each output, it plays a chime
+  and says "Press Enter to use this sound card", and waits a few
+  seconds. Press Enter when you hear it, or Escape to keep the sound as
+  it was. It goes round three times, then leaves things as they were.
+  Only sound cards are offered: a virtual cable is not one of them.
 - After you have chosen, it does not ask again at every log in. It asks
   only when a sound output appears that was never there before (a new
   USB headset, say), or when the one you chose is gone. To stop it asking
@@ -375,9 +377,11 @@ names, mute and video in that list. With it closed you still hear who
 joins and leaves, but not their state, and not someone giving up in the
 waiting room.
 
-- Linda+Shift+A: go to the Admit button for someone in the waiting room.
-- Linda+Shift+Z: switch between speaking all Zoom alerts, speaking only
-  the kinds you chose, a beep, and off.
+- Linda+Alt+Shift+A: go to the Admit button for someone in the waiting
+  room. From another program's window it tells you to go to the Zoom
+  window and press Space.
+- Linda+Alt+Shift+Z: switch between speaking all Zoom alerts, speaking
+  only the kinds you chose, a beep, and off.
 - Linda+Alt+Z: the last Zoom alert. Pressed twice, the recent ones in a
   window you can read with the arrow keys.
 - Linda+Control+Shift+Z: the Zoom Enhancements settings, also in Linda's

@@ -39,6 +39,7 @@ What watch remembers is kept in ~/.config/sona/wifi.json.
 """
 
 import contextlib
+import grp
 import io
 import json
 import os
@@ -424,6 +425,11 @@ def transfer_rate(upload, first, biggest, most, seconds):
         if not got or len(got) < 4:
             break
         code, count, total, begun = got
+        # Bytes are whole numbers. curl's come back as 500000.0, and left
+        # that way they made the size of a later piece 9500000.0, which
+        # can't be the length of anything: the upload test crashed on
+        # every fast connection.
+        count = int(count)
         took = total - begun
         # A whole piece needs the server's yes (200) and all of its bytes. A
         # piece cut off at the time limit counts for what got through.
@@ -545,6 +551,29 @@ def drops(minutes=60):
     return found
 
 
+def how_long(found):
+    """", for up to 12 seconds", from the drops that have ended. One that
+    has not ended has no length yet. (It used to count as 0 seconds, and
+    Wi-Fi that was still off was said to have dropped "for up to 0
+    seconds".)"""
+    ended = [d["seconds"] for d in found if d["seconds"] is not None]
+    return f", for up to {max(ended)} seconds" if ended else ""
+
+
+def can_read_messages():
+    """Whether this account may read the system's messages, where
+    wpa_supplicant's are: an administrator's may (and the groups
+    systemd-journal and adm). Anyone else is simply shown nothing by
+    journalctl, which looked like "no drops"."""
+    names = set()
+    for gid in os.getgroups():
+        try:
+            names.add(grp.getgrgid(gid).gr_name)
+        except KeyError:
+            pass
+    return os.geteuid() == 0 or bool(names & {"wheel", "systemd-journal", "adm"})
+
+
 def choices_for(device, base):
     """What to offer for a network that keeps dropping trying 6 GHz:
     "6" first if this computer can use 6 GHz and the network has a
@@ -559,16 +588,21 @@ def choices_for(device, base):
 
 
 def check():
+    if not can_read_messages():
+        print("This account can't read the system's messages, so Sona can't tell whether "
+              "Wi-Fi dropped. An administrator's account can.")
+        return 1
     found = drops(60)
     if not found:
         print("No Wi-Fi drops from 6 GHz in the last hour.")
         return 0
-    longest = max((d["seconds"] or 0) for d in found)
     networks = sorted({d["ssid"] for d in found})
     times = "once" if len(found) == 1 else f"{len(found)} times"
-    text = (f"In the last hour Wi-Fi dropped {times}, for up to {longest} "
-            f"seconds, trying the 6 GHz band of {' and '.join(networks)}.")
+    text = (f"In the last hour Wi-Fi dropped {times}{how_long(found)}, "
+            f"trying the 6 GHz band of {' and '.join(networks)}.")
     device, name = wifi_device()
+    if found[-1]["seconds"] is None and not name:
+        text += " It has not come back yet."
     base = base_of(name or "")
     if name and ssid_of(base) in networks and setting(base, "802-11-wireless.band"):
         text += (f" {ssid_of(base)} is now set to {band_words(base)}, so that shouldn't "
@@ -618,21 +652,20 @@ def offer(ssid, found, options):
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk
 
-    longest = max((d["seconds"] or 0) for d in found)
     stay = options[-1]
     d = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION,
                           buttons=Gtk.ButtonsType.NONE,
                           text="Your Wi-Fi keeps dropping.")
     d.set_title("Wi-Fi keeps dropping")
     if "6" in options:
-        why = (f"In the last hour, Wi-Fi on {ssid} went off {len(found)} times, for up to "
-               f"{longest} seconds, as it tried the network's 6 GHz band. 6 GHz "
+        why = (f"In the last hour, Wi-Fi on {ssid} went off {len(found)} times"
+               f"{how_long(found)}, as it tried the network's 6 GHz band. 6 GHz "
                "needs WPA3 security, and this network is saved with the older WPA2. "
                "Sona can set it up to use 6 GHz, the fastest band, with WPA3, and "
                f"{stay} GHz when 6 GHz is out of reach. Or it can stay on {stay} GHz.")
     else:
-        why = (f"In the last hour, Wi-Fi on {ssid} went off {len(found)} times, for up to "
-               f"{longest} seconds, each time it tried the network's 6 GHz band, which "
+        why = (f"In the last hour, Wi-Fi on {ssid} went off {len(found)} times"
+               f"{how_long(found)}, each time it tried the network's 6 GHz band, which "
                f"this computer can't use. Staying on {stay} GHz stops that.")
     d.format_secondary_text(why + " You can change it at any time in Sona Manager, in "
                             "Network and Wi-Fi, with Wi-Fi band.")

@@ -10,6 +10,11 @@
 # settings in MATE's Control Center as normal, but the ones written here go
 # back to these values at the next rebuild. To keep a change for good, change
 # it here instead.
+#
+# What is a matter of taste is not written there: the look of the desktop,
+# the screensaver and screen lock, Num Lock, and the sounds. Those are set
+# once for a new account ("desktopDefaults" and "soundPackDefault" further
+# down) and then left alone, so what someone chose stays through updates.
 
 { pkgs, lib, ... }:
 
@@ -86,19 +91,13 @@ in
   home.packages = [ sona-sounds ] ++ soundPacks;
 
   dconf.settings = {
-    # ===== The XP look =====
+    # ===== Accessibility =====
 
+    # The XP look is not here: it is where a new account starts, and after
+    # that the look is the person's own choice (desktopDefaults below).
     "org/mate/desktop/interface" = {
-      # Windows XP Luna for buttons, menus and windows' insides.
-      gtk-theme = "Windows XP Luna";
-      # Windows XP icons.
-      icon-theme = "Windows XP";
       # Keeps programs readable by screen readers.
       accessibility = true;
-    };
-    # Luna window borders and title bars. Marco is MATE's window manager.
-    "org/mate/marco/general" = {
-      theme = "Windows XP Luna";
     };
 
     # ===== Sounds =====
@@ -172,15 +171,8 @@ in
       www = "<Primary><Alt>w";
       home = "<Primary><Shift><Alt>h";
     };
-    # No screensaver and no screen lock.
-    "org/mate/screensaver" = {
-      idle-activation-enabled = false;
-      lock-enabled = false;
-    };
-    # Num Lock starts off.
-    "org/mate/desktop/peripherals/keyboard" = {
-      numlock-state = "off";
-    };
+    # No screensaver, no screen lock and Num Lock off are where a new
+    # account starts, not rules (desktopDefaults below).
 
     # ===== Log out, restart and shut down =====
     # Make sure nothing has hidden Log Out, Switch User or Shut Down from
@@ -324,6 +316,50 @@ in
   # the bus goes away (see sona-dconf at the top of this file).
   home.activation.noFileHelpers = lib.hm.dag.entryBefore [ "dconfSettings" ] ''
     export GIO_USE_VFS=local
+  '';
+
+  # ===== The look, the screen lock and Num Lock: set once, then yours =====
+
+  # A new account starts with the Windows XP look (Luna for buttons, menus,
+  # window borders and title bars, and the XP icons), no screensaver, no
+  # screen lock, and Num Lock off. These are starting points. Once an
+  # account has a value for one of them it is left alone, so a look someone
+  # chose (a high-contrast theme, for someone with low vision), a screen
+  # lock they switched on, or Num Lock left on stays through every update.
+  #
+  # They used to be written at every update, which put Sona's choices back
+  # over the person's own. The first update after that stopped, Home
+  # Manager clears them (it clears whatever it no longer writes). So what
+  # each one is gets remembered before Home Manager's step and put back
+  # after it: nobody's desktop changes by the change itself, not even for
+  # someone who had just picked another look.
+  home.activation.desktopRemember = lib.hm.dag.entryBefore [ "dconfSettings" ] ''
+    declare -A sonaWas=()
+    for key in \
+        /org/mate/desktop/interface/gtk-theme \
+        /org/mate/desktop/interface/icon-theme \
+        /org/mate/marco/general/theme \
+        /org/mate/screensaver/idle-activation-enabled \
+        /org/mate/screensaver/lock-enabled \
+        /org/mate/desktop/peripherals/keyboard/numlock-state; do
+      sonaWas[$key]=$(${sona-dconf} read "$key")
+    done
+  '';
+  home.activation.desktopDefaults = lib.hm.dag.entryAfter [ "dconfSettings" ] ''
+    # once KEY VALUE: if KEY has no value, give it the one it had before
+    # this update, or else VALUE, where a new account starts.
+    once() {
+      ${sona-dconf} default "$1" "''${sonaWas[$1]:-$2}"
+    }
+    once /org/mate/desktop/interface/gtk-theme "'Windows XP Luna'"
+    once /org/mate/desktop/interface/icon-theme "'Windows XP'"
+    # Marco is MATE's window manager.
+    once /org/mate/marco/general/theme "'Windows XP Luna'"
+    once /org/mate/screensaver/idle-activation-enabled false
+    once /org/mate/screensaver/lock-enabled false
+    once /org/mate/desktop/peripherals/keyboard/numlock-state "'off'"
+    unset -f once
+    unset sonaWas
   '';
 
   # A new account starts with the Oxygen sound pack. Once a pack is picked,
