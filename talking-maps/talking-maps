@@ -3091,12 +3091,23 @@ def run():
             p = {k: f.get(k, "") for k in ("address", "lat", "lon", "city", "state", "zip",
                                            "country")}
             p["name"] = name
-            self.s["places"] = [x for x in self.s["places"] if x["name"] != name]
+            # A different place may already have this name: two addresses in
+            # one city both get the city's name when none is typed. Keep
+            # both. Saving a place must never drop another one unasked.
+            note = ""
+            old = next((x for x in self.s["places"] if x["name"] == name), None)
+            if old and place_key(old) != place_key(p):
+                n = 2
+                while any(x["name"] == f"{name} {n}" for x in self.s["places"]):
+                    n += 1
+                p["name"] = f"{name} {n}"
+                note = f" {name} is already a saved place, so this one is called {p['name']}."
+            self.s["places"] = [x for x in self.s["places"] if x["name"] != p["name"]]
             self.s["places"].append(p)
             self.s["current"] = len(self.s["places"]) - 1
             self.app.save()
             self.fill_locations()
-            self.say(f"Saved {name}: {p['address']}. Getting its weather.")
+            self.say(f"Saved {p['name']}: {p['address']}.{note} Getting its weather.")
             self.place_changed()
             self.app.check_all()
 
