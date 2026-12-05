@@ -10740,7 +10740,10 @@ def run_gui(update=False, tab=None):
         def refresh_bluetooth(self, then=None):
             def read():
                 adapter = bt_adapter()
-                return adapter, (bt_devices() if adapter else [])
+                try:
+                    return adapter, (bt_devices() if adapter else [])
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("it took too long.") from None
 
             def done(result, error):
                 if error:
@@ -10769,17 +10772,42 @@ def run_gui(update=False, tab=None):
                     then()
             self.background(read, done)
 
-        def bt_run(self, start, steps, done_text):
-            """Run bluetoothctl steps in the background, saying how it went."""
+        def bt_run(self, start, steps, done_text, look_for=None):
+            """Run bluetoothctl steps in the background, saying how it went.
+            look_for: the address of a device that isn't paired yet, to
+            search for again first if Bluetooth has forgotten it."""
             self.say(start)
 
             def run():
+                if look_for:
+                    # Bluetooth forgets a device that isn't paired half a
+                    # minute after it last heard from it. That is often
+                    # before someone has read down the list and pressed
+                    # Enter, and pairing then fails with "not available".
+                    # A new search, as long as the one Search for devices
+                    # makes, finds it again if it is still in pairing mode.
+                    try:
+                        if "not available" in bt("info", look_for, timeout=8).stdout:
+                            again = "Looking for it again first. This takes 10 seconds."
+                            GLib.idle_add(lambda: self.say(again) and False)
+                            bt("--timeout", "10", "scan", "on", timeout=20)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass    # the steps below say what is wrong
                 for args in steps:
-                    r = bt(*args, timeout=40)
+                    try:
+                        r = bt(*args, timeout=40)
+                    except subprocess.TimeoutExpired:
+                        raise RuntimeError("it took too long.") from None
                     text = (r.stdout + r.stderr)
                     if r.returncode != 0 or "Failed" in text or "not available" in text:
-                        reason = next((l.strip() for l in text.splitlines()
-                                       if "Failed" in l or "rror" in l), "it didn't work")
+                        if "No default controller" in text:
+                            reason = "this computer's Bluetooth wasn't found."
+                        elif "not available" in text:
+                            reason = ("the device can't be found any more. Put it in "
+                                      "pairing mode, then use Search for devices again.")
+                        else:
+                            reason = next((l.strip() for l in text.splitlines()
+                                           if "Failed" in l or "rror" in l), "it didn't work")
                         raise RuntimeError(reason)
                 return done_text
 
@@ -10807,7 +10835,7 @@ def run_gui(update=False, tab=None):
                 self.bt_run(f"Pairing with {name}. If it shows or asks for a code, "
                             "answer it on the device and in the window that opens.",
                             [("pair", address), ("trust", address), ("connect", address)],
-                            f"{name} is paired and connected.")
+                            f"{name} is paired and connected.", look_for=address)
             else:
                 self.bt_run(f"Connecting {name}.", [("connect", address)],
                             f"{name} is connected.")
