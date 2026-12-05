@@ -40,6 +40,7 @@ come from SAS, the Stormux Assistance System, by Storm Dragon
 this program as SAS-LICENSE.txt).
 """
 
+import ctypes
 import datetime
 import json
 import os
@@ -274,6 +275,87 @@ def stop(process):
             pass
 
 
+# Whatever ends the administrator's part, it clears up after itself, as it
+# does when its input closes (the End button): the computer shutting down
+# (SIGTERM), the terminal it was started from being closed (SIGHUP), and
+# Control+C and Control+\ typed there.
+ENDINGS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT)
+
+
+def end_now(*_):
+    raise KeyboardInterrupt
+
+
+def with_session():
+    """For the login service and the tunnel, as each one starts: a session
+    of its own, and an end when this program ends, however it ends, even
+    killed. Without that, a helper who was connected would stay connected,
+    with nothing left to end it or to count the four hours."""
+    libc = ctypes.CDLL(None)
+    parent = os.getpid()
+
+    def first():
+        os.setsid()
+        libc.prctl(1, signal.SIGTERM)       # PR_SET_PDEATHSIG
+        if os.getppid() != parent:          # it ended in this very moment
+            os._exit(1)
+    return first
+
+
+def started(pid):
+    """When that process started, as the system counts it. With its number,
+    this tells one process from every other."""
+    with open(f"/proc/{pid}/stat") as f:
+        return f.read().rpartition(")")[2].split()[19]
+
+
+def session_running():
+    """Whether the help session that left its number in RUN is still
+    there. The number alone is no proof: once that session is gone, another
+    program may be given the same number. So when it started is kept too."""
+    try:
+        with open(os.path.join(RUN, "pid")) as f:
+            pid, _, since = f.read().partition(" ")
+        now = started(int(pid))
+    except (OSError, ValueError, IndexError):
+        return False
+    return not since or now == since
+
+
+def left_behind():
+    """Stops login services and tunnels of help sessions that are no longer
+    running. None should outlive its session (see with_session), but one
+    that did would let a helper stay, so every new session looks."""
+    marks = {"sshd": "HostKey=" + os.path.join(RUN, "host_key"),
+             "ssh": os.path.join(RUN, "client_key")}
+    found = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+                continue
+            with open(f"/proc/{pid}/comm") as f:
+                name = f.read().strip()
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                words = f.read().replace(b"\0", b" ").decode("utf-8", "replace").split()
+        except OSError:
+            continue
+        if marks.get(name) in words:
+            found.append(int(pid))
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in found:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        for _ in range(20):
+            found = [pid for pid in found if os.path.exists(f"/proc/{pid}")]
+            if not found:
+                return
+            time.sleep(0.1)
+
+
 def session():
     """Runs as root. Reads the request (one JSON line) on standard input,
     and stays until that input closes. Says what happens on standard
@@ -286,22 +368,22 @@ def session():
         return 1
     conf = settings()
     request = json.loads(sys.stdin.readline() or "{}")
-    if os.path.exists(os.path.join(RUN, "pid")):
-        try:
-            os.kill(int(open(os.path.join(RUN, "pid")).read()), 0)
-            out("FAILED A help session is already running on this computer.")
-            return 1
-        except (OSError, ValueError):
-            pass
+    if session_running():
+        out("FAILED A help session is already running on this computer.")
+        return 1
+    left_behind()
     shutil.rmtree(RUN, ignore_errors=True)
     os.makedirs(RUN, mode=0o700)
     with open(os.path.join(RUN, "pid"), "w") as f:
-        f.write(str(os.getpid()))
+        f.write(f"{os.getpid()} {started(os.getpid())}")
     # Whose desktop this is, for a helper who asks for Linda Remote.
     with open(os.path.join(RUN, "user"), "w") as f:
         f.write(os.environ.get("SUDO_USER", ""))
     sshd = tunnel = None
-    signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
+    for s in ENDINGS:
+        signal.signal(s, end_now)
+    # Control+Z would only freeze this part, with the tunnel still open.
+    signal.signal(signal.SIGTSTP, signal.SIG_IGN)
     try:
         host_key = os.path.join(RUN, "host_key")
         subprocess.run([tool("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-C", "sona-assist",
@@ -339,7 +421,7 @@ def session():
         for k, v in options.items():
             command += ["-o", f"{k}={v}"]
         sshd = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                start_new_session=True)
+                                preexec_fn=with_session())
         for _ in range(50):
             try:
                 socket.create_connection(("127.0.0.1", port), timeout=1).close()
@@ -371,7 +453,7 @@ def session():
                  "-R", f"127.0.0.1:{remote}:127.0.0.1:{port}",
                  f"{conf['user']}@{conf['host']}"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, start_new_session=True) if client_key_ready() else None
+                text=True, preexec_fn=with_session()) if client_key_ready() else None
             if tunnel is None:
                 reason = "this Sona's key for the help server is missing."
                 break
@@ -435,6 +517,13 @@ def session():
     except KeyboardInterrupt:
         return 0
     finally:
+        # Nothing interrupts the clearing up: a second signal must not
+        # leave half of it undone.
+        for s in ENDINGS:
+            signal.signal(s, signal.SIG_IGN)
+        # The way in closes first. Whatever takes longer comes after.
+        stop(tunnel)
+        stop(sshd)
         # If the helper switched Linda Remote on, it goes off with the
         # session.
         if os.path.exists(os.path.join(RUN, "desktop")):
@@ -447,8 +536,6 @@ def session():
                         sys.stdout = saved
             except Exception:  # noqa: BLE001
                 pass
-        stop(tunnel)
-        stop(sshd)
         shutil.rmtree(RUN, ignore_errors=True)
         out("ENDED")
 
