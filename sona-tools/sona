@@ -3878,12 +3878,17 @@ def set_speechd(values):
         write_speechd(choices)
     # Restart speech-dispatcher so it reads the change. (pkill -x can't
     # match it: its process name is longer than the 15 letters pkill sees.)
-    subprocess.run(["systemctl", "--user", "stop", "speech-dispatcher.service"],
-                   capture_output=True)
-    subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "bin/speech-dispatcher"],
-                   capture_output=True)
-    subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "speech-dispatcher-modules/sd_"],
-                   capture_output=True)
+    # Each step gets ten seconds at most. This runs in Sona Manager's
+    # window itself, and a speech-dispatcher that hangs as it stops (the
+    # system waits a minute and a half for it) held the window all that
+    # time, silent.
+    for cmd in (["systemctl", "--user", "stop", "speech-dispatcher.service"],
+                ["pkill", "-u", str(os.getuid()), "-f", "bin/speech-dispatcher"],
+                ["pkill", "-u", str(os.getuid()), "-f", "speech-dispatcher-modules/sd_"]):
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 SPEECHD_VOICE_TYPES = ["MALE1", "MALE2", "MALE3", "FEMALE1", "FEMALE2", "FEMALE3",
@@ -3972,8 +3977,12 @@ def speechd_say(text, **trying):
         subprocess.Popen(["spd-say", text])
         return
     sd = dict(speechd_settings(), **{k: str(v) for k, v in trying.items()})
-    # Stop a preview that is still talking, so they don't pile up.
-    subprocess.run(["spd-say", "-C"], capture_output=True)
+    # Stop a preview that is still talking, so they don't pile up. (Not
+    # for longer than five seconds: this, too, runs in the window itself.)
+    try:
+        subprocess.run(["spd-say", "-C"], capture_output=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
     subprocess.Popen(["spd-say", "-o", sd["DefaultModule"],
                       "-t", sd["DefaultVoiceType"].lower(),
                       "-r", str(int(float(sd["DefaultRate"]))),
