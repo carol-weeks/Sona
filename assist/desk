@@ -25,12 +25,14 @@ checked field by field, never run, and only ever written out as JSON.
 The idea comes from Storm Dragon's SAS (git.stormux.org/storm/sas).
 """
 
+import fcntl
 import json
 import os
 import re
 import secrets
 import select
 import shlex
+import signal
 import socket
 import sys
 import time
@@ -73,11 +75,57 @@ def tunnel_is_up(port):
         return False
 
 
-def waiting():
+def read(ident):
+    """The request with this number, or None."""
     try:
-        return sorted(n[:-5] for n in os.listdir(REQUESTS) if n.endswith(".json"))
+        with open(os.path.join(REQUESTS, ident + ".json")) as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def forget(ident):
+    for end in (".json", ".accepted"):
+        try:
+            os.remove(os.path.join(REQUESTS, ident + end))
+        except OSError:
+            pass
+
+
+def left_behind(ident):
+    """Whether a request has lost its owner: the desk client that wrote it
+    is gone without removing it (the server was restarted, or it was
+    killed). Its owner keeps the file locked for as long as it lives, so a
+    file that can be locked here has none. A request written by a desk
+    from before this was done is not locked; that one goes by its age."""
+    try:
+        fd = os.open(os.path.join(REQUESTS, ident + ".json"), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        if not (read(ident) or {}).get("held"):
+            return time.time() - os.fstat(fd).st_mtime > MAX_SECONDS + 600
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False                # locked: its owner is alive
+    finally:
+        os.close(fd)
+
+
+def waiting():
+    """The numbers of the requests that are waiting. Whatever was left
+    behind is cleared away on the way, so that it is not shown to helpers
+    for ever, nor counted until nobody else may ask."""
+    try:
+        idents = sorted(n[:-5] for n in os.listdir(REQUESTS) if n.endswith(".json"))
     except OSError:
         return []
+    for ident in idents:
+        if left_behind(ident):
+            forget(ident)
+    return [i for i in idents if os.path.exists(os.path.join(REQUESTS, i + ".json"))]
 
 
 def client():
@@ -118,9 +166,11 @@ def client():
     path = os.path.join(REQUESTS, ident + ".json")
     accepted = os.path.join(REQUESTS, ident + ".accepted")
     try:
+        # Locked before it is there to be seen, and for as long as this
+        # program lives, however it ends: see left_behind().
         fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(request, f)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.write(fd, json.dumps(dict(request, held=True)).encode())
         os.replace(path + ".new", path)
         say("queued " + ident)
         told = False
@@ -154,11 +204,10 @@ def watch():
     while True:
         now = set(waiting())
         for ident in sorted(now - known):
-            try:
-                with open(os.path.join(REQUESTS, ident + ".json")) as f:
-                    request = json.load(f)
-            except (OSError, ValueError):
+            request = read(ident)
+            if request is None:
                 continue
+            request.pop("held", None)       # the desk's own note
             request["event"] = "new"
             say(json.dumps(request))
             known.add(ident)
@@ -199,6 +248,10 @@ def main():
     # In authorized_keys, a Sona computer's key is tied to "desk client"
     # and a helper's key to "desk helper", so neither can run anything
     # else. A helper says which of watch and accept it wants.
+    # Told to go (the server is restarting, say): leave by the door, so
+    # that a request is removed on the way out.
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, lambda *a: sys.exit(0))
     args = sys.argv[1:]
     if args == ["helper"]:
         args = asked()
