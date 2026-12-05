@@ -3716,6 +3716,12 @@ def run_gui():
                                                  headers={"User-Agent": AGENT})
                     with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
                         shutil.copyfileobj(r, f, 1 << 20)
+                        # A connection that closes early just ends the
+                        # copy, with no error. Only the length that was
+                        # promised shows the file isn't all there.
+                        size = r.headers.get("Content-Length") or ""
+                        if size.isdecimal() and f.tell() < int(size):
+                            raise OSError("the download stopped before the end")
                     os.replace(part, path)
                     error = None
                 except Exception as e:  # noqa: BLE001  (a bad address, too, is said)
