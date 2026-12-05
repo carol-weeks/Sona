@@ -60,6 +60,23 @@ class Keyring:
         return self.call(SERVICE, "org.freedesktop.DBus.Properties", "Get",
                          GLib.Variant("(ss)", (SERVICE_IFACE, "Collections")))[0]
 
+    def has_login_keyring(self):
+        """Whether there is already a keyring for programs to save into.
+
+        Not only the one called "login", which is made when a password is
+        typed at login. The one create_blank_login makes below is called
+        "Login" after its label, with a capital L. Looking for "login"
+        alone never found that one, so a new account got another empty
+        keyring at every login, and each became the one programs save into.
+        So this also asks which keyring that is (the "default" one), and
+        whether it is really there."""
+        there = self.collections()
+        if LOGIN in there:
+            return True
+        default = self.call(SERVICE, SERVICE_IFACE, "ReadAlias",
+                            GLib.Variant("(s)", ("default",)))[0]
+        return default != "/" and default in there
+
     def create_blank_login(self):
         path = self.call(SERVICE, INTERNAL, "CreateWithMasterPassword", GLib.Variant(
             "(a{sv}(oayays))",
@@ -155,7 +172,7 @@ def main():
         return 2
     try:
         keyring = Keyring()
-        if LOGIN not in keyring.collections():
+        if not keyring.has_login_keyring():
             # A new account: make the login keyring now, with a blank
             # password, before a program asks you to choose one.
             keyring.create_blank_login()
