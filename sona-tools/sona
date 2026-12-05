@@ -4805,7 +4805,7 @@ def restore_checked(folder, log):
         for name, entry in settings.items():
             item = setting_info(name)
             if name in NOT_RESTORED:
-                log(f"Skipped the setting {name}: it belongs to the other computer.")
+                log(f"Skipped the setting {name}: this computer keeps its own.")
             elif item is None or not isinstance(entry, dict) or "value" not in entry:
                 log(f"Skipped the setting {name}: this Sona has no setting called that.")
             else:
@@ -4815,6 +4815,14 @@ def restore_checked(folder, log):
                 except RuntimeError:
                     log(f"Skipped the setting {name}: its saved value isn't one it "
                         "can have.")
+        # This computer keeps its own name and its own automatic-login
+        # person. Skipping the saved ones is not enough for that: the file
+        # made here takes the place of this computer's, so what this
+        # computer has for them is carried over into it.
+        here = load_json(SETTINGS_FILE, {})
+        for name in NOT_RESTORED:
+            if isinstance(here, dict) and name in here:
+                data[name] = here[name]
         out[SETTINGS_FILE] = json.dumps(data, indent=2, sort_keys=True) + "\n"
     return out
 
