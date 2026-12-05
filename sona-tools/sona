@@ -6657,7 +6657,10 @@ def run_gui(update=False, tab=None):
             vbox.pack_start(menubar, False, False, 0)
             menubar.append(self.make_menu("_Actions", [
                 ("_Find Programs", self.focus_find, "<Control>f", accel),
-                ("_Install Selected Program", self.add_selected, "Return", None),
+                # The same as the Install picked programs button, which
+                # asks first. (This used to install the selected search
+                # result at once, picked or not, whatever page was open.)
+                ("_Install Picked Programs", self.install_picked, "<Control>Return", None),
                 ("_Try Selected Program", self.try_selected, "t", None),
                 ("_Uninstall Selected Program", self.remove_selected, "Delete", None),
                 (None, None, None, None),
@@ -7557,22 +7560,18 @@ def run_gui(update=False, tab=None):
                 return False
             return True
 
-        def add_selected(self):
-            name = self.selected(self.results)
-            if not name:
-                self.say("Search for a program and pick one in the results first.")
-                return
-            if name.startswith("flatpak:"):
-                app = name.removeprefix("flatpak:")
-                self.work(f"Installing {app} from Flathub.",
-                          lambda log: flatpak_add(app, log))
-                return
-            if not self.need_installed():
-                return
-            self.work(f"Installing {name}. You may be asked for your password.",
-                      self.as_root(["add", name]))
-
         def remove_selected(self):
+            # From the Actions menu this can be asked on any page. It used
+            # to take the line selected in Installed Programs whatever page
+            # was open: on Popular Software it spoke about another program.
+            here = self.current_id()
+            if here == "popular":
+                self.popular_uninstall()
+                return
+            if here != "installed":
+                self.say("Go to Installed Programs or Popular Software and select "
+                         "the program first.")
+                return
             if not self.free():
                 return
             name = self.selected(self.mine)
@@ -7602,7 +7601,16 @@ def run_gui(update=False, tab=None):
                           self.as_root(["remove", name]))
 
         def try_selected(self):
+            # From the Actions menu this can be asked on any page: it works
+            # on the list of the page that is open.
             here = self.current_id()
+            if here == "popular":
+                self.popular_try()
+                return
+            if here not in ("find", "installed"):
+                self.say("Go to Find New Software, Popular Software or Installed "
+                         "Programs and select a program first.")
+                return
             name = self.selected(self.mine if here == "installed" else self.results)
             if not name:
                 self.say("Pick a program first.")
