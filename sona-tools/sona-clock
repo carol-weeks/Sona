@@ -785,7 +785,13 @@ def window():
             except ValueError:
                 speak("That isn't a number of minutes.")
                 return
-            if minutes <= 0:
+            # "inf" and "nan" count as numbers too, and are no number of
+            # minutes: once saved, such a timer kept this window from ever
+            # opening again. And 0 or less used to close the box without a
+            # word.
+            if not math.isfinite(minutes) or not 0 < minutes <= 1440:
+                speak("Type a number of minutes: more than 0, and 1440 at most, which is "
+                      "one day.")
                 return
             label = self.ask_text("Timer name", "_Name (optional, for example Pizza):") or ""
             with changing():
