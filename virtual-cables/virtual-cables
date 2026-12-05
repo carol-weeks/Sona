@@ -95,10 +95,21 @@ def spa_str(s):
 
 # ---------- runners (called by systemd) ----------
 
+# What a runner exits with when its cable or feed is not in cables.json.
+# The three units name it in RestartPreventExitStatus. Without that, a unit
+# left behind by a deleted cable is started again every 2 seconds for ever.
+EXIT_UNKNOWN = 78
+
+
+def unknown(what):
+    print(what, file=sys.stderr)
+    sys.exit(EXIT_UNKNOWN)
+
+
 def run_cable(cid):
     c = find_cable(load_cables(), cid)
     if not c:
-        sys.exit(f"no cable with id {cid}")
+        unknown(f"no cable with id {cid}")
     base, name = c["node"], c["name"]
     cap = (f"node.name={base}_input node.description={spa_str(name + ' Input')} "
            f"media.class=Audio/Sink audio.position=[FL,FR] priority.session=100")
@@ -111,7 +122,7 @@ def run_cable(cid):
 def run_listen(cid):
     c = find_cable(load_cables(), cid)
     if not c:
-        sys.exit(f"no cable with id {cid}")
+        unknown(f"no cable with id {cid}")
     base, name = c["node"], c["name"]
     cap = (f"node.name={base}_listen_in node.description={spa_str('Listen to ' + name)} "
            f"stream.capture.sink=true target.object={base}_input node.passive=true "
@@ -135,7 +146,7 @@ def run_feed(inst):
     c = find_cable(load_cables(), cid)
     f = find_feed(c, fid) if c else None
     if not f:
-        sys.exit(f"no feed {inst}")
+        unknown(f"no feed {inst}")
     base = c["node"]
     tag = f"vcfeed_{cid}_{fid}"
     desc = spa_str(f"{f['desc']} into {c['name']}")
