@@ -466,7 +466,9 @@ def parse_feed(data):
     Each episode: {"id", "title", "url", "date", "when", "length", "notes"}."""
     import xml.etree.ElementTree as ET
     from email.utils import parsedate_to_datetime
-    root = ET.fromstring(data)
+    # Some sites send a blank line or two before the feed begins, which
+    # the parser won't take: nothing may come before "<?xml".
+    root = ET.fromstring(data.lstrip())
     channel = next((c for c in root.iter() if local(c.tag) in ("channel", "feed")), root)
     title = child_text(channel, "title") or "Untitled podcast"
     author = child_text(channel, "author")
