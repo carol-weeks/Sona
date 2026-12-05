@@ -245,6 +245,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if category == "status":
 			ui.message(text)
 			return
+		if category == "admitFocused":
+			# The watcher put the focus on Zoom's Admit button. From a window of Zoom's, Linda reads the
+			# button as the focus lands on it. From another program's window Zoom stays behind and nothing
+			# would be heard, so there what to do next is said.
+			if not _isZoomForeground():
+				ui.message(text)
+			return
 		if category == "panels" and text.endswith("closed"):
 			self.lastPanelClosed = time.monotonic()
 		if category not in patterns.KEYS:

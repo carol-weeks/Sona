@@ -2,6 +2,8 @@
 starts or stops video and becomes host, which Zoom for Linux never says in words, and prints each as one
 line of JSON for the add-on:
     {"category": "joinLeave", "text": "Bob joined the meeting, unmuted, video off"}
+Two categories are not meeting events: "status" is an answer to a command, always spoken, and
+"admitFocused" is what to say after focus-admit when Zoom is not the window the person is in.
 
 It runs in a process of its own, with its own connection to the accessibility bus, so that reading
 Zoom's participant list never holds up Linda. Lines it reads on stdin are commands:
@@ -640,6 +642,10 @@ class Watcher:
 		if button is not None:
 			component = safe(button.get_component_iface)
 			if component is not None and safe(component.grab_focus, default=False):
+				# From Zoom's own window Linda reads the button as the focus lands on it. From another
+				# program's window the focus moves inside Zoom, Zoom stays behind and nothing is heard:
+				# the add-on says this then, so the key is never met with silence.
+				emit("admitFocused", "Admit button ready. Go to the Zoom window and press Space")
 				return
 		if self.waitingNames:
 			emit("status", "No Admit button showing. Open Participants with Alt+U")
