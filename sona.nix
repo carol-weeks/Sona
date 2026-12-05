@@ -282,7 +282,7 @@ in
   # kind of terminal underneath (VTE), so Linda reads it the same way, and
   # it can split one window into several terminals. Control+Alt+T opens it
   # (home.nix).
-  environment.mate.excludePackages = [ pkgs.mate.mate-terminal ];
+  environment.mate.excludePackages = [ pkgs.mate-terminal ];
   # Programs that need a terminal (Terminal=true in their menu entry) open
   # in Terminator too.
   xdg.terminal-exec = {
