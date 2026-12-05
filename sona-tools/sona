@@ -11809,4 +11809,11 @@ if __name__ == "__main__":
         # Started by the window, which shows how far along the work is.
         arguments = arguments[1:]
         PERCENT_LINES = True
-    sys.exit(cli(arguments))
+    try:
+        code = cli(arguments)
+    except KeyboardInterrupt:
+        # Control+C. One word for it, not a page of program text for the
+        # screen reader to read out.
+        print_safely("Stopped.")
+        code = 130
+    sys.exit(code)
