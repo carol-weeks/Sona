@@ -9,6 +9,7 @@ screen reader user with a computer that seems dead.
                             (Control+Alt+S)
     sona-sound pick         go through the outputs one at a time, saying
                             "Press Enter to use this sound card" on each
+                            (Escape leaves the sound as it was)
     sona-sound pick --once  the same, but only when it is needed (this runs
                             when you log in): there is more than one output,
                             and either you haven't chosen yet, a sound
@@ -40,6 +41,10 @@ ROUNDS = 3            # how many times the chooser goes through the outputs
 # Not longer, or an Enter pressed at the first sound of an output that can
 # be heard would choose the silent one before it.
 LATE = 0.5
+# Said once before the first output, through the output in use: whoever
+# can hear that one learns that Escape keeps it.
+INTRO = "Choose a sound card. Escape leaves the sound as it was."
+INTRO_LONGEST = 8     # seconds the first output waits for that to be said
 
 
 def pactl(*args):
@@ -298,6 +303,25 @@ def pick(once):
         state["timer"] = GLib.timeout_add_seconds(SECONDS_EACH, step)
         return False
 
+    def intro():
+        # The outputs start once the words about Escape have been said, or
+        # after INTRO_LONGEST seconds if speech does not say when it is done.
+        state["timer"] = 0
+        try:
+            said = subprocess.Popen(["spd-say", "-w", "-P", "important", "--", INTRO],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return step()
+        end = time.monotonic() + INTRO_LONGEST
+
+        def wait():
+            if said.poll() is None and time.monotonic() < end:
+                return True
+            return step()
+
+        state["timer"] = GLib.timeout_add(200, wait)
+        return False
+
     def on_key(widget, event):
         if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
             if state["at"] >= 0:
@@ -334,7 +358,7 @@ def pick(once):
     win.connect("map-event", lambda *a: GLib.timeout_add(300, grab) and False)
     win.show_all()
     win.present()
-    GLib.timeout_add(500, step)
+    state["timer"] = GLib.timeout_add(500, intro)
     Gtk.main()
     try:
         Gdk.Display.get_default().get_default_seat().ungrab()
