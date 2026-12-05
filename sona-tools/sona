@@ -7306,8 +7306,26 @@ def run_gui(update=False, tab=None):
                                   message_type=Gtk.MessageType.ERROR if error
                                   else Gtk.MessageType.INFO,
                                   buttons=Gtk.ButtonsType.OK, text=text)
+            self.notice(d, ("Error: " if error else "") + text)
             d.run()
             d.destroy()
+
+        def notice(self, dialog, text):
+            """For a dialog that says how work went, or asks about it. If
+            the person went to another program while waiting, the desktop
+            opens the dialog behind that program, without the keyboard,
+            and nothing reads it: nobody knows the work is done. So a
+            moment after it opens, if it hasn't got the keyboard, its text
+            is said as an announcement, which the screen reader speaks
+            whichever window has the focus, and it asks for attention. The
+            keyboard is not taken away from the other program: a key meant
+            for that one would press the dialog's button."""
+            def check():
+                if dialog.get_visible() and not dialog.is_active():
+                    self.speak("Sona Manager: " + text)
+                    dialog.set_urgency_hint(True)
+                return False
+            GLib.timeout_add(700, check)
 
         # ----- progress bar -----
         # Every piece of work goes from 1 to 100 percent. Work that knows
@@ -7611,6 +7629,7 @@ def run_gui(update=False, tab=None):
                    "desktop comes back with the new version."))
             d.add_button("_Later", Gtk.ResponseType.CANCEL)
             d.add_button("_Restart now" if kind == "restart" else "_Log out now", 1)
+            self.notice(d, text + " Go back to Sona Manager to answer.")
             answer = d.run()
             d.destroy()
             if answer == 1:
@@ -7642,6 +7661,7 @@ def run_gui(update=False, tab=None):
                 d.add_button("_Not now", Gtk.ResponseType.NO)
                 d.add_button("_Install now", Gtk.ResponseType.YES)
                 d.set_default_response(Gtk.ResponseType.YES)
+                self.notice(d, text + " " + detail + " Go back to Sona Manager to answer.")
                 answer = d.run()
                 d.destroy()
                 if answer == Gtk.ResponseType.YES:
