@@ -10,6 +10,13 @@ says.
 December 5, 2026
 ----------------
 
+- When checking for updates fails because GitHub will not answer, Sona
+  now says so in plain words. GitHub answers only so many requests an
+  hour from one internet address, and many home connections share
+  their address with other people. Before, you were told "HTTP error
+  403". Now you are told that nothing is wrong with your computer and
+  to try again in an hour.
+
 - Linda, the screen reader, is updated to its newest version. It brings
   fixes for typing the first letters of a name to jump through a list,
   for Discord's quick switcher and message box, and for the add-on
