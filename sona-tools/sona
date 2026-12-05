@@ -7746,9 +7746,9 @@ def run_gui(update=False, tab=None):
                 # Not now: keep them, show the button for them, and say where it is.
                 set_pending_updates(changed)
                 self.refresh_pending()
-                self.tell("The updates were not installed. " + WHERE_TO_UPDATE
-                          + " The button is in this window now, after Check for "
-                          "updates.", False)
+                self.tell("The updates were not installed. To install them later, go "
+                          "to the Updates category and press Install pending updates. "
+                          "The button is there now, after Check for updates.", False)
             self.work("Checking for updates.", lambda log: check_updates(), found)
 
         def linda_updates(self):
@@ -8258,6 +8258,9 @@ def run_gui(update=False, tab=None):
             def check(v):
                 if not v[0].strip():
                     return "Type their name."
+                if ":" in v[0]:
+                    # NixOS refuses it, and only after building for a while.
+                    return "Their name can't have a colon in it."
                 if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", v[1]):
                     return ("The user name has to start with a small letter, and have "
                             "only small letters, numbers, - and _.")
@@ -8339,7 +8342,9 @@ def run_gui(update=False, tab=None):
             if on:
                 d.add_button("Turn it _off", 2)
             if name and (not on or name != current):
-                d.add_button(f"_Log in automatically as {name}", 1)
+                # A user name may have an underscore, which a button takes
+                # as "underline the next letter": jane_doe read as janedoe.
+                d.add_button("_Log in automatically as " + name.replace("_", "__"), 1)
             answer = d.run()
             d.destroy()
             if answer == 1:
@@ -8521,8 +8526,9 @@ def run_gui(update=False, tab=None):
             if nix and not self.need_installed():
                 return
             listing = "\n".join(f"- {self.picked[n]}" for n in names)
-            if not self.ask(f"Install these {len(names)} programs?\n\n{listing}\n\n"
-                            "No clears your picks."):
+            one = len(names) == 1
+            if not self.ask(f"Install {'this program' if one else f'these {len(names)} programs'}"
+                            f"?\n\n{listing}\n\nNo clears your picks."):
                 self.clear_picks()
                 self.say("Your picks were cleared. Nothing was installed.")
                 return
@@ -8548,8 +8554,9 @@ def run_gui(update=False, tab=None):
                 if not error:
                     self.clear_picks()
                 self.after_popular(result, error)
-            self.work(f"Installing {len(names)} programs. This can take a few minutes. "
-                      "You may be asked for your password.", fn, done)
+            self.work(f"Installing {'1 program' if one else f'{len(names)} programs'}. "
+                      "This can take a few minutes. You may be asked for your password.",
+                      fn, done)
 
         def after_popular(self, result, error):
             self.refresh_popular()
