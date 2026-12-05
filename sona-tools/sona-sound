@@ -45,6 +45,26 @@ def pactl(*args):
         return ""
 
 
+def plain_descriptions():
+    """Each output's description by name, as pactl prints it in plain text.
+    Its JSON says "(null)" for a description with any letter outside plain
+    English in it, such as the curly apostrophe in "Anna’s AirPods"."""
+    try:
+        text = subprocess.run(["pactl", "list", "sinks"], capture_output=True, text=True,
+                              errors="replace", timeout=10,
+                              env=dict(os.environ, LC_ALL="C")).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    found, name = {}, None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("Name: "):
+            name = line[len("Name: "):]
+        elif line.startswith("Description: ") and name:
+            found[name] = line[len("Description: "):]
+    return found
+
+
 def outputs():
     """The sound outputs: a list of {"name", "description"}.
 
@@ -73,6 +93,11 @@ def outputs():
         sinks = [s for s in sinks if s["name"] in cards or s["name"] == here]
     found = [{"name": s["name"], "description": s.get("description") or s["name"]}
              for s in sinks]
+    if any(o["description"] == "(null)" for o in found):
+        plain = plain_descriptions()
+        for o in found:
+            if o["description"] == "(null)":
+                o["description"] = plain.get(o["name"]) or o["name"]
     return found
 
 
