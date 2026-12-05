@@ -3,11 +3,11 @@
     "github-notifier": {
       "flake": false,
       "locked": {
-        "lastModified": 1796333143,
-        "narHash": "sha256-dWhkB/pKoK0XfXolqy5QScefmfgvdl4KsY8BV+i52xw=",
+        "lastModified": 1796442896,
+        "narHash": "sha256-g0zh+L0xsjJ8L9vacTK1nn3BhLthk6WM14rOP6QBX8Q=",
         "owner": "chasecichorz",
         "repo": "github-notifier",
-        "rev": "4bdc3ff646bad757a10816fe63e9ecf52ca8e38b",
+        "rev": "e5831067a790f66a738a71e86067b59c6a483ac8",
         "type": "github"
       },
       "original": {
@@ -159,11 +159,11 @@
     "postroom": {
       "flake": false,
       "locked": {
-        "lastModified": 1796326102,
-        "narHash": "sha256-GOFdyTIe6fXKr/MqyLNRx/pzfwa6mgFZ8q2G1BHBrTM=",
+        "lastModified": 1796420125,
+        "narHash": "sha256-hDziMEBy9F0lGUPC9QxqZkze6lIrJ8mq8jTXJroBuuo=",
         "owner": "chasecichorz",
         "repo": "postroom",
-        "rev": "451cdcfc0d6610e8721a903fbe80e2c4b29d8485",
+        "rev": "672b8cb192be45ff15b931186f887348c52151ba",
         "type": "github"
       },
       "original": {
