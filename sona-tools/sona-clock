@@ -282,7 +282,10 @@ def minutes_to_check(last_minute, minute):
     """The minutes whose alarms are due now: each one since the last check,
     or only this one after a long sleep or when the clock went back."""
     missed = minute - last_minute
-    check = last_minute + timedelta(minutes=1) if missed <= CATCH_UP else minute
+    # (Without the first test, a clock that went back had no minute checked
+    # at all, and an alarm set for the very minute it landed on was missed.)
+    check = (last_minute + timedelta(minutes=1) if timedelta(0) < missed <= CATCH_UP
+             else minute)
     out = []
     while check <= minute:
         out.append(check)
