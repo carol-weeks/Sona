@@ -71,44 +71,69 @@
       #                added in Sona Manager's Accounts tab get them too)
       #   modules:     its own files, such as configuration.nix
       #   homeModules: extra home settings for someone: { name = [ ./x.nix ]; }
-      sonaSystem = { name ? "sona", dir, users ? [ ], modules ? [ ], homeModules ? { } }:
+      sonaSystem = args: lib.nixosSystem {
+        system = "x86_64-linux";
+        specialArgs = sonaArgs;
+        modules = sonaModules args;
+      };
+      # What Sona's files are handed besides the usual: where Linda and
+      # Sona's own programs come from.
+      sonaArgs = { inherit linda postroom station github-notifier; };
+      # The files a Sona computer is made of. (The test in a virtual machine
+      # further down is made of the same ones.)
+      sonaModules = { name ? "sona", dir, users ? [ ], modules ? [ ], homeModules ? { } }:
         let
           added = lib.attrNames (lib.filterAttrs (n: p: p.new or false)
             (readJSON dir "sona-users.json" { }));
         in
-        lib.nixosSystem {
-          system = "x86_64-linux";
-          specialArgs = { inherit linda postroom station github-notifier; };
-          modules = [
-            ./sona.nix
-            (import ./sona-extra.nix { inherit dir; })
-            {
-              # Where Sona Manager rebuilds this computer from, and what it
-              # changed.
-              sona.flake = "/etc/nixos#${name}";
-              sona.apps = readJSON dir "sona-apps.json" [ ];
-              sona.services = readJSON dir "sona-services.json" { };
-              system.extraDependencies = sonaSources;
-            }
-            home-manager.nixosModules.home-manager
-            {
-              home-manager.useGlobalPkgs = true;
-              home-manager.useUserPackages = true;
-              # When a file of the person's own is in the way of one of
-              # Sona's (a copy of the README put back from a backup, say,
-              # where Sona keeps a link to the newest one), it is moved
-              # aside as NAME.kept-by-sona and Sona's goes in. Left to
-              # itself Home Manager stops there instead, and then none of
-              # the person's Sona settings were put in place: not at that
-              # start, and not at any start or update after it.
-              home-manager.backupFileExtension = "kept-by-sona";
-              home-manager.overwriteBackup = true;
-              home-manager.users = lib.genAttrs (lib.unique (users ++ added)) (user: {
-                imports = [ ./home.nix ./sona-home.nix ] ++ (homeModules.${user} or [ ]);
-              });
-            }
-          ] ++ modules;
+        [
+          ./sona.nix
+          (import ./sona-extra.nix { inherit dir; })
+          {
+            # Where Sona Manager rebuilds this computer from, and what it
+            # changed.
+            sona.flake = "/etc/nixos#${name}";
+            sona.apps = readJSON dir "sona-apps.json" [ ];
+            sona.services = readJSON dir "sona-services.json" { };
+            system.extraDependencies = sonaSources;
+          }
+          home-manager.nixosModules.home-manager
+          {
+            home-manager.useGlobalPkgs = true;
+            home-manager.useUserPackages = true;
+            # When a file of the person's own is in the way of one of
+            # Sona's (a copy of the README put back from a backup, say,
+            # where Sona keeps a link to the newest one), it is moved
+            # aside as NAME.kept-by-sona and Sona's goes in. Left to
+            # itself Home Manager stops there instead, and then none of
+            # the person's Sona settings were put in place: not at that
+            # start, and not at any start or update after it.
+            home-manager.backupFileExtension = "kept-by-sona";
+            home-manager.overwriteBackup = true;
+            home-manager.users = lib.genAttrs (lib.unique (users ++ added)) (user: {
+              imports = [ ./home.nix ./sona-home.nix ] ++ (homeModules.${user} or [ ]);
+            });
+          }
+        ] ++ modules;
+
+      # The person the checks below use, set up the way the installer sets
+      # up the person who installs Sona. Without anyone, the half of Sona
+      # that lives in each person's home folder (home.nix and sona-home.nix:
+      # the sound packs, the desktop settings, Linda's add-ons) was never
+      # built by the daily check, so a fault in it would have passed and
+      # then stopped the update on every real computer.
+      testPerson = {
+        users.users.sona = {
+          isNormalUser = true;
+          description = "Sona";
+          extraGroups = [ "networkmanager" "wheel" "audio" "video" "brlapi" ];
         };
+        services.displayManager.autoLogin = {
+          enable = true;
+          user = "sona";
+        };
+        system.stateVersion = "26.11";
+      };
     in
     {
       lib = { inherit sonaSystem; };
@@ -128,7 +153,7 @@
           {
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
-            # As on an installed computer (sonaSystem above).
+            # As on an installed computer (sonaModules above).
             home-manager.backupFileExtension = "kept-by-sona";
             home-manager.overwriteBackup = true;
             # The live user gets Sona's desktop settings too.
@@ -145,30 +170,17 @@
           # The package set of an ordinary installed Sona computer (not the
           # ISO's, which changes the installer), so what GitHub builds is
           # exactly what Sona computers ask the download server for.
-          #
-          # It has one person, set up the way the installer sets up the
-          # person who installs Sona. Without anyone, the half of Sona that
-          # lives in each person's home folder (home.nix and sona-home.nix:
-          # the sound packs, the desktop settings, Linda's add-ons) was never
-          # built here, so a fault in it would have passed the daily check
-          # and then stopped the update on every real computer.
+          # It has one person in it (testPerson, above).
           system = sonaSystem {
             dir = ./.;
             users = [ "sona" ];
-            modules = [{
-              fileSystems."/" = { device = "/dev/disk/by-label/root"; fsType = "ext4"; };
-              boot.loader.grub.enable = false;
-              users.users.sona = {
-                isNormalUser = true;
-                description = "Sona";
-                extraGroups = [ "networkmanager" "wheel" "audio" "video" "brlapi" ];
-              };
-              services.displayManager.autoLogin = {
-                enable = true;
-                user = "sona";
-              };
-              system.stateVersion = "26.11";
-            }];
+            modules = [
+              testPerson
+              {
+                fileSystems."/" = { device = "/dev/disk/by-label/root"; fsType = "ext4"; };
+                boot.loader.grub.enable = false;
+              }
+            ];
           };
           pkgs = system.pkgs;
           wine = pkgs.wineWow64Packages.unstable;
@@ -179,6 +191,60 @@
           # GitHub builds this before it lets new versions of Linda or
           # NixOS into main (.github/workflows/refresh-versions.yml).
           sona-system = system.config.system.build.toplevel;
+          # Sona, started in a virtual machine nobody sees, as a person
+          # logging in for the first time: it must reach the desktop by
+          # itself, the screen reader must be running, and speech must
+          # really come out, from the screen reader and from every Speech
+          # Dispatcher voice. The sound is recorded and measured
+          # (checks/vm-test.py). The daily version refresh runs it after
+          # the build, because a system that builds can still be silent.
+          #     nix build -L .#sona-vm-test
+          sona-vm-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-starts-and-talks";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            node.specialArgs = sonaArgs;
+            nodes.machine = { pkgs, ... }: {
+              imports = sonaModules {
+                dir = ./.;
+                users = [ "sona" ];
+                modules = [ testPerson ];
+              };
+              virtualisation.memorySize = 4096;
+              virtualisation.cores = 4;
+              virtualisation.diskSize = 8192;
+              # A sound card that leads nowhere, so sound is set up as on a
+              # real computer and what is played can be recorded.
+              virtualisation.qemu.options = [
+                "-audiodev none,id=nowhere"
+                "-device intel-hda"
+                "-device hda-output,audiodev=nowhere"
+              ];
+              environment.systemPackages = [
+                # Run a command as the logged-in person, inside their
+                # desktop: sona-test-as 'COMMAND'
+                # The command goes through a file, so that quotes in it
+                # stay as they are, and "su -" gives it the person's own
+                # surroundings and nothing of the administrator's.
+                (pkgs.writeShellScriptBin "sona-test-as" ''
+                  uid=$(id -u sona)
+                  file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                  {
+                    echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                    echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                    echo "rm -f $file"
+                    printf '%s\n' "$1"
+                  } > "$file"
+                  ${pkgs.coreutils}/bin/chown sona "$file"
+                  exec su - sona -c ". $file"
+                '')
+                # How loud a recording is, as one number: 0 is silence.
+                (pkgs.writeShellScriptBin "sona-test-loudness" ''
+                  ${pkgs.sox}/bin/sox "$1" -n stat 2>&1 | ${pkgs.gawk}/bin/awk '/RMS +amplitude/ { print $3 }'
+                '')
+              ];
+            };
+            testScript = builtins.readFile ./checks/vm-test.py;
+          };
           teamtalk = pkgs.callPackage ./teamtalk.nix { };
           rsgames = pkgs.callPackage ./rsgames.nix { };
           claude-desktop = pkgs.callPackage ./claude-desktop.nix { };
