@@ -1015,8 +1015,10 @@ def window(speak_itself):
                     pass
 
         def spoken(self, text, queue=False):
-            """Speak through Speech Dispatcher. Messages wait their turn;
-            keys and fields cut in, as a screen reader's would."""
+            """Speak through Speech Dispatcher. Messages (queue) are said
+            one after another, each to its end. Keys and fields wait for
+            those, and each new one takes the place of the one before it,
+            as a screen reader's would."""
             if QUIET or not self.voice or not shutil.which("spd-say"):
                 return
             try:
@@ -1272,8 +1274,12 @@ def window(speak_itself):
     win.intro.select_region(0, 0)
     win.opening = False
     if win.voice:
+        # Not as a message: this way the first key or Tab takes its place
+        # at once, as a screen reader stops talking when a key is pressed.
+        # As a message, all twenty seconds of it had to be heard out before
+        # anything typed or tabbed to was spoken.
         win.spoken("Sona Assist. This window speaks by itself. Tab moves between the fields, "
-                   "and Enter asks for help. " + INTRO, queue=True)
+                   "and Enter asks for help. " + INTRO)
     Gtk.main()
     return 0
 
