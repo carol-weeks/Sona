@@ -2478,7 +2478,7 @@ def run():
                 self.say("Type where you're starting from and where you want to go.")
                 return
             mode = TRAVEL_MODES[max(0, self.mode.get_active())][1]
-            s, m = self.s, self.s["metric"]
+            s = self.s
             self.say(f"Getting directions to {to}...")
             set_text(self.dir_view, "Working...")
 
