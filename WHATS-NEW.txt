@@ -10,6 +10,16 @@ says.
 December 5, 2026
 ----------------
 
+- Linda, the screen reader, is updated to its newest version. It brings
+  fixes for typing the first letters of a name to jump through a list,
+  for Discord's quick switcher and message box, and for the add-on
+  store. There is nothing to change or turn on.
+  A tip, as it caught someone out: Linda's review keys on the number pad
+  (7, 8 and 9 read the previous, this and the next line) only work while
+  Num Lock is off, just as in NVDA on Windows. With Num Lock on, those
+  keys type numbers. Press Num Lock to switch between the two; Linda says
+  which it is.
+
 - Talking Clock has clock sounds: seven packs, each a chime and an alarm
   sound that go together. Standard, the Westminster chime with your
   desktop sound pack's alarm, is what you have now, and it stays until
