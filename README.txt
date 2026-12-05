@@ -377,9 +377,11 @@ names, mute and video in that list. With it closed you still hear who
 joins and leaves, but not their state, and not someone giving up in the
 waiting room.
 
-- Linda+Shift+A: go to the Admit button for someone in the waiting room.
-- Linda+Shift+Z: switch between speaking all Zoom alerts, speaking only
-  the kinds you chose, a beep, and off.
+- Linda+Alt+Shift+A: go to the Admit button for someone in the waiting
+  room. From another program's window it tells you to go to the Zoom
+  window and press Space.
+- Linda+Alt+Shift+Z: switch between speaking all Zoom alerts, speaking
+  only the kinds you chose, a beep, and off.
 - Linda+Alt+Z: the last Zoom alert. Pressed twice, the recent ones in a
   window you can read with the arrow keys.
 - Linda+Control+Shift+Z: the Zoom Enhancements settings, also in Linda's
