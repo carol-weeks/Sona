@@ -9748,9 +9748,33 @@ def run_gui(update=False, tab=None):
 
         def game_play(self):
             slug = self.need(self.games_list, "No games yet. Use Set up a game.")
-            if slug:
-                game_run(slug)
+            if slug and self.game_start(slug):
                 self.say("Starting the game.")
+
+        def game_start(self, slug, detailed=False):
+            """Start a game, or say why it can't be started. True if it was
+            started."""
+            try:
+                program = load_game(slug)["program"]
+            except (OSError, ValueError, KeyError):
+                self.tell("This game's settings can't be read. Remove the game and set "
+                          "it up again.", True)
+                return False
+            if not os.path.isfile(program):
+                # Its files were moved or replaced, by unpacking a newer
+                # version over it for one. Without this, nothing happened
+                # and nothing was said.
+                self.tell(f"The game's program, {os.path.basename(program)}, isn't "
+                          "there any more. Use Change which program starts the game, "
+                          "or remove the game and set it up again.", True)
+                return False
+            try:
+                game_run(slug, detailed)
+            except OSError as e:
+                self.tell("The game couldn't be started: " + (
+                    "Wine isn't installed." if e.filename == "wine" else str(e)), True)
+                return False
+            return True
 
         def show_text(self, title, text):
             """A window with text to read, and a Copy button."""
@@ -9806,9 +9830,9 @@ def run_gui(update=False, tab=None):
             if got == "log":
                 self.show_text(f"Log for {name}", game_log(slug))
             elif got == "debug":
-                game_run(slug, detailed=True)
-                self.say("Starting the game with a detailed log. When it has closed or "
-                         "crashed, come back here and read the log.")
+                if self.game_start(slug, detailed=True):
+                    self.say("Starting the game with a detailed log. When it has closed "
+                             "or crashed, come back here and read the log.")
             elif got == "windows":
                 version = self.choose_from("Windows version the game sees",
                                            [v for v, _ in GAME_WINDOWS], dict(GAME_WINDOWS))
