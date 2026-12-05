@@ -6655,6 +6655,9 @@ def run_gui(update=False, tab=None):
             self.menubar = menubar
             self.page_of = {}
             vbox.pack_start(menubar, False, False, 0)
+            # Every item in a menu has an underlined letter of its own.
+            # Where two shared one, the letter only moved the highlight
+            # from one to the other and neither was chosen.
             menubar.append(self.make_menu("_Actions", [
                 ("_Find Programs", self.focus_find, "<Control>f", accel),
                 # The same as the Install picked programs button, which
@@ -6671,13 +6674,13 @@ def run_gui(update=False, tab=None):
                 ("_Linda Updates...", self.linda_updates, None, None),
                 (None, None, None, None),
                 ("Show _All Services (Advanced)...", self.show_all_services, "<Control>l", accel),
-                ("Set Up _Fingerprint", self.setup_fingerprint, None, None),
+                ("Set Up Fin_gerprint", self.setup_fingerprint, None, None),
                 (None, None, None, None),
-                ("Ask a Sona Helper to _Connect (Sona Assist)...", self.sona_assist, None, None),
+                ("As_k a Sona Helper to Connect (Sona Assist)...", self.sona_assist, None, None),
                 ("Get _Help from the Developer", lambda: self.get_help(True), "<Control>h", accel),
                 ("_Stop Getting Help", lambda: self.get_help(False), None, None),
-                ("Get Help from a _Sighted Helper (TeamViewer)...", self.sighted_help, None, None),
-                ("Stop Sighted _Help", self.sighted_help_stop, None, None),
+                ("Get Help from a Sighte_d Helper (TeamViewer)...", self.sighted_help, None, None),
+                ("Stop Sighted H_elp", self.sighted_help_stop, None, None),
                 (None, None, None, None),
                 ("_Quit", self.close, "<Control>q", accel),
             ]))
@@ -6686,7 +6689,7 @@ def run_gui(update=False, tab=None):
                 ("_Restore My Files...", self.restore_files, None, None),
                 (None, None, None, None),
                 ("_Save My Setup...", self.save_setup, None, None),
-                ("Restore My _Setup...", self.restore_setup, None, None),
+                ("Res_tore My Setup...", self.restore_setup, None, None),
             ]))
             menubar.append(self.make_menu("_Help", [
                 ("_Keyboard Help", self.show_help, "F1", accel),
@@ -7144,6 +7147,14 @@ def run_gui(update=False, tab=None):
                                                "KP_Page_Up", "Next", "Prior"):
                 self.step_category(1 if key in ("Page_Down", "KP_Page_Down", "Next") else -1)
                 return True
+            # Control+U in a text box is "delete back to the start of the
+            # line", and people who know it from the terminal press it to
+            # empty a search box. The window's own Control+U, Check for
+            # Updates, came first and started a check instead. A text box
+            # that has the focus now gets the key.
+            if (control and not alt and key in ("u", "U")
+                    and isinstance(self.get_focus(), Gtk.Entry)):
+                return self.propagate_key_event(event)
             # Alt and a category's underlined letter goes to it.
             if alt and not control and key and len(key) == 1:
                 for tab_id, page in self.page_of.items():
@@ -7693,7 +7704,7 @@ def run_gui(update=False, tab=None):
                    "Logging out closes every program; you log in again and the "
                    "desktop comes back with the new version."))
             d.add_button("_Later", Gtk.ResponseType.CANCEL)
-            d.add_button("_Restart now" if kind == "restart" else "_Log out now", 1)
+            d.add_button("_Restart now" if kind == "restart" else "Log _out now", 1)
             self.notice(d, text + " Go back to Sona Manager to answer.")
             answer = d.run()
             d.destroy()
@@ -8031,7 +8042,7 @@ def run_gui(update=False, tab=None):
             d = Gtk.FileChooserDialog(title=title, transient_for=self,
                                       action=Gtk.FileChooserAction.SELECT_FOLDER)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-            d.add_button("_Choose", Gtk.ResponseType.OK)
+            d.add_button("C_hoose", Gtk.ResponseType.OK)
             media = f"/run/media/{os.environ.get('USER', '')}"
             d.set_current_folder(media if os.path.isdir(media) else os.path.expanduser("~"))
             folder = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
@@ -8226,7 +8237,7 @@ def run_gui(update=False, tab=None):
             d = Gtk.FileChooserDialog(title=title, transient_for=parent, modal=True,
                                       action=Gtk.FileChooserAction.OPEN)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-            d.add_button("_Choose", Gtk.ResponseType.OK)
+            d.add_button("C_hoose", Gtk.ResponseType.OK)
             d.set_show_hidden(True)
             now = os.path.expanduser(entry.get_text().strip())
             ssh = os.path.expanduser("~/.ssh")
@@ -8255,12 +8266,14 @@ def run_gui(update=False, tab=None):
                 if v[2] != v[3]:
                     return "The two passwords are different. Type them again."
                 return None
+            # Each with a letter of its own: Alt+A used to walk the focus
+            # round Password again, Administrator and Add, and press none.
             v = self.form("Add a person", [
                 ("Their _name:", "text", ""),
                 ("_User name (small letters, for logging in):", "text", ""),
                 ("_Password:", "password", ""),
-                ("Password _again:", "password", ""),
-                ("_Administrator (can change the system)", "check", False),
+                ("Password a_gain:", "password", ""),
+                ("Ad_ministrator (can change the system)", "check", False),
             ], "_Add", check)
             if not v:
                 return
@@ -8282,8 +8295,8 @@ def run_gui(update=False, tab=None):
                 return None
             v = self.form(f"New password for {name}", [
                 ("New _password:", "password", ""),
-                ("Password _again:", "password", ""),
-            ], "_Change", check)
+                ("Password a_gain:", "password", ""),
+            ], "C_hange", check)
             if v:
                 self.work(f"Changing the password for {name}.",
                           self.as_root(["passwd", name], v[0] + "\n"), self.after_people)
@@ -8843,7 +8856,7 @@ def run_gui(update=False, tab=None):
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
             d.set_default_size(480, 460)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-            d.add_button("_Choose", Gtk.ResponseType.OK)
+            d.add_button("C_hoose", Gtk.ResponseType.OK)
             box = d.get_content_area()
             entry = self.search_box(box, "_Search:", "Search", lambda w: refill(True))
             lb = self.make_list(title, None, "Nothing matches.")
@@ -9217,7 +9230,9 @@ def run_gui(update=False, tab=None):
             def on_key(w, e):
                 if not self.plain(e):
                     return False
-                fn = keys.get(Gdk.keyval_name(e.keyval))
+                name = Gdk.keyval_name(e.keyval) or ""
+                # With Caps Lock on, a letter arrives as a capital.
+                fn = keys.get(name) or (keys.get(name.lower()) if len(name) == 1 else None)
                 if fn:
                     fn()
                     return True
