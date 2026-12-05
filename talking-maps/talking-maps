@@ -2672,6 +2672,13 @@ def run():
                 text += ", closed now"
             if n.get("rating"):
                 text += f", rated {n['rating']}"
+            # The phone number and the opening hours are read with the row.
+            # The line under the list that also shows them can't be
+            # reached with the keyboard.
+            if n.get("phone"):
+                text += f", phone {n['phone']}"
+            if n.get("hours"):
+                text += f", hours {n['hours']}"
             return text
 
         def near_detail(self):
