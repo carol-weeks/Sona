@@ -4488,6 +4488,63 @@ def get_help(on, log, key=None):
 HOME_FOLDERS = ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"]
 
 
+def rsync_only(path):
+    """An rsync --exclude option for exactly this path (from the folder
+    above the one being copied) and nothing else. rsync takes *, ? and [ in
+    a pattern as wildcards; a backslash before one makes it a plain letter,
+    but only in a pattern that has wildcards."""
+    if any(c in path for c in "*?["):
+        path = re.sub(r"([\\*?\[])", r"\\\1", path)
+    return "--exclude=/" + path
+
+
+def store_links(home, name, log):
+    """rsync options that leave the links into the Nix store in one home
+    folder out of a backup. Those are Sona's own files, the README and
+    What's new on every Sona Desktop: every Sona computer has its own, and a
+    copy of one, put back by Restore My Files, would take the link's place
+    and stop Sona's later versions of the file arriving."""
+    out = []
+    for folder, dirs, files in os.walk(os.path.join(home, name)):
+        for n in dirs + files:
+            path = os.path.join(folder, n)
+            if os.path.islink(path) and os.path.realpath(path).startswith("/nix/store/"):
+                rel = os.path.relpath(path, home)
+                out.append(rsync_only(rel))
+                log("Not copied, because it is a link to one of the system's own files, "
+                    f"not a file of yours: {rel}")
+    return out
+
+
+def links_to_keep(folder, name, home, log):
+    """For copying one folder of a backup back: the rsync options that
+    leave every link in the home folder as it is, and the person's own
+    links among them, to be named in the result. A backup holds ordinary
+    files where the home folder had links (a USB stick can't hold links),
+    and rsync puts such a file, or a whole folder, in the link's place
+    whatever the dates. On a Sona Desktop that turned Sona's own links (the
+    README, What's new) into old copies, which then stopped every later
+    update of the person's desktop settings; and a folder that was a link
+    to another drive became a folder of old copies."""
+    out, own, todo = [], [], [name]
+    while todo:
+        rel = todo.pop()
+        src, dest = os.path.join(folder, rel), os.path.join(home, rel)
+        if os.path.islink(dest):
+            out.append(rsync_only(rel))
+            # Sona's own links need no saying: nothing of the person's is in them.
+            if not os.path.realpath(dest).startswith("/nix/store/"):
+                own.append(rel)
+                log(f"Left as it is, because it is a link on this computer: {rel}")
+        elif os.path.isdir(dest) and os.path.isdir(src) and not os.path.islink(src):
+            # (A folder that isn't here yet has no links in it to look for.)
+            try:
+                todo += [os.path.join(rel, n) for n in os.listdir(src)]
+            except OSError:
+                pass  # rsync says so itself
+    return out, own
+
+
 def backup_files(dest, log):
     target = os.path.join(dest, "sona-backup-" + os.environ.get("USER", "me"))
     os.makedirs(target, exist_ok=True)
@@ -4497,10 +4554,11 @@ def backup_files(dest, log):
         src = os.path.join(home, name)
         if os.path.isdir(src):
             log(f"Copying {name}.")
-            # --copy-links: what a link points to is copied, not the link.
-            # Every Sona Desktop has links on it (the README, What's new),
-            # and a USB stick can't hold links at all.
-            code = run_logged(["rsync", "-a", "--copy-links", src, target], log,
+            # --copy-links: what a link points to is copied, not the link:
+            # a USB stick can't hold links at all. Sona's own links (the
+            # README and What's new on every Sona Desktop) are left out.
+            code = run_logged(["rsync", "-a", "--copy-links",
+                               *store_links(home, name, log), src, target], log,
                               codes=True)
             if code == 0:
                 done.append(name)
@@ -4552,14 +4610,20 @@ def restore_files(source, log):
         log(f"Using the backup {candidates[0]}.")
     log("Copying your files back. Files you changed since the backup are kept.")
     home = os.path.expanduser("~")
-    done, partly, failed = [], [], []
+    done, partly, failed, links = [], [], [], []
     for name in sorted(os.listdir(folder)):
         # Each folder of the backup by itself, never the backup folder as a
         # whole: rsync would then give the home folder itself the backup
         # folder's permissions, and those of a folder on a USB stick let
         # everyone on the computer in.
-        code = run_logged(["rsync", "-a", "--update", os.path.join(folder, name),
-                           home + "/"], log, codes=True)
+        leave, own = links_to_keep(folder, name, home, log)
+        links += own
+        # --keep-dirlinks is the second line of defence for a folder that
+        # is a link: should one turn up that wasn't seen a moment ago,
+        # rsync keeps it a link (it copies into it, or says it can't)
+        # instead of putting a real folder in its place.
+        code = run_logged(["rsync", "-a", "--update", "--keep-dirlinks", *leave,
+                           os.path.join(folder, name), home + "/"], log, codes=True)
         if code == 0:
             done.append(name)
         elif code in (23, 24):
@@ -4568,12 +4632,24 @@ def restore_files(source, log):
         else:
             # Go on with the other folders, as the backup does.
             failed.append(name)
-    return restore_words(done, partly, failed)
+    return restore_words(done, partly, failed, links)
 
 
-def restore_words(done, partly, failed):
+def restore_words(done, partly, failed, links=()):
     """How copying a backup back went, said as honestly as backup_words
-    says how the backup went. Raises if a whole folder failed."""
+    says how the backup went. Raises if a whole folder failed. links: what
+    was left alone because it is a link in the home folder."""
+    if links:
+        # Said in the result, not only in the Log: these did not come back.
+        left, one = sorted(links), len(links) == 1
+        return (restore_words(done, partly, failed)
+                + (" This was left as it is, because on this computer it is a link "
+                   if one else
+                   " These were left as they are, because on this computer they are links ")
+                + "to somewhere else: " + ", ".join(left[:8])
+                + (f" and {len(left) - 8} more, listed in the Log category" if len(left) > 8
+                   else "") + ". The backup still has its "
+                + ("copy of it." if one else "copies of them."))
     if not (done or partly or failed):
         return "That backup is empty, so there was nothing to copy back."
     said = []
