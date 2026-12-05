@@ -183,6 +183,12 @@ def run_logged(cmd, log, codes=False, timeout=None, env=None):
         for line in p.stdout:
             log(line.rstrip())
         code = p.wait()
+    except BaseException:
+        # Stopped ourselves (Control+C, or told to stop): the command must
+        # not carry on behind our back, building a system from files that
+        # whoever called is about to put back.
+        p.terminate()
+        raise
     finally:
         if timer:
             timer.cancel()
@@ -402,6 +408,9 @@ def refresh_menus():
             env.pop("DESKTOP_AUTOSTART_ID", None)
 
             def become(user=user):
+                # As root a hang-up is ignored (root_signals). The panel, and
+                # everything started from it, must not inherit that.
+                signal.signal(signal.SIGHUP, signal.SIG_DFL)
                 os.setgid(user.pw_gid)
                 os.initgroups(user.pw_name, user.pw_gid)
                 os.setuid(user.pw_uid)
@@ -5965,9 +5974,39 @@ def tt_sound_remove(name):
 
 # ---------- terminal ----------
 
+def root_signals():
+    """For the part that changes the system, as root. A terminal that
+    closes, or an SSH line that drops, hangs up on it. That used to kill it
+    on the spot, with the files in /etc/nixos already changed and nothing
+    built from them: a program then showed as installed that wasn't. The
+    hang-up is ignored now. nixos-rebuild inherits that, so the build
+    finishes, and the files and the system agree. (What can't be printed
+    any more is dropped: print_safely, and say() in rebuild_now.)
+
+    Being told to stop, as when the computer shuts down, is treated as
+    Control+C while the new system isn't in place yet: rebuild() then
+    counts it as not working, and whoever called puts their files back.
+    Once the new system is in place, or is being switched to, the files as
+    they are belong to it, and stopping stops at once, as it always did."""
+    import signal
+    started_with = os.path.realpath(SYSTEM_PROFILE)
+
+    def stop(signum, frame):
+        if REBUILT or os.path.realpath(SYSTEM_PROFILE) != started_with:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return
+        # Only the first time: putting the files back must not be cut short.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, stop)
+
+
 def as_root(argv):
     """Run this program again as root, for changes to the system."""
     if os.geteuid() == 0:
+        root_signals()
         remember()  # for Recent Changes
         return None
     me = os.path.realpath(sys.argv[0])
