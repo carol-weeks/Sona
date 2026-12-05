@@ -3,7 +3,7 @@
 # pianobar plays Pandora; cdparanoia and ffmpeg rip CDs; yt-dlp finds and
 # downloads YouTube; spd-say speaks.
 { lib, stdenv, python3, gtk3, gobject-introspection, wrapGAppsHook3
-, mpv, vlc, pianobar, cdparanoia, ffmpeg-headless, yt-dlp, util-linux, speechd-minimal }:
+, mpv, vlc, pianobar, cdparanoia, ffmpeg-headless, yt-dlp, util-linux, speechd }:
 
 let
   # discid reads a CD's table of contents for MusicBrainz; mutagen reads
@@ -31,9 +31,11 @@ stdenv.mkDerivation {
   '';
 
   postFixup = ''
+    # speechd, not speechd-minimal: that one is only the library, with no
+    # spd-say in it.
     wrapProgram $out/bin/sona-media-center "''${gappsWrapperArgs[@]}" \
       --prefix PATH : ${lib.makeBinPath [ mpv vlc pianobar cdparanoia ffmpeg-headless yt-dlp ]} \
-      --suffix PATH : ${lib.makeBinPath [ util-linux speechd-minimal ]} \
+      --suffix PATH : ${lib.makeBinPath [ util-linux speechd ]} \
       --set SONA_MEDIA_EVENT_HELPER $out/bin/sona-media-center-pandora-event
     # Sona Radio's command, for anyone (or any keyboard shortcut) still
     # using the old name.

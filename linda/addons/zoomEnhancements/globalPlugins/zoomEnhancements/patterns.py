@@ -79,7 +79,9 @@ CATEGORIES = [
 		"hand",
 		"Hand raised or lowered",
 		[
-			r"\b(raised|lowered|raise|lower)( (their|your|his|her|all))? hands?\b",
+			# Not "raise" or "lower": "Raise hand" and "Lower hand" are what Zoom's own button is called,
+			# and the button changing its name is not somebody raising a hand.
+			r"\b(raised|lowered)( (their|your|his|her|all))? hands?\b",
 			r"\bhand (is )?(raised|lowered|down|up)\b",
 		],
 	),
@@ -114,7 +116,9 @@ CATEGORIES = [
 		"Participant joined or left the meeting",
 		[
 			r"\b(joined|left|has joined|has left|is joining|was removed from|has been removed from|rejoined)\b.*\b(the )?(meeting|webinar|call|room|session)\b",
-			r"\b(joined|left)\s*$",
+			# "Bob has left", but not any text that ends in "left" or "joined": "9:59 left", or the video
+			# tile of someone whose last name is Left.
+			r"\bhas (joined|left)\s*$",
 		],
 	),
 	(

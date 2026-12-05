@@ -1,7 +1,8 @@
 # sona.nix: Sona, the part every Sona computer shares.
 #
-# This is the accessible desktop itself: MATE, Linda as the only screen
-# reader, sound, and the programs. Chase's own computers use it through
+# This is the accessible desktop itself: MATE, the screen readers (Linda,
+# Orca for those who choose it, and Fenrir on the text consoles), sound,
+# and the programs. Chase's own computers use it through
 # configuration.nix, and the Sona live ISO uses it through iso.nix.
 #
 # Things that only fit Chase (his account and password-free sudo) are in
@@ -99,6 +100,35 @@ let
     export DESKTOP_SESSION=mate
     exec ${config.services.displayManager.sessionData.wrapper} ${pkgs.mate-session-manager}/bin/mate-session
   '';
+  # Is a keyboard plugged in that Fenrir can use? Fenrir stops with an error
+  # when it finds none, so its service asks this first. It is the same test
+  # Fenrir makes: a device with the A, Z and Enter keys, or the number pad's
+  # 7, 5 and 1. The kernel lists each device's keys in
+  # /sys/class/input/event*/device/capabilities/key, as hexadecimal words,
+  # the last word being keys 0 to 63 and the one before it keys 64 to 127.
+  fenrirKeyboardThere = pkgs.writeShellScript "fenrir-keyboard-there" ''
+    for d in /sys/class/input/event*/device; do
+      read -r name < "$d/name" 2>/dev/null || continue
+      case "$name" in "fenrir "*|fenrir-uinput) continue ;; esac   # Fenrir's own
+      read -r -a w < "$d/capabilities/key" 2>/dev/null || continue
+      n=''${#w[@]}
+      [ "$n" -ge 1 ] || continue
+      lo=$((16#''${w[n-1]}))
+      hi=0
+      [ "$n" -ge 2 ] && hi=$((16#''${w[n-2]}))
+      has() {
+        if [ "$1" -lt 64 ]; then [ $(( (lo >> $1) & 1 )) -eq 1 ]
+        else [ $(( (hi >> ($1 - 64)) & 1 )) -eq 1 ]; fi
+      }
+      # A=30, Z=44, Enter=28; number pad 7=71, 5=76, 1=79.
+      if { has 30 && has 44 && has 28; } || { has 71 && has 76 && has 79; }; then
+        exit 0
+      fi
+    done
+    echo "No keyboard is plugged in, so Fenrir is waiting. It starts when one is."
+    exit 1
+  '';
+
   start-sona = pkgs.writeShellScriptBin "start-sona" ''
     case "$(tty 2>/dev/null)" in
       /dev/tty[0-9]*) ;;
@@ -253,7 +283,7 @@ in
   # kind of terminal underneath (VTE), so Linda reads it the same way, and
   # it can split one window into several terminals. Control+Alt+T opens it
   # (home.nix).
-  environment.mate.excludePackages = [ pkgs.mate.mate-terminal ];
+  environment.mate.excludePackages = [ pkgs.mate-terminal ];
   # Programs that need a terminal (Terminal=true in their menu entry) open
   # in Terminator too.
   xdg.terminal-exec = {
@@ -367,10 +397,17 @@ in
 
   # ===== Fenrir, the screen reader for the text consoles =====
 
-  # Linda reads the desktop. Fenrir reads the text consoles (Control+Alt+F1
-  # to F6), so there is still speech if the desktop doesn't start. It lets go
+  # Linda reads the desktop. Fenrir reads the text consoles (Control+Alt+F2
+  # to F6; F1 is the desktop), so there is still speech if the desktop
+  # doesn't start. It lets go
   # of the keyboard by itself whenever the desktop is on the screen, so it
   # never gets in Linda's way. Sona Manager's Services list can switch it off.
+  #
+  # Fenrir needs a keyboard and stops with an error without one. So with no
+  # keyboard plugged in (a wireless one whose receiver is out, say) it is
+  # not started at all, instead of failing and being started again every
+  # few seconds for as long as the computer is on. The udev rule below
+  # starts it when a keyboard is plugged in.
   systemd.services.fenrir = lib.mkIf on.fenrir {
     description = "Fenrir, the console screen reader";
     wantedBy = [ "multi-user.target" ];
@@ -386,6 +423,7 @@ in
     path = [ pkgs.speechd ];
     serviceConfig = {
       # The OpenEVV voice, like Linda.
+      ExecCondition = fenrirKeyboardThere;
       ExecStart = "${fenrir}/bin/fenrir -f -speech-module openevv";
       Restart = "on-failure";
       RestartSec = 3;
@@ -399,6 +437,10 @@ in
       cp -r ${fenrir}/etc/fenrirscreenreader /etc/fenrirscreenreader
       chmod -R u+w /etc/fenrirscreenreader
     fi
+  '';
+  # A keyboard was plugged in: start Fenrir, if it isn't running already.
+  services.udev.extraRules = lib.mkIf on.fenrir ''
+    ACTION=="add", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", ATTRS{name}!="fenrir*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="fenrir.service"
   '';
   # Fenrir sends keys back through uinput.
   hardware.uinput.enable = lib.mkIf on.fenrir true;
@@ -425,6 +467,19 @@ in
   # Graphics support, plus 32-bit graphics for Wine.
   hardware.graphics.enable = true;
   hardware.graphics.enable32Bit = true;
+
+  # NVIDIA's driver refuses to start the desktop when it finds no monitor:
+  # none plugged in, one that is switched off, or one behind a switch box.
+  # Many blind people run a computer with no monitor at all. For them that
+  # meant no desktop, so no screen reader either: a computer that started
+  # up silent, with nothing to say why. This tells the driver to start
+  # anyway. The live ISO always had it (iso.nix), so Sona talked from the
+  # USB stick and then went silent once it was installed. It applies
+  # wherever NVIDIA's driver is used: set up by the installer, by Sona
+  # Manager's Hardware category, or by hand.
+  services.xserver.screenSection = lib.mkIf (lib.elem "nvidia" config.services.xserver.videoDrivers) ''
+    Option "AllowEmptyInitialConfiguration"
+  '';
 
   # ===== Everyday services =====
 
@@ -667,8 +722,10 @@ in
     umu-launcher
   ]);
 
-  # The Sona README, at /etc/sona/README.txt.
+  # The Sona README, at /etc/sona/README.txt, and how Sona Assist works,
+  # at /etc/sona/sona-assist.txt (the README points there).
   environment.etc."sona/README.txt".source = ./README.txt;
+  environment.etc."sona/sona-assist.txt".source = ./assist/README.txt;
 
   # Turns on flakes, the way this setup is organized.
   nix.settings.experimental-features = [ "nix-command" "flakes" ];

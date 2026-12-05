@@ -46,7 +46,7 @@ from . import patterns
 
 CATEGORY = "Zoom Enhancements"
 APP_NAME = "zoom"
-#: The modes, in the order Linda+Shift+Z goes through them, and what each is called.
+#: The modes, in the order Linda+Alt+Shift+Z goes through them, and what each is called.
 MODES = ["all", "custom", "beep", "off"]
 MODE_NAMES = {
 	"all": "Speak all Zoom alerts",
@@ -109,7 +109,8 @@ def _personOfRow(text):
 def participantDetails(obj):
 	"""What Zoom's participant list shows of the person whose row obj is, or is the name label in:
 	"guest, phone, audio only, muted, video off". Zoom names a row only "NAME(Guest)"; the rest is in the
-	buttons and labels in it that are showing."""
+	buttons and labels in it that are showing. For someone in the waiting room it is "waiting". None for
+	anything that is not a person's row."""
 	if obj.role != controlTypes.Role.STATICTEXT:
 		return None
 	row = obj
@@ -125,20 +126,31 @@ def participantDetails(obj):
 	person, roles = found
 	inner = row is not obj
 	buttons, notes = [], []
+	hasButton = False
 	for child in row.children:
+		isButton = child.role == controlTypes.Role.BUTTON
+		hasButton = hasButton or isButton
 		if "showing" not in getattr(child, "atspiStates", ()):
 			continue
 		name = (child.name or "").strip()
 		if not name:
 			continue
-		if child.role == controlTypes.Role.BUTTON:
+		if isButton:
 			buttons.append(name)
 		elif child.role == controlTypes.Role.STATICTEXT and name != person:
 			notes.append(name)
+	if not hasButton:
+		# Other text of Zoom's can end in brackets too. A person's row has its buttons in it, shown or
+		# not; text with none is read as it is, with no "video off" after it.
+		return None
 	parts = []
 	if re.fullmatch(r"[\d\s()+\-.]{7,}", person):
 		parts.append("phone")
 	parts.extend(n for n in notes if n.lower() in ("audio only", "joining..."))
+	if "Admit" in buttons:
+		# Someone in the waiting room is not in the meeting: nothing is known of their sound or video.
+		parts.append("waiting")
+		return ", ".join(parts), row.name, inner
 	if "Mute" in buttons:
 		parts.append("unmuted")
 	elif "Ask to unmute" in buttons or "Unmute" in buttons:
@@ -186,9 +198,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				pass
 		handler = self.handler
 		if handler is not None:
-			if handler._shouldAccept is self.shouldAccept:
+			# "==", not "is": each look at self.shouldAccept makes a new method object, so "is" was never true
+			# and Linda's own functions were never put back.
+			if handler._shouldAccept == self.shouldAccept:
 				handler._shouldAccept = self.originalShouldAccept
-			if handler._speakAnnouncement is self.speakAnnouncement:
+			if handler._speakAnnouncement == self.speakAnnouncement:
 				handler._speakAnnouncement = self.originalSpeakAnnouncement
 			self.handler = None
 		try:
@@ -243,6 +257,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if category == "status":
 			ui.message(text)
 			return
+		if category == "admitFocused":
+			# The watcher put the focus on Zoom's Admit button. From a window of Zoom's, Linda reads the
+			# button as the focus lands on it. From another program's window Zoom stays behind and nothing
+			# would be heard, so there what to do next is said.
+			if not _isZoomForeground():
+				ui.message(text)
+			return
 		if category == "panels" and text.endswith("closed"):
 			self.lastPanelClosed = time.monotonic()
 		if category not in patterns.KEYS:
@@ -283,28 +304,43 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			return False
 
-	def shouldAccept(self, nvdaEvent, node):
-		if self.originalShouldAccept(nvdaEvent, node):
-			return True
-		return (
-			nvdaEvent in BACKGROUND_EVENTS
-			and _settings()["mode"] != "off"
-			and self.isZoomBus(node.busName)
-		)
+	# These two stand in for functions of Linda's own, and shouldAccept runs inside Linda's event pump,
+	# where an error loses that moment's events and key presses. So each takes whatever arguments Linda
+	# gives (a later Linda may give more), hands them to Linda's function unchanged, and nothing this
+	# add-on does on top can raise: when it cannot do its part, Linda's own answer stands.
 
-	def speakAnnouncement(self, text, node):
+	def shouldAccept(self, *args, **kwargs):
+		accepted = self.originalShouldAccept(*args, **kwargs)
+		if accepted:
+			return accepted
 		try:
+			nvdaEvent, node = args[0], args[1]
+			return (
+				nvdaEvent in BACKGROUND_EVENTS
+				and _settings()["mode"] != "off"
+				and self.isZoomBus(node.busName)
+			)
+		except Exception:
+			return accepted
+
+	def speakAnnouncement(self, *args, **kwargs):
+		try:
+			text, node = args[0], args[1]
 			fromZoom = self.isZoomBus(node.busName)
 		except Exception:
 			fromZoom = False
 		if not fromZoom:
-			return self.originalSpeakAnnouncement(text, node)
+			return self.originalSpeakAnnouncement(*args, **kwargs)
 		try:
 			if self.handler._isWithheldWhileLocked(node):
 				return
 		except Exception:
 			pass
-		self.handle(_clean(text), "announcement", None, sure=True)
+		try:
+			self.handle(_clean(text), "announcement", None, sure=True)
+		except Exception:
+			log.debugWarning("zoomEnhancements: could not present an announcement", exc_info=True)
+			return self.originalSpeakAnnouncement(*args, **kwargs)
 
 	# --- Events from Zoom's objects ---
 
@@ -462,10 +498,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			log.debugWarning("zoomEnhancements: could not write the event log", exc_info=True)
 
 	# --- Keys ---
+	# An add-on's key is found before Linda's own command on the same key, in every program. So none of
+	# these may be a key Linda uses in either keyboard layout: Linda+Shift+Z and Linda+Shift+A, which these
+	# first had, are sleep mode and "say all from the review cursor" in the laptop layout, the one Sona
+	# starts Linda with.
 
 	@script(
 		description="Switches what is done with Zoom meeting alerts: speak all, speak the kinds you chose, beep, or off.",
-		gesture="kb:NVDA+shift+z",
+		gesture="kb:NVDA+alt+shift+z",
 	)
 	def script_cycleMode(self, gesture):
 		settings = _settings()
@@ -493,7 +533,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@script(
 		description="Moves to Zoom's Admit button for someone in the waiting room.",
-		gesture="kb:NVDA+shift+a",
+		gesture="kb:NVDA+alt+shift+a",
 	)
 	def script_focusPopup(self, gesture):
 		if not self.tellWatcher("focus-admit"):

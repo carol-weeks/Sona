@@ -1,0 +1,59 @@
+# Looks over every change before it is merged. On each pull request it
+# checks, without building a system or an install disc:
+#
+#   1. Sona's own programs (checks/programs.sh): every Python program
+#      parses and uses no name that isn't there, the shell scripts pass
+#      shellcheck, the JSON files are valid, and no merge markers were left
+#      in a file.
+#   2. The installer's hardware detection, tried on made-up computers:
+#      laptops and desktops, old and new NVIDIA cards, virtual machines
+#      (checks/hardware-test.py).
+#   3. That a Sona system and the install disc still "add up" (Nix can
+#      work out what they are made of), and that the installer still takes
+#      Sona's changes.
+#
+# It takes about ten minutes. It does not block merging by itself: a red
+# cross on a pull request means look before you merge. The same checks run
+# on any computer with: nix flake check
+#
+# What it can't check is how anything behaves when it runs, above all that
+# the screen reader talks. That still needs a person.
+name: Checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request replaces the check that was running.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+# Naming the shell makes a step fail when a command inside a pipe fails.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  checks:
+    name: Programs and system
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Outside actions are named by their exact fingerprint, so a moved
+      # version label can't swap in different code. These are v5 and v31.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          # This job only reads; it needs no access token left behind.
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      # First, because it is quick and is where most mistakes are found.
+      - name: Read Sona's programs
+        run: nix build --no-link --print-build-logs .#checks.x86_64-linux.programs
+      - name: Check that a Sona system and the install disc add up
+        run: nix flake check --print-build-logs

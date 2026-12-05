@@ -9,7 +9,8 @@
 #
 # What it sets up
 # - An account of its own, sona-assist, that nobody can log in to: it has
-#   no password, gets no terminal, and cannot add keys for itself.
+#   no password, gets no terminal, and cannot add keys for itself. The
+#   keys below are the only way in that sshd takes for it.
 # - The help desk program in /opt/sona-assist/desk, which only root can
 #   change.
 # - The keys that account accepts, in /etc/ssh/sona-assist.keys, which only
@@ -20,6 +21,11 @@
 #       accepts requests, and reach those tunnels. Nothing else.
 # - A piece of sshd configuration for that account alone, in
 #   /etc/ssh/sshd_config.d/sona-assist.conf. Other accounts are not touched.
+# - Limits on that account, because anyone can hold the key that reaches
+#   it: a connection that goes quiet, or never asks the help desk anything,
+#   is closed, and the account as a whole may only run so many processes
+#   and use so much memory (a systemd drop-in for its slice, in
+#   /etc/systemd/system/user-NUMBER.slice.d/sona-assist.conf).
 #
 # It needs a server with OpenSSH, python3 and useradd, whose sshd_config
 # includes /etc/ssh/sshd_config.d/*.conf (Debian and Ubuntu do).
@@ -50,23 +56,49 @@ ports=$(python3 -c 'import json, sys
 print(" ".join(str(int(p)) for p in json.load(open(sys.argv[1]))["ports"]))' "$here/relay.json")
 [ -n "$ports" ] || { echo "relay.json has no ports."; exit 1; }
 
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
 # The account. No password, and a home it cannot write to, so it cannot
 # keep keys or settings of its own.
 if ! getent passwd "$user" >/dev/null; then
   useradd --system --user-group --home-dir "$home" --no-create-home --shell /bin/sh "$user"
   echo "Made the account $user."
 fi
-passwd -l "$user" >/dev/null
+# "*" where a password would be: no password fits it, so nobody logs in
+# with one. Not a locked password ("!"): an sshd that does not use PAM
+# takes a locked account for a closed one, and refuses it its keys too.
+usermod -p '*' "$user"
 install -d -o root -g root -m 755 "$home"
 # The one folder it may write: the requests that are waiting.
 install -d -o "$user" -g "$user" -m 700 "$home/sona-assist"
+
+# What the account may use at most, all its logins together. In ordinary
+# use it runs a few small programs for each person waiting, far below
+# this. It is for someone who uses the key every Sona computer has to
+# start programs without end. (systemd keeps the logins of one account
+# together in a "slice"; Debian and Ubuntu work that way.)
+limits=no
+if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
+  slice="/etc/systemd/system/user-$(id -u "$user").slice.d"
+  printf '%s\n' "# Made by Sona's assist/server-setup. Do not edit: run it again instead." \
+    "[Slice]" "TasksMax=200" "MemoryMax=1G" > "$work/limits"
+  install -d -o root -g root -m 755 "$slice"
+  install -o root -g root -m 644 "$work/limits" "$slice/sona-assist.conf"
+  if systemctl daemon-reload 2>/dev/null; then limits=yes; fi
+fi
+
+# What is there now, to be put back if sshd turns the new settings down
+# (see put_back): the program and the keys are in use by the help desk
+# as it runs today, and must not be left half new.
+had_desk=no; had_keys=no
+[ -f "$desk" ] && { cp -p "$desk" "$work/desk.before"; had_desk=yes; }
+[ -f "$keys" ] && { cp -p "$keys" "$work/keys.before"; had_keys=yes; }
 
 # The program.
 install -D -o root -g root -m 755 "$here/desk" "$desk"
 
 # The keys.
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 install -m 600 "$here/client_key" "$work/client_key"
 client_pub=$(ssh-keygen -y -f "$work/client_key")
 
@@ -90,12 +122,26 @@ helpers=$(grep -c 'desk helper' "$keys" || true)
 # sshd, for this account alone.
 open_list=""
 for p in $ports; do open_list="$open_list 127.0.0.1:$p"; done
-cat > "$work/conf" <<EOF
+# Puts the settings in place. $1: one more line for them, or nothing.
+write_conf() {
+  {
+    cat <<EOF
 # Made by Sona's assist/server-setup. Do not edit: run it again instead.
 # The Sona Assist help desk account. Nobody can log in to it. Its keys,
 # which only root can change, are each tied to one help desk command.
+# These keys and nothing else: no password, no key signed by an authority
+# the server trusts for other accounts, no key from a program that looks
+# keys up (AuthenticationMethods, TrustedUserCAKeys, AuthorizedKeysCommand).
+#
+# A connection whose other end has gone is closed after two minutes
+# without an answer (ClientAlive), so that a request does not stay listed,
+# nor its port taken, for hours. One connection may run three programs at
+# once (MaxSessions); a Sona computer runs one.
 Match User $user
     AuthorizedKeysFile $keys
+    AuthenticationMethods publickey
+    TrustedUserCAKeys none
+    AuthorizedKeysCommand none
     PubkeyAuthentication yes
     PasswordAuthentication no
     KbdInteractiveAuthentication no
@@ -107,18 +153,78 @@ Match User $user
     PermitTunnel no
     GatewayPorts no
     AllowTcpForwarding yes
+    MaxSessions 3
+    ClientAliveInterval 30
+    ClientAliveCountMax 3
     PermitListen $ports
     PermitOpen$open_list
 EOF
+    [ -z "$1" ] || echo "    $1"
+  } > "$work/conf"
+  install -o root -g root -m 644 "$work/conf" "$conf"
+}
 had_conf=no
 [ -f "$conf" ] && { cp "$conf" "$work/conf.before"; had_conf=yes; }
-install -o root -g root -m 644 "$work/conf" "$conf"
-if ! "$sshd" -t; then
-  # Never leave sshd with settings it cannot read.
+# Never leave sshd with settings it cannot read, or does not use.
+put_back() {
   if [ "$had_conf" = yes ]; then install -o root -g root -m 644 "$work/conf.before" "$conf"; else rm -f "$conf"; fi
-  echo "sshd did not accept the new settings, so I took them out again. Nothing was reloaded."
-  exit 1
+  if [ "$had_keys" = yes ]; then install -o root -g root -m 644 "$work/keys.before" "$keys"; else rm -f "$keys"; fi
+  if [ "$had_desk" = yes ]; then install -o root -g root -m 755 "$work/desk.before" "$desk"; else rm -f "$desk"; fi
+}
+# UnusedConnectionTimeout closes a connection that holds tunnel ports but
+# runs no program and has nothing passing through: someone keeping the
+# ports from everybody else. OpenSSH knows it from 9.2 on, and an older
+# sshd would refuse the whole file over it. So it is tried with that line
+# first, and then without.
+unused="UnusedConnectionTimeout 60"
+write_conf "$unused"
+if ! "$sshd" -t 2>/dev/null; then
+  unused=""
+  write_conf ""
+  if ! "$sshd" -t; then
+    put_back
+    echo "sshd did not accept the new settings, so I put back what was there before (the sshd settings, the keys and the help desk program). Nothing was reloaded."
+    exit 1
+  fi
 fi
+
+# Did they take? sshd -t only looks at the spelling. So sshd is asked what
+# it would do for this account, and that is held against what was written.
+# If another part of the server's settings is read first, its word wins,
+# and the account would not be shut in the way it is meant to be.
+# (A setting this sshd does not show at all is passed over.)
+differs() {
+  said=$(printf '%s\n' "$now" | grep -i -- "^${1%% *} " | head -n 1 | tr '[:upper:]' '[:lower:]')
+  [ -n "$said" ] && [ "$said" != "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" ]
+}
+if now=$("$sshd" -T -C "user=$user,host=localhost,addr=127.0.0.1" 2>/dev/null); then
+  listen_a="permitlisten"; listen_b="permitlisten"
+  for p in $ports; do listen_a="$listen_a *:$p"; listen_b="$listen_b $p"; done
+  wrong=""
+  for want in "authorizedkeysfile $keys" "authenticationmethods publickey" \
+      "trustedusercakeys none" "authorizedkeyscommand none" "passwordauthentication no" \
+      "kbdinteractiveauthentication no" "permittty no" "permituserrc no" "x11forwarding no" \
+      "allowagentforwarding no" "allowstreamlocalforwarding no" "permittunnel no" \
+      "gatewayports no" "allowtcpforwarding yes" "maxsessions 3" "clientaliveinterval 30" \
+      "permitopen$open_list"; do
+    if differs "$want"; then wrong="$wrong    it should be: $want
+    sshd says:    $said
+"; fi
+  done
+  if differs "$listen_a" && differs "$listen_b"; then wrong="$wrong    it should be: $listen_b
+    sshd says:    $said
+"; fi
+  if [ -n "$wrong" ]; then
+    put_back
+    echo "sshd would not use these settings for $user as they are written, so I put back what was there before (the sshd settings, the keys and the help desk program). Nothing was reloaded."
+    printf '%s' "$wrong"
+    echo "Something else in /etc/ssh/sshd_config, or in /etc/ssh/sshd_config.d, is read first and wins. Look there for the words above."
+    exit 1
+  fi
+else
+  echo "This sshd can't be asked what it would do for $user, so whether the settings took was not checked."
+fi
+
 if command -v systemctl >/dev/null 2>&1; then
   systemctl reload ssh 2>/dev/null || systemctl reload sshd
 else
@@ -126,3 +232,5 @@ else
 fi
 
 echo "The help desk is set up: account $user, $helpers helper key(s), ports $(echo $ports | cut -d' ' -f1) to $(echo $ports | awk '{print $NF}')."
+[ -n "$unused" ] || echo "This server's sshd is older than OpenSSH 9.2, so it can't close connections that only hold ports (UnusedConnectionTimeout). Everything else is in place."
+[ "$limits" = yes ] || echo "The limit on the account's processes and memory was not set: there is no systemd here to set it with."

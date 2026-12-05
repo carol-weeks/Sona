@@ -18,7 +18,7 @@ let
   # it, and Wine's happens to. This one does the timing itself and passes
   # every other call to Wine's own winmm. Sona Manager's Audio Games puts
   # it in a game's folder when asked (Fixes for the selected game).
-  winmm-proxy = pkgs.pkgsCross.mingwW64.stdenv.mkDerivation {
+  winmm-proxy = pkgs.pkgsCross.mingw-msvcrt-x86_64.stdenv.mkDerivation {
     pname = "sona-winmm-proxy";
     version = "1";
     src = ./sona-tools/winmm-proxy;
@@ -38,7 +38,7 @@ let
     # MATE's keyboard, mouse and touchpad settings, for the Keyboard and
     # Mouse category (they are only in mate-settings-daemon's own folder).
     preFixup = ''
-      gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : "${pkgs.mate.mate-settings-daemon}/share/gsettings-schemas/${pkgs.mate.mate-settings-daemon.name}")
+      gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : "${pkgs.mate-settings-daemon}/share/gsettings-schemas/${pkgs.mate-settings-daemon.name}")
     '';
     installPhase = ''
       install -Dm755 sona $out/bin/sona
@@ -47,6 +47,7 @@ let
       install -Dm755 sona-menu $out/bin/sona-menu
       install -Dm755 sona-sound $out/bin/sona-sound
       install -Dm755 sona-wifi $out/bin/sona-wifi
+      install -Dm755 sona-keyring $out/bin/sona-keyring
       # Talking Clock: its window in the menu, and its background part
       # (chimes, alarms, timers) from login on.
       mkdir -p $out/share/applications
@@ -103,6 +104,19 @@ let
       NoDisplay=true
       X-MATE-AutoRestart=true
       EOF
+      # With automatic login no password is typed, so a keyring with a
+      # password would ask for it at every login. This gives a new login
+      # keyring a blank password, and offers once to blank an old one's
+      # (sona-keyring). Early, before programs open the keyring. Only used
+      # when automatic login is on (below).
+      cat > $out/etc/xdg/autostart/sona-keyring.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Keyring without a password question at automatic login
+      Exec=sona-keyring login
+      NoDisplay=true
+      X-MATE-Autostart-Phase=Initialization
+      EOF
       cat > $out/etc/xdg/autostart/sona-menu-key.desktop <<EOF
       [Desktop Entry]
       Type=Application
@@ -157,7 +171,7 @@ let
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';
     postFixup = ''
-      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped; do
+      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped .sona-keyring-wrapped; do
         [ -e $out/bin/$f ] && sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/$f
       done
     '';
@@ -200,9 +214,27 @@ let
       description = if about.success then about.value else "";
     }) (builtins.attrNames options.${top});
 
+  # The program behind a name someone added with Sona Manager, or null
+  # when it can't be had any more. Three things can happen to a program
+  # after it was added, and each used to stop the whole system building,
+  # so that the computer got no more updates of any kind until the program
+  # was taken out again:
+  #   - NixOS removes or renames it. The old name is kept there, but only
+  #     to stop with a message ("x has been renamed to y").
+  #   - NixOS marks it as unsafe or broken, and then refuses to build it.
+  #   - The name was never a program (a group of programs, for one).
+  # builtins.tryEval catches the first two; lib.isDerivation the third.
+  programFor = name:
+    let
+      found = builtins.tryEval (lib.attrByPath (lib.splitString "." name) null pkgs);
+      p = if found.success then found.value else null;
+    in
+    if p != null && lib.isDerivation p && (builtins.tryEval p.drvPath).success
+    then p else null;
+
   # Every program on the system (Sona's, the ones added with Sona Manager,
   # and the ones in home.nix), for the Installed Programs tab.
-  added = map (name: lib.attrByPath (lib.splitString "." name) null pkgs) config.sona.apps;
+  added = lib.filter (p: p != null) (map programFor config.sona.apps);
   homePackages = lib.optionals (config ? home-manager)
     (lib.concatMap (u: u.home.packages or [ ]) (lib.attrValues config.home-manager.users));
   describe = from: p:
@@ -345,18 +377,22 @@ in
       environment.systemPackages = [ sona-manager pkgs.pciutils pkgs.usbutils
         pkgs.pulseaudio ]
         ++ lib.concatMap (name:
-          let found = lib.attrByPath (lib.splitString "." name) null pkgs; in
-          # A program that has left NixOS, or been renamed there, is left
-          # out with a warning. Stopping here would stop every update.
+          let found = programFor name; in
+          # A program that has left NixOS, been renamed there, or that
+          # NixOS won't build any more, is left out with a warning.
+          # Stopping here would stop every update (see programFor).
           if found == null
-          then lib.warn "Sona Manager: there is no program called ${name} any more, so it was left out. Remove it in Installed Programs." [ ]
+          then lib.warn "Sona Manager: the program ${name} can't be installed any more (NixOS removed it, renamed it, or no longer builds it), so it was left out. Remove it in Installed Programs." [ ]
           else [ found ]) config.sona.apps;
 
       # AI coding helpers in the terminal read their replies aloud
       # (sona-agent-speech), because scrolling back doesn't work well with a
       # screen reader. These are settings for everyone on the computer;
       # people's own settings files stay theirs. Claude Code also gets its
-      # screen reader mode.
+      # screen reader mode. Its newer Screen Reader Mode ("axScreenReader"),
+      # no progress bar, and no session name in the terminal's title are set
+      # in each person's own ~/.claude/settings.json instead (sona-home.nix):
+      # Claude Code only takes Screen Reader Mode from there.
       environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
         env = {
           CLAUDE_CODE_ACCESSIBILITY = "1";
@@ -390,6 +426,10 @@ in
       # day, asking in a window if there are updates).
       environment.etc."xdg/autostart/sona-update-check.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-update-check.desktop";
+      environment.etc."xdg/autostart/sona-keyring.desktop" = lib.mkIf
+        (config.services.displayManager.autoLogin.enable && !config.sona.consoleLogin) {
+          source = "${sona-manager}/etc/xdg/autostart/sona-keyring.desktop";
+        };
       environment.etc."xdg/autostart/sona-clock.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-clock.desktop";
       environment.etc."xdg/autostart/sona-welcome.desktop".source =
