@@ -23,6 +23,10 @@ Claude Code itself, so one started here can be continued in the terminal
 
 The keys (F1 in the window reads them):
     Enter               send the message. Shift+Enter starts a new line.
+                        While Claude works, the message is queued and sent
+                        when it finishes, one at a time ("Message queued",
+                        then "Queued message being sent", each said with
+                        the message).
     Alt+Up, Alt+Down    in the message box: messages you sent before.
                         Plain Up and Down do the same while the box is
                         empty or still shows one of them unchanged.
@@ -61,6 +65,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -125,7 +130,7 @@ HELP = """Claude Code Window
 Type what you want in the message box and press Enter. Claude's reply appears in the conversation and is read aloud when it is finished.
 
 In the message box:
-Enter sends the message.
+Enter sends the message, and "Message sent" is said with what it says. While Claude is working, Enter queues the message instead: "Message queued" is said with it. When Claude finishes, the first queued message is sent by itself, and "Queued message being sent" is said with it; the next goes when Claude has finished with that one, so each gets its own answer. Escape stops Claude, and puts queued messages back in the message box, so nothing is sent that you didn't mean.
 Shift+Enter starts a new line.
 Alt+Up Arrow and Alt+Down Arrow go back and forward through the messages you sent before, and read each one. Plain Up Arrow and Down Arrow do the same while the box is empty, or still shows an earlier message unchanged.
 
@@ -141,6 +146,10 @@ F2 says what Claude is doing now.
 F1 opens this help.
 Alt+1, Alt+2 and Alt+3 send one of the suggested follow-ups. They are the buttons right after the message box.
 Alt+M goes to the message box, Alt+C to the conversation.
+
+What Claude does:
+Each thing Claude does is a line in the conversation, such as "Claude is editing sona.nix, in ~/Projects/Sona", "Claude is deleting old.txt, in ~/Documents" or "Claude is running the command: git status". Files are said by name, then the folder they are in. With Read aloud on Everything, each is also said.
+When Claude runs tests, or waits on GitHub's checks, that is always said (unless Read aloud is on Nothing), and every minute until they finish the window says they are still running and for how long. When they finish it says whether they finished with no error, or with a failure or an error. F2 says it too. Tests Claude starts in the background are not followed: Claude reads them itself and says how they went.
 
 When Claude needs you:
 Before Claude runs a command or changes a file it asks, in a dialog that says what it wants to do. Allow lets it, this once. Allow always lets it and stops asking about the same kind of thing; the dialog says what that covers. For a long command that is often this exact command and no other, so a slightly different one asks again. Allow commands starting with lets it and stops asking about every command that starts with the words you choose, such as "git status" or "ssh root@example.net". Deny refuses, and Claude carries on another way or asks you. Deny and say why lets you tell Claude what to do instead.
@@ -394,40 +403,128 @@ def clip(text, limit):
     return text if len(text) <= limit else text[:limit].rstrip() + " ... (more)"
 
 
+def file_words(path):
+    """A file as it is said: its name, then the folder it is in."""
+    path = str(path or "").rstrip("/") or str(path or "")
+    name, folder = os.path.basename(path) or path, os.path.dirname(path)
+    return f"{name}, in {short_path(folder)}" if folder else name
+
+
+def several(names):
+    names = list(names)
+    if len(names) <= 1:
+        return "".join(names)
+    if len(names) <= 4:
+        return "; ".join(names[:-1]) + "; and " + names[-1]
+    return f"{len(names)} files: " + "; ".join(names[:4]) + f"; and {len(names) - 4} more"
+
+
+# A command that runs tests or waits on checks: Claude is "running tests",
+# and the window says how they are going until they finish (see
+# Window.watch_tests).
+TESTS = re.compile(
+    r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|rspec|phpunit|ctest|bats)\b"
+    r"|\b(npm|yarn|pnpm|bun)\s+(run\s+)?test"
+    r"|\b(cargo|go|mvn|gradle|dotnet|mix|deno|zig)\s+test\b"
+    r"|\bmake\s+(test|check)\b"
+    r"|\bnix\s+flake\s+check\b"
+    r"|\bnix(-build|\s+build)\b[^|;&]*\b(checks?|tests?)\b"
+    r"|\bgh\s+(pr\s+checks|run\s+watch)\b"
+    r"|[\w./-]*\btests?[\w-]*\.(sh|py)\b")
+
+
+TEST_UPDATE = 60       # seconds between "the tests are still running"
+
+
+def is_test_command(command):
+    return bool(TESTS.search(str(command or "")))
+
+
+def command_words(given):
+    """A command in words, to follow "Claude is ": what it does, for the
+    things whose words are plainer than the command (deleting, moving,
+    copying, making a folder, running tests), else the command itself."""
+    command = str(given.get("command", ""))
+    what = str(given.get("description") or "").strip()
+    if is_test_command(command):
+        checks = re.search(r"\bgh\s+(pr\s+checks|run\s+watch)\b", command)
+        head = "waiting on GitHub's checks" if checks else "running tests"
+        return f"{head}: " + one_line(what or command, 300)
+    first = re.split(r"&&|\|\||;|\|", command, maxsplit=1)[0]
+    try:
+        words = shlex.split(first)
+    except ValueError:
+        words = first.split()
+    while words and (words[0] in ("sudo", "command", "env") or "=" in words[0]):
+        words = words[1:]
+    if words:
+        verb = os.path.basename(words[0])
+        names = [w for w in words[1:] if not w.startswith("-")]
+        files = [file_words(n) for n in names]
+        if verb in ("rm", "rmdir", "trash", "trash-put", "gio") and files:
+            if verb == "gio" and (not names or names[0] != "trash"):
+                pass
+            else:
+                files = files[1:] if verb == "gio" else files
+                if files:
+                    return "deleting " + several(files)
+        if verb == "mv" and len(files) >= 2:
+            return f"moving {several(files[:-1])} to {files[-1]}"
+        if verb == "cp" and len(files) >= 2:
+            return f"copying {several(files[:-1])} to {files[-1]}"
+        if verb == "mkdir" and files:
+            return "making the folder " + several(files)
+    return "running the command: " + one_line(command, 300)
+
+
+def wanted(doing):
+    """command_words' words after "Claude wants to ": deleting X, delete X."""
+    if doing.startswith("running the command"):
+        return "run a command"
+    for ing, to in (("running tests", "run tests"), ("waiting on", "wait on"),
+                    ("deleting", "delete"), ("moving", "move"), ("copying", "copy"),
+                    ("making", "make")):
+        if doing.startswith(ing):
+            return to + doing[len(ing):]
+    return doing
+
+
 def tool_words(name, given):
-    """What Claude is doing with a tool, to follow "Claude ": for the
-    conversation and the status line. None for what needs no line."""
+    """What Claude is doing with a tool, to follow "Claude is ": for the
+    conversation, the status line and F2. None for what needs no line.
+    Files are said by name, then the folder they are in."""
     given = given if isinstance(given, dict) else {}
     path = given.get("file_path") or given.get("notebook_path") or given.get("path") or ""
     if name == "Bash":
-        return "runs a command: " + one_line(str(given.get("command", "")), 300)
+        return command_words(given)
     if name == "Read":
-        return f"reads {path}"
+        return f"reading {file_words(path)}"
     if name == "Write":
-        return f"writes {path}"
+        new = not os.path.exists(str(path))
+        return f"{'creating' if new else 'writing over'} {file_words(path)}"
     if name in ("Edit", "MultiEdit", "NotebookEdit"):
-        return f"changes {path}"
+        return f"editing {file_words(path)}"
     if name == "Glob":
-        return f"looks for files named {given.get('pattern', '')}"
+        return f"looking for files named {given.get('pattern', '')}"
     if name == "Grep":
-        return f"searches files for {given.get('pattern', '')}"
+        return f"searching files for {given.get('pattern', '')}"
     if name == "WebSearch":
-        return f"searches the web for {given.get('query', '')}"
+        return f"searching the web for {given.get('query', '')}"
     if name == "WebFetch":
-        return f"opens the web page {given.get('url', '')}"
+        return f"opening the web page {given.get('url', '')}"
     if name in ("Task", "Agent"):
-        return "starts a helper: " + one_line(str(given.get("description", "")), 200)
+        return "starting a helper: " + one_line(str(given.get("description", "")), 200)
     if name == "Skill":
-        return f"uses the skill {given.get('skill', '')}"
+        return f"using the skill {given.get('skill', '')}"
     if name == "TodoWrite":
-        return "updates its list of things to do"
+        return "updating its list of things to do"
     # These come as dialogs, or are Claude Code's own housekeeping.
     if name in ("AskUserQuestion", "ExitPlanMode", "EnterPlanMode", "ToolSearch"):
         return None
     if name.startswith("mcp__") and name.count("__") >= 2:
         _, server, tool = name.split("__", 2)
-        return f"uses the tool {tool} of {server}"
-    return f"uses the tool {name}"
+        return f"using the tool {tool} of {server}"
+    return f"using the tool {name}"
 
 
 def request_words(request):
@@ -437,16 +534,17 @@ def request_words(request):
     path = given.get("file_path") or given.get("notebook_path") or given.get("path") or ""
     lines = []
     if name == "Bash":
-        head = "Claude wants to run a command."
+        head = "Claude wants to " + wanted(command_words(given)) + "."
         lines.append("Command: " + clip(given.get("command", ""), 4000))
         if given.get("description"):
             lines.append("What it is for: " + clip(given["description"], 500))
     elif name == "Write":
-        head = "Claude wants to write a file."
+        new = not os.path.exists(str(path))
+        head = f"Claude wants to {'create' if new else 'write over'} {file_words(path)}."
         lines.append(f"File: {path}")
         lines.append("It would contain:\n" + clip(given.get("content", ""), 3000))
     elif name in ("Edit", "MultiEdit"):
-        head = "Claude wants to change a file."
+        head = f"Claude wants to edit {file_words(path)}."
         lines.append(f"File: {path}")
         edits = given.get("edits") if isinstance(given.get("edits"), list) else [given]
         for edit in edits[:5]:
@@ -456,11 +554,11 @@ def request_words(request):
         if len(edits) > 5:
             lines.append(f"And {len(edits) - 5} more changes in the same file.")
     elif name == "NotebookEdit":
-        head = "Claude wants to change a notebook."
+        head = f"Claude wants to edit the notebook {file_words(path)}."
         lines.append(f"File: {path}")
         lines.append("Put in:\n" + clip(given.get("new_source", ""), 3000))
     elif name == "Read":
-        head = "Claude wants to read a file."
+        head = f"Claude wants to read {file_words(path)}."
         lines.append(f"File: {path}")
     elif name == "WebFetch":
         head = "Claude wants to open a web page."
@@ -981,6 +1079,8 @@ def window(folder):
             self.status_text = ""
             self.session = None        # the conversation's number, for Resume
             self.busy = False          # Claude is working on a message
+            self.queued = []           # messages sent while Claude works, sent after
+            self.tests = {}            # tests Claude is running: tool id -> what, when, timer
             self.stopping = False      # Stop was pressed for this message
             self.started = 0.0
             self.doing = ""            # the last thing Claude did, for F2
@@ -1453,8 +1553,10 @@ def window(folder):
             self.busy = self.stopping = False
             self.stream = None
             self.clear_suggestions()
+            self.forget_tests()
+            self.unqueue()
 
-        def send(self, text=None):
+        def send(self, text=None, from_queue=False):
             if text is None:
                 text = self.box_text().strip()
             if not text:
@@ -1462,7 +1564,16 @@ def window(folder):
                 self.box.grab_focus()
                 return
             if self.busy:
-                self.announce("Claude is still working. Escape stops it.")
+                # Like Claude Code in the terminal: a message written while
+                # Claude works waits, and is sent when it has finished.
+                self.queued.append(text)
+                self.remember(text)
+                self.hist_at = None
+                self.draft = ""
+                if text == self.box_text().strip():
+                    self.fill_box("")
+                self.set_status(self.working_words())
+                self.say_sent("Message queued: ", text)
                 return
             if self.loading:
                 self.announce("One moment. The earlier conversation is being fetched.")
@@ -1474,12 +1585,18 @@ def window(folder):
                     return
             if not self.claude.say(text):
                 self.note("The message could not be handed to Claude Code. Try again.")
+                if from_queue:
+                    self.queued.insert(0, text)
+                    self.unqueue()
                 return
-            self.remember(text)
-            self.hist_at = None
-            self.draft = ""
-            if text == self.box_text().strip():
-                self.fill_box("")
+            if not from_queue:
+                self.remember(text)
+                self.hist_at = None
+                self.draft = ""
+                if text == self.box_text().strip():
+                    self.fill_box("")
+            self.say_sent("Queued message being sent: " if from_queue else "Message sent: ",
+                          text)
             self.clear_suggestions()
             self.entry("You: " + text + "\n")
             self.last_prompt = text
@@ -1489,7 +1606,108 @@ def window(folder):
             self.unread = None
             self.started = time.monotonic()
             self.doing = ""
-            self.set_status("Claude is working. Escape stops it.")
+            self.set_status(self.working_words())
+
+        def working_words(self):
+            n = len(self.queued)
+            waiting = ("" if not n else " 1 message is queued." if n == 1
+                       else f" {n} messages are queued.")
+            return "Claude is working." + waiting + " Escape stops it."
+
+        def say_sent(self, head, text):
+            """Says that a message went, or waits, and what it says, so it
+            is plain which of the two happened. Not with Read aloud on
+            Nothing."""
+            if self.speaking() == "off":
+                return
+            words = head + clip(for_speech(text) or text, 2000)
+            # As an alert to Linda: a reply being read is cut in on and
+            # then carries on, instead of being cut off.
+            if not to_reader(words, "alert"):
+                self.announce(words)
+
+        def send_queued(self):
+            """Claude has finished: the next message that waited goes now,
+            and the one after it when Claude has finished with that, so each
+            gets its own answer."""
+            if self.queued and not self.busy and not self.closed:
+                self.send(self.queued.pop(0), from_queue=True)
+            return False
+
+        def unqueue(self):
+            """The messages that waited are not sent after all (Claude was
+            stopped, or could not finish): they go back in the message box,
+            before anything typed there since, to send again or change."""
+            if not self.queued:
+                return
+            n, text, self.queued = len(self.queued), "\n\n".join(self.queued), []
+            now = self.box_text().strip()
+            self.fill_box(text + ("\n\n" + now if now else ""))
+            self.announce("Your queued message was not sent. It is back in the message box."
+                          if n == 1 else f"Your {n} queued messages were not sent. They are "
+                          "back in the message box.")
+
+        # ----- tests Claude runs -----
+        def watch_tests(self, ident, words, background):
+            """Claude started tests (or waits on GitHub's checks): say how
+            they are going every minute until they finish, as they can take
+            many minutes, and say how they ended."""
+            what = words.split(": ", 1)[-1]
+            kind = "GitHub's checks" if words.startswith("waiting on GitHub") else "The tests"
+            if background:
+                # Claude Code gives no word of their end here: Claude reads
+                # them itself, and says how they went.
+                return
+            timer = GLib.timeout_add_seconds(TEST_UPDATE, self.tests_update, ident)
+            self.tests[ident] = {"what": what, "kind": kind, "started": time.monotonic(),
+                                 "timer": timer}
+            self.set_status(f"{kind} are running: {one_line(what, 80)}. Escape stops Claude.")
+
+        def test_progress(self, test):
+            minutes = int((time.monotonic() - test["started"]) // 60)
+            long = ("less than a minute" if minutes < 1 else "1 minute" if minutes == 1
+                    else f"{minutes} minutes")
+            return f"{test['kind']} are still running, {long} in: {one_line(test['what'], 120)}."
+
+        def tests_update(self, ident):
+            test = self.tests.get(ident)
+            if test is None or not self.busy:
+                self.tests.pop(ident, None)
+                return False
+            words = self.test_progress(test)
+            self.set_status(words)
+            if self.speaking() != "off" and not self.stopping:
+                self.announce(words)
+            return True
+
+        def on_tool_results(self, m):
+            """What a tool gave back. Only tests watched above need it: they
+            have finished, and how they ended is said."""
+            content = content_of(m)
+            if not isinstance(content, list) or not self.tests:
+                return
+            for block in content:
+                if not isinstance(block, dict) or block.get("type") != "tool_result":
+                    continue
+                test = self.tests.pop(str(block.get("tool_use_id", "")), None)
+                if test is None:
+                    continue
+                GLib.source_remove(test["timer"])
+                minutes = int((time.monotonic() - test["started"]) // 60)
+                took = ("" if minutes < 1 else " after 1 minute" if minutes == 1
+                        else f" after {minutes} minutes")
+                verdict = ("finished with a failure or an error" if block.get("is_error")
+                           else "finished with no error")
+                words = f"{test['kind']} {verdict}{took}: {one_line(test['what'], 120)}."
+                self.entry(words + "\n")
+                if self.speaking() != "off" and not self.stopping:
+                    self.announce(words)
+                self.set_status(self.working_words())
+
+        def forget_tests(self):
+            for test in self.tests.values():
+                GLib.source_remove(test["timer"])
+            self.tests = {}
 
         def stop(self):
             if not self.busy or self.claude is None:
@@ -1525,6 +1743,8 @@ def window(folder):
                 self.on_assistant(m)
             elif kind == "result":
                 self.on_result(m)
+            elif kind == "user":
+                self.on_tool_results(m)
             elif kind == "system":
                 self.on_system(m)
             elif kind == "control_request":
@@ -1616,19 +1836,27 @@ def window(folder):
                     words = tool_words(str(block.get("name", "")), block.get("input"))
                     if words:
                         self.doing = words
-                        self.entry("Claude " + words + "\n")
-                        if self.speaking() == "all" and not self.stopping:
-                            self.announce("Claude " + words)
+                        self.entry("Claude is " + words + "\n")
+                        tests = words.startswith(("running tests", "waiting on GitHub"))
+                        if (self.speaking() == "all" or tests and self.speaking() != "off") \
+                                and not self.stopping:
+                            self.announce("Claude is " + words)
+                        if tests:
+                            given = block.get("input") if isinstance(block.get("input"), dict) else {}
+                            self.watch_tests(str(block.get("id", "")), words,
+                                             bool(given.get("run_in_background")))
 
         def on_result(self, m):
             """The end of the work on one message."""
             was_stopping = self.stopping
             self.busy = self.stopping = False
+            self.forget_tests()
             if self.stream is not None:     # cut off in the middle
                 self.finish_reply(self.stream[1], True)
             self.set_status("Ready.")
             if was_stopping:
                 self.note("Stopped.")
+                self.unqueue()
                 return
             if m.get("is_error") or self.problem:
                 words = self.problem or (m.get("result") if isinstance(m.get("result"), str)
@@ -1639,6 +1867,12 @@ def window(folder):
                     self.not_signed_in()
                 else:
                     self.note("Claude Code could not finish: " + plain(words))
+                self.unqueue()
+                return
+            if self.queued:
+                # A message waited for this: it goes now, and follow-ups
+                # for a reply that is already answered would be no use.
+                GLib.idle_add(self.send_queued)
                 return
             if not self.spoke and self.speaking() != "off":
                 # The work ended without a reply to read aloud: say so,
@@ -1721,6 +1955,8 @@ def window(folder):
             if self.stream is not None:
                 self.finish_reply(self.stream[1], True)
             self.set_status("Claude Code is not running. Your next message starts it again.")
+            self.forget_tests()
+            self.unqueue()
             if claude.closing:
                 return
             said = " ".join(claude.errors)[-600:]
@@ -2440,8 +2676,12 @@ def window(folder):
                 seconds = int(time.monotonic() - self.started)
                 long = (f"{seconds} seconds" if seconds < 120
                         else f"{seconds // 60} minutes")
+                n = len(self.queued)
                 self.announce(f"Claude is working, for {long} now."
-                              + (f" Last, Claude {self.doing}." if self.doing else ""))
+                              + (f" Most recently, Claude is {self.doing}." if self.doing else "")
+                              + "".join(f" {self.test_progress(t)}" for t in self.tests.values())
+                              + ("" if not n else " 1 message is queued." if n == 1
+                                 else f" {n} messages are queued."))
             else:
                 self.announce(f"{self.status_text} Model: {self.model_name()}. Permission "
                               f"mode: {self.mode_name()}. Folder: {short_path(self.folder)}.")

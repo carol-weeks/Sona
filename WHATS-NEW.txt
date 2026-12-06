@@ -10,6 +10,28 @@ says.
 December 6, 2026
 ----------------
 
+- Claude Code Window: you can send a message while Claude is working.
+  It is queued and sent by itself when Claude finishes, as in Claude
+  Code in the terminal; several go one at a time, each with its own
+  answer. Each message you send is said back to you: "Message sent",
+  "Message queued", and later "Queued message being sent", with what it
+  says. Escape stops Claude and puts queued messages back in the
+  message box, so nothing is sent that you didn't mean. F2 says how
+  many are queued. Before, a message written while Claude worked
+  wasn't sent.
+
+- Claude Code Window: what Claude does is said the same way every
+  time, with the file's name and then its folder: "Claude is editing
+  sona.nix, in ~/Projects/Sona", "Claude is deleting old.txt, in
+  ~/Documents", "Claude is running the command: ...". Permission
+  dialogs say it alike: "Claude wants to delete old.txt, in
+  ~/Documents."
+
+- Claude Code Window: when Claude runs tests or waits on GitHub's
+  checks, you hear "Claude is running tests" and what they are, then
+  every minute that they are still running and for how long, and at the
+  end whether they finished with no error or with a failure.
+
 - Claude Code Window: links open with Enter. When you come to a link
   in the conversation, such as a GitHub page Claude names, press Enter
   on that line and it opens in your web browser. If the line has
