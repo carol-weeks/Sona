@@ -78,10 +78,23 @@
 
 <section aria-labelledby="download">
   <h2 id="download">Download</h2>
+  <p>There are two downloads. Most people want the first.</p>
+  <h3>Sona, the full disc</h3>
   <p>
-    <a class="button" href="https://sourceforge.net/projects/sona-linux/files/latest/download">Download Sona (about 7 GB)</a>
+    <a class="button" href="https://sourceforge.net/projects/sona-linux/files/sona-26.11.20261203.dd3cfca-x86_64-linux.iso/download">Download Sona (about 7.5 GB)</a>
   </p>
-  <p>This is a disk image (an ISO file) for a 64-bit PC. After it downloads, write it to a USB stick that is 8 GB or larger (see the next section).</p>
+  <p>This is a disk image (an ISO file) for a 64-bit PC or an Intel Mac. You can try Sona from it before you install, and it installs without the internet. After it downloads, write it to a USB stick that is 8 GB or larger (see the next section).</p>
+  <h3>The network installer, a small download</h3>
+  <p>
+    <a class="button" href="https://sourceforge.net/projects/sona-linux/files/sona-netinst-26.11.20261203.dd3cfca-x86_64-linux.iso/download">Download the network installer (about 1.6 GB)</a>
+  </p>
+  <p>This one has no desktop on the stick. It talks on a plain text screen, asks a few questions, and fetches Sona from the internet while it installs. You need a network cable or Wi-Fi, and a USB stick of 2 GB or larger. Use it when the full disc is too big to download, or when you only want to install.</p>
+  <h3>Other places to download from</h3>
+  <ul>
+    <li>The full disc: <a href="https://95alive.net/sona.iso">95alive.net/sona.iso</a> or <a href="http://paralleledition.xyz/sona.iso">paralleledition.xyz/sona.iso</a></li>
+    <li>The network installer: <a href="https://95alive.net/sona-netinst.iso">95alive.net/sona-netinst.iso</a> or <a href="http://paralleledition.xyz/sona-netinst.iso">paralleledition.xyz/sona-netinst.iso</a></li>
+    <li>Every file, with older versions: the <a href="https://sourceforge.net/projects/sona-linux/files/">download page on SourceForge</a></li>
+  </ul>
   <div class="panel">
     <h3>Check the download (optional)</h3>
     <p>If you want to be sure the file arrived whole, compare it with the <code>.sha256</code> file next to the ISO on the <a href="https://sourceforge.net/projects/sona-linux/files/">download page</a>.</p>
@@ -91,7 +104,7 @@
 
 <section aria-labelledby="usb">
   <h2 id="usb">Put Sona on a USB stick</h2>
-  <p>You need a USB stick of 8 GB or more. Writing Sona to it erases everything already on the stick.</p>
+  <p>You need a USB stick of 8 GB or more for the full disc, or 2 GB or more for the network installer. Writing Sona to it erases everything already on the stick.</p>
   <h3>Windows</h3>
   <ol>
     <li>Download and open <a href="https://etcher.balena.io/">balenaEtcher</a>, a simple and accessible tool.</li>
@@ -111,24 +124,29 @@
 <section aria-labelledby="try">
   <h2 id="try">Try Sona, then install it</h2>
   <p>Start your computer from the USB stick. (Most computers let you pick the boot device with a key such as F12, F10 or Escape right after turning on.) Sona starts talking by itself.</p>
+  <p>On an Intel Mac, hold the Option key at the startup chime and choose "EFI Boot". Macs from about 2008 to 2017 are the ones Sona is made to work on; both downloads carry the Wi-Fi driver the older ones need. Macs from 2018 on, with Apple's T2 chip, and Macs with Apple's own processors do not work yet.</p>
   <ul>
     <li><strong>Try it first:</strong> in the menu, choose <em>Test This Computer</em> to check that the sound, network and hardware work, before you change anything.</li>
     <li><strong>Install it:</strong> when you are ready, choose <em>Install Sona</em> in the menu and follow the steps. The installer talks too.</li>
   </ul>
   <p>Trying Sona from the USB stick changes nothing on your computer until you choose to install.</p>
+  <p>The network installer has no desktop to try. It starts by helping you find a sound card you can hear, then asks about your voice, network, time zone, keyboard, name and disk, and installs. Nothing on the computer is changed until the disk step, and it says so before it erases anything.</p>
 </section>
 
 <section aria-labelledby="included">
   <h2 id="included">What is included</h2>
   <ul>
     <li><strong>Linda</strong>, the screen reader, talking from the start, with the OpenEVV voice. Control+Alt+N brings Linda back if it ever stops.</li>
+    <li><strong>The Sona desktop</strong>, Sona's own, made for the keyboard and a screen reader. There is no panel and no field of icons to hunt through: the menu is on the Windows key, the Desktop is one plain list, notifications are spoken and kept in a list you can go back to, and the time is one key away.</li>
     <li><strong>Sona Manager</strong>, a single accessible window with tabs for: finding and installing software, a list of popular programs, the programs already installed, services, user accounts, sound, speech, Wi-Fi, printers and scanners, system information, disk space, a health check, settings, and the changes you have made.</li>
     <li><strong>Getting help:</strong> Sona's developer can connect with Linda Remote (like NVDA Remote) and work alongside you, or a sighted helper such as Aira can connect with TeamViewer, all set up for you with one button.</li>
     <li><strong>Dictation:</strong> press Alt+Shift+D, talk, and press it again, and your words are typed for you. It runs on your own computer, so nothing you say is sent anywhere.</li>
+    <li><strong>Programs made for Sona:</strong> Sona Media Center (radio, podcasts, YouTube, music, audiobooks and CDs), Talking Maps (weather, places nearby, directions and weather alerts), the Talking Clock (chimes, alarms and timers), Postroom (email made for screen readers), and Sona Jukebox, a listening room where the computers in your home play the same music at the same moment.</li>
+    <li><strong>AI helpers that talk:</strong> the Claude Code Window puts the AI helper Claude Code in a window made for screen readers, with each reply read aloud; Claude Code and Codex in the terminal read their replies aloud too.</li>
     <li><strong>Talking and games:</strong> TeamTalk 5 for voice chat, and RS Games, the accessible online games.</li>
     <li><strong>Everyday programs:</strong> Brave (web browser), Postroom, Evolution and Thunderbird (email), Spotify, VLC, Steam, and Wine with Wine Access, so Windows programs talk with Linda. Many more are a click away in Sona Manager.</li>
     <li><strong>Sound packs:</strong> choose Oxygen, Windows XP, Ocean, Yaru or freedesktop for your desktop sounds, including log in, log out and USB plug-in sounds.</li>
-    <li><strong>Hardware set up for you:</strong> the installer sets up NVIDIA's driver by itself for GTX 16, RTX and newer cards (with PRIME on laptops that also have built-in graphics), Sona Manager sets it up afterwards for GTX 900 and 1000 cards, and the installer adds the guest tools for VMware, VirtualBox and QEMU virtual machines. An iPhone's Personal Hotspot works over a USB cable, even from the USB stick.</li>
+    <li><strong>Hardware set up for you:</strong> the installer sets up NVIDIA's driver by itself for GTX 16, RTX and newer cards (with PRIME on laptops that also have built-in graphics), Sona Manager sets it up afterwards for GTX 900 and 1000 cards, and the installer adds the guest tools for VMware, VirtualBox and QEMU virtual machines. On Intel Macs that need it, Broadcom's Wi-Fi driver is set up for you. An iPhone's Personal Hotspot works over a USB cable, even from the USB stick.</li>
     <li><strong>Updates:</strong> Sona keeps itself up to date, and new features reach your computer through Check for updates in Sona Manager, which also runs each time you log in. A "What's new in Sona" file on your desktop lists each change and how to turn it off.</li>
   </ul>
 </section>
