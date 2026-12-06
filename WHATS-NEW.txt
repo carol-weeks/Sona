@@ -10,6 +10,23 @@ says.
 December 6, 2026
 ----------------
 
+- New program: Sona Jukebox, in the Main Menu (or type sona-jukebox).
+  It is a listening room for the computers in your home. One computer
+  hosts a room (Control+H); the others join it with the room's code
+  (Control+Shift+J). Every computer in the room then plays the same
+  music, podcast or radio station at the same moment, from one shared
+  queue.
+  - Anyone in the room can add songs from their own computer, a whole
+    folder, a web address, a radio station or a podcast episode, and
+    can pause, skip or move through what's playing, for everyone.
+  - The sound board plays applause, an air horn, a drum roll and more
+    on every computer at once: Control+1 to Control+0.
+  - Each computer sets its own volume. F1 in the window lists every key.
+  - Nothing changes unless you open it. For it to work between your
+    computers, Sona now lets ports 47830 to 47832 through its firewall
+    on your network. Nothing listens on them until someone hosts a
+    room, and joining a room needs its code.
+
 - The network installer works on Intel Macs. Most Macs from about 2008
   to 2015 have a Broadcom Wi-Fi card that only Broadcom's own driver
   runs, and many have no network socket, so there was no way to get
