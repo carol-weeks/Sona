@@ -431,6 +431,9 @@
           sona-jukebox = pkgs.callPackage ./sona-jukebox/package.nix { };
           # Sona Studio, the music program (sona-studio/README.md).
           sona-studio = pkgs.callPackage ./sona-studio/package.nix { };
+          lifepulse-atlas = pkgs.callPackage ./carol/lifepulse-atlas/package.nix { };
+          storyshelf = pkgs.callPackage ./carol/storyshelf/package.nix { };
+          purple-desserts = pkgs.callPackage ./carol/purple-desserts/package.nix { };
           # Linda and OpenEVV, so GitHub can check new versions build.
           linda = linda.packages.x86_64-linux.default;
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };

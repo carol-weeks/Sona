@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Story Shelf
+GenericName=Story writer
+Comment=Write, read and publish stories, poems and novels
+Exec=storyshelf
+Icon=accessories-text-editor
+Terminal=false
+Categories=Office;WordProcessor;

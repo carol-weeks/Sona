@@ -201,6 +201,12 @@ let
   # Sona Studio: make songs from loops, by ear and with the keyboard (an
   # early first version). Its code is in the sona-studio folder.
   sona-studio-app = pkgs.callPackage ./sona-studio/package.nix { };
+  # Carol's programs (the carol folder): LifePulse Atlas, a life simulation
+  # game; Story Shelf, to write, read aloud and publish stories; and Purple
+  # Desserts, three games in one window.
+  lifepulse-atlas-game = pkgs.callPackage ./carol/lifepulse-atlas/package.nix { };
+  storyshelf-app = pkgs.callPackage ./carol/storyshelf/package.nix { };
+  purple-desserts-game = pkgs.callPackage ./carol/purple-desserts/package.nix { };
 
   # GitHub Notifier (github.com/chasecichorz/github-notifier), a helper
   # that runs in the background from login. For someone signed in to
@@ -260,7 +266,9 @@ let
 in
 {
   # Sona Manager (sona-tools.nix).
-  imports = [ ./sona-tools.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ./braille.nix ];
+  imports = [ ./sona-tools.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ./braille.nix ./codex-access/module.nix ];
+
+  sona.codexAccess.enable = lib.mkDefault true;
 
   # ===== Network, time and language =====
 
@@ -702,6 +710,9 @@ in
     talking-maps-app
     sona-jukebox-app
     sona-studio-app
+    # (Carol's programs are left out until she has given them a license;
+    # see carol/LICENSE-PENDING.txt. They are quick to make on each
+    # computer.)
     github-notifier-app
     open-road-trucker-game
     road-ready-game
@@ -755,6 +766,11 @@ in
     # Josh's audio games: Open Road Trucker and Road Ready.
     open-road-trucker-game
     road-ready-game
+    # Carol's programs (the carol folder): LifePulse Atlas and Purple Desserts
+    # in Games, Story Shelf in Office.
+    lifepulse-atlas-game
+    storyshelf-app
+    purple-desserts-game
     # Opening a Windows program in the file manager runs it with Wine.
     wine-open
     # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's

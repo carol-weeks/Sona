@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LifePulse Atlas
+GenericName=Life simulation game
+Comment=Live a life anywhere in the world: school, jobs, the DMV, marriage and family
+Exec=lifepulse-atlas
+Icon=applications-games
+Terminal=false
+Categories=Game;Simulation;
