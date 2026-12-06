@@ -51,6 +51,22 @@ Pandora, YouTube or Google.
   no picture. Search by title, download a film or a season, and play
   it from where you stopped. Downloading needs a free Audio Vault
   account of your own.
+- Recording the radio: Control+R records the station that is playing
+  into Music, Radio Recordings; Control+R again stops. Recordings
+  (Alt+G) lists your recordings and your timed recordings. Record later
+  records a favorite station at a set time, once or every week, with the
+  window closed, while you are logged in (systemd user timers in
+  ~/.config/systemd/user).
+- Podcasts that download by themselves: "Download new episodes by
+  themselves" in a podcast's Episodes checks every hour, with a
+  notification. "Downloads to keep of each podcast" (in Podcasts, 5)
+  says how many stay.
+- Spotify (Alt+Q), with your own Spotify Premium account, through
+  go-librespot, which runs only while Sona Media Center is open and
+  listens on 127.0.0.1 only. Sign in once; search, or open your
+  playlists, liked songs, albums and followed artists. The sign in is
+  kept in ~/.config/sona-media-center/spotify, readable only by you;
+  Sign out of Spotify removes it.
 - CDs: play audio CDs, with the album, artist and track names from
   MusicBrainz, the free music database. Rip them to FLAC, MP3, Ogg
   Vorbis or Opus, named and tagged, into your Music folder.
@@ -95,7 +111,10 @@ The window has a list of categories on the left and a page for each.
 - Alt+F Favorites, Alt+I iHeartRadio, Alt+T TuneIn search, Alt+B Browse
   TuneIn, Alt+P Pandora, Alt+O Podcasts, Alt+E Episodes, Alt+S Podcast
   Search, Alt+Y YouTube, Alt+M Music Library, Alt+A Audiobooks, Alt+V Described
-  Movies, Alt+C CD, Alt+L Log.
+  Movies, Alt+J Films and Videos, Alt+U Continue Listening, Alt+X
+  LibriVox, Alt+W World Radio, Alt+R Internet Archive, Alt+G Recordings,
+  Alt+Q Spotify, Alt+C CD, Alt+L Log.
+- Control+R: record the station that is playing, or stop.
 - Enter on a station: play it. Control+D: add it to Favorites.
 - Browse TuneIn: Enter opens a folder, Backspace goes back up.
 - Favorites: Delete removes a station. Alt+Up and Alt+Down move it.
@@ -154,9 +173,8 @@ them. Music files' names are read with mutagen.
 
 Podcasts are searched in the public directories of Apple Podcasts,
 gpodder.net and fyyd, and played from their RSS feeds with mpv.
-Spotify can't be searched without a Spotify developer key, and most of
-its shows only play inside Spotify. Stitcher closed in 2023. Most
-podcasts on Spotify are also in Apple Podcasts.
+Stitcher closed in 2023. Most podcasts on Spotify are also in Apple
+Podcasts.
 
 YouTube is searched and downloaded with yt-dlp, and played with mpv,
 which asks yt-dlp for each video's sound. The YouTube page follows

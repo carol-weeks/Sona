@@ -90,8 +90,9 @@ Alt and a category's underlined letter goes straight to it:
   Alt+U Continue Listening, Alt+B Browse TuneIn, Alt+P Pandora, Alt+O Podcasts,
   Alt+E Episodes, Alt+S Podcast Search, Alt+Y YouTube,
   Alt+M Music Library, Alt+A Audiobooks, Alt+V Described Movies,
-  Alt+J Films and Videos, Alt+C CD, Alt+L Log.
+  Alt+J Films and Videos, Alt+G Recordings, Alt+Q Spotify, Alt+C CD, Alt+L Log.
   Alt+X LibriVox, Alt+W World Radio, Alt+R Internet Archive.
+  (Spotify is Alt+Q because every letter of its name is taken.)
 F10: the menus.
 
 In a list of stations:
@@ -129,6 +130,8 @@ While something plays, from anywhere in the window:
   Control+T: the sleep timer.
   Control+M: set a bookmark at this place (books, described films and
   podcast episodes). Control+G: the bookmarks, to go to one.
+  Control+R records the radio station that is playing; Control+R
+  again stops (see Recordings).
   The keyboard's own Play, Pause, Next and Previous keys work too, from
   any program.
   In the Now Playing menu: Even Out Loud and Quiet brings quiet speech
@@ -191,6 +194,22 @@ Films and Videos:
   description. That track plays first. Control+J or Next sound track
   changes the sound while the film plays. Your choice stays with that file.
 
+Recordings:
+  Control+R records the radio station that is playing, from Favorites,
+  iHeartRadio or TuneIn, into the Radio Recordings folder in your Music
+  folder. Control+R again stops, and says how long it was and the
+  file's name. It also stops when the station stops, another one
+  starts, or the window closes. What you hear is not interrupted.
+  Record later (in Recordings) records a station from your Favorites
+  at a time you choose: once on a day, or every week on the days you
+  tick, for as long as you say. It happens even with this window
+  closed, as long as you are logged in. A recording that couldn't
+  happen, because the computer was off or asleep, is said the next
+  time this window opens. Enter on a timed recording changes it;
+  Delete removes it.
+  The Recordings list: Enter plays one, Delete removes it, after
+  asking.
+
 CD:
   Put an audio CD in the drive and go to the CD category. The track
   names come from MusicBrainz, the free music database; Type the names
@@ -231,6 +250,12 @@ Podcasts:
     Control+I says how far in you are.
   Downloaded episodes are kept in the Podcasts folder in your home
   folder, and play without the internet.
+  Download new episodes by themselves (in Episodes, for a podcast you
+  subscribe to): new episodes are downloaded as they come out, even
+  with this window closed, and you get a notification. Downloads to
+  keep of each podcast (in Podcasts, 5 at first) is how many are kept;
+  older ones you have played are removed. One you haven't played, and
+  one you downloaded yourself, is never removed.
 
 The name of each new song is said as it starts. Switch that off in the
 Now Playing menu: Say Each New Song.
@@ -239,6 +264,21 @@ Pandora needs a Pandora account and only works in the United States.
 Type your email address and password on the Pandora page and press Sign
 in. Your stations are then listed; press Enter on one to play it. Make
 new stations on pandora.com or in the Pandora phone app.
+
+Spotify (Alt+Q):
+  Needs your own Spotify Premium account; Spotify lets the free kind
+  play in its own apps only. Press Sign in to Spotify: Spotify's page
+  opens in your web browser (its address is also in a box on the page,
+  to copy), you sign in there and agree, and the page carries on by
+  itself. Type in Search Spotify and press Enter; Look for chooses
+  everything, or only songs, albums, artists or playlists. Your
+  playlists, Liked songs, Your albums and Artists you follow list your
+  own. Enter on a song plays it and the songs after it; Enter on an
+  album, artist or playlist opens it, and Backspace goes back. Play all
+  of it plays the selected album or playlist from the start.
+  Control+P, Control+S, Control+N, Control+B, the volume, Control+I,
+  Alt+Right and Alt+Left and the sleep timer work as for everything
+  else. Sign out of Spotify removes the sign in from this computer.
 
 Control+Q quits. The radio stops when the window closes."""
 
@@ -1481,6 +1521,779 @@ YT_FORMATS = {
               ["-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
                "--merge-output-format", "mp4"]),
 }
+
+
+# ---------- recording the radio, timed recordings, podcasts by themselves ----------
+#
+# Recording uses a second program, ffmpeg, on the same address the player
+# plays, and not mpv's own stream recording. Why: the same code then serves
+# the timed recordings, which happen with no window and no player at all;
+# it works whether mpv or VLC is playing; ffmpeg ends a file properly when
+# it is asked to stop, or is stopped by force, so a recording cut off is
+# still a file that plays; and it copies the sound as it comes ("-c copy"),
+# so nothing is made worse by turning it into something else. The cost is
+# a second connection to the station while recording, and the recording
+# may begin a second before or after what is heard.
+#
+# Timed recordings happen with the window closed. Each one is a systemd
+# timer and service of the person's own, in ~/.config/systemd/user, which
+# start "sona-media-center --record ID" at the time chosen. Why not a
+# program of ours started at login, like the Talking Clock's: systemd
+# starts nothing that isn't needed, keeps time across sleep and changes of
+# the clock, stops a recording cleanly at logout, and a recording does not
+# depend on one more program staying alive. Like anything of a person's
+# own, it only happens while they are logged in; a recording that could
+# not happen (the computer off or asleep, nobody logged in) is said the
+# next time the window opens. Podcasts that download by themselves get one
+# timer of the same kind, once an hour, while any podcast has it switched on.
+
+RECORDINGS = os.path.join(CONFIG_DIR, "recordings.json")
+SYSTEMD_USER = os.path.join(os.path.dirname(CONFIG_DIR), "systemd", "user")
+RECORD_UNIT = "sona-media-center-record-"
+PODCAST_UNIT = "sona-media-center-podcasts"
+# For testing: a stand-in for systemctl, and the command the units start.
+SYSTEMCTL = os.environ.get("SONA_MEDIA_SYSTEMCTL") or "systemctl"
+# Streams run some seconds behind the broadcast, and clocks differ: a timed
+# recording goes on this many minutes past the length chosen, so the end
+# of the programme isn't cut off.
+RECORD_EXTRA_MINUTES = 2
+# What a stream's sound is, and the kind of file it is kept in as it is.
+# Anything else goes in a Matroska file (.mka), which takes any sound.
+RECORD_KINDS = {"mp3": ".mp3", "aac": ".aac", "opus": ".opus", "vorbis": ".ogg",
+                "flac": ".flac", "mp2": ".mp2"}
+# What can't be recorded: only live radio can.
+NOT_RADIO = {"podcast", "youtube", "video", "audiobook", "described", "music", "cd",
+             "recording", "pandora"}
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+PODCAST_KEEP = 5
+# For testing the window: a made-up station, at the address given, that
+# can be a favorite and be recorded later.
+if os.environ.get("SONA_MEDIA_TEST_STATION"):
+    SERVICES["test"] = ("Test station", lambda station: os.environ["SONA_MEDIA_TEST_STATION"])
+
+
+def recordings_folder():
+    return os.path.join(user_dir("MUSIC", "~/Music"), "Radio Recordings")
+
+
+def load_recordings():
+    data = load_json(RECORDINGS, {})
+    data["timed"] = [t for t in data.get("timed", []) if isinstance(t, dict) and t.get("id")
+                     and t.get("service") in SERVICES and t.get("station_id")]
+    data["runs"] = [r for r in data.get("runs", []) if isinstance(r, dict)]
+    if not isinstance(data.get("files"), dict):
+        data["files"] = {}
+    return data
+
+
+def save_recordings(data):
+    # Only the last hundred runs are kept: they are only needed to tell
+    # a missed recording from one that happened.
+    data["runs"] = data.get("runs", [])[-100:]
+    save_json(RECORDINGS, data)
+
+
+def change_recordings(change):
+    """Load, change and save in one go. The window and a timed recording
+    both write the file; each change is short, so they don't overlap."""
+    data = load_recordings()
+    out = change(data)
+    save_recordings(data)
+    return out
+
+
+def recording_path(station, when, ext):
+    """~/Music/Radio Recordings/STATION 2026-12-06 19-30.mp3, with a number
+    added if that is taken."""
+    stamp = time.strftime("%Y-%m-%d %H-%M", time.localtime(when))
+    base = os.path.join(recordings_folder(), safe_name(f"{station} {stamp}"))
+    path, n = base + ext, 1
+    while os.path.exists(path):
+        n += 1
+        path = f"{base} {n}{ext}"
+    return path
+
+
+def record_kind(url, timeout=20):
+    """The file ending that keeps a stream's sound as it is, found by asking
+    ffprobe what the sound is."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-user_agent", AGENT, "-select_streams", "a:0",
+             "-show_entries", "stream=codec_name", "-of", "csv=p=0", "--", url],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        codec = out.stdout.strip().splitlines()[0].strip() if out.stdout.strip() else ""
+    except (OSError, subprocess.TimeoutExpired, IndexError):
+        codec = ""
+    return RECORD_KINDS.get(codec, ".mka")
+
+
+def record_command(url, path, seconds=None):
+    cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-user_agent", AGENT]
+    if url.startswith(("http://", "https://")) and ".m3u8" not in url:
+        # A short break in the connection is bridged instead of ending
+        # the recording.
+        cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "20"]
+    # -flush_packets: the file grows as the sound comes, so a power cut
+    # or a crash loses seconds, not everything.
+    cmd += ["-i", url, "-map", "0:a:0", "-c", "copy", "-flush_packets", "1"]
+    if seconds:
+        cmd += ["-t", str(max(1, int(seconds)))]
+    # -n: never write over a file that is there already.
+    return cmd + ["-n", path]
+
+
+def record_start(url, path, seconds=None, die=True):
+    """ffmpeg recording url into path, in the background. Its error
+    messages go into a file of their own (proc.errors), read at the end."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    errors = tempfile.TemporaryFile(mode="w+")
+    parent = os.getpid()
+    proc = subprocess.Popen(record_command(url, path, seconds), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True,
+                            preexec_fn=(lambda: die_with_us(parent)) if die else None)
+    proc.errors = errors
+    proc.path = path
+    return proc
+
+
+def record_stop(proc, wait=8):
+    """Ask ffmpeg to finish the file (as Control+C would), and wait for it.
+    Asked only once: a second Control+C makes ffmpeg leave at once, and
+    what it still held for the file was lost."""
+    if proc.poll() is None:
+        try:
+            if not getattr(proc, "asked_to_stop", False):
+                proc.asked_to_stop = True
+                proc.send_signal(signal.SIGINT)
+            proc.wait(timeout=wait)
+        except subprocess.TimeoutExpired:
+            end_now(proc)
+        except OSError:
+            pass
+
+
+def record_error(proc):
+    """What went wrong, in a sentence, from what ffmpeg wrote."""
+    try:
+        proc.errors.seek(0)
+        lines = [ln.strip() for ln in proc.errors.read().splitlines() if ln.strip()]
+    except (OSError, ValueError):
+        lines = []
+    text = " ".join(lines[-2:])
+    if re.search(r"\b40[13]\b|forbidden|unauthori", text, re.I):
+        return "The station refused a second connection, so it can't be recorded."
+    if re.search(r"\b404\b|not found", text, re.I):
+        return "The station's address isn't there any more."
+    if re.search(r"resolv|connection refused|network is unreachable|timed out", text, re.I):
+        return "The station couldn't be reached. The internet connection may be down."
+    if text:
+        return f"ffmpeg said: {text[:200]}"
+    return "The station stopped sending."
+
+
+def recording_kept(path):
+    """Whether a file has anything in it. An empty one is removed."""
+    try:
+        if os.path.getsize(path) > 0:
+            return True
+        os.remove(path)
+    except OSError:
+        pass
+    return False
+
+
+# ----- timed recordings: when -----
+
+def clock_text(hour, minute):
+    if (hour, minute) == (12, 0):
+        return "noon"
+    if (hour, minute) == (0, 0):
+        return "midnight"
+    h = hour % 12 or 12
+    half = "AM" if hour < 12 else "PM"
+    return f"{h} {half}" if minute == 0 else f"{h}:{minute:02d} {half}"
+
+
+def parse_clock(text):
+    """A time of day typed in any usual way: 7:30 PM, 7.30pm, 7 p.m., 19:30,
+    noon. (hour, minute) or None."""
+    t = re.sub(r"\s+", " ", (text or "").strip().lower())
+    t = re.sub(r"\b([ap])\.? ?m\.?$", r"\1m", t)
+    if t in ("noon", "midday", "12 noon"):
+        return 12, 0
+    if t == "midnight":
+        return 0, 0
+    m = re.fullmatch(r"(\d{1,2})(?:[:.](\d{2}))? ?(am|pm|a|p)?", t)
+    if not m:
+        m = re.fullmatch(r"(\d{1,2})(\d{2}) ?(am|pm|a|p)?", t)   # 1930, 730pm
+        if not m:
+            return None
+    hour, minute, half = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+    if minute > 59:
+        return None
+    if half:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if half.startswith("p") else 0)
+    elif hour > 23:
+        return None
+    return hour, minute
+
+
+def local_time(day, hour, minute):
+    """The moment a date (a datetime.date) and a time of day mean here."""
+    return time.mktime((day.year, day.month, day.day, hour, minute, 0, 0, 0, -1))
+
+
+def day_text(when, now=None):
+    """"today at 7:30 PM", "Monday December 7 at 7:30 PM"."""
+    import datetime
+    now = time.time() if now is None else now
+    d = datetime.date.fromtimestamp(when)
+    today = datetime.date.fromtimestamp(now)
+    lt = time.localtime(when)
+    at = clock_text(lt.tm_hour, lt.tm_min)
+    if d == today:
+        return f"today at {at}"
+    if d == today + datetime.timedelta(days=1):
+        return f"tomorrow at {at}"
+    if d == today - datetime.timedelta(days=1):
+        return f"yesterday at {at}"
+    return f"{WEEKDAYS[d.weekday()]} {time.strftime('%B %-d', lt)} at {at}"
+
+
+def occurrences(timed, since, until):
+    """The moments a timed recording was due after since, up to until."""
+    import datetime
+    hour, minute = timed["hour"], timed["minute"]
+    if timed.get("date"):
+        try:
+            when = local_time(datetime.date.fromisoformat(timed["date"]), hour, minute)
+        except ValueError:
+            return []
+        return [when] if since < when <= until else []
+    days = set(timed.get("days") or [])
+    out = []
+    # Two months back at most: older ones are not worth telling about.
+    day = datetime.date.fromtimestamp(max(since, until - 62 * 86400)) - datetime.timedelta(days=1)
+    last = datetime.date.fromtimestamp(until)
+    while day <= last:
+        if day.weekday() in days:
+            when = local_time(day, hour, minute)
+            if since < when <= until:
+                out.append(when)
+        day += datetime.timedelta(days=1)
+    return out
+
+
+def next_time(timed, now=None):
+    now = time.time() if now is None else now
+    found = occurrences(timed, now, now + 8 * 86400)
+    return found[0] if found else None
+
+
+def timed_words(timed):
+    """"every Monday and Wednesday at 7:30 PM, for 1 hour"."""
+    import datetime
+    at = clock_text(timed["hour"], timed["minute"])
+    h, m = divmod(timed["minutes"], 60)
+    length = " ".join(x for x in (h and f"{h} hour{'s' * (h != 1)}",
+                                  m and f"{m} minute{'s' * (m != 1)}") if x)
+    if timed.get("date"):
+        try:
+            d = datetime.date.fromisoformat(timed["date"])
+            when = f"once, {WEEKDAYS[d.weekday()]} {d.strftime('%B')} {d.day} at {at}"
+        except ValueError:
+            when = f"once at {at}"
+    else:
+        days = sorted(set(timed.get("days") or []))
+        if days == list(range(7)):
+            names = "day"
+        elif days == list(range(5)):
+            names = "weekday"
+        elif days == [5, 6]:
+            names = "Saturday and Sunday"
+        else:
+            names = [WEEKDAYS[d] for d in days]
+            names = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        when = f"every {names} at {at}"
+    return f"{when}, for {length}"
+
+
+def calendar_spec(timed):
+    """systemd's way of saying when (OnCalendar=), in local time."""
+    clock = f"{timed['hour']:02d}:{timed['minute']:02d}:00"
+    if timed.get("date"):
+        return f"{timed['date']} {clock}"
+    short = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    return ",".join(short[d] for d in sorted(set(timed["days"]))) + f" *-*-* {clock}"
+
+
+# ----- timed recordings: the systemd units -----
+
+def program_command():
+    """How a unit starts this program. Not by its /nix/store path, which
+    an update cleans away; by the name every Sona computer has."""
+    given = os.environ.get("SONA_MEDIA_COMMAND")
+    if given:
+        return given
+    if os.path.exists("/run/current-system/sw/bin/sona-media-center"):
+        return "/run/current-system/sw/bin/sona-media-center"
+    return "/usr/bin/env sona-media-center"
+
+
+def unit_words(text):
+    """A name as it may stand in a unit file: one line, and % doubled
+    (systemd reads %n and the like as its own)."""
+    return re.sub(r"[\x00-\x1f]+", " ", text).replace("%", "%%").strip()
+
+
+def record_units(timed):
+    """The text of a timed recording's service and timer files."""
+    name = unit_words(timed["name"])
+    unit = RECORD_UNIT + timed["id"]
+    service = (
+        "[Unit]\n"
+        f"Description=Sona Media Center: record {name}\n\n"
+        "[Service]\n"
+        "Type=exec\n"
+        f"ExecStart={program_command()} --record {timed['id']}\n"
+        # A safety net only: the recording ends itself at its time.
+        f"RuntimeMaxSec={(timed['minutes'] + RECORD_EXTRA_MINUTES + 10) * 60}\n"
+        "TimeoutStopSec=20\n")
+    timer = (
+        "[Unit]\n"
+        f"Description=Sona Media Center: when to record {name}\n\n"
+        "[Timer]\n"
+        f"OnCalendar={calendar_spec(timed)}\n"
+        "AccuracySec=1s\n"
+        # A recording missed while the computer was off is not made up
+        # for at the next start: it would be the wrong hour of the radio.
+        "Persistent=false\n"
+        f"Unit={unit}.service\n\n"
+        "[Install]\n"
+        "WantedBy=timers.target\n")
+    return {f"{unit}.service": service, f"{unit}.timer": timer}
+
+
+def podcast_units():
+    service = (
+        "[Unit]\n"
+        "Description=Sona Media Center: download new podcast episodes\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f"ExecStart={program_command()} --fetch-podcasts\n"
+        "TimeoutStartSec=2h\n")
+    timer = (
+        "[Unit]\n"
+        "Description=Sona Media Center: look for new podcast episodes every hour\n\n"
+        "[Timer]\n"
+        "OnStartupSec=3min\n"
+        "OnUnitActiveSec=1h\n"
+        "RandomizedDelaySec=5min\n"
+        f"Unit={PODCAST_UNIT}.service\n\n"
+        "[Install]\n"
+        "WantedBy=timers.target\n")
+    return {f"{PODCAST_UNIT}.service": service, f"{PODCAST_UNIT}.timer": timer}
+
+
+def systemctl(*args):
+    """systemctl --user; None when it worked, or what went wrong."""
+    try:
+        out = subprocess.run([*SYSTEMCTL.split(), "--user", *args], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        return "systemd did not answer."
+    except OSError as e:
+        return plain_error(e)
+    if out.returncode != 0:
+        return (out.stderr.strip().splitlines() or ["systemd said no."])[-1]
+    return None
+
+
+def write_units(files):
+    """Write unit files; True if any of them changed."""
+    os.makedirs(SYSTEMD_USER, exist_ok=True)
+    changed = False
+    for name, text in files.items():
+        path = os.path.join(SYSTEMD_USER, name)
+        try:
+            with open(path) as f:
+                if f.read() == text:
+                    continue
+        except OSError:
+            pass
+        tmp = path + ".new"
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+        changed = True
+    return changed
+
+
+def units_on(files, restart=False):
+    """Put unit files in place and start their timer. None, or what went wrong."""
+    try:
+        changed = write_units(files)
+    except OSError as e:
+        return plain_error(e)
+    timer = next(n for n in files if n.endswith(".timer"))
+    if changed:
+        err = systemctl("daemon-reload")
+        if err:
+            return err
+    err = systemctl("enable", timer)
+    if err:
+        return err
+    # restart: the time has changed, and the timer must reckon again.
+    return systemctl("restart" if restart and changed else "start", timer)
+
+
+def units_off(names):
+    """Stop and remove units. None, or what went wrong."""
+    present = [n for n in names if os.path.exists(os.path.join(SYSTEMD_USER, n))]
+    if not present:
+        return None
+    timers = [n for n in present if n.endswith(".timer")]
+    err = systemctl("disable", "--now", *timers) if timers else None
+    services = [n for n in present if n.endswith(".service")]
+    if services:
+        systemctl("stop", *services)
+    for n in present:
+        try:
+            os.remove(os.path.join(SYSTEMD_USER, n))
+        except OSError:
+            pass
+    return systemctl("daemon-reload") or err
+
+
+def timed_on(timed, restart=False):
+    return units_on(record_units(timed), restart)
+
+
+def timed_off(ident):
+    return units_off([f"{RECORD_UNIT}{ident}.timer", f"{RECORD_UNIT}{ident}.service"])
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def recording_now():
+    """The files timed recordings are writing into at this moment."""
+    out = set()
+    for r in load_recordings()["runs"]:
+        if not r.get("ended") and alive(r.get("pid")) and r.get("file"):
+            out.add(r["file"])
+    return out
+
+
+def recordings_missed(now=None):
+    """What happened to timed recordings since the window was last open:
+    sentences to say, and the ids of one-off recordings that are over (to
+    be taken off the list). Nothing is told twice."""
+    now = time.time() if now is None else now
+    data = load_recordings()
+    checked = data.get("checked") or 0
+    said, over = [], []
+    for t in data["timed"]:
+        since = max(checked, t.get("made", 0))
+        for when in occurrences(t, since, now - 120):
+            if not any(r.get("id") == t["id"] and abs((r.get("due") or 0) - when) < 600
+                       for r in data["runs"]):
+                said.append(f"Missed the recording of {t['name']}, {day_text(when, now)}. "
+                            "The computer was off or asleep, or nobody was logged in.")
+        if t.get("date"):
+            end = occurrences(t, 0, now + 10 * 365 * 86400)
+            if not end or end[0] + (t["minutes"] + RECORD_EXTRA_MINUTES) * 60 < now:
+                over.append(t["id"])
+    for r in data["runs"]:
+        if (r.get("ended") or 0) > checked and checked:
+            if r.get("files"):
+                said.append(f"Recorded {r.get('name')}, {day_text(r.get('due') or r['ended'], now)}"
+                            + (f", with breaks: {r['error']}" if r.get("error") else "") + ".")
+            else:
+                said.append(f"Couldn't record {r.get('name')}, "
+                            f"{day_text(r.get('due') or r['ended'], now)}: "
+                            f"{r.get('error') or 'nothing came from the station.'}")
+    data["checked"] = now
+    data["timed"] = [t for t in data["timed"] if t["id"] not in over]
+    save_recordings(data)
+    return said, over
+
+
+# ----- timed recordings: the recording itself, with no window -----
+
+def notify(summary, body=""):
+    """A desktop notification (Sona says them aloud). True if it was shown."""
+    try:
+        from gi.repository import Gio, GLib
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                      "org.freedesktop.Notifications", "Notify",
+                      GLib.Variant("(susssasa{sv}i)",
+                                   (NAME, 0, "sona-media-center", summary, body, [], {}, -1)),
+                      None, Gio.DBusCallFlags.NONE, 5000, None)
+        return True
+    except Exception:  # noqa: BLE001  (no notifications: the window says it instead)
+        return False
+
+
+def record_timed(ident, should_stop=None):
+    """sona-media-center --record ID: make one timed recording, started by
+    its systemd timer. Returns the run's record."""
+    import fcntl
+    data = load_recordings()
+    timed = next((t for t in data["timed"] if t["id"] == ident), None)
+    if timed is None:
+        return None      # removed since the timer was set
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    lock = open(os.path.join(CONFIG_DIR, f"recording-{ident}.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return None      # this one is already recording
+    stop = threading.Event()
+    should_stop = should_stop or stop.is_set
+    now = time.time()
+    due = (occurrences(timed, now - timed["minutes"] * 60 - 3600, now + 120) or [now])[-1]
+    end = due + (timed["minutes"] + RECORD_EXTRA_MINUTES) * 60
+    name = timed["name"]
+    run = {"id": ident, "name": name, "due": due, "started": now, "pid": os.getpid()}
+    change_recordings(lambda d: d["runs"].append(run))
+
+    def update(**changes):
+        run.update(changes)
+
+        def change(d):
+            for r in d["runs"]:
+                if r.get("id") == ident and r.get("started") == run["started"]:
+                    r.update(changes)
+        change_recordings(change)
+
+    files, error, proc = [], None, [None]
+
+    def on_signal(signum, frame):
+        # Stopped (logout, or the timed recording removed): ffmpeg is asked
+        # to finish its file, and the loop below waits for it. Nothing
+        # here waits: that would hold up the very wait it interrupts.
+        stop.set()
+        if proc[0] is not None and proc[0].poll() is None:
+            try:
+                proc[0].asked_to_stop = True
+                proc[0].send_signal(signal.SIGINT)
+            except OSError:
+                pass
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, on_signal)
+        signal.signal(signal.SIGINT, on_signal)
+    notify(f"Recording {name}", f"Until {day_text(end)}, in Radio Recordings.")
+    while not should_stop() and not stop.is_set() and time.time() < end - 5:
+        try:
+            url = SERVICES[timed["service"]][1](timed["station_id"])
+        except Exception as e:  # noqa: BLE001  (said at the end, and tried again)
+            url, error = None, plain_error(e)
+        if url and str(url).startswith(("http://", "https://")):
+            path = recording_path(name, due if not files else time.time(), record_kind(url))
+            update(file=path)
+            proc[0] = record_start(url, path, seconds=end - time.time(), die=False)
+            while proc[0].poll() is None:
+                if should_stop() or stop.is_set():
+                    record_stop(proc[0])
+                    break
+                time.sleep(0.5)
+            proc[0].wait()
+            if recording_kept(path):
+                files.append(path)
+                change_recordings(lambda d: d["files"].__setitem__(path, {
+                    "station": name, "started": run["started"] if len(files) == 1 else
+                    os.path.getmtime(path)}))
+            if time.time() < end - 5 and not stop.is_set():
+                error = record_error(proc[0])
+            proc[0] = None
+        elif url is not None:
+            error = f"{name} isn't streaming right now."
+        # A station that dropped out is tried again until the time is up.
+        if time.time() < end - 15:
+            stop.wait(10)
+    update(ended=time.time(), files=files, error=error, pid=None)
+    if timed.get("date"):
+        # A one-off recording is done: its timer goes.
+        change_recordings(lambda d: d.__setitem__(
+            "timed", [t for t in d["timed"] if t["id"] != ident]))
+        timed_off(ident)
+    if files:
+        notify(f"Recorded {name}", f"{how_long(time.time() - run['started'])}, "
+               "in Radio Recordings." + (f" There were breaks: {error}" if error else ""))
+    else:
+        notify(f"Couldn't record {name}", error or "Nothing came from the station.")
+    lock.close()
+    return run
+
+
+# ----- podcasts that download by themselves -----
+
+def episode_set(feed, ep_id, **changes):
+    """Change an episode's saved state, as the window's episode_state does."""
+    data = load_podcasts()
+    key = f"{feed}|{ep_id}"
+    st = dict(data["episodes"].get(key) or {})
+    st.update(changes)
+    st = {k: v for k, v in st.items() if v not in (None, False, 0, "")}
+    if st:
+        data["episodes"][key] = st
+    else:
+        data["episodes"].pop(key, None)
+    save_podcasts(data)
+
+
+def download_file(url, path):
+    """Download url into path, by way of path.part. Raises on failure."""
+    part = path + ".part"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        req = urllib.request.Request(web_only(url), headers={"User-Agent": AGENT})
+        with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
+            shutil.copyfileobj(r, f, 1 << 20)
+            size = r.headers.get("Content-Length") or ""
+            if size.isdecimal() and f.tell() < int(size):
+                raise OSError("the download stopped before the end")
+        os.replace(part, path)
+    finally:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+
+
+def podcast_prune(feed, keep, busy=()):
+    """Keep the newest keep downloads of a podcast: older ones that came
+    by themselves and have been played are removed. One not played yet,
+    and one you downloaded yourself, is never removed. Returns how many
+    were removed."""
+    data = load_podcasts()
+    mine = [(k, v) for k, v in data["episodes"].items() if k.startswith(feed + "|")
+            and v.get("file") and os.path.exists(v["file"])]
+
+    def newest(kv):
+        v = kv[1]
+        try:
+            return v.get("published") or os.path.getmtime(v["file"])
+        except OSError:
+            return 0
+    mine.sort(key=newest, reverse=True)
+    gone = 0
+    for key, st in mine[keep:]:
+        if st.get("auto") and st.get("played") and st["file"] not in busy:
+            try:
+                os.remove(st["file"])
+            except OSError:
+                continue
+            episode_set(feed, key.split("|", 1)[1], file=None)
+            gone += 1
+    return gone
+
+
+def podcast_auto_check(keep, skip=(), busy=(), fetcher=None):
+    """Look at every podcast that downloads by itself and download its new
+    episodes (at most keep of each), then tidy old ones away. None if this
+    is going on already (the window and the hourly timer share it);
+    otherwise {"got": [(podcast, episode, path)], "failed": [names],
+    "feeds": {feed: parsed feed}}."""
+    import fcntl
+    fetcher = fetcher or fetch
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    lock = open(os.path.join(CONFIG_DIR, "podcast-downloads.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return None
+    out = {"got": [], "failed": [], "feeds": {}}
+    try:
+        for sub in [s for s in load_podcasts()["subscriptions"] if s.get("auto")]:
+            feed = sub["feed"]
+            try:
+                got = parse_feed(fetcher(feed))
+            except Exception:  # noqa: BLE001  (a bad feed is skipped, and named)
+                out["failed"].append(sub.get("title") or feed)
+                continue
+            out["feeds"][feed] = got
+            title = sub.get("title") or got[0]
+            state = load_podcasts()["episodes"]
+            since = sub.get("added", 0)
+            # The newest few new episodes not played yet: older ones are
+            # left for you to download if you want them.
+            newest = [e for e in got[2] if e["when"] > since
+                      and not state.get(f"{feed}|{e['id']}", {}).get("played")
+                      and e["url"].startswith(("http://", "https://"))][:keep]
+            fresh = []
+            for e in newest:
+                key = f"{feed}|{e['id']}"
+                st = state.get(key, {})
+                # Not downloaded, and never downloaded by itself before
+                # (one you deleted stays deleted).
+                if (key not in skip and not st.get("auto")
+                        and not (st.get("file") and os.path.exists(st["file"]))):
+                    fresh.append(e)
+            taken = {v.get("file") for v in state.values() if v.get("file")}
+            for e in fresh:
+                path = download_path(title, e, taken)
+                try:
+                    download_file(e["url"], path)
+                except Exception:  # noqa: BLE001  (tried again next time)
+                    out["failed"].append(f"{title}: {e['title']}")
+                    continue
+                taken.add(path)
+                episode_set(feed, e["id"], file=path, auto=True, published=e["when"] or 0)
+                out["got"].append((title, e["title"], path))
+            podcast_prune(feed, keep, busy)
+    finally:
+        lock.close()
+    return out
+
+
+def podcast_auto_words(got):
+    """"New episodes downloaded: Podcast: title; ..."."""
+    if len(got) == 1:
+        return f"New episode downloaded: {got[0][0]}: {got[0][1]}."
+    return f"{len(got)} new episodes downloaded: " + "; ".join(
+        f"{p}: {e}" for p, e, _ in got) + "."
+
+
+def podcast_units_sync():
+    """The hourly timer is there while any podcast downloads by itself,
+    and gone when none does. None, or what went wrong."""
+    if any(s.get("auto") for s in load_podcasts()["subscriptions"]):
+        return units_on(podcast_units())
+    return units_off(list(podcast_units()))
+
+
+def fetch_podcasts_now(args):
+    """sona-media-center --fetch-podcasts: the hourly timer's work."""
+    keep = load_json(PREFS, {}).get("podcast_keep", PODCAST_KEEP)
+    out = podcast_auto_check(keep if isinstance(keep, int) and keep > 0 else PODCAST_KEEP)
+    if out and out["got"]:
+        notify("New podcast episodes", podcast_auto_words(out["got"]))
+    return 0
+
+
+def record_now(args):
+    """sona-media-center --record ID: the timed recording's work."""
+    if not args:
+        print("Which recording? sona-media-center --record ID", file=sys.stderr)
+        return 2
+    run = record_timed(args[0])
+    return 0 if run is None or run.get("files") else 1
+
+
+# The background work, started by systemd with the window closed.
+BACKGROUND = {"--record": record_now, "--fetch-podcasts": fetch_podcasts_now}
 
 
 def youtube_link(words):
@@ -3347,6 +4160,639 @@ class Pianobar:
 
 # ---------- the window ----------
 
+# ---------- Spotify, through go-librespot ----------
+#
+# go-librespot is a Spotify Connect speaker: a small program that signs in
+# to Spotify as a device of its own and plays straight into the sound
+# system. This window drives it through the small web interface it offers
+# on this computer alone (127.0.0.1), on a port picked when it starts.
+# Its sign in, and the rest of what it keeps, go in SPOTIFY_DIR, which
+# only you can read; signing out removes that folder.
+#
+# Playing needs Spotify Premium: Spotify turns the free kind of account
+# away from every player but its own apps. Searching uses Spotify's Web API
+# with the token go-librespot's own sign in hands out (its /token), so no
+# Spotify developer account is needed. Your playlists, Liked Songs, your
+# albums and the artists you follow come from go-librespot itself.
+
+import queue
+
+SPOTIFY_DIR = os.path.join(CONFIG_DIR, "spotify")
+SPOTIFY_LOG = os.path.join(SPOTIFY_DIR, "go-librespot.log")
+# For testing: the command that stands in for go-librespot, and the
+# address that stands in for Spotify's Web API.
+SPOTIFY_PROGRAM = os.environ.get("SONA_MEDIA_LIBRESPOT", "go-librespot").split()
+SPOTIFY_WEB = (os.environ.get("SONA_MEDIA_SPOTIFY_WEB") or "https://api.spotify.com/v1").rstrip("/")
+# Liked Songs, as go-librespot lists it.
+SPOTIFY_LIKED = "spotify:collection:tracks"
+SPOTIFY_KINDS = [("all", "Everything"), ("track", "Songs"), ("album", "Albums"),
+                 ("artist", "Artists"), ("playlist", "Playlists")]
+SPOTIFY_PAGE = 10        # Spotify gives search results ten at a time
+SPOTIFY_MOST = 30        # search results of one kind
+SPOTIFY_TOKEN_KEEP = 30 * 60   # its tokens last an hour; a fresh one well before
+SPOTIFY_LIST_WAIT = 30   # seconds to wait for the names in an album or playlist
+SPOTIFY_START_WAIT = 25  # seconds for a song to start before saying it didn't
+SPOTIFY_NO_PREMIUM = (
+    "Spotify says this account doesn't have Spotify Premium. Sona Media Center can "
+    "only play Spotify with Premium: Spotify lets the free kind of account play in "
+    "its own apps only. If you have just upgraded, wait a few minutes and sign in again.")
+
+
+class SpotifyError(Exception):
+    """A problem with Spotify, put in words a person can act on."""
+
+
+def spotify_account():
+    """The Spotify user name go-librespot keeps, or None when not signed in."""
+    state = load_json(os.path.join(SPOTIFY_DIR, "state.json"), {})
+    for creds in (state.get("credentials"),
+                  load_json(os.path.join(SPOTIFY_DIR, "credentials.json"), {})):
+        if isinstance(creds, dict) and creds.get("username") and creds.get("data"):
+            return str(creds["username"])
+    return None
+
+
+def spotify_forget():
+    """Sign out: everything go-librespot kept, the sign in with it."""
+    shutil.rmtree(SPOTIFY_DIR, ignore_errors=True)
+
+
+def spotify_config(port, device):
+    """go-librespot's config.yml. It is written each time it starts, so
+    the port and the sound output are always the ones in use."""
+    # A JSON string is a YAML string too: an odd sound output name can't
+    # break the file.
+    q = json.dumps
+    return ("# Written by Sona Media Center each time Spotify starts; changes here are lost.\n"
+            f"device_name: {q(NAME)}\n"
+            "device_type: computer\n"
+            "audio_backend: pulseaudio\n"
+            f"audio_device: {q(device or 'default')}\n"
+            # Only you, signed in here; not offered to the whole network.
+            "zeroconf_enabled: false\n"
+            # The window has the keyboard's music keys itself. Two players
+            # offering them would fight over them.
+            "mpris_enabled: false\n"
+            # At the end of an album or a list, playing stops, as it does
+            # everywhere else in Sona Media Center, instead of Spotify
+            # choosing more songs by itself.
+            "disable_autoplay: true\n"
+            "credentials:\n"
+            "  type: device_auth\n"
+            "server:\n"
+            "  enabled: true\n"
+            "  address: 127.0.0.1\n"
+            f"  port: {int(port)}\n"
+            # The names of the songs in an album or a playlist, for the list.
+            "metadata:\n"
+            "  enabled: true\n"
+            "  max_tracks: 2000\n")
+
+
+def spotify_trouble(text):
+    """Why go-librespot stopped, from the end of its log: (words for a
+    person, whether the sign in is no good and should be forgotten), or
+    (None, False) when the log doesn't say."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()][-40:]
+    low = "\n".join(lines).lower()
+    if "premiumaccountrequired" in low:
+        return SPOTIFY_NO_PREMIUM, True
+    if "badcredentials" in low or "invalid_grant" in low:
+        return ("Spotify no longer accepts this computer's sign in. The password may have "
+                "changed, or the sign in was removed in your Spotify account. Sign in "
+                "again."), True
+    if "failed exchanging device code" in low or "expired_token" in low \
+            or "access_denied" in low:
+        return ("The Spotify sign in wasn't finished in time, or was turned down. Press "
+                "Sign in to Spotify to start again."), True
+    if "already running" in low or "could not lock config directory" in low:
+        return ("Spotify is already in use by another Sona Media Center window. Close "
+                "that one, then try again."), False
+    if "address already in use" in low:
+        return "Spotify's player couldn't start: its port was taken. Try again.", False
+    if any(w in low for w in ("no such host", "dial tcp", "network is unreachable",
+                              "i/o timeout", "failed getting endpoints", "connection refused",
+                              "temporary failure in name resolution")):
+        return ("Spotify couldn't be reached. Check the internet connection, then go to "
+                "Spotify again."), False
+    for line in reversed(lines):
+        if "level=fatal" in line or "level=error" in line:
+            msg = re.search(r'msg="((?:[^"\\]|\\.)*)"', line)
+            err = re.search(r'error="((?:[^"\\]|\\.)*)"', line)
+            said = ": ".join(m.group(1) for m in (msg, err) if m) or line
+            return f"Spotify's player stopped: {said[:240]}", False
+    return None, False
+
+
+def spotify_names(people):
+    return ", ".join(str(p.get("name")) for p in people or []
+                     if isinstance(p, dict) and p.get("name"))
+
+
+def spotify_item(kind, x):
+    """One search result from the Web API, as a row for the list, or None."""
+    if not isinstance(x, dict) or not str(x.get("uri") or "").startswith("spotify:"):
+        return None
+    name = str(x.get("name") or "").strip() or "No name"
+    if kind == "track":
+        about = "song"
+        by = spotify_names(x.get("artists"))
+        album = (x.get("album") or {}).get("name") if isinstance(x.get("album"), dict) else ""
+        if by:
+            about += f", by {by}"
+        if album:
+            about += f", from {album}"
+    elif kind == "album":
+        about = "album"
+        by = spotify_names(x.get("artists"))
+        if by:
+            about += f", by {by}"
+        year = str(x.get("release_date") or "")[:4]
+        if year.isdigit():
+            about += f", {year}"
+    elif kind == "artist":
+        about = "artist"
+    else:
+        # Spotify has called a playlist's songs "tracks", and lately "items".
+        songs = x.get("items") if isinstance(x.get("items"), dict) else x.get("tracks")
+        total = songs.get("total") if isinstance(songs, dict) else None
+        owner = x.get("owner") if isinstance(x.get("owner"), dict) else {}
+        about = "playlist"
+        if isinstance(total, int):
+            about += f", {total} song{'s' * (total != 1)}"
+        if owner.get("display_name"):
+            about += f", by {owner['display_name']}"
+    return {"name": name, "about": about, "kind": kind, "uri": str(x["uri"])}
+
+
+def spotify_search_items(data, kind):
+    """The rows for a search's answer: songs first, then albums, artists
+    and playlists. Spotify leaves empty places (null) in its lists."""
+    out = []
+    for k in ([k for k, _ in SPOTIFY_KINDS[1:]] if kind == "all" else [kind]):
+        block = data.get(k + "s") if isinstance(data, dict) else None
+        for x in (block or {}).get("items") or []:
+            item = spotify_item(k, x)
+            if item:
+                out.append(item)
+    return out
+
+
+def spotify_track_item(track, uri=None, context=None):
+    """A song from go-librespot (its status, or an album's or playlist's
+    list) as a row for the list. context: the album or playlist it is
+    played from, so the songs after it follow."""
+    track = track if isinstance(track, dict) else {}
+    uri = str(track.get("uri") or uri or "")
+    name = str(track.get("name") or "").strip()
+    episode = uri.startswith("spotify:episode:")
+    by = ", ".join(str(a) for a in track.get("artist_names") or [] if a)
+    album = str(track.get("album_name") or "")
+    about = "episode" if episode else "song"
+    if by:
+        about += f", by {by}"
+    if album:
+        about += f", from {album}"
+    if not name:
+        name, about = "A song whose name hasn't come from Spotify yet", ""
+    return {"name": name, "about": about, "kind": "track", "uri": uri, "context": context,
+            "by": by, "album": album,
+            "duration": (track.get("duration") or 0) / 1000}
+
+
+def spotify_library_item(kind, x):
+    """One of your playlists, albums or followed artists, from go-librespot."""
+    if not isinstance(x, dict) or not str(x.get("uri") or "").startswith("spotify:"):
+        return None
+    name = str(x.get("name") or "").strip() or "No name"
+    if kind == "playlist":
+        n = x.get("length")
+        about = "playlist" + (f", {n} song{'s' * (n != 1)}" if isinstance(n, int) else "")
+        if x.get("owner_username") == "spotify":
+            about += ", made by Spotify"
+        folders = [str(f) for f in x.get("folder") or [] if f]
+        if folders:
+            about += ", in the folder " + " / ".join(folders)
+    elif kind == "album":
+        about = "album"
+        by = ", ".join(str(a) for a in x.get("artist_names") or [] if a)
+        if by:
+            about += f", by {by}"
+        if x.get("year"):
+            about += f", {x['year']}"
+    else:
+        about = "artist"
+    return {"name": name, "about": about, "kind": kind, "uri": str(x["uri"])}
+
+
+class Librespot:
+    """go-librespot, signed in to Spotify as this computer's own speaker.
+
+    It is started once and kept while the window is open: a sign in takes
+    some seconds, and a search needs it too. When something else plays it
+    is paused, and when the window closes it is ended (and the kernel ends
+    it if the window doesn't get the chance: die_with_us).
+
+    on_event(self, kind, data) is called in the window's own loop with
+    ("code", {"url", "code"}) while a sign in waits for you,
+    ("ready", user name) once signed in, ("song", row) when a new song
+    starts, ("paused", bool), ("finished", None) at the end of what was
+    asked for, ("failed", words) when it didn't start, ("message", words)
+    and ("ended", (words or None, forget the sign in)) when it stops.
+
+    position and duration are in seconds, and paused is kept, as the
+    window's other players keep them."""
+
+    def __init__(self, glib, on_event):
+        self.glib = glib
+        self.on_event = on_event
+        self.stopping = False     # being ended on purpose
+        self.gone = False         # it has ended
+        self.ready = False        # signed in, and able to play
+        self.username = None
+        self.code = None          # the sign in address and code, while waiting
+        self.paused = False
+        self.position = 0.0
+        self.duration = 0.0
+        self.active = False       # playing something the window asked for
+        self.seen = False         # ... and that has begun
+        self.gen = 0              # counts the window's requests to play
+        self.asked = None         # the album, playlist or song asked for
+        self.expect = None        # the song that should start
+        self.started_at = 0.0
+        self.track = None         # the song playing, as last said
+        self.tracks = None        # a search's songs, played one by one; or None
+        self.index = 0
+        self.quiet_until = 0.0    # a pause just sent isn't undone by an old status
+        self.token = None
+        self.token_at = 0.0
+        self.token_lock = threading.Lock()
+        os.makedirs(SPOTIFY_DIR, mode=0o700, exist_ok=True)
+        os.chmod(SPOTIFY_DIR, 0o700)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.device = os.environ.get("PULSE_SINK") or "default"
+        fd = os.open(os.path.join(SPOTIFY_DIR, "config.yml"),
+                     os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(spotify_config(self.port, self.device))
+        # Its messages go to a file of its own, in the folder only you can
+        # read: they are how a failed sign in is explained.
+        log = os.open(SPOTIFY_LOG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        parent = os.getpid()
+        try:
+            self.proc = subprocess.Popen(
+                SPOTIFY_PROGRAM + ["--config_dir", SPOTIFY_DIR], stdin=subprocess.DEVNULL,
+                stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                preexec_fn=lambda: die_with_us(parent))
+        finally:
+            os.close(log)
+        glib.child_watch_add(glib.PRIORITY_DEFAULT, self.proc.pid, self.exited)
+        # Requests go one after another, in the order they were made, so a
+        # pause and a carry on pressed quickly can't arrive the wrong way round.
+        self.jobs = queue.Queue()
+        threading.Thread(target=self.worker, daemon=True).start()
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    # --- talking to go-librespot (from threads only) ---
+    def ask(self, method, path, body=None, timeout=10):
+        """go-librespot's answer: a dict, or None for "not signed in" (or
+        nothing to say). An OSError when it can't be reached or refuses."""
+        data = None if method == "GET" else json.dumps(body or {}).encode()
+        req = urllib.request.Request(self.base + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            if r.status == 204 or not raw.strip():
+                return None
+            return json.loads(raw)
+
+    def post(self, kind, data, gen=None):
+        self.glib.idle_add(self.deliver, kind, data, gen)
+
+    def deliver(self, kind, data, gen):
+        if self.stopping and kind != "ended":
+            return False
+        if kind == "status":
+            self.status_seen(data)
+        elif kind == "failed":
+            if gen == self.gen and self.active:
+                self.active = False
+                self.on_event(self, "failed", data)
+        else:
+            self.on_event(self, kind, data)
+        return False
+
+    def worker(self):
+        while True:
+            job = self.jobs.get()
+            if job is None:
+                return
+            method, path, body, problem, gen = job
+            try:
+                self.ask(method, path, body, timeout=20)
+            except (OSError, ValueError):
+                if problem and not self.stopping:
+                    self.post("failed", problem, gen)
+
+    def send(self, method, path, body=None, problem=None):
+        self.quiet_until = time.monotonic() + 2
+        self.jobs.put((method, path, body, problem, self.gen))
+
+    def watch(self):
+        """Once a second: while signing in, is there a code to show, and
+        is it done; once signed in, what is playing."""
+        while not self.gone and not self.stopping:
+            try:
+                if not self.ready:
+                    code = self.ask("GET", "/auth/code", timeout=5)
+                    if isinstance(code, dict) and code.get("url"):
+                        if code != self.code:
+                            self.code = code
+                            self.post("code", {"url": str(code["url"]),
+                                               "code": str(code.get("code") or "")})
+                    else:
+                        root = self.ask("GET", "/", timeout=5)
+                        if isinstance(root, dict) and root.get("playback_ready"):
+                            status = self.ask("GET", "/status", timeout=5) or {}
+                            self.username = status.get("username") or None
+                            self.ready = True
+                            self.post("ready", self.username)
+                else:
+                    self.post("status", self.ask("GET", "/status", timeout=5))
+            except (OSError, ValueError):
+                pass    # still starting, or busy: asked again in a second
+            time.sleep(1)
+
+    def wait_ready(self, timeout=30):
+        """For threads: wait until signed in. A SpotifyError if it isn't."""
+        end = time.monotonic() + timeout
+        while not self.ready and not self.gone and time.monotonic() < end:
+            time.sleep(0.25)
+        if not self.ready:
+            raise SpotifyError("Spotify isn't connected. If you aren't signed in, sign in "
+                               "first; otherwise check the internet connection.")
+
+    # --- what is playing (in the window's loop) ---
+    def status_seen(self, st):
+        if not isinstance(st, dict):
+            return
+        track = st.get("track") if isinstance(st.get("track"), dict) else None
+        if time.monotonic() > self.quiet_until and bool(st.get("paused")) != self.paused \
+                and self.active:
+            self.paused = bool(st.get("paused"))
+            self.on_event(self, "paused", self.paused)
+        if track:
+            self.position = (track.get("position") or 0) / 1000
+            self.duration = (track.get("duration") or 0) / 1000
+        if not self.active:
+            return
+        uri = (track or {}).get("uri")
+        stopped = bool(st.get("stopped"))
+        if not self.seen:
+            # Until what was asked for has begun, the status may still be
+            # the one from before.
+            if uri and not stopped and (self.expect is None or uri == self.expect
+                                        or time.monotonic() - self.started_at > 5):
+                self.seen = True
+            elif time.monotonic() - self.started_at > SPOTIFY_START_WAIT:
+                self.active = False
+                self.on_event(self, "failed",
+                              "Spotify didn't start playing it. It may not be available "
+                              "in your country, or Spotify may be busy. Try again.")
+                return
+            else:
+                return
+        if stopped and not st.get("paused"):
+            # The end of the song, the album or the playlist.
+            if self.tracks is not None and self.index + 1 < len(self.tracks):
+                self.play_at(self.index + 1)
+                return
+            self.active = False
+            self.on_event(self, "finished", None)
+            return
+        if uri and uri != self.track:
+            self.track = uri
+            self.on_event(self, "song", spotify_track_item(track, context=self.asked))
+
+    # --- the window's controls ---
+    def start(self, uri, skip_to=None):
+        self.gen += 1
+        self.active = True
+        self.seen = False
+        self.paused = False
+        self.track = None
+        self.asked = uri
+        self.expect = skip_to or (uri if uri.startswith(("spotify:track:", "spotify:episode:"))
+                                  else None)
+        self.started_at = time.monotonic()
+        self.position = self.duration = 0.0
+        self.use_output()
+        body = {"uri": uri}
+        if skip_to:
+            body["skip_to_uri"] = skip_to
+        self.send("POST", "/player/play", body,
+                  problem="Spotify wouldn't start playing that. Try again in a moment.")
+
+    def play(self, context, skip_to=None):
+        """An album, playlist, artist or Liked Songs, from skip_to on."""
+        self.tracks = None
+        self.start(context, skip_to)
+
+    def play_tracks(self, uris, index):
+        """Songs that aren't one album or playlist (a search's): one by one."""
+        self.tracks = list(uris)
+        self.play_at(index)
+
+    def play_at(self, index):
+        self.index = index
+        self.start(self.tracks[index])
+
+    def use_output(self):
+        """Sound Output in the Now Playing menu: it is in PULSE_SINK by the
+        time anything plays. go-librespot doesn't read that itself, so it is
+        told, when it has changed."""
+        wanted = os.environ.get("PULSE_SINK") or "default"
+        if wanted != self.device:
+            self.device = wanted
+            self.send("POST", "/player/output", {"device": wanted})
+
+    def pause(self):
+        if not self.active:
+            return
+        self.paused = not self.paused
+        self.send("POST", "/player/pause" if self.paused else "/player/resume")
+        self.on_event(self, "paused", self.paused)
+
+    def next_song(self):
+        """Words to say, or None when the next song is simply starting."""
+        if self.tracks is not None:
+            if self.index + 1 >= len(self.tracks):
+                return "This is the last song."
+            self.play_at(self.index + 1)
+            return None
+        self.send("POST", "/player/next")
+        return "Next song."
+
+    def previous_song(self):
+        if self.tracks is not None and self.index > 0 and self.position <= 5:
+            self.play_at(self.index - 1)
+            return None
+        if self.tracks is not None or self.position > 3:
+            self.send("POST", "/player/seek", {"position": 0})
+            return "Start of the song."
+        self.send("POST", "/player/prev")
+        return "Previous song."
+
+    def seek(self, secs):
+        self.send("POST", "/player/seek", {"position": int(secs * 1000), "relative": True})
+
+    def speed(self, step):
+        self.on_event(self, "message", "Spotify can't play faster or slower.")
+
+    def volume(self, step):
+        self.send("POST", "/player/volume", {"volume": int(step), "relative": True})
+
+    def stop(self, now=False):
+        """Stop playing. now: end go-librespot itself (the window closing)."""
+        self.active = False
+        self.tracks = None
+        if now:
+            self.quit()
+        elif not self.gone:
+            self.send("POST", "/player/pause")
+
+    def quit(self):
+        self.stopping = True
+        self.jobs.put(None)
+        end_now(self.proc)
+
+    def exited(self, pid, status):
+        self.gone = True
+        self.jobs.put(None)
+        code = exit_code(self.proc, status)
+        if self.stopping:
+            self.on_event(self, "ended", (None, False))
+            return
+        try:
+            with open(SPOTIFY_LOG, errors="replace") as f:
+                text = f.read()[-20000:]
+        except OSError:
+            text = ""
+        said, forget = spotify_trouble(text)
+        self.on_event(self, "ended", (said or f"Spotify's player stopped (code {code}).",
+                                      forget))
+
+    # --- lists (from threads only) ---
+    def web_token(self, fresh=False):
+        with self.token_lock:
+            if fresh or not self.token or time.monotonic() - self.token_at > SPOTIFY_TOKEN_KEEP:
+                self.wait_ready()
+                try:
+                    answer = self.ask("POST", "/token", timeout=20)
+                except (OSError, ValueError):
+                    answer = None
+                if not isinstance(answer, dict) or not answer.get("token"):
+                    raise SpotifyError("Spotify didn't give this computer leave to search. "
+                                       "Try again in a moment; if it keeps happening, sign "
+                                       "out of Spotify and sign in again.")
+                self.token, self.token_at = str(answer["token"]), time.monotonic()
+            return self.token
+
+    def web(self, path, params):
+        """Spotify's Web API, with go-librespot's token (renewed once if
+        Spotify says it has run out)."""
+        for attempt in (0, 1):
+            token = self.web_token(fresh=attempt == 1)
+            url = f"{SPOTIFY_WEB}/{path}?{urllib.parse.urlencode(params)}"
+            req = urllib.request.Request(url, headers={
+                "Authorization": f"Bearer {token}", "Accept": "application/json",
+                "User-Agent": AGENT})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    return json.load(r)
+            except urllib.error.HTTPError as e:
+                if e.code == 401 and attempt == 0:
+                    continue
+                if e.code == 429:
+                    wait = e.headers.get("Retry-After") or ""
+                    wait = f" about {how_long(int(wait))}" if wait.isdigit() else " a minute"
+                    raise SpotifyError("Spotify says too many searches came from here. "
+                                       f"Wait{wait}, then search again.") from None
+                if e.code in (401, 403):
+                    raise SpotifyError("Spotify wouldn't let this sign in search. Sign out "
+                                       "of Spotify and sign in again; if that doesn't "
+                                       "help, Sona Media Center needs updating.") from None
+                raise SpotifyError(f"Spotify's search had a problem (error {e.code}). "
+                                   "Try again later.") from None
+            except (OSError, ValueError) as e:
+                if isinstance(e, ValueError):
+                    raise SpotifyError("Spotify's answer wasn't what Sona Media Center "
+                                       "expected. Try again later; if it keeps happening, "
+                                       "Sona Media Center needs updating.") from None
+                raise SpotifyError("Spotify couldn't be reached. Check the internet "
+                                   "connection and try again.") from None
+        raise SpotifyError("Spotify wouldn't let this sign in search.")
+
+    def search(self, words, kind):
+        if kind == "all":
+            return spotify_search_items(self.web("search", {
+                "q": words, "type": "track,album,artist,playlist",
+                "limit": SPOTIFY_PAGE}), kind)
+        found = []
+        while len(found) < SPOTIFY_MOST:
+            page = spotify_search_items(self.web("search", {
+                "q": words, "type": kind, "limit": SPOTIFY_PAGE,
+                "offset": len(found)}), kind)
+            found += page
+            if len(page) < SPOTIFY_PAGE:
+                break
+        return found
+
+    def library(self, kind):
+        """Your playlists, albums or followed artists."""
+        self.wait_ready()
+        try:
+            answer = self.ask("GET", f"/library/{kind}s?limit=500", timeout=30)
+        except (OSError, ValueError):
+            raise SpotifyError("Spotify didn't send the list. Check the internet "
+                               "connection and try again.") from None
+        if not isinstance(answer, dict):
+            raise SpotifyError("Spotify isn't connected. Sign in first.")
+        return [i for i in (spotify_library_item(kind, x) for x in answer.get("items") or [])
+                if i]
+
+    def listing(self, uri, play_as=None):
+        """The songs of an album, playlist, artist or Liked Songs, in order.
+        go-librespot gathers them in the background: asked until it has
+        them all, or SPOTIFY_LIST_WAIT has gone by."""
+        self.wait_ready()
+        end = time.monotonic() + SPOTIFY_LIST_WAIT
+        path = "/context/tracks?" + urllib.parse.urlencode({"uri": uri})
+        answer = None
+        while True:
+            try:
+                answer = self.ask("GET", path, timeout=20)
+            except urllib.error.HTTPError as e:
+                if e.code in (400, 404):
+                    raise SpotifyError("Spotify can't list what is in that.") from None
+                answer = None
+            except (OSError, ValueError):
+                answer = None
+            if isinstance(answer, dict) and answer.get("ready") and \
+                    (answer.get("cached", 0) >= answer.get("length", 0)
+                     or time.monotonic() > end):
+                break
+            if time.monotonic() > end:
+                raise SpotifyError("Spotify didn't send the list in time. Check the "
+                                   "internet connection and try again.")
+            time.sleep(0.5)
+        return [spotify_track_item(x.get("track"), x.get("uri"), play_as or uri)
+                for x in answer.get("tracks") or [] if isinstance(x, dict) and x.get("uri")]
+
+
 def nm(text):
     return text.replace("_", "")
 
@@ -3468,6 +4914,7 @@ def run_gui():
                 ("Sleep _Timer...", self.sleep_timer, "<Control>t"),
                 ("Book_mark This Place", self.bookmark_add, "<Control>m"),
                 ("_Go to a Bookmark...", self.bookmark_list, "<Control>g"),
+                ("_Record What Is Playing, or Stop", self.record_toggle, "<Control>r"),
                 (self.level_item, None, None),
                 ("Sound _Output...", self.choose_output, None),
                 ("_Like This Song (Pandora)", self.like, "<Control>l"),
@@ -3498,6 +4945,7 @@ def run_gui():
             self.build_tunein()
             self.build_browse()
             self.build_pandora()
+            self.build_spotify()
             self.build_podcasts()
             self.build_episodes()
             self.build_podsearch()
@@ -3507,6 +4955,7 @@ def run_gui():
             self.build_described()
             self.build_videos()
             self.build_free_sources()
+            self.build_recordings()
             self.build_cd()
             self.build_log()
 
@@ -3768,6 +5217,475 @@ def run_gui():
             page.show_all()
             self.pandora_layout()
 
+        # ----- Spotify, through go-librespot -----
+        def build_spotify(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.spotify = None       # Librespot, once started
+            self.sp_signing = False   # Sign in to Spotify was pressed
+            self.sp_trail = []        # the lists shown: (title, rows, what an empty one says)
+            self.sp_wanted = None     # the list being fetched
+            self.sp_note = self.note(page, "")
+            self.sp_signin_btn = Gtk.Button.new_with_label("Sign in to Spotify")
+            self.sp_signin_btn.connect("clicked", lambda w: self.spotify_sign_in())
+            page.pack_start(self.sp_signin_btn, False, False, 0)
+            # While signing in: Spotify's address and code, in boxes that
+            # can be read and copied (to sign in on a phone, say).
+            self.sp_code_box = Gtk.Grid(column_spacing=6, row_spacing=4)
+            self.sp_url = Gtk.Entry(editable=False, hexpand=True)
+            self.sp_code = Gtk.Entry(editable=False)
+            for row, (text, entry) in enumerate((("Sign-in address:", self.sp_url),
+                                                 ("Code:", self.sp_code))):
+                lab = Gtk.Label(label=text, xalign=0)
+                lab.set_mnemonic_widget(entry)
+                entry.get_accessible().set_name(text.rstrip(":"))
+                self.sp_code_box.attach(lab, 0, row, 1, 1)
+                self.sp_code_box.attach(entry, 1, row, 1, 1)
+            page.pack_start(self.sp_code_box, False, False, 0)
+            self.sp_code_btns = self.buttons(page, [
+                ("Open the sign-in page again", self.spotify_open_page),
+                ("Stop signing in", self.spotify_cancel)])
+            # Signed in.
+            self.sp_find = self.search_box(page, "Search Spotify:", "Search Spotify",
+                                           self.spotify_search)
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Look for:")
+            self.sp_kind = Gtk.ComboBoxText()
+            for _kind, text in SPOTIFY_KINDS:
+                self.sp_kind.append_text(text)
+            self.sp_kind.set_active(0)
+            self.name_combo(self.sp_kind, "Look for")
+            lab.set_mnemonic_widget(self.sp_kind)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.sp_kind, False, False, 0)
+            page.pack_start(box, False, False, 0)
+            self.sp_kind_box = box
+            self.sp_lib_btns = self.buttons(page, [
+                ("Your playlists", lambda: self.spotify_library("playlist")),
+                ("Liked songs", self.spotify_liked),
+                ("Your albums", lambda: self.spotify_library("album")),
+                ("Artists you follow", lambda: self.spotify_library("artist"))])
+            self.sp_list = self.make_list("Spotify", "Search Spotify, or choose Your "
+                                          "playlists, Liked songs or Your albums.",
+                                          self.on_spotify_key)
+            self.sp_frame = self.titled("Spotify", self.sp_list)
+            page.pack_start(self.sp_frame, True, True, 0)
+            self.sp_btns = self.buttons(page, [
+                ("Play or open", self.spotify_enter),
+                ("Play all of it", self.spotify_play_all),
+                ("Back", self.spotify_back)])
+            self.sp_out = Gtk.Button.new_with_label("Sign out of Spotify")
+            self.sp_out.connect("clicked", lambda w: self.spotify_sign_out())
+            page.pack_start(self.sp_out, False, False, 0)
+            self.add_tab(page, "Spotify (_Q)",
+                         [self.sp_signin_btn, self.sp_url, self.sp_code] + self.sp_code_btns
+                         + [self.sp_find, self.sp_kind] + self.sp_lib_btns + [self.sp_list]
+                         + self.sp_btns + [self.sp_out], "spotify")
+            page.search_widget = self.sp_find
+            page.on_show = self.spotify_shown
+            page.show_all()
+            # Shown or hidden by spotify_layout alone: showing the whole
+            # window mustn't bring them all back.
+            for w in self.spotify_parts():
+                w.set_no_show_all(True)
+            self.spotify_layout()
+
+        def spotify_parts(self):
+            return ([self.sp_signin_btn, self.sp_code_box, self.sp_find.get_parent(),
+                     self.sp_kind_box, self.sp_frame, self.sp_out]
+                    + self.sp_code_btns + self.sp_lib_btns + self.sp_btns)
+
+        def spotify_layout(self):
+            """Show the sign in, the sign in under way, or Spotify itself."""
+            installed = shutil.which(SPOTIFY_PROGRAM[0]) is not None
+            account = spotify_account()
+            signing = account is None and self.spotify is not None and not self.spotify.ready
+            show = {w: False for w in self.spotify_parts()}
+            if not installed:
+                text = "go-librespot isn't installed, so Spotify can't play."
+            elif account is None and not signing:
+                show[self.sp_signin_btn] = True
+                text = ("Spotify needs your own Spotify Premium account: Spotify lets the "
+                        "free kind of account play in its own apps only. Press Sign in to "
+                        "Spotify. Spotify's sign-in page opens in your web browser; sign in "
+                        "there and agree, and this page carries on by itself. Nothing you "
+                        "type there is seen by Sona Media Center. What it keeps is in a "
+                        "folder only you can read.")
+            elif signing:
+                code = self.spotify.code
+                show[self.sp_code_box] = code is not None
+                for w in self.sp_code_btns:
+                    show[w] = True
+                text = ("Waiting for you to sign in on Spotify's page and agree. The address "
+                        "is in the Sign-in address box, to copy; you can also open it on a "
+                        "phone or another computer. If Spotify asks for a code, it is in "
+                        "the Code box." if code else "Asking Spotify for a sign-in address.")
+            else:
+                for w in [self.sp_find.get_parent(), self.sp_kind_box, self.sp_frame,
+                          self.sp_out] + self.sp_lib_btns + self.sp_btns:
+                    show[w] = True
+                text = ("Signed in to Spotify. Type what to look for and press Enter, or "
+                        "choose Your playlists, Liked songs, Your albums or Artists you "
+                        "follow. Enter on a song plays it and the songs after it; Enter "
+                        "on an album, an artist or a playlist opens it, and Backspace "
+                        "goes back. Play all of it plays the selected album or playlist "
+                        "from the start.")
+                if self.spotify is not None and not self.spotify.ready:
+                    text += " Connecting to Spotify."
+            for w, visible in show.items():
+                w.set_visible(visible)
+            self.sp_note.set_text(text)
+            GLib.idle_add(self.spotify_keep_focus)
+
+        def spotify_keep_focus(self):
+            """A button that had the focus may just have been hidden (Sign
+            in, while signing in): the focus goes to the first thing on the
+            page that is there, so the keyboard isn't left dead."""
+            focus = self.get_focus()
+            if self.current_id() != "spotify" or (focus is not None and focus.is_visible()):
+                return False
+            for w in self.page_of["spotify"].tab_stops:
+                if w.is_visible() and w.get_sensitive():
+                    if isinstance(w, Gtk.ListBox):
+                        w = w.get_selected_row() or w.get_row_at_index(0) or w
+                    w.grab_focus()
+                    break
+            return False
+
+        def spotify_shown(self):
+            self.spotify_layout()
+            if spotify_account() and self.spotify is None:
+                self.spotify_start()
+
+        def spotify_start(self):
+            """go-librespot, started if it isn't running; None if it can't be."""
+            if self.spotify is not None:
+                return self.spotify
+            if not shutil.which(SPOTIFY_PROGRAM[0]):
+                self.say("go-librespot isn't installed, so Spotify can't play.")
+                return None
+            try:
+                self.spotify = Librespot(GLib, self.on_spotify)
+            except OSError as e:
+                self.spotify = None
+                self.say(f"Couldn't start Spotify's player: {e}")
+                return None
+            if spotify_account():
+                self.say("Connecting to Spotify.", speak=False)
+            self.spotify_layout()
+            return self.spotify
+
+        def spotify_sign_in(self):
+            if spotify_account():
+                self.spotify_layout()
+                return
+            self.sp_signing = True
+            if self.spotify_start() is not None:
+                self.say("Asking Spotify for a sign-in address.")
+
+        def spotify_end(self):
+            """Stop go-librespot and what it plays."""
+            if self.player is not None and self.player is self.spotify:
+                self.stop(quiet=True)
+            if self.spotify is not None:
+                lib, self.spotify = self.spotify, None
+                lib.quit()
+
+        def spotify_cancel(self):
+            self.spotify_end()
+            spotify_forget()
+            self.sp_signing = False
+            self.spotify_layout()
+            self.say("Stopped signing in to Spotify.")
+            self.sp_signin_btn.grab_focus()
+
+        def spotify_sign_out(self):
+            self.spotify_end()
+            spotify_forget()
+            self.sp_signing = False
+            self.sp_trail = []
+            self.fill(self.sp_list, [], "Search Spotify, or choose Your playlists, Liked "
+                      "songs or Your albums.")
+            self.spotify_layout()
+            self.say("Signed out of Spotify. Its sign in is removed from this computer.")
+            self.sp_signin_btn.grab_focus()
+
+        def spotify_open_page(self):
+            lib = self.spotify
+            if lib is None or not lib.code:
+                self.say("There's no sign-in page to open yet.")
+                return
+            try:
+                Gio.AppInfo.launch_default_for_uri(lib.code["url"], None)
+            except GLib.Error:
+                self.say("The web browser couldn't be opened. Copy the address in the "
+                         "Sign-in address box into a web browser, on this computer or "
+                         "another.")
+                self.sp_url.grab_focus()
+
+        def on_spotify(self, lib, kind, data):
+            mine = lib is self.player
+            if kind == "ended":
+                said, forget = data
+                if mine:
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                if lib is not self.spotify:
+                    return    # ended on purpose, or an old one
+                self.spotify = None
+                if forget:
+                    spotify_forget()
+                    self.sp_trail = []
+                    self.fill(self.sp_list, [], "Search Spotify, or choose Your "
+                              "playlists, Liked songs or Your albums.")
+                self.sp_signing = False
+                self.spotify_layout()
+                if said:
+                    self.say(said)
+                return
+            if lib is not self.spotify:
+                return
+            if kind == "code":
+                self.sp_url.set_text(data["url"])
+                self.sp_code.set_text(data["code"])
+                self.spotify_layout()
+                if self.current_id() == "spotify":
+                    self.sp_url.grab_focus()
+                code = " ".join(data["code"])
+                self.say("Spotify's sign-in page is opening in your web browser. Sign in "
+                         "there with your Spotify Premium account and agree to connect "
+                         "Sona Media Center." + (f" If it asks for a code, it is {code}."
+                                                 if code else "")
+                         + " The address is also in the Sign-in address box on this page.")
+                self.spotify_open_page()
+            elif kind == "ready":
+                self.spotify_layout()
+                if self.sp_signing:
+                    self.sp_signing = False
+                    self.say("Signed in to Spotify.")
+                    if self.current_id() == "spotify":
+                        self.sp_find.grab_focus()
+                else:
+                    self.say("Connected to Spotify.", speak=False)
+            elif kind == "song":
+                if not mine:
+                    return
+                name = data["name"]
+                about = ", ".join(x for x in (f"by {data['by']}" if data["by"] else "",
+                                              f"from {data['album']}" if data["album"] else "")
+                                  if x)
+                first = self.playing.get("name") == name and not self.playing.get("began")
+                self.playing.update({"name": name, "about": about, "began": True})
+                self.status.set_text(f"Spotify: {name}" + (f", {about}" if about else ""))
+                if not first:
+                    self.say(f"Now playing: {name}" + (f", {about}" if about else ""),
+                             speak=self.say_songs_item.get_active())
+            elif kind == "paused":
+                if mine:
+                    self.is_paused = data     # for the keyboard's music keys
+                    if self.asked == "pause":
+                        self.asked = None
+                        self.say("Paused." if data else "Playing.")
+            elif kind in ("finished", "failed"):
+                if mine:
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                    self.say(data or "That's the end.")
+            elif kind == "message":
+                self.say(data)
+
+        def spotify_ready(self):
+            """go-librespot, signed in and connected; or None, having said why."""
+            lib = self.spotify_start()
+            if lib is None:
+                return None
+            if not spotify_account() and not lib.ready:
+                self.say("Sign in to Spotify first.")
+                return None
+            if not lib.ready:
+                self.say("Spotify is still connecting. Try again in a moment.")
+                return None
+            return lib
+
+        def spotify_fetch(self, title, work, empty, top=False, found=False):
+            """Fill the list with what work() gives, in a thread. top: a new
+            search or one of your lists, which starts the trail again;
+            otherwise it opens on top of the list showing."""
+            if self.spotify_start() is None:
+                return
+            self.sp_wanted = wanted = object()
+            shown = self.sp_trail[-1] if self.sp_trail else None
+            row = self.sp_list.get_selected_row()
+            keep = row.get_index() if row else 0
+            self.fill(self.sp_list, [], "Loading.")
+
+            def run():
+                try:
+                    items, error = work(), None
+                except SpotifyError as e:
+                    items, error = [], e
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    items, error = [], plain_error(e)
+                GLib.idle_add(done, items, error)
+
+            def done(items, error):
+                if self.sp_wanted is not wanted:
+                    return False
+                self.sp_wanted = None
+                if error is not None:
+                    # Back to the list there was, on the row that was chosen.
+                    if shown:
+                        self.fill(self.sp_list, shown[1], shown[2])
+                        if 0 < keep < len(shown[1]):
+                            self.sp_list.select_row(self.sp_list.get_row_at_index(keep))
+                    else:
+                        self.fill(self.sp_list, [], "Couldn't get it from Spotify.")
+                    self.say(f"Problem with Spotify: {error}")
+                    return False
+                if top:
+                    self.sp_trail = []
+                self.sp_trail.append((title, items, empty))
+                self.spotify_show(speak=True, found=found)
+                return False
+
+            threading.Thread(target=run, daemon=True).start()
+
+        def spotify_show(self, speak=False, found=False):
+            title, items, empty = self.sp_trail[-1] if self.sp_trail else (
+                "Spotify", [], "Search Spotify, or choose Your playlists, Liked songs or "
+                "Your albums.")
+            self.sp_frame.set_label(title)
+            self.sp_list.get_accessible().set_name(title)
+            self.sp_list.want_focus = speak
+            self.fill(self.sp_list, items, empty)
+            if speak:
+                if not items:
+                    self.say(empty)
+                elif found:
+                    self.say(f"{len(items)} found.")
+                else:
+                    self.say(f"{title}, {len(items)} item{'s' * (len(items) != 1)}.")
+
+        def spotify_search(self):
+            words = self.sp_find.get_text().strip()
+            if not words:
+                self.say("Type something to search for first.")
+                return
+            lib = self.spotify_ready()
+            if lib is None:
+                return
+            kind = SPOTIFY_KINDS[max(0, self.sp_kind.get_active())][0]
+            self.say(f"Searching Spotify for {words}.")
+            self.spotify_fetch(f"Spotify: {words}", lambda: lib.search(words, kind),
+                               "Nothing found. Try other words.", top=True, found=True)
+
+        def spotify_library(self, kind):
+            lib = self.spotify_ready()
+            if lib is None:
+                return
+            title, empty = {
+                "playlist": ("Your playlists", "You have no playlists on Spotify yet."),
+                "album": ("Your albums", "You haven't saved any albums on Spotify."),
+                "artist": ("Artists you follow", "You don't follow any artists on Spotify."),
+            }[kind]
+            self.say(f"Getting {title.lower()}.")
+            self.spotify_fetch(title, lambda: lib.library(kind), empty, top=True)
+
+        def spotify_liked(self):
+            lib = self.spotify_ready()
+            if lib is None:
+                return
+            # Listed as Spotify's own collection, played as your user's.
+            play_as = f"spotify:user:{lib.username}:collection" if lib.username \
+                else SPOTIFY_LIKED
+            self.say("Getting your liked songs.")
+            self.spotify_fetch("Liked songs", lambda: lib.listing(SPOTIFY_LIKED, play_as),
+                               "You have no liked songs on Spotify yet.", top=True)
+
+        def spotify_enter(self):
+            item = self.selected_item()
+            if item is None:
+                self.say("Select a song, album, artist or playlist first.")
+                return
+            lib = self.spotify_ready()
+            if lib is None:
+                return
+            if item["kind"] != "track":
+                self.say(f"Opening {item['name']}.")
+                self.spotify_fetch(item["name"], lambda: lib.listing(item["uri"]),
+                                   "There's nothing in it.")
+                return
+            if item.get("context"):
+                self.spotify_begin(lib, item["name"])
+                lib.play(item["context"], skip_to=item["uri"])
+                return
+            # A search's songs: this one, then the songs after it in the list.
+            songs = [i for i in (self.sp_trail[-1][1] if self.sp_trail else [])
+                     if i["kind"] == "track" and not i.get("context")]
+            index = next((n for n, i in enumerate(songs) if i is item), 0)
+            self.spotify_begin(lib, item["name"])
+            lib.play_tracks([i["uri"] for i in songs] or [item["uri"]], index)
+
+        def spotify_play_all(self):
+            item = self.selected_item()
+            if item is None:
+                self.say("Select an album, artist or playlist first.")
+                return
+            lib = self.spotify_ready()
+            if lib is None:
+                return
+            if item["kind"] != "track":
+                self.spotify_begin(lib, item["name"])
+                lib.play(item["uri"])
+            elif item.get("context"):
+                self.spotify_begin(lib, self.sp_trail[-1][0] if self.sp_trail else item["name"])
+                lib.play(item["context"])
+            else:
+                songs = [i for i in self.sp_trail[-1][1] if i["kind"] == "track"]
+                self.spotify_begin(lib, songs[0]["name"])
+                lib.play_tracks([i["uri"] for i in songs], 0)
+
+        def spotify_begin(self, lib, name):
+            """What is playing becomes Spotify, said and shown."""
+            if self.player is not None and self.player is not lib:
+                self.stop(quiet=True)
+            self.wanted = None
+            self.queue = []
+            self.player = lib
+            self.playing = {"name": name, "service": "spotify"}
+            self.now = None
+            self.asked = None
+            self.is_paused = False
+            self.say(f"Starting {name}.")
+            self.status.set_text(f"Starting {name} on Spotify.")
+
+        def spotify_next(self):
+            said = self.player.next_song()
+            if said:
+                self.say(said)
+
+        def spotify_previous(self):
+            said = self.player.previous_song()
+            if said:
+                self.say(said)
+
+        def spotify_back(self):
+            if len(self.sp_trail) <= 1:
+                self.say("There's nothing to go back to.")
+                return
+            self.sp_wanted = None
+            self.sp_trail.pop()
+            self.spotify_show(speak=True)
+
+        def on_spotify_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) == "BackSpace" and plain(event):
+                self.spotify_back()
+                return True
+            return False
+
         def build_log(self):
             self.log = Gtk.TextView()
             self.log.set_editable(False)
@@ -3905,7 +5823,8 @@ def run_gui():
                     "worldradio": self.wr_list, "librivox": self.lv_list, "archive": self.ar_list,
                     "youtube": self.yt_list, "music": self.lib_list, "audiobooks": self.ab_list,
                     "described": self.dm_list, "continue": self.cl_list,
-                    "videos": self.vid_list, "cd": self.cd_list}.get(self.current_id())
+                    "videos": self.vid_list, "cd": self.cd_list,
+                    "recordings": self.rec_list, "spotify": self.sp_list}.get(self.current_id())
 
         def selected_item(self):
             lb = self.page_list()
@@ -4039,7 +5958,7 @@ def run_gui():
                 self.say("Podcasts aren't kept in Favorites. Subscribe to them instead.")
                 return
             if self.current_id() in ("music", "audiobooks", "described", "continue", "videos",
-                                     "cd", "youtube", "librivox", "archive"):
+                                     "cd", "youtube", "librivox", "archive", "spotify"):
                 self.say("Favorites are for radio stations.")
                 return
             item = self.selected_item()
@@ -4125,6 +6044,8 @@ def run_gui():
                 return
             if page == "videos":
                 return self.videos_enter()
+            if page == "recordings":
+                return self.recordings_enter()
             if page == "described":
                 self.described_enter()
                 return
@@ -4137,6 +6058,8 @@ def run_gui():
             if page == "youtube":
                 self.youtube_enter()
                 return
+            if page == "spotify":
+                return self.spotify_enter()
             item = self.selected_item()
             if item is None:
                 self.say("Select a station first.")
@@ -4352,6 +6275,8 @@ def run_gui():
         def next_song(self):
             """Control+N: Pandora's next song, or the next track, file or
             episode in the queue."""
+            if isinstance(self.player, Librespot):
+                return self.spotify_next()
             if isinstance(self.player, Pianobar):
                 self.say("Next song.")
                 self.player.next_song()
@@ -4368,6 +6293,8 @@ def run_gui():
         def previous_song(self):
             """Control+B: back to the start of this track, or, near its
             start, the one before."""
+            if isinstance(self.player, Librespot):
+                return self.spotify_previous()
             if not self.queue or self.player is None or isinstance(self.player, Pianobar):
                 self.say("There's no previous track." if self.player else "Nothing is playing.")
                 return
@@ -4567,6 +6494,7 @@ def run_gui():
                                         ("Export OPML...", self.opml_export),
                                         ("Add by address...", self.podcast_add_address)])
             self.add_tab(page, "P_odcasts", [self.pc_list] + btns, "podcasts")
+            self.auto_build_podcasts(page)
             page.on_show = self.podcasts_shown
 
         def build_episodes(self):
@@ -4586,6 +6514,7 @@ def run_gui():
             self.ep_sub.connect("clicked", lambda w: self.episodes_subscribe())
             page.pack_start(self.ep_sub, False, False, 0)
             self.add_tab(page, "_Episodes", [self.ep_list] + btns + [self.ep_sub], "episodes")
+            self.auto_build_episodes(page)
 
         def build_podsearch(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -4892,6 +6821,553 @@ def run_gui():
                     job["proc"].terminate()
                 except OSError:
                     pass
+
+        # ----- recording the radio, timed recordings, podcasts by themselves -----
+        def build_recordings(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Radio you have recorded, and recordings set for later. Control+R "
+                      "records the station that is playing; Control+R again stops. Record "
+                      "later records a favorite station at a time you choose, once or every "
+                      "week, even with this window closed. Enter plays a recording, or "
+                      "changes a timed one; Delete removes it.")
+            self.timed_list = self.make_list(
+                "Timed recordings", "No timed recordings. Use Record later.", self.on_timed_key)
+            page.pack_start(self.titled("Timed recordings", self.timed_list), True, True, 0)
+            tbtns = self.buttons(page, [("Record later...", self.timed_add),
+                                        ("Change...", self.timed_change),
+                                        ("Remove timed recording", self.timed_remove)])
+            self.rec_list = self.make_list(
+                "Recordings", "No recordings yet. Play a radio station and press Control+R.",
+                self.on_recordings_key)
+            page.pack_start(self.titled("Recordings", self.rec_list), True, True, 0)
+            rbtns = self.buttons(page, [("Play", self.recording_play),
+                                        ("Record what is playing", self.record_toggle),
+                                        ("Delete recording", self.recording_delete)])
+            self.add_tab(page, "Recordin_gs", [self.timed_list] + tbtns + [self.rec_list] + rbtns,
+                         "recordings")
+            page.on_show = self.recordings_refresh
+            self.recording = None     # the radio being recorded with Control+R
+            # What happened while the window was closed is said once the
+            # window is up and the screen reader has read it.
+            GLib.timeout_add_seconds(3, self.recordings_startup)
+
+        def recordings_startup(self):
+            said, over = recordings_missed()
+            for text in said:
+                self.say(text)
+            self.recordings_refresh()
+
+            def work():
+                for ident in over:
+                    timed_off(ident)
+                # The hourly podcast timer, put back if it went missing.
+                podcast_units_sync()
+            threading.Thread(target=work, daemon=True).start()
+            return False
+
+        def recordings_refresh(self):
+            now = time.time()
+            data = load_recordings()
+            busy = recording_now()
+            running = {r.get("id") for r in data["runs"]
+                       if not r.get("ended") and alive(r.get("pid"))}
+            items = []
+            for t in data["timed"]:
+                nxt = next_time(t, now)
+                about = ("recording now" if t["id"] in running else
+                         f"next time {day_text(nxt, now)}" if nxt else "")
+                items.append({"name": f"{t['name']}, {timed_words(t)}", "about": about,
+                              "timed": t})
+            self.refill(self.timed_list, items)
+            items = []
+            folder = recordings_folder()
+            try:
+                names = [n for n in os.listdir(folder)
+                         if os.path.splitext(n)[1].lower() in AUDIO_TYPES]
+            except OSError:
+                names = []
+            if self.recording and self.recording.get("path"):
+                busy.add(self.recording["path"])
+            for n in names:
+                path = os.path.join(folder, n)
+                try:
+                    made = os.path.getmtime(path)
+                except OSError:
+                    continue
+                known = data["files"].get(path) or {}
+                started = known.get("started") or made
+                if path in busy:
+                    about = "being recorded now"
+                else:
+                    length = known.get("seconds") or read_tags(path).get("length")
+                    about = day_text(started, now) + (f", {how_long(length)}" if length else "")
+                title = known.get("station") or os.path.splitext(n)[0]
+                items.append({"name": title, "about": about, "path": path, "when": started})
+            items.sort(key=lambda i: i["when"], reverse=True)
+            self.refill(self.rec_list, items)
+
+        def refill(self, lb, items):
+            """Fill a list, staying on the same row (or the one now there)."""
+            row = lb.get_selected_row()
+            keep = row.get_index() if row else 0
+            self.fill(lb, items)
+            n = len(items)
+            if n and keep:
+                r = lb.get_row_at_index(min(keep, n - 1))
+                lb.select_row(r)
+                if lb.get_focus_child() is not None:
+                    r.grab_focus()
+
+        def recordings_enter(self):
+            if self.timed_list.get_focus_child() is not None:
+                self.timed_change()
+            else:
+                self.recording_play()
+
+        def on_timed_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) in ("Delete", "KP_Delete") and plain(event):
+                self.timed_remove()
+                return True
+            return False
+
+        def on_recordings_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) in ("Delete", "KP_Delete") and plain(event):
+                self.recording_delete()
+                return True
+            return False
+
+        # Record what is playing (Control+R).
+        def record_toggle(self):
+            if self.recording:
+                self.record_end("Stopped recording")
+                return
+            player, p = self.player, self.playing or {}
+            if player is None:
+                self.say("Nothing is playing. Play a radio station, then press Control+R "
+                         "to record it.")
+                return
+            url = str(getattr(player, "url", ""))
+            if (not isinstance(player, (Mpv, Vlc)) or p.get("service") in NOT_RADIO
+                    or not url.startswith(("http://", "https://"))):
+                self.say("Only radio stations can be recorded, from Favorites, iHeartRadio "
+                         "or TuneIn. Pandora, YouTube, podcasts and your own files can't.")
+                return
+            if not shutil.which("ffmpeg"):
+                self.say("ffmpeg isn't installed, so nothing can be recorded.")
+                return
+            name = p.get("name") or "Radio"
+            rec = {"player": player, "name": name, "url": url, "proc": None, "path": None}
+            self.recording = rec
+            self.say(f"Getting ready to record {name}.")
+
+            def work():
+                GLib.idle_add(start, record_kind(url))
+
+            def start(ext):
+                if self.recording is not rec:
+                    return False     # stopped, or the station changed, meanwhile
+                if self.player is not player:
+                    self.recording = None
+                    self.say(f"{name} stopped playing, so it wasn't recorded.")
+                    return False
+                path = recording_path(name, time.time(), ext)
+                try:
+                    rec["proc"] = record_start(url, path)
+                except OSError as e:
+                    self.recording = None
+                    self.say(f"Couldn't start recording: {plain_error(e)}")
+                    return False
+                rec["path"], rec["started"] = path, time.time()
+                self.say(f"Recording {name}. Press Control+R again to stop.")
+                GLib.timeout_add(1000, self.record_watch, rec)
+                if self.current_id() == "recordings":
+                    self.recordings_refresh()
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def record_watch(self, rec):
+            """Once a second while recording: the recording ends when what
+            it records stops playing, or ends by itself."""
+            if self.recording is not rec:
+                return False
+            if rec["proc"].poll() is not None:
+                self.record_end(None)
+                return False
+            if self.player is not rec["player"]:
+                self.record_end("Stopped recording" if self.player is None else
+                                "Another station started. Stopped recording")
+                return False
+            return True
+
+        def record_end(self, what, quiet=False):
+            """Stop recording and keep the file. what starts the sentence
+            said; None: it stopped by itself."""
+            rec, self.recording = self.recording, None
+            if rec is None:
+                return
+            name = rec["name"]
+            if rec["proc"] is None:
+                if not quiet:
+                    self.say(f"Stopped. Recording {name} hadn't begun.")
+                return
+            by_itself = rec["proc"].poll() is not None
+            record_stop(rec["proc"], wait=3 if quiet else 8)
+            seconds = time.time() - rec["started"]
+            path = rec["path"]
+            if not recording_kept(path):
+                if not quiet:
+                    self.say(f"Nothing was recorded of {name}. {record_error(rec['proc'])}")
+                return
+            change_recordings(lambda d: d["files"].__setitem__(
+                path, {"station": name, "started": rec["started"], "seconds": int(seconds)}))
+            where = f"Saved in Radio Recordings as {os.path.basename(path)}."
+            if by_itself:
+                text = (f"The recording of {name} stopped by itself after {how_long(seconds)}: "
+                        f"{record_error(rec['proc'])} {where}")
+            else:
+                text = f"{what} {name} after {how_long(seconds)}. {where}"
+            if not quiet:
+                self.say(text)
+                if self.current_id() == "recordings":
+                    self.recordings_refresh()
+
+        # Playing and deleting recordings.
+        def recording_play(self):
+            item = self.selected_on(self.rec_list)
+            if item is None:
+                self.say("Select a recording first.")
+                return
+            if not shutil.which("mpv") and not shutil.which("vlc"):
+                self.say("mpv isn't installed, so recordings can't play.")
+                return
+            self.stop(quiet=True)
+            self.start_player(item["path"], item["name"],
+                              {"name": item["name"], "service": "recording",
+                               "path": item["path"], "about": item["about"]})
+            self.status.set_text(f"Playing the recording {item['name']}, {item['about']}.")
+            self.say(f"Playing {item['name']}, {item['about']}.")
+
+        def recording_delete(self):
+            item = self.selected_on(self.rec_list)
+            if item is None:
+                self.say("Select a recording first.")
+                return
+            path = item["path"]
+            if path in recording_now() or (self.recording and self.recording.get("path") == path):
+                self.say("It is still being recorded. Stop the recording first.")
+                return
+            if not self.confirm(f"Delete the recording {item['name']}, {item['about']}? "
+                                "It can't be brought back.", "Delete"):
+                return
+            if (self.playing or {}).get("path") == path:
+                self.stop(quiet=True)
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                self.say(f"Couldn't delete it: {plain_error(e)}")
+                return
+            change_recordings(lambda d: d["files"].pop(path, None))
+            self.recordings_refresh()
+            self.say(f"Deleted the recording {item['name']}.")
+
+        # Timed recordings.
+        def timed_dialog(self, old=None):
+            """Ask what to record and when. The new timed recording, or None."""
+            import datetime
+            favs = [f for f in self.favorites if f["service"] in SERVICES]
+            if not favs:
+                self.say("Record later records a station from your Favorites. Add one first: "
+                         "find the station, then press Control+D.")
+                return None
+            d = Gtk.Dialog(title="Change the timed recording" if old else "Record later",
+                           transient_for=self, modal=True)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            box = d.get_content_area()
+            box.set_spacing(6)
+            box.set_border_width(8)
+            grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+            box.pack_start(grid, False, False, 0)
+            labels = {}
+
+            def row(i, text, widget):
+                lab = Gtk.Label.new_with_mnemonic(text)
+                lab.set_xalign(0)
+                lab.set_mnemonic_widget(widget)
+                grid.attach(lab, 0, i, 1, 1)
+                grid.attach(widget, 1, i, 1, 1)
+                labels[widget] = lab
+
+            station = Gtk.ComboBoxText()
+            for f in favs:
+                station.append_text(f["name"])
+            at = next((i for i, f in enumerate(favs) if old and f["service"] == old["service"]
+                       and f["id"] == old["station_id"]), 0)
+            station.set_active(at)
+            self.name_combo(station, "Station")
+            row(0, "_Station:", station)
+            repeat = Gtk.ComboBoxText()
+            repeat.append("once", "Once")
+            repeat.append("weekly", "Every week")
+            repeat.set_active_id("weekly" if old and not old.get("date") else "once")
+            self.name_combo(repeat, "Repeat")
+            row(1, "_Repeat:", repeat)
+            day = Gtk.ComboBoxText()
+            today = datetime.date.today()
+            for n in range(60):
+                dd = today + datetime.timedelta(days=n)
+                words = f"{WEEKDAYS[dd.weekday()]} {dd.strftime('%B')} {dd.day}"
+                day.append(dd.isoformat(), ("Today, " if n == 0 else "Tomorrow, " if n == 1
+                                            else "") + words)
+            if not (old and old.get("date") and day.set_active_id(old["date"])):
+                day.set_active(0)
+            self.name_combo(day, "Day")
+            row(2, "_Day:", day)
+            week = Gtk.Box(spacing=4)
+            checks = []
+            for i, wd in enumerate(WEEKDAYS):
+                c = Gtk.CheckButton.new_with_label(wd)
+                c.set_active(bool(old and not old.get("date") and i in old.get("days", [])))
+                week.pack_start(c, False, False, 0)
+                checks.append(c)
+            row(3, "Days of the _week:", week)
+            labels[week].set_mnemonic_widget(checks[0])
+            clock = Gtk.Entry()
+            clock.set_activates_default(True)
+            clock.set_placeholder_text("for example 7:30 PM")
+            clock.get_accessible().set_name("Start time, for example 7:30 PM")
+            if old:
+                clock.set_text(clock_text(old["hour"], old["minute"]).replace(
+                    "noon", "12 PM").replace("midnight", "12 AM"))
+            row(4, "Start _time:", clock)
+            length = Gtk.SpinButton.new_with_range(1, 720, 5)
+            length.set_value(old["minutes"] if old else 60)
+            length.set_activates_default(True)
+            length.get_accessible().set_name("How long, in minutes")
+            row(5, "How _long, in minutes:", length)
+            problem = Gtk.Label(xalign=0)
+            problem.set_line_wrap(True)
+            box.pack_start(problem, False, False, 0)
+
+            def layout(*_):
+                once = repeat.get_active_id() == "once"
+                for w in (day, labels[day]):
+                    w.set_visible(once)
+                for w in (week, labels[week]):
+                    w.set_visible(not once)
+            repeat.connect("changed", layout)
+            d.show_all()
+            layout()
+            (clock if old else station).grab_focus()
+            new = None
+            while new is None:
+                if d.run() != Gtk.ResponseType.OK:
+                    break
+                once = repeat.get_active_id() == "once"
+                hm = parse_clock(clock.get_text())
+                length.update()
+                days = [i for i, c in enumerate(checks) if c.get_active()]
+                bad, where = None, None
+                if hm is None:
+                    bad, where = ("Type the start time, for example 7:30 PM, 7 PM or 19:30.",
+                                  clock)
+                elif not once and not days:
+                    bad, where = "Tick at least one day of the week.", checks[0]
+                elif once and local_time(datetime.date.fromisoformat(day.get_active_id()),
+                                         *hm) <= time.time() + 30:
+                    bad, where = ("That time has already gone today. Choose a later time "
+                                  "or another day.", clock)
+                if bad:
+                    problem.set_text(bad)
+                    self.say(bad)
+                    where.grab_focus()
+                    continue
+                fav = favs[max(0, station.get_active())]
+                new = {"id": old["id"] if old else os.urandom(4).hex(),
+                       "service": fav["service"], "station_id": fav["id"],
+                       "name": fav["name"], "hour": hm[0], "minute": hm[1],
+                       "minutes": int(length.get_value()), "made": time.time()}
+                if once:
+                    new["date"] = day.get_active_id()
+                else:
+                    new["days"] = days
+            d.destroy()
+            return new
+
+        def timed_add(self):
+            new = self.timed_dialog()
+            if new:
+                change_recordings(lambda d: d["timed"].append(new))
+                self.timed_set(new, f"{new['name']} will be recorded")
+
+        def timed_change(self):
+            item = self.selected_on(self.timed_list)
+            if item is None:
+                self.say("Select a timed recording first, or use Record later.")
+                return
+            new = self.timed_dialog(item["timed"])
+            if not new:
+                return
+
+            def change(d):
+                d["timed"] = [new if t["id"] == new["id"] else t for t in d["timed"]]
+            change_recordings(change)
+            self.timed_set(new, f"Changed. {new['name']} will be recorded", restart=True)
+
+        def timed_set(self, timed, said, restart=False):
+            self.recordings_refresh()
+
+            def work():
+                GLib.idle_add(done, timed_on(timed, restart))
+
+            def done(error):
+                nxt = next_time(timed)
+                if error:
+                    self.say(f"Saved, but it couldn't be set to happen by itself: {error}")
+                else:
+                    self.say(f"{said} {timed_words(timed)}, even with this window closed."
+                             + (f" Next time: {day_text(nxt)}." if nxt else ""))
+                return False
+            threading.Thread(target=work, daemon=True).start()
+
+        def timed_remove(self):
+            item = self.selected_on(self.timed_list)
+            if item is None:
+                self.say("Select a timed recording first.")
+                return
+            t = item["timed"]
+            if not self.confirm(f"Remove the timed recording of {t['name']}, {timed_words(t)}? "
+                                "If it is recording now, that stops. Recordings already made "
+                                "are kept.", "Remove"):
+                return
+            change_recordings(lambda d: d.__setitem__(
+                "timed", [x for x in d["timed"] if x["id"] != t["id"]]))
+            self.recordings_refresh()
+
+            def work():
+                GLib.idle_add(done, timed_off(t["id"]))
+
+            def done(error):
+                self.say(f"Removed the timed recording of {t['name']}."
+                         + (f" systemd said: {error}" if error else ""))
+                self.recordings_refresh()
+                return False
+            threading.Thread(target=work, daemon=True).start()
+
+        # Podcasts that download by themselves.
+        def auto_build_podcasts(self, page):
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Downloads to keep of each podcast:")
+            self.pc_keep = Gtk.SpinButton.new_with_range(1, 100, 1)
+            keep = self.prefs.get("podcast_keep", PODCAST_KEEP)
+            self.pc_keep.set_value(keep if isinstance(keep, int) and keep > 0 else PODCAST_KEEP)
+            self.pc_keep.get_accessible().set_name(
+                "Downloads to keep of each podcast that downloads by itself")
+            lab.set_mnemonic_widget(self.pc_keep)
+            self.pc_keep.connect("value-changed", self.auto_keep_changed)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.pc_keep, False, False, 0)
+            page.pack_start(box, False, False, 0)
+            page.tab_stops.append(self.pc_keep)
+            self.auto_busy = False
+            # Checked soon after the window opens, then every hour.
+            GLib.timeout_add_seconds(20, lambda: self.auto_run() and False)
+            GLib.timeout_add_seconds(3600, lambda: self.auto_run() or True)
+
+        def auto_build_episodes(self, page):
+            self.ep_auto = Gtk.CheckButton.new_with_label("Download new episodes by themselves")
+            self.ep_auto_handler = self.ep_auto.connect("toggled", self.auto_toggled)
+            self.ep_auto.connect("focus-in-event", lambda *a: self.auto_sync() and False)
+            page.pack_start(self.ep_auto, False, False, 0)
+            page.tab_stops.append(self.ep_auto)
+
+        def auto_keep(self):
+            return int(self.pc_keep.get_value())
+
+        def auto_keep_changed(self, spin):
+            self.prefs["podcast_keep"] = int(spin.get_value())
+            save_json(PREFS, self.prefs)
+
+        def auto_sync(self):
+            """The switch shows the podcast on the Episodes page."""
+            sub = self.subscribed(self.shown_feed) if self.shown_feed else None
+            on = bool(sub and sub.get("auto"))
+            if self.ep_auto.get_active() != on:
+                self.ep_auto.handler_block(self.ep_auto_handler)
+                self.ep_auto.set_active(on)
+                self.ep_auto.handler_unblock(self.ep_auto_handler)
+
+        def auto_toggled(self, check):
+            on = check.get_active()
+            data = load_podcasts()
+            sub = next((p for p in data["subscriptions"] if p["feed"] == self.shown_feed), None)
+            if sub is None:
+                self.auto_sync()
+                self.say("Subscribe to this podcast first. Then its new episodes can "
+                         "download by themselves.")
+                return
+            title = sub.get("title") or sub["feed"]
+            if on:
+                sub["auto"] = True
+            else:
+                sub.pop("auto", None)
+            save_podcasts(data)
+            if on:
+                self.say(f"New episodes of {title} will download by themselves, even with this "
+                         f"window closed. The newest {self.auto_keep()} downloads are kept; "
+                         "older ones you have played are removed.")
+            else:
+                self.say(f"New episodes of {title} won't download by themselves any more. "
+                         "What is downloaded stays.")
+
+            def work():
+                error = podcast_units_sync()
+                if error:
+                    GLib.idle_add(lambda: self.say(
+                        f"They will only download while this window is open: {error}") and False)
+            threading.Thread(target=work, daemon=True).start()
+            if on:
+                self.auto_run()
+
+        def auto_run(self):
+            """Look for new episodes of the podcasts that download by
+            themselves, in the background."""
+            if self.auto_busy or not any(s.get("auto")
+                                         for s in load_podcasts()["subscriptions"]):
+                return
+            self.auto_busy = True
+            keep, skip = self.auto_keep(), set(self.downloading)
+            busy = {(self.playing or {}).get("url"), getattr(self.player, "url", None)} - {None}
+
+            def work():
+                try:
+                    out = podcast_auto_check(keep, skip, busy)
+                except Exception as e:  # noqa: BLE001  (said, and tried again in an hour)
+                    out = {"got": [], "failed": [plain_error(e)], "feeds": {}}
+                GLib.idle_add(done, out)
+
+            def done(out):
+                self.auto_busy = False
+                if out is None:
+                    return False      # the hourly timer is doing it this moment
+                for feed, got in out["feeds"].items():
+                    self.feeds[feed] = (*got, time.time())
+                if out["got"]:
+                    words = podcast_auto_words(out["got"])
+                    # The notification is spoken; without one, the window says it.
+                    self.say(words, speak=not notify("New podcast episodes", words))
+                if out["failed"]:
+                    self.say("Couldn't get new episodes of " + ", ".join(out["failed"]) + ".",
+                             speak=False)
+                self.refresh_podcast_list()
+                if self.shown_feed in out["feeds"]:
+                    self.refresh_episode_list()
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
 
         # ----- podcasts: the list -----
         def podcast_key(self, feed, ep_id):
@@ -5228,6 +7704,7 @@ def run_gui():
             self.ep_frame.set_label(f"Episodes of {title}")
             self.ep_list.get_accessible().set_name(f"Episodes of {title}")
             self.ep_sub.set_label("Unsubscribe" if self.subscribed(feed) else "Subscribe")
+            self.auto_sync()
             self.go_to("episodes")
             if feed in self.feeds and time.time() - self.feeds[feed][3] < 3600:
                 self.refresh_episode_list(focus=True)
@@ -5268,6 +7745,7 @@ def run_gui():
             if feed not in self.feeds:
                 return
             title, author, episodes, _ = self.feeds[feed]
+            self.auto_sync()
             self.ep_note.set_text(
                 f"{title}{', by ' + author if author else ''}. Enter plays an episode, "
                 "from where you stopped. Backspace goes back. While it plays, Alt+Right "
@@ -5470,7 +7948,7 @@ def run_gui():
             if self.player is None:
                 self.say("Nothing is playing.")
                 return False
-            if not isinstance(self.player, (Mpv, Vlc)) or self.playing.get("service") in SERVICES:
+            if not isinstance(self.player, (Mpv, Vlc, Librespot)) or self.playing.get("service") in SERVICES:
                 self.say(f"{what} doesn't work on live radio or Pandora.")
                 return False
             return True
@@ -5595,7 +8073,7 @@ def run_gui():
                         "SupportedUriSchemes": GLib.Variant("as", []),
                         "SupportedMimeTypes": GLib.Variant("as", [])}.get(prop)
             playing = self.player is not None
-            several = len(self.queue) > 1 or isinstance(self.player, Pianobar)
+            several = len(self.queue) > 1 or isinstance(self.player, (Pianobar, Librespot))
             seekable = playing and isinstance(self.player, (Mpv, Vlc)) \
                 and (self.playing or {}).get("service") not in SERVICES
             values = {
@@ -5611,7 +8089,7 @@ def run_gui():
                     "xesam:title": GLib.Variant("s", self.music_title())}
                     if playing else {}),
                 "CanGoNext": GLib.Variant("b", playing and several),
-                "CanGoPrevious": GLib.Variant("b", playing and len(self.queue) > 1),
+                "CanGoPrevious": GLib.Variant("b", playing and (len(self.queue) > 1 or isinstance(self.player, Librespot))),
                 "CanPlay": GLib.Variant("b", playing),
                 "CanPause": GLib.Variant("b", playing),
                 "CanSeek": GLib.Variant("b", bool(seekable)),
@@ -8004,6 +10482,7 @@ def run_gui():
             # The players are ended here and now, not by timers: the main
             # loop ends next, and a timer would never run.
             self.keep_position()
+            self.record_end(None, quiet=True)
             for part in self.parts:
                 try:
                     os.remove(part)
@@ -8013,9 +10492,9 @@ def run_gui():
                 job["stopped"] = True
                 end_now(job["proc"])
                 shutil.rmtree(job["partial"], ignore_errors=True)
-            for player in {self.player, self.pandora} - {None}:
+            for player in {self.player, self.pandora, self.spotify} - {None}:
                 player.stop(now=True)
-            self.player = self.pandora = None
+            self.player = self.pandora = self.spotify = None
             Gtk.main_quit()
 
     tidy_temp()
@@ -8032,6 +10511,8 @@ def main(args):
     if args and args[0] in ("-h", "--help", "help"):
         print(__doc__)
         return 0
+    if args and args[0] in BACKGROUND:
+        return BACKGROUND[args[0]](args[1:])
     if args and args[0] == "--keys":
         print(HELP)
         return 0

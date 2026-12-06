@@ -409,7 +409,8 @@ class Tests(unittest.TestCase):
         win.refresh_favorites, win.refresh_books, win.confirm = Mock(), Mock(), Mock(return_value=True)
         win.free_jobs, win.free_pages = [], {}
         for widget in ("ih_list", "ti_list", "br_list", "pd_list", "pc_list", "ep_list", "ps_list",
-                       "yt_list", "lib_list", "ab_list", "dm_list", "cl_list", "vid_list", "cd_list"):
+                       "yt_list", "lib_list", "ab_list", "dm_list", "cl_list", "vid_list", "cd_list",
+                       "rec_list", "sp_list"):
             setattr(win, widget, Mock())
         for key, attr in (("worldradio", "wr_list"), ("archive", "ar_list"), ("librivox", "lv_list")):
             lb = Mock()

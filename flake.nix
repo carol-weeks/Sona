@@ -327,6 +327,14 @@
               # LibriVox, World Radio and the Internet Archive, against
               # stand-ins for the three services (checks/free-sources-test.py).
               python3 ${./checks/free-sources-test.py} ${self}
+              # Recording the radio, timed recordings and podcasts that
+              # download by themselves, against stand-ins
+              # (checks/recording-test.py; the part with real recordings
+              # needs ffmpeg and skips itself here).
+              python3 ${./checks/recording-test.py} ${self}
+              # Spotify, against stand-ins for go-librespot and for Spotify's
+              # Web API (checks/spotify-test.py).
+              python3 ${./checks/spotify-test.py} ${self}
               touch $out
             '';
           # The installer's hardware detection, tried on made-up computers:
