@@ -10,6 +10,18 @@ says.
 December 6, 2026
 ----------------
 
+- Sona Studio is new: an early first version of Sona's own music
+  program, to try and to say what you think. It makes songs from loops
+  the way Logic does: in Loops, Up and Down play each loop; Control+C
+  copies one; in Song, Left and Right move a bar at a time and say the
+  bar; Control+V pastes the loop there. It comes with 50 loops made by
+  Sona (drums, bass, keys and synths) that follow your song's tempo and
+  key, played by the free Surge XT synthesizer and Sona's own drum kit.
+  Space plays, Control+Z undoes and says what it undid, Control+S saves
+  and Control+E makes a WAV file, in Music, Sona Studio. It is in the
+  Main Menu under Sound and Video; F1 in it lists every key. Recording,
+  a music keyboard, other sounds and effects come later.
+
 - Sona Media Center has two new categories. Apple Music searches Apple
   Music for songs, albums and artists, with no account needed: Enter
   plays a 30-second preview, Copy link (or Control+C in the list)

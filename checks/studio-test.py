@@ -1,33 +1,35 @@
 #!/usr/bin/env python3
-"""checks/studio-test.py: Sona Studio's sound engine, with a real instrument.
+"""checks/studio-test.py: Sona Studio, its loops, its songs and its engine.
 
-    python3 checks/studio-test.py ENGINE SURGE [--no-play]
+    python3 checks/studio-test.py --model SONA        the loops and songs only
+    python3 checks/studio-test.py STUDIO SURGE [--demo FOLDER]
 
-ENGINE is the sona-studio-engine program, SURGE the Surge XT package (the
-folder that has lib/vst3 in it). The engine is started with no window and
-no sound card, and is told to:
+SONA is the Sona folder; STUDIO is the built sona-studio package, SURGE
+the Surge XT package. --model needs nothing but Python and is part of the
+programs check. The second form starts the real engine with no window and
+no sound card (a stand-in device that runs in real time and throws the
+sound away), and is the "studio" check in flake.nix. It:
 
-  - find its instruments (Surge XT must be among them, as VST3),
-  - load Surge XT and list its settings, and change one,
-  - step to the next preset, if it has any,
-  - make a pattern and render 4 bars at 120 beats a minute to a WAV file,
-    which must last 8 seconds and must not be silent,
-  - render the same at 90 beats a minute: 10.67 seconds,
-  - play the loop for real through the stand-in sound device (a device
-    that runs in real time and throws the sound away), which must hear
-    sound and move the play position. --no-play leaves this out.
+  - makes songs the way the keys do (paste, paste 4 times, delete, undo,
+    redo, save and open) and checks what would be said,
+  - renders a song with a drum loop pasted at bar 3 and checks that the
+    first sound starts at bar 3 to the millisecond, and nothing before,
+  - renders every sound (the drum kit and the Surge XT patches) and checks
+    none is silent or too loud,
+  - hears a loop on its own, plays the song from a bar, goes round a loop
+    of bars, and checks silence after stop.
 
-Nothing is played out loud. flake.nix runs it as the "studio" check.
+--demo FOLDER also leaves a 16-bar example song there, made by pasting
+loops, as a song file and as a WAV.
+
+Nothing is played out loud.
 """
 
-import json
 import math
 import os
 import struct
-import subprocess
 import sys
 import tempfile
-import threading
 import time
 import wave
 
@@ -40,210 +42,337 @@ def check(ok, what):
         failures.append(what)
 
 
-class Engine:
-    def __init__(self, program, env):
-        self.proc = subprocess.Popen([program], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, text=True, env=env, bufsize=1)
-        self.next_id = 0
-        self.errors = []
-        threading.Thread(target=self.drain, daemon=True).start()
-        first = self.line(60)
-        check(first.get("event") == "ready", "the engine starts and says it is ready")
+def finish():
+    print(f"{len(failures)} failure(s)" if failures else "all passed")
+    return 1 if failures else 0
 
-    def drain(self):
-        for line in self.proc.stderr:
-            self.errors.append(line.rstrip())
 
-    def line(self, timeout):
-        result = {}
+# ----- the loops and songs, with no engine -----
 
-        def read():
-            text = self.proc.stdout.readline()
-            if text:
-                result.update(json.loads(text))
-        t = threading.Thread(target=read, daemon=True)
-        t.start()
-        t.join(timeout)
-        if t.is_alive():
-            raise SystemExit("the engine did not answer in time")
-        return result
+def model_tests(loops, song_mod, scratch):
+    Song = song_mod.Song
+    n = len(loops.LOOPS)
+    check(n >= 40, f"{n} loops come with it")
+    for cat in loops.CATEGORIES:
+        check(len(loops.in_category(cat)) >= 8, f"  {cat}: {len(loops.in_category(cat))} loops")
+    check(len({lp["id"] for lp in loops.LOOPS}) == n, "every loop has its own id")
+    check(all(lp["sound"] in loops.SOUNDS for lp in loops.LOOPS), "every loop has a sound that exists")
+    words = loops.describe(loops.BY_ID["keys-pop-chords"])
+    check(words == "Pop chords, electric piano. 4 bars, follows the song's tempo and key.", f"a loop is said: {words!r}")
+    words = loops.describe(loops.BY_ID["drums-basic"])
+    check(words == "Basic beat. 1 bar, follows the song's tempo.", f"a drum loop is said: {words!r}")
 
-    def __call__(self, cmd, timeout=120, **args):
-        self.next_id += 1
-        args.update(id=self.next_id, cmd=cmd)
-        self.proc.stdin.write(json.dumps(args) + "\n")
-        self.proc.stdin.flush()
-        while True:
-            answer = self.line(timeout)
-            if not answer:
-                raise SystemExit(f"the engine stopped while doing {cmd}")
-            if answer.get("id") == self.next_id:
-                return answer
+    bad = []
+    for lp in loops.LOOPS:
+        if not lp["notes"]:
+            bad.append(f"{lp['id']} has no notes")
+        for note in lp["notes"]:
+            if not 0 <= note["beat"] < lp["bars"] * 4:
+                bad.append(f"{lp['id']}: a note at beat {note['beat']} is outside the loop")
+        for mode in ("major", "minor"):
+            scale = loops.MAJOR if mode == "major" else loops.MINOR
+            for root in range(12):
+                for note in loops.realise(lp, root, mode):
+                    if not 0 <= note["pitch"] <= 127:
+                        bad.append(f"{lp['id']}: pitch {note['pitch']}")
+                    if lp["category"] != "Drums" and (note["pitch"] - root) % 12 not in scale:
+                        bad.append(f"{lp['id']} in {loops.key_name(root, mode)}: {note['pitch']} is not in the key")
+    check(not bad, "every loop stays in every key, inside the loop, in range" + (f": {bad[:5]}" if bad else ""))
+    c = loops.realise(loops.BY_ID["keys-pop-chords"], 0, "major")
+    a = loops.realise(loops.BY_ID["keys-pop-chords"], 9, "minor")
+    check(c[0]["pitch"] == 60 and a[0]["pitch"] == 57, f"loops follow the key: C major starts on {c[0]['pitch']}, "
+                                                       f"A minor on {a[0]['pitch']}")
+    check(loops.key_name(1, "major") == "D flat major" and loops.key_name(1, "minor") == "C sharp minor",
+          "keys are named the way musicians say them")
 
-    def close(self):
-        try:
-            self("quit", timeout=20)
-            self.proc.stdin.close()
-            self.proc.wait(timeout=20)
-        except (SystemExit, OSError, subprocess.TimeoutExpired):
-            self.proc.kill()
-            self.proc.wait()
-        return self.proc.returncode
+    beat = loops.BY_ID["drums-basic"]
+    bass = loops.BY_ID["bass-pop-fifth"]
+    song = Song()
+    check(song.what_is_at(0) == "Bar 1: nothing. The song is empty.", f"an empty song: {song.what_is_at(0)!r}")
+    i, said = song.paste(beat, 8 * 4, 0)
+    check(i == 0 and said == "Pasted Basic beat on Drum kit, a new track, bar 9.", f"first paste: {said!r}")
+    check(song.tracks[0]["items"][0]["start"] == 32, "  it lands on bar 9 (beat 32)")
+    i, said = song.paste(bass, 8 * 4, 0)
+    check(i == 1 and "Electric bass, a new track, because Drum kit has another sound" in said,
+          f"a bass loop on the drum track goes on a new track: {said!r}")
+    i, said = song.paste(beat, 8 * 4, 0)
+    check(i == 2 and "Drum kit 2" in said and "already has a loop there" in said,
+          f"a second drum loop at the same bar: {said!r}")
+    i, said = song.paste(beat, 0, 0, times=4)
+    check(i == 0 and said == "Pasted Basic beat 4 times on Drum kit, bars 1 to 4.", f"paste 4 times: {said!r}")
+    check([it["start"] for it in song.tracks[0]["items"]] == [0, 4, 8, 12, 32], "  four loops, one after another")
+    words = song.what_is_at(8 * 4 + 1)
+    check(words == "Bar 9 beat 2: Drum kit, Basic beat; Electric bass, Pop bass, root and fifth; "
+                   "Drum kit 2, Basic beat.", f"what is at the playhead: {words!r}")
+    check(song.end() == 48, f"the song ends after bar 12 (beat {song.end()})")
+    said = song.delete_at(1, 33)
+    check(said == "Deleted Pop bass, root and fifth from Electric bass, bars 9 to 12.", f"delete: {said!r}")
+    said = song.delete_at(1, 33)
+    check(said == "Nothing on Electric bass at bar 9 beat 2.", f"delete where there is nothing: {said!r}")
+    said = song.undo()
+    check(said == "Undid: delete Pop bass, root and fifth from Electric bass, bars 9 to 12.", f"undo: {said!r}")
+    check(len(song.tracks[1]["items"]) == 1, "  the bass is back")
+    said = song.undo()
+    check(said == "Undid: paste Basic beat 4 times at bar 1.", f"undo again: {said!r}")
+    check(len(song.tracks[0]["items"]) == 1, "  the four loops are gone")
+    said = song.redo()
+    check(said == "Redid: paste Basic beat 4 times at bar 1." and len(song.tracks[0]["items"]) == 5, f"redo: {said!r}")
+    song.set_tempo(96)
+    song.set_key(9, "minor")
+    check(song.undo() == "Undid: key C major to A minor." and song.mode == "major", "undo a key change")
+    check(song.undo() == "Undid: tempo 110 to 96." and song.tempo == 110, "undo a tempo change")
+    song.redo()
+    song.toggle(2, "solo")
+    check([song.audible(t) for t in song.tracks] == [False, False, True], "solo: only that track is heard")
+    song.toggle(2, "solo")
+    song.toggle(0, "mute")
+    check([song.audible(t) for t in song.tracks] == [False, True, True], "mute: that track is not heard")
+    song.toggle(0, "mute")
 
+    sent = song.engine_tracks("/drums", "")
+    check(len(sent) == 3 and sent[0]["clips"][0]["start"] == 0 and sent[0]["sound"]["kind"] == "sampler"
+          and sent[1]["sound"] == {"kind": "synth"}, "what is sent to the engine (no Surge XT: the plain synth)")
+
+    path = os.path.join(scratch, "Test song" + song_mod.EXTENSION)
+    song.name = "Test song"
+    song.save(path)
+    again = Song.load(path)
+    check(again.to_json() == song.to_json() and not again.changed, "a song saved and opened again is the same")
+    with open(path, "w") as f:
+        f.write("{not json")
+    try:
+        Song.load(path)
+        check(False, "a damaged song file is refused")
+    except ValueError as e:
+        check("damaged" in str(e), f"a damaged song file is refused: {e}")
+    check(song_mod.place_words(0) == "Bar 1" and song_mod.place_words(37) == "Bar 10 beat 2",
+          "places are said as bars and beats")
+
+
+# ----- the engine -----
 
 def read_wav(path):
     with wave.open(path, "rb") as w:
         rate, channels, width, frames = w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()
         data = w.readframes(frames)
-    if width != 2:
-        raise SystemExit(f"expected 16-bit samples, got {width * 8}")
     samples = struct.unpack(f"<{len(data) // 2}h", data)
-    peak = max((abs(s) for s in samples), default=0) / 32768.0
-    rms = math.sqrt(sum(s * s for s in samples) / max(1, len(samples))) / 32768.0
-    # How loud each half second is, so a file that is loud only at the
-    # start (one note and then nothing) is caught.
-    step = rate // 2 * channels
-    parts = [max((abs(s) for s in samples[i:i + step]), default=0) / 32768.0
-             for i in range(0, len(samples), step)]
-    return {"rate": rate, "channels": channels, "seconds": frames / rate,
-            "peak": peak, "rms": rms, "parts": parts}
+    mono = [max(abs(samples[i]), abs(samples[i + 1])) / 32768 for i in range(0, len(samples) - 1, 2)] \
+        if channels == 2 else [abs(s) / 32768 for s in samples]
+    peak = max(mono, default=0)
+    rms = math.sqrt(sum(s * s for s in samples) / max(1, len(samples))) / 32768
+    return {"rate": rate, "channels": channels, "width": width, "seconds": frames / rate,
+            "peak": peak, "rms": rms, "mono": mono}
 
 
-PATTERN = [{"pitch": 48 + (i % 4) * 3, "beat": i * 0.5, "length": 0.4, "velocity": 110} for i in range(8)]
+def first_sound(w, threshold=0.02):
+    for i, s in enumerate(w["mono"]):
+        if s > threshold:
+            return i / w["rate"]
+    return None
 
 
-def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(args) != 2:
-        print(__doc__)
-        return 2
-    program, surge = args
-    play = "--no-play" not in sys.argv
-
+def engine_tests(studio, surge, demo):
+    sys.path.insert(0, os.path.join(studio, "share", "sona-studio"))
+    from sonastudio import loops, song as song_mod
+    from sonastudio.engine import Engine
+    drums = os.path.join(studio, "share", "sona-studio", "drums")
+    patches = os.path.join(surge, "share", "surge-xt", "patches_factory")
     scratch = tempfile.mkdtemp(prefix="studio-test-")
+    model_tests(loops, song_mod, scratch)
+    check(len([f for f in os.listdir(drums) if f.endswith(".wav")]) == len(loops.drums.KIT),
+          f"the drum kit was made: {sorted(os.listdir(drums))}")
+
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": scratch,
+        "HOME": scratch, "TMPDIR": scratch, "XDG_RUNTIME_DIR": scratch,
         "XDG_CONFIG_HOME": os.path.join(scratch, "config"),
         "XDG_DATA_HOME": os.path.join(scratch, "data"),
-        "XDG_RUNTIME_DIR": scratch,
         "SONA_STUDIO_PLUGIN_PATH": surge,
         "SONA_STUDIO_AUDIO": "null",
-        "TMPDIR": scratch,
     }
     # No display, no session bus, no sound server: the engine must not
     # need any of them.
     started = time.monotonic()
-    engine = Engine(program, env)
-
-    hello = engine("hello")
-    check(hello.get("ok") and "Tracktion" in hello.get("engine", ""), f"hello: {hello.get('engine')}, JUCE {hello.get('juce')}")
-
-    t0 = time.monotonic()
-    found = engine("scan", timeout=300)
+    errors = open(os.path.join(scratch, "engine.log"), "w")
+    engine = Engine(os.path.join(studio, "bin", "sona-studio-engine"), env=env, stderr=errors)
+    check(engine.ready.wait(60) and not engine.gone, "the engine starts and says it is ready")
+    hello = engine.call("hello")
+    check(hello.get("ok") and "Tracktion" in hello.get("engine", ""), f"hello: {hello.get('engine')}, {hello.get('juce')}")
+    found = engine.call("scan", timeout=300)
     names = [(d["name"], d["format"]) for d in found.get("instruments", [])]
-    check(("Surge XT", "VST3") in names, f"Surge XT is found as VST3 ({time.monotonic() - t0:.1f} s): {names}")
-    surge_ids = [d["id"] for d in found.get("instruments", []) if d["name"] == "Surge XT" and d["format"] == "VST3"]
-    if not surge_ids:
-        engine.close()
-        return finish()
+    check(("Surge XT", "VST3") in names, f"Surge XT is found as VST3: {names}")
 
-    again = engine("instruments")
-    check(len(again.get("instruments", [])) == len(names), "the list is kept after the scan")
+    Song = song_mod.Song
 
-    t0 = time.monotonic()
-    loaded = engine("load", plugin=surge_ids[0])
-    check(loaded.get("ok"), f"Surge XT loads ({time.monotonic() - t0:.1f} s): {loaded.get('params')} settings, "
-                            f"{loaded.get('presets')} presets, preset {loaded.get('preset')!r}"
-                            + ("" if loaded.get("ok") else f" ERROR {loaded.get('error')}"))
-    if not loaded.get("ok"):
-        engine.close()
-        return finish()
+    def send(song):
+        return engine.call("song", timeout=120, bpm=song.tempo, tracks=song.engine_tracks(drums, patches))
 
-    params = engine("params").get("params", [])
-    check(len(params) > 10 and all(p.get("name") for p in params), f"{len(params)} settings, each with a name")
-    print("     the first settings: " + "; ".join(f"{p['name']} = {p['value']}" for p in params[:6]))
-    smooth = next((p for p in params if p["steps"] == 0 and 0.05 < p["normalised"] < 0.95), None)
-    if smooth:
-        moved = engine("param_step", index=smooth["index"], steps=1).get("param", {})
-        check(moved.get("normalised", 0) > smooth["normalised"] and moved.get("value") != smooth["value"],
-              f"one step up: {smooth['name']} {smooth['value']} -> {moved.get('value')}")
-        back = engine("param_step", index=smooth["index"], steps=-1).get("param", {})
-        check(back.get("normalised", 1) < moved.get("normalised", 0),
-              f"one step down: {back.get('value')}")
-    stepped = next((p for p in params if 2 <= p["steps"] <= 20), None)
-    if stepped:
-        moved = engine("param_step", index=stepped["index"], steps=1).get("param", {})
-        check(moved.get("value") != stepped["value"] or stepped["normalised"] >= 1,
-              f"a setting with {stepped['steps']} choices moves one choice: {stepped['name']} {stepped['value']} -> {moved.get('value')}")
-        engine("param_set", index=stepped["index"], value=stepped["normalised"])
+    # A drum loop pasted at bar 3: at 120 beats a minute bar 3 starts at 4 s.
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["drums-crash"], 2 * 4, 0)
+    r = send(song)
+    check(r.get("ok") and r.get("tracks") == 1 and not r.get("problems"), f"the song goes to the engine: {r}")
+    path = os.path.join(scratch, "bar3.wav")
+    r = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=1)
+    check(r.get("ok") and os.path.exists(path), f"render: {r.get('render_seconds', 0):.2f} s to render "
+                                                f"{r.get('error', '')}")
+    if os.path.exists(path):
+        w = read_wav(path)
+        onset = first_sound(w)
+        check(w["rate"] == 44100 and w["channels"] == 2 and w["width"] == 2, "  44100 Hz, stereo, 16 bits")
+        check(onset is not None and abs(onset - 4.0) < 0.003, f"  the first sound is at bar 3: {onset} s (4.000)")
+        check(max(w["mono"][:int(3.99 * 44100)]) < 0.001, "  silence before it")
 
-    if loaded.get("presets", 0) > 1:
-        nxt = engine("preset", step=1)
-        check(nxt.get("ok") and nxt.get("name"), f"next preset: {nxt.get('name')!r}, {nxt.get('index')} of {nxt.get('count')}")
-        prev = engine("preset", step=-1)
-        check(prev.get("ok"), f"previous preset: {prev.get('name')!r}")
-    else:
-        none = engine("preset", step=1)
-        check(not none.get("ok"), f"no presets is said plainly: {none.get('error')}")
+    # Paste 4 times, then the third copy is deleted: hits at bars 1, 2, 4.
+    song = Song()
+    song.tempo = 90
+    song.paste(loops.BY_ID["drums-crash"], 0, 0, times=4)
+    song.delete_at(0, 8)
+    send(song)
+    path = os.path.join(scratch, "pasted.wav")
+    engine.call("render", timeout=300, path=path, start=0, end=16, tail=0)
+    if os.path.exists(path):
+        w = read_wav(path)
+        bar = 4 * 60 / 90
+        hits = []
+        quiet = True
+        level = w["peak"] / 2
+        for i, s in enumerate(w["mono"]):
+            if s > level and quiet and (not hits or i / w["rate"] - hits[-1] > 0.5):
+                hits.append(i / w["rate"])
+            quiet = s < level
+        expected = [0, bar, 3 * bar]
+        check(len(hits) == 3 and all(abs(h - e) < 0.003 for h, e in zip(hits, expected)),
+              f"paste 4 times and delete the third: hits at {[round(h, 3) for h in hits]} "
+              f"({[round(e, 3) for e in expected]})")
 
-    check(engine("tempo", bpm=120).get("bpm") == 120, "tempo 120")
-    pat = engine("pattern", bars=1, fill=4, notes=PATTERN)
-    check(pat.get("ok") and pat.get("notes") == 32 and pat.get("bars") == 4, f"a one-bar pattern fills 4 bars: {pat}")
-
-    for bpm, seconds in ((120, 8.0), (90, 4 * 4 * 60 / 90)):
-        engine("tempo", bpm=bpm)
-        path = os.path.join(scratch, f"loop-{bpm}.wav")
-        r = engine("render", path=path, bars=4, timeout=300)
-        check(r.get("ok") and os.path.exists(path), f"render at {bpm}: {r.get('render_seconds', 0):.2f} s to render"
-                                                    + ("" if r.get("ok") else f" ERROR {r.get('error')}"))
-        if not os.path.exists(path):
+    # Every sound, through a loop that uses it.
+    for sound_id in loops.SOUNDS:
+        loop = next(lp for lp in loops.LOOPS if lp["sound"] == sound_id)
+        song = Song()
+        song.tempo = 120
+        song.paste(loop, 0, 0)
+        r = send(song)
+        path = os.path.join(scratch, f"{sound_id}.wav")
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=1)
+        if not (r.get("ok") and r2.get("ok") and os.path.exists(path)):
+            check(False, f"{sound_id}: {r} {r2}")
             continue
         w = read_wav(path)
-        check(abs(w["seconds"] - seconds) < 0.01, f"  it lasts {w['seconds']:.3f} s (4 bars at {bpm}: {seconds:.3f} s)")
-        check(w["rate"] == 44100 and w["channels"] == 2, f"  44100 Hz stereo ({w['rate']} Hz, {w['channels']} channels)")
-        check(w["peak"] > 0.05 and w["rms"] > 0.01, f"  not silent: peak {w['peak']:.3f}, RMS {w['rms']:.4f}")
-        quiet = [i for i, p in enumerate(w["parts"]) if p < 0.01]
-        check(not quiet, f"  sound all the way through (quiet half seconds: {quiet})")
-        if bpm == 120:
-            keep = os.environ.get("STUDIO_TEST_KEEP")
-            if keep:
-                os.makedirs(keep, exist_ok=True)
-                os.replace(path, os.path.join(keep, "surge-4-bars-120.wav"))
+        check(not r.get("problems") and 0.015 < w["rms"] < 0.2 and w["peak"] < 0.6,
+              f"{loops.SOUNDS[sound_id]['name']} ({loop['name']}): RMS {w['rms']:.3f}, peak {w['peak']:.2f}"
+              f" {r.get('problems', '')}")
 
-    if play:
-        engine("tempo", bpm=120)
-        engine("state")  # clears the loudest level heard so far
-        before = engine("play")
-        check(before.get("playing"), "play: the loop plays")
-        time.sleep(3)
-        during = engine("state")
-        check(during.get("playing") and during.get("seconds", 0) > 1.0,
-              f"  the play position moves: {during.get('seconds', 0):.2f} s, bar {during.get('bar')}")
-        check(during.get("null_peak", 0) > 0.05, f"  the stand-in sound device hears it: peak {during.get('null_peak', 0):.3f}")
-        time.sleep(6)
-        later = engine("state")
-        check(later.get("playing") and later.get("seconds", 99) < during.get("seconds", 0),
-              f"  it loops: after 9 s of playing the position is {later.get('seconds', 0):.2f} s of 8")
-        stopped = engine("stop")
-        check(not stopped.get("playing"), "stop")
-        time.sleep(0.5)
-        engine("state")
-        time.sleep(1)
-        silent = engine("state")
-        check(silent.get("null_peak", 1) < 0.001, f"  silent after stop: peak {silent.get('null_peak', 0):.4f}")
+    # Hearing a loop on its own, then the song.
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["drums-basic"], 0, 0, times=8)
+    song.paste(loops.BY_ID["bass-pop-eighths"], 0, 1, times=2)
+    send(song)
+    engine.call("state")
+    lp = loops.BY_ID["keys-pop-chords"]
+    a = engine.call("audition", sound=loops.engine_sound(lp["sound"], drums, patches), length=16,
+                    notes=loops.realise(lp, 0, "major"))
+    check(a.get("ok") and a.get("playing"), f"a loop is heard on its own {a.get('error', '')}")
+    time.sleep(1.5)
+    s = engine.call("state")
+    check(s.get("auditioning") and s.get("null_peak", 0) > 0.02, f"  it sounds: peak {s.get('null_peak', 0):.3f}")
+    engine.call("audition_stop")
+    time.sleep(0.6)
+    engine.call("state")
+    time.sleep(0.6)
+    s = engine.call("state")
+    check(not s.get("playing") and s.get("null_peak", 1) < 0.001, f"  and stops: peak {s.get('null_peak', 0):.4f}")
 
-    code = engine.close()
+    p = engine.call("play", loop=None, **{"from": 16})
+    check(p.get("ok") and p.get("playing") and 15.9 < p.get("beat", 0) < 16.5, f"play from bar 5: beat {p.get('beat')}")
+    time.sleep(1.5)
+    s = engine.call("state")
+    check(s.get("null_peak", 0) > 0.02 and 17.5 < s.get("beat", 0) < 20, f"  it sounds and moves on: beat {s.get('beat', 0):.2f}, "
+                                                                          f"peak {s.get('null_peak', 0):.3f}")
+    p = engine.call("play", loop=[8, 12], **{"from": 8})
+    time.sleep(3.5)
+    s = engine.call("state")
+    check(s.get("playing") and 8 <= s.get("beat", 0) < 12, f"a loop of bar 3 goes round: after 3.5 s at beat {s.get('beat', 0):.2f}")
+    song.toggle(0, "mute")
+    song.toggle(1, "mute")
+    send(song)
+    engine.call("state")
+    time.sleep(1)
+    s = engine.call("state")
+    check(s.get("null_peak", 1) < 0.01, f"every track muted while playing: silent (peak {s.get('null_peak', 0):.4f})")
+    song.toggle(0, "mute")
+    song.toggle(1, "mute")
+    send(song)
+    engine.call("stop")
+    time.sleep(0.6)
+    engine.call("state")
+    time.sleep(0.6)
+    s = engine.call("state")
+    check(not s.get("playing") and s.get("null_peak", 1) < 0.001, f"stop: silent (peak {s.get('null_peak', 0):.4f})")
+
+    if demo:
+        make_demo(engine, loops, song_mod, drums, patches, demo)
+
+    code = engine.close(timeout=30)
     check(code == 0, f"the engine quits cleanly (exit {code})")
+    errors.close()
     if failures:
-        print("engine's own messages:\n  " + "\n  ".join(engine.errors[-40:]))
+        with open(os.path.join(scratch, "engine.log")) as f:
+            print("engine's own messages:\n  " + "\n  ".join(f.read().splitlines()[-30:]))
     print(f"took {time.monotonic() - started:.1f} s")
+
+
+def make_demo(engine, loops, song_mod, drums, patches, folder):
+    """A 16-bar song made only by pasting, the way the keys do it."""
+    song = song_mod.Song("Sona Studio example")
+    song.tempo = 100
+    song.root, song.mode = 9, "minor"
+
+    def paste(loop_id, bar, times=1):
+        track = next((i for i, t in enumerate(song.tracks) if t["sound"] == loops.BY_ID[loop_id]["sound"]), 0)
+        song.paste(loops.BY_ID[loop_id], (bar - 1) * 4, track, times)
+
+    paste("synth-pop-pad", 1, 4)
+    paste("keys-pop-chords", 5, 3)
+    paste("drums-crash", 5)
+    paste("drums-basic", 6, 3)
+    paste("drums-busy", 9, 7)
+    paste("drums-fill", 16)
+    paste("bass-pop-fifth", 5, 3)
+    paste("synth-pop-melody", 9, 2)
+    paste("synth-pop-arp", 13)
+    song.undo_stack.clear()
+    os.makedirs(folder, exist_ok=True)
+    song.save(os.path.join(folder, song.name + song_mod.EXTENSION))
+    engine.call("song", bpm=song.tempo, tracks=song.engine_tracks(drums, patches))
+    path = os.path.join(folder, song.name + ".wav")
+    r = engine.call("render", timeout=600, path=path, start=0, end=song.end(), tail=3)
+    w = read_wav(path) if r.get("ok") else {"seconds": 0, "peak": 0, "rms": 0}
+    check(r.get("ok") and w["peak"] < 0.99 and w["rms"] > 0.03,
+          f"the example song: {path}, {w['seconds']:.1f} s, peak {w['peak']:.2f}, RMS {w['rms']:.3f}")
+    for bar in (1, 5, 9, 13, 16):
+        print("     " + song.what_is_at((bar - 1) * 4))
+
+
+def main():
+    args = [a for a in sys.argv[1:]]
+    if args[:1] == ["--model"] and len(args) == 2:
+        sys.path.insert(0, os.path.join(args[1], "sona-studio"))
+        from sonastudio import loops, song
+        model_tests(loops, song, tempfile.mkdtemp(prefix="studio-model-"))
+        return finish()
+    demo = None
+    if "--demo" in args:
+        i = args.index("--demo")
+        demo = args[i + 1]
+        del args[i:i + 2]
+    if len(args) != 2:
+        print(__doc__)
+        return 2
+    engine_tests(args[0], args[1], demo)
     return finish()
-
-
-def finish():
-    print(f"{len(failures)} failure(s)" if failures else "all passed")
-    return 1 if failures else 0
 
 
 if __name__ == "__main__":
