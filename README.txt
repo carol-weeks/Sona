@@ -358,6 +358,9 @@ with the arrow keys, like a document. The message box is where you type.
   reply it puts you at the start of that reply. In the conversation,
   Alt+Up Arrow and Alt+Down Arrow go to the message before or after and
   read it.
+- Enter in the conversation opens a link on that line in your web
+  browser, such as a GitHub page Claude names. If the line has several
+  and the cursor is on none of them, a list asks which.
 - Up Arrow in the empty message box brings back the messages you sent
   before; Alt+Up Arrow and Alt+Down Arrow do so at any time. "My
   messages" lists them.

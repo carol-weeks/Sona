@@ -10,6 +10,12 @@ says.
 December 6, 2026
 ----------------
 
+- Claude Code Window: links open with Enter. When you come to a link
+  in the conversation, such as a GitHub page Claude names, press Enter
+  on that line and it opens in your web browser. If the line has
+  several links and the cursor is on none of them, a list asks which.
+  A line without a link says so. Links are underlined.
+
 - If you are ever logged out without being logged straight back in (a
   program asked for it, say), you now end up at the text console, where
   Fenrir reads the login, instead of the login screen, which says
