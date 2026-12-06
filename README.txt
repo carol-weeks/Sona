@@ -41,7 +41,11 @@ What you get
 - Braille display support (BRLTTY).
 - Dictation: press Alt+Shift+D, talk, and press Alt+Shift+D again. What
   you said is typed where you are. It runs on this computer; nothing you
-  say is sent anywhere.
+  say is sent anywhere. It writes down while you talk, so the text comes
+  soon after you stop, and it uses the graphics card when that is faster.
+  With a fast graphics card it fetches a more accurate speech model once
+  (about 550 MB); a file ~/.config/sona/dictate-model with the word
+  small in it keeps the small one.
 - Programs made for Sona: Sona Manager (everything about the computer,
   see below), the Sona Main Menu, Sona Media Center (radio, podcasts,
   YouTube, music, audiobooks, films and television with audio
