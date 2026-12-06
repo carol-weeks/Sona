@@ -77,16 +77,32 @@ s = s.replace(old, old + """    libcalamares.globalstorage.insert("packagechoose
 """, 1)
 
 # 3. For Sona, put Sona's flake.nix and flake.lock next to
-#    configuration.nix and install from them.
+#    configuration.nix and install from them. With them goes what this
+#    computer needed to work while installing (sona-hardware.json).
 old = '''    progress = NixProgress()
 '''
 new = '''    if gs.value("packagechooser_packagechooser") == "sona":
+        # What made this computer work while installing and has to be there
+        # from the new computer's first start goes into sona-hardware.json
+        # (sona-extra.nix reads it). So far: Broadcom's Wi-Fi driver, when
+        # it is what the Wi-Fi is running on now (many Intel Macs). Without
+        # it the new computer would start with no Wi-Fi, and so with no
+        # way to fetch the driver. A fault here never stops the install.
+        sona_hardware_file = ""
+        try:
+            import json as sona_json
+            sona_found = hardware_json()
+            if sona_found:
+                sona_hardware_file = sona_json.dumps(sona_found)
+        except Exception as e:
+            libcalamares.utils.warning("Sona: this computer's hardware could not be looked at, so nothing was noted for its Wi-Fi driver: {!r}".format(e))
         subprocess.check_output(
             ["pkexec", "sh", "-c",
              'cp -r /run/current-system/sw/share/sona-install/. "$1/etc/nixos/" && '
              'chmod -R u+w "$1/etc/nixos" && '
-             'sed -i "s/@@username@@/$2/" "$1/etc/nixos/flake.nix"',
-             "sh", root_mount_point, gs.value("username")],
+             'sed -i "s/@@username@@/$2/" "$1/etc/nixos/flake.nix" && '
+             '{ [ -z "$3" ] || echo "$3" > "$1/etc/nixos/sona-hardware.json"; }',
+             "sh", root_mount_point, gs.value("username"), sona_hardware_file],
             stderr=subprocess.STDOUT,
         )
         nixosInstallCmd.extend(["--flake", root_mount_point + "/etc/nixos#sona"])

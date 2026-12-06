@@ -10,6 +10,30 @@ says.
 December 6, 2026
 ----------------
 
+- The network installer finds Wi-Fi networks. On real computers it
+  said "No Wi-Fi networks found" every time, whatever the Wi-Fi card:
+  the installer image had the program that does Wi-Fi switched off. It
+  is on now. This only shows on a new copy of the network-install
+  image; nothing changes on a computer that already runs Sona.
+  The installer's Wi-Fi step is also better in these ways:
+  - It waits up to twenty seconds for networks to show, not three.
+    Many cards need longer than three.
+  - If Wi-Fi was left switched off (flight mode), it switches it on.
+  - If the card can't be used, it says why: Wi-Fi is switched off by a
+    switch or key on the computer, or the card needs a file the
+    installer does not have.
+  - A wrong password is said as a wrong password. And if you get onto
+    the network but there is no internet behind it, it says that.
+  - A network name with a colon in it is read out whole.
+
+- The big install disc works with Wi-Fi on Intel Macs too. Until now
+  only the network installer had Broadcom's Wi-Fi driver, which most
+  Macs from about 2008 to 2015 need. It is on the big disc now, used
+  only on computers with one of those cards, and a Sona installed from
+  the big disc on such a Mac keeps the driver, so Wi-Fi works from the
+  first start. To start a Mac from the USB stick, hold the Option key
+  at the startup chime, then choose "EFI Boot". The same warning as
+  below applies: the driver is old and has known security holes.
 - New program: Sona Jukebox, in the Main Menu (or type sona-jukebox).
   It is a listening room for the computers in your home. One computer
   hosts a room (Control+H); the others join it with the room's code

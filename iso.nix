@@ -15,6 +15,9 @@
     # of its own; Sona's desktop comes from sona.nix.
     "${modulesPath}/installer/cd-dvd/installation-cd-graphical-calamares.nix"
     ./sona.nix
+    # Broadcom's Wi-Fi driver, for Intel Macs (hold Option at the chime to
+    # start from the disc).
+    ./broadcom-wifi.nix
   ];
 
   networking.hostName = "sona-live";

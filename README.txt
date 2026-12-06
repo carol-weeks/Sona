@@ -206,6 +206,12 @@ Installing Sona
    After) have no labels; tab past them to reach the buttons.
 4. Install, then restart and take out the USB stick.
 
+On an Intel Mac, hold the Option key at the startup chime and choose
+"EFI Boot". Both install discs carry Broadcom's Wi-Fi driver, which most
+Macs from about 2008 to 2015 need, and the installed Sona keeps it. That
+driver is old and has known security holes; a USB Wi-Fi adapter is the
+safer choice. Macs from 2018 on (with Apple's T2 chip) do not work yet.
+
 If the computer won't start from the USB stick, or says "Secure Boot
 violation", switch Secure Boot off in the computer's setup screen first.
 Sona can't start while it is on. On a Lenovo, press F2 or F1 right after

@@ -400,22 +400,96 @@ def has_wifi():
     return "wifi" in out(["nmcli", "-t", "-f", "TYPE", "device"]).split()
 
 
+def wifi_state():
+    """What NetworkManager says of the Wi-Fi card: "disconnected" when it
+    is ready to look for networks, "unavailable" when it is there but
+    can't be used, "" when there is none."""
+    for line in out(["nmcli", "-t", "-f", "TYPE,STATE", "device"]).splitlines():
+        kind, _, state = line.partition(":")
+        if kind == "wifi":
+            return state
+    return ""
+
+
+def nmcli_fields(line):
+    """The fields of one line of "nmcli -t". They are parted by colons, and
+    a colon inside a field (a network's name can have one) has a backslash
+    in front of it."""
+    return [re.sub(r"\\(.)", r"\1", field) for field in re.split(r"(?<!\\):", line)]
+
+
+def quietly(cmd):
+    """A harmless command as root, with nothing shown."""
+    run(cmd, root=True, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def wifi_list():
     """Wi-Fi networks in range: [(ssid, signal, secured)]."""
-    run(["nmcli", "device", "wifi", "rescan"], root=True, check=False,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(3)
+    # Switched on first. Some laptops remember "Wi-Fi off" (flight mode)
+    # from the system that ran before, and a card that is off finds nothing.
+    quietly(["rfkill", "unblock", "wifi"])
+    quietly(["nmcli", "radio", "wifi", "on"])
+    # A card that has just been switched on, or whose driver has only now
+    # finished loading, needs a moment before it can look.
+    for _ in range(8):
+        if DRY_RUN or wifi_state() not in ("unavailable", ""):
+            break
+        time.sleep(1)
+    # Looking takes a few seconds, more on cards with three bands. The
+    # list is read until it has something in it, for up to twenty seconds:
+    # three seconds, as it was, was too short for many real cards.
+    def read():
+        # One line a network. A network with several access points, or on
+        # several bands, is listed once for each: the strongest is kept.
+        found = {}
+        for line in out(["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY",
+                         "device", "wifi", "list", "--rescan", "no"]).splitlines():
+            parts = nmcli_fields(line)
+            if len(parts) < 3 or not parts[0]:
+                continue
+            signal = int(parts[1]) if parts[1].isdigit() else 0
+            if parts[0] not in found or signal > int(found[parts[0]][1] or 0):
+                found[parts[0]] = (parts[0], str(signal), bool(parts[2].strip()))
+        return list(found.values())
+
     nets = []
-    seen = set()
-    for line in out(["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY",
-                     "device", "wifi", "list"]).splitlines():
-        parts = line.split(":")
-        if len(parts) < 3 or not parts[0] or parts[0] in seen:
-            continue
-        seen.add(parts[0])
-        nets.append((parts[0], parts[1], bool(parts[2].strip())))
+    for turn in range(7):
+        if turn in (0, 3):
+            quietly(["nmcli", "device", "wifi", "rescan"])
+        time.sleep(3 if turn else 2)
+        nets = read()
+        if nets or DRY_RUN:
+            break
+    if nets and not DRY_RUN:
+        # The first networks to show are the nearest band's. A moment
+        # more, and the rest are there too.
+        time.sleep(2)
+        nets = read() or nets
     nets.sort(key=lambda n: int(n[1] or 0), reverse=True)
     return nets
+
+
+def wifi_trouble():
+    """Why a Wi-Fi card that is there can't find any network, in a sentence
+    someone can act on, or "" when nothing is known to be wrong with it."""
+    if "Hard blocked: yes" in out(["rfkill", "list", "wifi"]):
+        return ("Wi-Fi is switched off on this computer itself, by a switch on its side "
+                "or a key on the keyboard, often a function key with an aeroplane or an "
+                "aerial on it. Switch it on, then look again.")
+    r = run(["journalctl", "-k", "-b", "--no-pager", "-q"], root=True, check=False,
+            capture=True)
+    missing = sorted(set(re.findall(r"Direct firmware load for (\S+) failed",
+                                    r.stdout or "")))
+    wifi_words = ("wifi", "wl", "ath", "rtw", "rtl", "brcm", "mt7", "mwifiex", "iwl")
+    missing = [name for name in missing if any(w in name.lower() for w in wifi_words)]
+    if missing and wifi_state() == "unavailable":
+        return ("This Wi-Fi card needs a file the installer does not have: "
+                + ", ".join(missing[:3]) + ". Use a network cable, or a phone that "
+                "shares its internet over a USB cable.")
+    if wifi_state() == "unavailable":
+        return ("The Wi-Fi card was found, but it can't be used. Use a network cable, or "
+                "a phone that shares its internet over a USB cable.")
+    return ""
 
 
 ANYWAY = "Carry on anyway? The install needs the internet, so this will probably fail"
@@ -445,7 +519,8 @@ def connect_network():
         print("Looking for Wi-Fi networks.")
         nets = wifi_list()
         if not nets:
-            print("No Wi-Fi networks found. If you have a network cable, plug it in.")
+            print(wifi_trouble() or
+                  "No Wi-Fi networks found. If you have a network cable, plug it in.")
             if ask_yes("Look again?", default=True):
                 continue
             if ask_yes(ANYWAY, default=False):
@@ -465,13 +540,32 @@ def connect_network():
             cmd += ["password", ask_secret(f"Password for {ssid}")]
         print(f"Connecting to {ssid}.")
         r = run(cmd, root=True, check=False, capture=True)
-        time.sleep(2)
-        if online():
-            print("Connected.")
-            return
-        print("That didn't connect. Try again.")
-        if r.stdout:
-            print(r.stdout.strip()[:300])
+        if r.returncode != 0:
+            said = (r.stdout or "").strip()
+            if secured and re.search(r"secrets were required|password|802-1x|psk", said, re.I):
+                print("That didn't connect: the password was not accepted. Try again.")
+            else:
+                # (A mistyped password does not always come back as one:
+                # some networks just stop answering.)
+                print("That didn't connect. " + ("If the password may have been mistyped, "
+                      "try it again. " if secured else "Try again. ")
+                      + "What the network program said:")
+                if said:
+                    print(said[:300])
+            # What NetworkManager noted down for this try is forgotten, so
+            # that the next try starts afresh with the new password.
+            quietly(["nmcli", "connection", "delete", "id", ssid])
+            continue
+        # On the network now. Getting an address, and with it the
+        # internet, can take some seconds more.
+        for _ in range(8):
+            if DRY_RUN or online():
+                print("Connected.")
+                return
+            time.sleep(2)
+        print(f"Connected to {ssid}, but the internet can't be reached through it. "
+              "It may want a sign-in page, which the installer can't show. "
+              "Choose another network, or use a network cable.")
 
 
 # Sona is fetched from GitHub, and GitHub answers only 60 requests an hour
