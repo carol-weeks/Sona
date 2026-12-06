@@ -352,6 +352,58 @@
             };
             testScript = builtins.readFile ./checks/braille-test.py;
           };
+          # Sona with a finger: the same virtual machine, with a made-up
+          # touchscreen (checks/touch.py), tapping, holding and swiping in
+          # the windows people use most (checks/touch-test.py). Not run by
+          # GitHub; by hand, after a change to how windows take the mouse:
+          #     nix build -L .#sona-touch-test
+          sona-touch-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-with-a-finger";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            node.specialArgs = sonaArgs;
+            nodes.machine = { pkgs, ... }: {
+              imports = sonaModules {
+                dir = ./.;
+                users = [ "sona" ];
+                modules = [ testPerson ];
+              };
+              virtualisation.memorySize = 4096;
+              virtualisation.cores = 4;
+              virtualisation.diskSize = 8192;
+              virtualisation.qemu.options = [
+                "-audiodev none,id=nowhere"
+                "-device intel-hda"
+                "-device hda-output,audiodev=nowhere"
+              ];
+              boot.kernelModules = [ "uinput" ];
+              environment.systemPackages = [
+                (pkgs.writeShellScriptBin "sona-test-as" ''
+                  uid=$(id -u sona)
+                  file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                  {
+                    echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                    echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                    echo "rm -f $file"
+                    printf '%s\n' "$1"
+                  } > "$file"
+                  ${pkgs.coreutils}/bin/chown sona "$file"
+                  exec su - sona -c ". $file"
+                '')
+                # The made-up touchscreen, and where things are on the
+                # screen (checks/touch.py).
+                (pkgs.writeShellScriptBin "sona-test-touch" ''
+                  export GI_TYPELIB_PATH=${pkgs.at-spi2-core}/lib/girepository-1.0:${pkgs.glib.out}/lib/girepository-1.0:${pkgs.gobject-introspection}/lib/girepository-1.0
+                  exec ${pkgs.python3.withPackages (ps: [ ps.evdev ps.pyatspi ps.pygobject3 ])}/bin/python3 ${./checks/touch.py} "$@"
+                '')
+                pkgs.xdotool
+                pkgs.xinput
+                pkgs.xdpyinfo
+                pkgs.xwininfo
+                pkgs.xprop
+              ];
+            };
+            testScript = builtins.readFile ./checks/touch-test.py;
+          };
           teamtalk = pkgs.callPackage ./teamtalk.nix { };
           rsgames = pkgs.callPackage ./rsgames.nix { };
           barnard = pkgs.callPackage ./barnard.nix { };

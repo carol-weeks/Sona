@@ -5066,6 +5066,10 @@ def run_gui():
             lb = Gtk.ListBox()
             lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
             lb.get_accessible().set_name(name)
+            # A click (or a tap) only selects, so the buttons below can be
+            # used on that line; a double click does what Enter does.
+            # (Keys are not touched by this.)
+            lb.set_activate_on_single_click(False)
             lb.connect("row-activated", lambda w, row: self.activate_row(w, row))
             if on_key:
                 lb.connect("key-press-event", on_key)
@@ -5086,6 +5090,12 @@ def run_gui():
             entry = Gtk.Entry()
             entry.connect("activate", lambda w: on_enter())
             entry.get_accessible().set_name(name)
+            # A magnifying glass at the end of the box searches, for a
+            # mouse, or a finger whose on-screen keyboard has no Enter.
+            entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
+                                          "edit-find-symbolic")
+            entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Search")
+            entry.connect("icon-press", lambda w, pos, ev: on_enter())
             lab.set_mnemonic_widget(entry)
             box.pack_start(lab, False, False, 6)
             box.pack_start(entry, True, True, 0)
@@ -8289,6 +8299,9 @@ def run_gui():
             lb = Gtk.ListBox()
             lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
             lb.get_accessible().set_name("Bookmarks")
+            # A click selects, so Rename and Remove can be used by mouse;
+            # a double click goes there.
+            lb.set_activate_on_single_click(False)
             box.pack_start(self.scrolled(lb), True, True, 0)
 
             def words(m):
@@ -8883,7 +8896,8 @@ def run_gui():
             btns = self.buttons(page, [
                 ("Download", self.librivox_enter),
                 ("How far is the download", lambda: self.free_progress("librivox")),
-                ("Stop downloading", lambda: self.free_stop("librivox"))])
+                ("Stop downloading", lambda: self.free_stop("librivox")),
+                ("Back", lambda: self.free_back("librivox"))])
             self.add_tab(page, "LibriVo_x", [self.lv_find, self.lv_list] + btns, "librivox")
             page.search_widget = self.lv_find
             self.free_page("librivox", "LibriVox", self.lv_list, self.lv_frame,
@@ -9369,11 +9383,13 @@ def run_gui():
                                           self.on_described_key)
             self.dm_frame = self.titled("Your described movies", self.dm_list)
             page.pack_start(self.dm_frame, True, True, 0)
+            # In two rows, so the window still fits a small screen.
             btns = self.buttons(page, [
                 ("Play or download", self.described_enter),
                 ("Download, and play when it is here", self.described_download_play),
                 ("Newly added", self.described_newest),
-                ("Start from the beginning", lambda: self.described_play(True)),
+                ("Start from the beginning", lambda: self.described_play(True))])
+            btns += self.buttons(page, [
                 ("How far is the download", self.described_progress),
                 ("Stop downloading", self.described_stop),
                 ("Back", self.described_back),

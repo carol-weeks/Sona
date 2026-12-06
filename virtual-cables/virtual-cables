@@ -305,7 +305,7 @@ def vol_text(t):
 def run_gui():
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk, Gdk, GLib
+    from gi.repository import Gtk, Gdk, GLib, GObject
 
     # pick up unit files a package just installed (not waited for long:
     # the window is not open yet, and nothing has been said)
@@ -314,7 +314,8 @@ def run_gui():
     class CableWindow(Gtk.Window):
         def __init__(self):
             super().__init__(title="Virtual Cables")
-            self.set_default_size(520, 380)
+            # Tall enough to show a few lines of each of the three lists.
+            self.set_default_size(560, 640)
             self.rows = {}  # cable id -> (row, label)
             self.announce_ok = self.can_announce()
 
@@ -366,6 +367,8 @@ def run_gui():
             self.apps.set_selection_mode(Gtk.SelectionMode.BROWSE)
             self.apps.connect("key-press-event", self.on_apps_key)
             self.apps.connect("popup-menu", lambda w: self.move_app_menu() or True)
+            self.apps.connect("button-press-event",
+                              lambda w, e: self.on_click(w, e, self.move_app_menu))
             self.apps.get_accessible().set_name("Apps")
             ascroll = Gtk.ScrolledWindow()
             ascroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -381,6 +384,17 @@ def run_gui():
             self.devlist.set_selection_mode(Gtk.SelectionMode.BROWSE)
             self.devlist.connect("key-press-event", self.on_dev_key)
             self.devlist.connect("popup-menu", lambda w: self.device_menu() or True)
+            self.devlist.connect("button-press-event",
+                                 lambda w, e: self.on_click(w, e, self.device_menu))
+            # On a touchscreen, a finger held on a line is the right click.
+            self.holds = []
+            for lb, menu in ((self.listbox, self.popup_row_menu),
+                             (self.apps, self.move_app_menu),
+                             (self.devlist, self.device_menu)):
+                hold = Gtk.GestureLongPress.new(lb)
+                hold.set_touch_only(True)
+                hold.connect("pressed", self.on_held, lb, menu)
+                self.holds.append(hold)
             self.devlist.get_accessible().set_name("Devices")
             dscroll = Gtk.ScrolledWindow()
             dscroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -980,7 +994,7 @@ def run_gui():
                 self.say(f"{gone} is gone.")
             self.sync_slider("dev")
 
-        def device_menu(self):
+        def device_menu(self, event=None):
             row = self.devlist.get_selected_row()
             src = getattr(row, "source", None) if row else None
             d = getattr(self, "dev_info", {}).get(src)
@@ -1001,6 +1015,10 @@ def run_gui():
                 menu.append(mi)
             menu.attach_to_widget(self.devlist, None)
             menu.show_all()
+            if event is not None:
+                # A finger held on the line: the menu opens under it.
+                menu.popup_at_pointer(event)
+                return
             menu.popup_at_widget(row, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
             menu.select_first(False)
 
@@ -1055,7 +1073,7 @@ def run_gui():
                 return True
             return False
 
-        def move_app_menu(self):
+        def move_app_menu(self, event=None):
             row = self.apps.get_selected_row()
             key = getattr(row, "stream_key", None) if row else None
             st = getattr(self, "stream_info", {}).get(key)
@@ -1076,6 +1094,10 @@ def run_gui():
                 menu.append(mi)
             menu.attach_to_widget(self.apps, None)
             menu.show_all()
+            if event is not None:
+                # A finger held on the line: the menu opens under it.
+                menu.popup_at_pointer(event)
+                return
             menu.popup_at_widget(row, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
             menu.select_first(False)
 
@@ -1124,6 +1146,13 @@ def run_gui():
             sc.caption = lab
             sc.get_accessible().set_name("Volume")
             sc.set_sensitive(False)
+            # Control+M, for the mouse. It never takes the keyboard, so Tab
+            # goes on as before.
+            mute = Gtk.Button(label="Mute or unmute", can_focus=False)
+            mute.connect("clicked", lambda b: self.toggle_mute(which))
+            sc.bind_property("sensitive", mute, "sensitive",
+                             GObject.BindingFlags.SYNC_CREATE)
+            box.pack_start(mute, False, False, 0)
             return sc, box
 
         def vol_target(self, which):
@@ -1241,6 +1270,25 @@ def run_gui():
             else:
                 return False
             return True
+
+        def on_click(self, lb, event, menu):
+            """A right click on an app or a device: its menu, as Enter."""
+            if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+                row = lb.get_row_at_y(int(event.y))
+                if row and row.get_selectable():
+                    lb.select_row(row)
+                    row.grab_focus()
+                    menu()
+                return True
+            return False
+
+        def on_held(self, gesture, x, y, lb, menu):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            row = lb.get_row_at_y(int(y))
+            if row and row.get_selectable():
+                lb.select_row(row)
+                row.grab_focus()
+                menu(gesture.get_last_event(gesture.get_current_sequence()))
 
         def on_list_button(self, widget, event):
             if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:

@@ -679,6 +679,20 @@ def window():
             box.pack_start(buttons, False, False, 0)
             self.settings.connect("key-press-event", self.on_settings_key)
             self.alarms.connect("key-press-event", self.on_alarms_key)
+            # By mouse or finger: a click on a setting changes it, as
+            # Enter does. An alarm is changed by a double click, and a
+            # right click (or a finger held on it) gives a menu with what
+            # Enter, Space and Delete do. Keys go on as before: they are
+            # answered above, before these.
+            self.settings.connect("row-activated", lambda lb, row: self.by_pointer()
+                                  and self.change_setting())
+            self.alarms.set_activate_on_single_click(False)
+            self.alarms.connect("row-activated", lambda lb, row: self.by_pointer()
+                                and self.alarm_do("Return", True))
+            self.alarms.connect("button-press-event", self.on_alarms_click)
+            self.hold = Gtk.GestureLongPress.new(self.alarms)
+            self.hold.set_touch_only(True)
+            self.hold.connect("pressed", self.on_alarms_held)
             self.refresh()
             GLib.timeout_add_seconds(5, self.tick)
             self.show_all()
@@ -789,6 +803,46 @@ def window():
                 self.refresh()
             return True
 
+        @staticmethod
+        def by_pointer():
+            """Whether what is being answered came from the mouse or a
+            finger, not from a key."""
+            event = Gtk.get_current_event()
+            return event is not None and event.type not in (
+                Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE)
+
+        def on_alarms_click(self, lb, event):
+            if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+                self.alarm_menu(lb.get_row_at_y(int(event.y)), event)
+                return True
+            return False
+
+        def on_alarms_held(self, gesture, x, y):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.alarm_menu(self.alarms.get_row_at_y(int(y)),
+                            gesture.get_last_event(gesture.get_current_sequence()))
+
+        def alarm_menu(self, row, event):
+            if row is not None:
+                self.alarms.select_row(row)
+                row.grab_focus()
+            sel = self.key_of(self.alarms)
+            entries = [("_Add an alarm", self.add_alarm), ("Start a _timer", self.add_timer)]
+            if sel and sel[0] == "alarm":
+                entries = [("_Change", lambda: self.alarm_do("Return", True)),
+                           ("Switch _on or off", lambda: self.alarm_do("space", True)),
+                           ("_Delete", lambda: self.alarm_do("Delete", True))] + entries
+            elif sel:
+                entries = [("_Delete", lambda: self.alarm_do("Delete", True))] + entries
+            menu = Gtk.Menu()
+            for label, action in entries:
+                item = Gtk.MenuItem(label=label, use_underline=True)
+                item.connect("activate", lambda _i, a=action: a())
+                menu.append(item)
+            menu.show_all()
+            menu.attach_to_widget(self.alarms)
+            menu.popup_at_pointer(event)
+
         # --- dialogs ---
         def choose(self, title, options, current):
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
@@ -860,6 +914,9 @@ def window():
         def on_settings_key(self, w, e):
             if Gdk.keyval_name(e.keyval) not in ("Return", "KP_Enter", "space"):
                 return False
+            return self.change_setting()
+
+        def change_setting(self):
             key = self.key_of(self.settings)
             data = load()
             got = None
@@ -916,12 +973,18 @@ def window():
 
         # --- alarms and timers ---
         def on_alarms_key(self, w, e):
-            key = Gdk.keyval_name(e.keyval)
+            return self.alarm_do(Gdk.keyval_name(e.keyval))
+
+        def alarm_do(self, key, pointer=False):
+            """What a key does to the selected alarm or timer. (pointer:
+            asked by the mouse or a finger, with the key's name.)"""
             sel = self.key_of(self.alarms)
             if key in ("Insert", "KP_Insert"):
                 self.add_alarm()
                 return True
             if not sel:
+                if pointer and key == "Return":
+                    self.add_alarm()
                 return False
             kind, ident = sel
             done = None

@@ -8313,6 +8313,12 @@ def run_gui(update=False, tab=None):
                 lb.connect("key-press-event", on_key)
             lb.get_accessible().set_name(name)
             ph = Gtk.Label(label=placeholder)
+            # Wrapped, so a long one doesn't make the whole window too
+            # wide for a small screen.
+            ph.set_line_wrap(True)
+            ph.set_justify(Gtk.Justification.CENTER)
+            ph.set_margin_start(12)
+            ph.set_margin_end(12)
             ph.show()
             lb.set_placeholder(ph)
             return lb
@@ -8335,6 +8341,12 @@ def run_gui(update=False, tab=None):
             entry.set_activates_default(False)
             entry.connect("activate", on_enter)
             entry.get_accessible().set_name(name)
+            # A magnifying glass at the end of the box searches, for a
+            # mouse, or a finger whose on-screen keyboard has no Enter.
+            entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
+                                          "edit-find-symbolic")
+            entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Search")
+            entry.connect("icon-press", lambda w, pos, ev: on_enter(w))
             box.pack_start(lab, False, False, 6)
             box.pack_start(entry, True, True, 0)
             page.pack_start(box, False, False, 0)

@@ -1149,6 +1149,8 @@ def window(folder):
                 "Read only. Alt+Up and Alt+Down go from message to message. "
                 "Enter opens the link on the line.")
             self.out.connect("key-press-event", self.on_out_key)
+            # A click (or a tap) on a link opens it, as Enter does.
+            self.out.connect("event-after", self.on_out_click)
             self.out.connect("focus-in-event", self.on_out_focus)
             top.pack_start(self.labelled("_Conversation", self.out), False, False, 0)
             self.out_scroll = Gtk.ScrolledWindow()
@@ -1370,6 +1372,25 @@ def window(folder):
                 self.open_link_here()
                 return True
             return False
+
+        def on_out_click(self, view, event):
+            if event.type == Gdk.EventType.BUTTON_RELEASE:
+                if event.get_button()[1] != 1:
+                    return
+            elif event.type != Gdk.EventType.TOUCH_END:
+                return
+            if self.buf.get_has_selection():
+                return      # text was being selected, not a link clicked
+            _ok, x, y = event.get_coords()
+            kind = view.get_window_type(event.window)
+            if kind != Gtk.TextWindowType.TEXT:
+                return
+            bx, by = view.window_to_buffer_coords(kind, int(x), int(y))
+            found = view.get_iter_at_location(bx, by)
+            here = found[1] if isinstance(found, tuple) else found
+            if here is not None and here.has_tag(self.link_tag):
+                self.buf.place_cursor(here)
+                self.open_link_here()
 
         def open_link_here(self):
             """Enter in the conversation: open the link on the cursor's line.
