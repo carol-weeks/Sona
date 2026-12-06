@@ -10,6 +10,16 @@ says.
 December 6, 2026
 ----------------
 
+- Sona Media Center has two new categories. Apple Music searches Apple
+  Music for songs, albums and artists, with no account needed: Enter
+  plays a 30-second preview, Copy link (or Control+C in the list)
+  copies the Apple Music address to paste anywhere, and Open in Apple
+  Music opens it in your web browser to hear all of it with your own
+  account. Convert Music changes your own music files to another kind,
+  such as FLAC to MP3, at the quality you choose, keeping the song names
+  and cover pictures. Every Alt letter is taken, so choose them in the
+  list of categories, or with Control+Page Down.
+
 - Windows games and programs in Wine can run smoother: Sona now switches
   on the Linux kernel's ntsync, which Wine uses by itself to let a
   program's parts wait for each other faster. Nothing to set up; it

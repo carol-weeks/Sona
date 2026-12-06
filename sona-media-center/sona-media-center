@@ -96,6 +96,8 @@ Alt and a category's underlined letter goes straight to it:
   Alt+Z SiriusXM, Alt+K Bandcamp.
   (Spotify is Alt+Q, SiriusXM Alt+Z and Bandcamp Alt+K because every
   letter of their names is taken.)
+  Apple Music and Convert Music have no Alt key, as every letter is
+  taken: choose them in the list of categories, or with Control+Page Down.
 F10: the menus.
 Control+O: play an address: a radio station's stream, or a YouTube,
 SoundCloud or other page whose sound can be played. Keep it in
@@ -316,6 +318,26 @@ Bandcamp (Alt+K):
   purchase downloads it, or plays it when it is here already. Download
   all that aren't here yet fetches the rest, one after another. How far
   is the download, and Stop downloading, as for Audio Vault.
+
+Apple Music:
+  Search Apple Music for songs, albums or artists (choose which in
+  Search for). No account is needed. Enter on a song plays its 30-second
+  preview, and the songs after it follow; Enter on an album or an artist
+  opens it; Backspace goes back. Copy link, or Control+C in the list,
+  copies the song's, album's or artist's Apple Music address. Open in
+  Apple Music opens it in your web browser, where you sign in to hear all
+  of it. Control+Shift+C while a preview plays copies its Apple Music
+  address too. Nothing from Apple Music is downloaded.
+
+Convert Music:
+  Change your own music files to another kind: MP3, M4A, FLAC, Opus, Ogg
+  Vorbis or WAV. Add files, or a whole folder; Delete takes a file off
+  the list. Choose the kind, the quality, and whether the new files go
+  next to each file or in the Converted folder in your Music folder, then
+  press Convert. The files you have stay as they are, and the new ones
+  keep the song names. How far is it says which file it is on. Files
+  with copy protection (such as Apple Music subscription songs) can't be
+  converted, and are said to be so.
 
 Control+Q quits. The radio stops when the window closes."""
 
@@ -5806,6 +5828,248 @@ def bc_keep(part, name, item, top=None):
         av_remove(part)
 
 
+# ---------- Apple Music: search, previews and links ----------
+#
+# Apple's public search (the iTunes Search API) finds songs, albums and
+# artists in the Apple Music catalogue. It needs no account. Each song has
+# a 30-second preview, which plays here, and an address on
+# music.apple.com, which opens in the web browser, where you sign in to
+# Apple Music to hear all of it. Sona Media Center doesn't download or
+# save anything from Apple Music.
+
+APPLE_URL = (os.environ.get("SONA_ITUNES_URL") or "https://itunes.apple.com").rstrip("/")
+APPLE_MOST = 50     # results of a search
+APPLE_KINDS = {"song": ("Songs", "song"), "album": ("Albums", "album"),
+               "artist": ("Artists", "musicArtist")}
+
+
+def apple_country():
+    """Apple's store for this computer's country (from LANG: en_GB is gb),
+    the United States's if it can't be told."""
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        m = re.match(r"[a-z]{2,3}_([A-Za-z]{2})\b", os.environ.get(name) or "")
+        if m:
+            return m.group(1).lower()
+    return "us"
+
+
+def apple_link(url):
+    """An Apple Music address, without the "uo" tracking part the search
+    adds; anything not on an Apple site is no address at all."""
+    try:
+        u = urllib.parse.urlsplit(str(url or ""))
+    except ValueError:
+        return ""
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not (host == "apple.com" or host.endswith(".apple.com")):
+        return ""
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(u.query) if k != "uo"]
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path,
+                                    urllib.parse.urlencode(query), ""))
+
+
+def apple_item(x, in_album=False):
+    """One search or lookup result as a row; None for what isn't a song,
+    an album or an artist (music videos, for one). in_album: the album's
+    name isn't said again on each of its songs."""
+    if not isinstance(x, dict):
+        return None
+    kind = x.get("wrapperType")
+    artist = free_text(x.get("artistName"))
+    if kind == "track" and x.get("kind") == "song":
+        title = free_text(x.get("trackName")) or "Untitled"
+        album = free_text(x.get("collectionName"))
+        about = [f"by {artist}" if artist else "",
+                 f"from {album}" if album and not in_album else "",
+                 how_long(int(x.get("trackTimeMillis") or 0) // 1000)
+                 if x.get("trackTimeMillis") else "",
+                 "explicit" if x.get("trackExplicitness") == "explicit" else ""]
+        preview = str(x.get("previewUrl") or "")
+        return {"kind": "song", "name": ", ".join([title] + [a for a in about if a]),
+                "title": title, "artist": artist,
+                "link": apple_link(x.get("trackViewUrl")),
+                "preview": preview if preview.startswith("https://") else "",
+                "disc": number(x.get("discNumber")), "track": number(x.get("trackNumber"))}
+    if kind == "collection":
+        title = free_text(x.get("collectionName")) or "Untitled"
+        count = number(x.get("trackCount"))
+        year = str(x.get("releaseDate") or "")[:4]
+        about = [f"by {artist}" if artist else "",
+                 free_count(count, "song") if count else "", year if year.isdigit() else ""]
+        return {"kind": "album", "id": x.get("collectionId"), "folder": True,
+                "name": ", ".join([title] + [a for a in about if a]), "title": title,
+                "artist": artist, "link": apple_link(x.get("collectionViewUrl")),
+                "date": str(x.get("releaseDate") or "")}
+    if kind == "artist":
+        genre = free_text(x.get("primaryGenreName"))
+        return {"kind": "artist", "id": x.get("artistId"), "folder": True,
+                "name": artist + (f", {genre}" if genre else ""), "title": artist,
+                "link": apple_link(x.get("artistLinkUrl"))}
+    return None
+
+
+def apple_get(path, **params):
+    params.setdefault("country", apple_country())
+    data = free_json(f"{APPLE_URL}/{path}?{urllib.parse.urlencode(params)}", "Apple Music")
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        raise free_odd("Apple Music")
+    return data["results"]
+
+
+def apple_search(words, kind="song"):
+    found = apple_get("search", term=words, media="music", entity=APPLE_KINDS[kind][1],
+                      limit=APPLE_MOST)
+    return [i for i in map(apple_item, found) if i and i["kind"] == kind]
+
+
+def apple_album(ident):
+    """An album's songs, in order."""
+    found = [i for i in (apple_item(x, in_album=True)
+                         for x in apple_get("lookup", id=ident, entity="song", limit=200))
+             if i and i["kind"] == "song"]
+    return sorted(found, key=lambda i: (i["disc"], i["track"]))
+
+
+def apple_artist(ident):
+    """An artist's albums, newest first."""
+    found = [i for i in map(apple_item, apple_get("lookup", id=ident, entity="album", limit=200))
+             if i and i["kind"] == "album"]
+    return sorted(found, key=lambda i: i["date"], reverse=True)
+
+
+# ---------- Convert Music: your own music files, to another kind ----------
+#
+# ffmpeg changes music files from one kind to another (FLAC to MP3, say),
+# keeping their names (tags) and, where the new kind can hold it, the
+# cover picture. Files locked with copy protection (DRM), such as songs
+# from an Apple Music subscription, can't be converted, and are said to
+# be so.
+
+CONVERT_FORMATS = {
+    "mp3": ("MP3: plays everywhere", ".mp3",
+            {"best": ["-b:a", "320k"], "good": ["-q:a", "2"], "small": ["-q:a", "5"]},
+            ["-c:a", "libmp3lame", "-id3v2_version", "3"]),
+    "m4a": ("M4A (AAC): for iPhones and other Apple things", ".m4a",
+            {"best": ["-b:a", "256k"], "good": ["-b:a", "192k"], "small": ["-b:a", "128k"]},
+            ["-c:a", "aac", "-movflags", "+faststart"]),
+    "flac": ("FLAC: nothing of the sound is lost, bigger files", ".flac", {},
+             ["-c:a", "flac", "-compression_level", "8"]),
+    "opus": ("Opus: small files, good quality", ".opus",
+             {"best": ["-b:a", "192k"], "good": ["-b:a", "128k"], "small": ["-b:a", "96k"]},
+             ["-c:a", "libopus"]),
+    "ogg": ("Ogg Vorbis", ".ogg",
+            {"best": ["-q:a", "8"], "good": ["-q:a", "5"], "small": ["-q:a", "3"]},
+            ["-c:a", "libvorbis"]),
+    "wav": ("WAV: not compressed, very big files", ".wav", {}, ["-c:a", "pcm_s16le"]),
+}
+CONVERT_QUALITIES = [("best", "Best quality, bigger files"), ("good", "Good quality"),
+                     ("small", "Smaller files")]
+# The kinds that can keep a file's cover picture.
+CONVERT_COVERS = {"mp3", "m4a", "flac"}
+# How a copy-protected file shows itself: its ending, or its sound's kind.
+CONVERT_LOCKED_ENDINGS = {".m4p", ".m4v"}
+CONVERT_LOCKED_TAGS = {"drms", "drmi", "enca", "encv", "p608"}
+
+
+class ConvertError(Exception):
+    pass
+
+
+def convert_where(path, base, fmt, top=None):
+    """Where path's converted copy goes: next to it, or with top, in top,
+    in the same folders below it as path is below base. A copy of the same
+    kind beside the file gets "(converted)" in its name."""
+    folder = os.path.dirname(path)
+    if top:
+        rel = os.path.relpath(folder, base)
+        folder = top if rel in (".", "") or rel.startswith("..") else os.path.join(top, rel)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    target = os.path.join(folder, stem + CONVERT_FORMATS[fmt][1])
+    if os.path.realpath(target) == os.path.realpath(path):
+        target = os.path.join(folder, f"{stem} (converted){CONVERT_FORMATS[fmt][1]}")
+    return target
+
+
+def convert_probe(path):
+    """What ffprobe finds in path: (the cover picture's stream, or None;
+    whether it is copy protected). ConvertError if it has no sound."""
+    if os.path.splitext(path)[1].lower() in CONVERT_LOCKED_ENDINGS:
+        raise ConvertError("it is copy protected, so it can't be converted")
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json",
+                              "--", path], capture_output=True, text=True, timeout=60,
+                             preexec_fn=die_with_us)
+        streams = json.loads(out.stdout or "{}").get("streams") or []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise ConvertError("it could not be read") from None
+    if any(str(s.get("codec_tag_string", "")).lower() in CONVERT_LOCKED_TAGS for s in streams):
+        raise ConvertError("it is copy protected, so it can't be converted")
+    if not any(s.get("codec_type") == "audio" for s in streams):
+        raise ConvertError("it has no sound in it" if out.returncode == 0
+                           else "it isn't a music file Sona Media Center can read")
+    cover = next((s.get("index") for s in streams if s.get("codec_type") == "video"
+                  and (s.get("disposition") or {}).get("attached_pic")), None)
+    return cover
+
+
+def convert_command(path, part, fmt, quality, cover=None):
+    _text, _ending, qualities, codec = CONVERT_FORMATS[fmt]
+    args = ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", path, "-map", "0:a:0"]
+    if cover is not None and fmt in CONVERT_COVERS:
+        args += ["-map", f"0:{int(cover)}", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
+    return args + ["-map_metadata", "0", *codec, *qualities.get(quality, []), "--", part]
+
+
+def convert_file(path, target, fmt, quality, should_stop=lambda: False):
+    """Convert one file. Returns False if it was stopped; ConvertError says
+    why it couldn't be done. What is half written never stays."""
+    if not shutil.which("ffmpeg"):
+        raise ConvertError("ffmpeg isn't installed")
+    cover = convert_probe(path)
+    folder = os.path.dirname(target)
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as e:
+        raise ConvertError(f"its folder could not be made: {e.strerror or e}") from None
+    part = os.path.join(folder, "." + os.path.basename(target) + ".part"
+                        + CONVERT_FORMATS[fmt][1])
+    try:
+        for attempt in (cover, None):
+            proc = subprocess.Popen(convert_command(path, part, fmt, quality, attempt),
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                    preexec_fn=die_with_us)
+            err = []
+            reader = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
+            reader.start()
+            while proc.poll() is None:
+                if should_stop():
+                    end_now(proc)
+                    return False
+                time.sleep(0.2)
+            reader.join(5)
+            if proc.returncode == 0:
+                os.replace(part, target)
+                return True
+            if attempt is None or cover is None:
+                break
+            # The cover picture is in a kind the new file can't hold: once
+            # more without it.
+        text = (err[0] if err else b"").decode(errors="replace").lower()
+        if any(w in text for w in ("drm", "encrypt", "decrypt")):
+            raise ConvertError("it is copy protected, so it can't be converted")
+        if "no space" in text:
+            raise ConvertError("the disk is full")
+        raise ConvertError("ffmpeg couldn't convert it")
+    except OSError as e:
+        raise ConvertError(f"it could not be saved: {e.strerror or e}") from None
+    finally:
+        if os.path.exists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+
+
 def nm(text):
     return text.replace("_", "")
 
@@ -5969,6 +6233,7 @@ def run_gui():
             self.build_podsearch()
             self.build_youtube()
             self.build_library()
+            self.build_convert()
             self.build_audiobooks()
             self.build_described()
             self.build_videos()
@@ -6136,11 +6401,18 @@ def run_gui():
             page.tab_stops = stops
             page.tab_id = tab_id
             page.tab_title = nm(title)
-            i = title.index("_")
-            page.tab_letter = title[i + 1].lower()
-            page.tab_markup = (GLib.markup_escape_text(title[:i]) + "<u>"
-                               + GLib.markup_escape_text(title[i + 1]) + "</u>"
-                               + GLib.markup_escape_text(title[i + 2:]))
+            if "_" not in title:
+                # Every letter is taken (Apple Music, Convert Music): the
+                # page is reached from the list of categories, or with
+                # Control+Page Down.
+                page.tab_letter = None
+                page.tab_markup = GLib.markup_escape_text(title)
+            else:
+                i = title.index("_")
+                page.tab_letter = title[i + 1].lower()
+                page.tab_markup = (GLib.markup_escape_text(title[:i]) + "<u>"
+                                   + GLib.markup_escape_text(title[i + 1]) + "</u>"
+                                   + GLib.markup_escape_text(title[i + 2:]))
             self.page_of[tab_id] = page
             self.tabs.add_named(page, tab_id)
 
@@ -7388,7 +7660,9 @@ def run_gui():
                     "videos": self.vid_list, "cd": self.cd_list,
                     "recordings": self.rec_list, "spotify": self.sp_list,
                     "siriusxm": getattr(self, "sxm_list", None),
-                    "bandcamp": getattr(self, "bc_list", None)}.get(self.current_id())
+                    "bandcamp": getattr(self, "bc_list", None),
+                    "applemusic": getattr(self, "am_list", None),
+                    "convert": getattr(self, "cv_list", None)}.get(self.current_id())
 
         def selected_item(self):
             lb = self.page_list()
@@ -7590,8 +7864,10 @@ def run_gui():
                     self.pandora_play(row.get_index())
                 return
             page = self.current_id()
-            if page in ("worldradio", "librivox", "archive"):
+            if page in ("worldradio", "librivox", "archive", "applemusic"):
                 return self.free_enter(page)
+            if page == "convert":
+                return self.convert_start()
             if page == "podcasts":
                 self.podcast_open()
                 return
@@ -7974,6 +8250,8 @@ def run_gui():
                 kind, _, ident = str(player.track or "").partition(":")[2].partition(":")
                 if kind and ident:
                     text = f"https://open.spotify.com/{kind}/{ident}"
+            elif playing.get("service") == "applemusic" and playing.get("link"):
+                text, what = playing["link"], "Copied the Apple Music link."
             elif isinstance(player, Pianobar) or playing.get("service") == "siriusxm":
                 self.say(f"{SERVICES.get(playing.get('service'), ('Pandora',))[0]} has no "
                          "address to share for what is playing.")
@@ -10554,11 +10832,12 @@ def run_gui():
             self.build_worldradio()
             self.build_librivox()
             self.build_archive()
+            self.build_applemusic()
             # Their places among the categories: World Radio with the
             # other radio, LibriVox and the Internet Archive after
-            # Audiobooks.
+            # Audiobooks, Apple Music after Bandcamp.
             for tab_id, after in (("worldradio", "browse"), ("librivox", "audiobooks"),
-                                  ("archive", "librivox")):
+                                  ("archive", "librivox"), ("applemusic", "bandcamp")):
                 ids = [p.tab_id for p in self.tabs.get_children()]
                 if after in ids:
                     self.tabs.child_set_property(self.page_of[tab_id], "position",
@@ -10752,7 +11031,7 @@ def run_gui():
 
         def free_enter(self, key):
             {"worldradio": self.world_enter, "librivox": self.librivox_enter,
-             "archive": self.archive_enter}[key]()
+             "archive": self.archive_enter, "applemusic": self.apple_enter}[key]()
 
         def world_search(self):
             words = self.wr_find.get_text().strip()
@@ -10865,6 +11144,135 @@ def run_gui():
                 self.say("Select a recording first. Download saves all of its sound files.")
                 return
             self.free_get("archive", item)
+
+        # ----- Apple Music: search, previews and links -----
+        def build_applemusic(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Search Apple Music for songs, albums and artists. No account "
+                      "is needed to search. Enter on a song plays its 30-second preview, "
+                      "and the songs after it follow; Enter on an album or an artist opens "
+                      "it, and Backspace goes back. Copy link, or Control+C in the list, "
+                      "puts the Apple Music address of the song, album or artist on the "
+                      "clipboard, to paste anywhere. Open in Apple Music opens it in your "
+                      "web browser, where you sign in to Apple Music to hear all of it.")
+            self.am_find = self.search_box(page, "Search Apple Music:", "Search Apple Music",
+                                           self.apple_search)
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Search for:")
+            self.am_kind = Gtk.ComboBoxText()
+            for key, (text, _entity) in APPLE_KINDS.items():
+                self.am_kind.append(key, text)
+            self.am_kind.set_active_id(self.prefs.get("apple_kind", "song"))
+            if self.am_kind.get_active_id() is None:
+                self.am_kind.set_active_id("song")
+            self.am_kind.connect("changed", self.on_apple_kind)
+            self.name_combo(self.am_kind, "Search for")
+            lab.set_mnemonic_widget(self.am_kind)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.am_kind, True, True, 0)
+            page.pack_start(box, False, False, 0)
+            empty = "Type a song, an album or an artist in the search box and press Enter."
+            self.am_list = self.make_list("Apple Music", empty,
+                                          lambda w, e: self.on_apple_key(e))
+            self.am_frame = self.titled("Apple Music", self.am_list)
+            page.pack_start(self.am_frame, True, True, 0)
+            btns = self.buttons(page, [("Play preview or open", self.apple_enter),
+                                       ("Copy link", self.apple_copy),
+                                       ("Open in Apple Music", self.apple_open),
+                                       ("Back", lambda: self.free_back("applemusic"))])
+            self.add_tab(page, "Apple Music", [self.am_find, self.am_kind, self.am_list] + btns,
+                         "applemusic")
+            page.search_widget = self.am_find
+            self.free_page("applemusic", "Apple Music", self.am_list, self.am_frame,
+                           "Apple Music", [], empty)
+
+        def on_apple_kind(self, combo):
+            self.prefs["apple_kind"] = combo.get_active_id()
+            save_json(PREFS, self.prefs)
+
+        def on_apple_key(self, event):
+            key = Gdk.keyval_name(event.keyval)
+            control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+            if control and not event.state & Gdk.ModifierType.MOD1_MASK and key in ("c", "C"):
+                self.apple_copy()
+                return True
+            return self.on_free_key("applemusic", event)
+
+        def apple_search(self):
+            words = self.am_find.get_text().strip()
+            if not words:
+                self.free_top("applemusic")
+                return
+            kind = self.am_kind.get_active_id() or "song"
+            word = {"song": "song", "album": "album", "artist": "artist"}[kind]
+            self.free_open("applemusic", f"Apple Music {APPLE_KINDS[kind][0].lower()}: {words}",
+                           lambda: apple_search(words, kind),
+                           f"Searching Apple Music for {words}.",
+                           lambda rows: f"{free_count(len(rows), word)} found.",
+                           f"Apple Music has no {word}s for {words}. Try other words.",
+                           under=0, loading="Searching.")
+
+        def apple_enter(self):
+            item = self.selected_on(self.am_list)
+            if item is None:
+                self.say("Search first, then select a song, an album or an artist.")
+                return
+            if item["kind"] == "album":
+                self.free_open("applemusic", item["title"] + (f", by {item['artist']}"
+                                                              if item.get("artist") else ""),
+                               lambda: apple_album(item["id"]), f"Opening {item['title']}.",
+                               lambda rows: (f"{free_count(len(rows), 'song')}. Enter plays "
+                                             "the previews from the selected one."),
+                               "Apple Music lists no songs on it.")
+                return
+            if item["kind"] == "artist":
+                self.free_open("applemusic", item["title"], lambda: apple_artist(item["id"]),
+                               f"Opening {item['title']}.",
+                               lambda rows: f"{free_count(len(rows), 'album')}. Enter opens one.",
+                               "Apple Music lists no albums by them.")
+                return
+            # A song: its preview, and the previews of the songs after it.
+            p = self.free_pages["applemusic"]
+            rows = (p["trail"][-1]["items"] if p["trail"] else [])
+            songs = [i for i in rows if i.get("kind") == "song" and i.get("preview")]
+            if item not in songs:
+                self.say("Apple Music has no preview of this song. Open in Apple Music "
+                         "plays all of it in your web browser.")
+                return
+            self.play_queue([{"source": s["preview"], "title": s["title"],
+                              "playing": {"service": "applemusic", "name": s["name"],
+                                          "about": "Apple Music preview",
+                                          "link": s.get("link", "")}}
+                             for s in songs], songs.index(item))
+
+        def apple_selected_link(self):
+            item = self.selected_on(self.am_list)
+            if item is None:
+                self.say("Search first, then select a song, an album or an artist.")
+                return None
+            if not item.get("link"):
+                self.say("Apple Music gave no address for that.")
+                return None
+            return item
+
+        def apple_copy(self):
+            item = self.apple_selected_link()
+            if item is None:
+                return
+            clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clip.set_text(item["link"], -1)
+            clip.store()
+            self.say(f"Copied the Apple Music link to {item['title']}.")
+
+        def apple_open(self):
+            item = self.apple_selected_link()
+            if item is None:
+                return
+            try:
+                Gio.AppInfo.launch_default_for_uri(item["link"], None)
+                self.say(f"Opening {item['title']} in your web browser.")
+            except GLib.Error as e:
+                self.say(f"The web browser could not be opened: {e.message}")
 
         def free_get(self, kind, item):
             """Download a LibriVox book into the Audiobooks folder, or an
@@ -10986,6 +11394,229 @@ def run_gui():
             self.free_jobs.clear()
             for page in self.free_pages.values():
                 page["wanted"] = None
+
+        # ----- Convert Music: your own files, to another kind -----
+        def build_convert(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Change your own music files to another kind, such as FLAC or "
+                      "M4A to MP3. Add files or a whole folder, choose the kind and the "
+                      "quality, and press Convert. The files you have stay as they are; the "
+                      "new ones keep the song names and, in MP3, M4A and FLAC, the cover "
+                      "picture. Delete takes the selected file off the list. Files with "
+                      "copy protection, such as songs from an Apple Music subscription, "
+                      "can't be converted.")
+            self.cv_items = []      # {"name", "path", "base"} (see convert_take)
+            self.cv_job = None      # the conversion running
+            self.cv_list = self.make_list("Files to convert", "No files added yet.",
+                                          self.on_convert_key)
+            page.pack_start(self.titled("Files to convert", self.cv_list), True, True, 0)
+            add = self.buttons(page, [("Add files...", self.convert_add_files),
+                                      ("Add a folder...", self.convert_add_folder),
+                                      ("Remove from the list", self.convert_remove),
+                                      ("Clear the list", self.convert_clear)])
+            combos = []
+            for label, name, choices, pref, default in (
+                    ("Convert to:", "Convert to",
+                     [(k, v[0]) for k, v in CONVERT_FORMATS.items()], "convert_format", "mp3"),
+                    ("Quality:", "Quality", CONVERT_QUALITIES, "convert_quality", "best"),
+                    ("Put the new files:", "Put the new files",
+                     [("beside", "Next to each file"),
+                      ("music", "In the Converted folder in your Music folder")],
+                     "convert_where", "beside")):
+                box = Gtk.Box(spacing=6)
+                lab = Gtk.Label(label=label)
+                combo = Gtk.ComboBoxText()
+                for key, text in choices:
+                    combo.append(key, text)
+                combo.set_active_id(self.prefs.get(pref, default))
+                if combo.get_active_id() is None:
+                    combo.set_active_id(default)
+                combo.connect("changed", lambda c, pref=pref: self.on_convert_choice(c, pref))
+                self.name_combo(combo, name)
+                lab.set_mnemonic_widget(combo)
+                box.pack_start(lab, False, False, 6)
+                box.pack_start(combo, True, True, 0)
+                page.pack_start(box, False, False, 0)
+                combos.append(combo)
+            self.cv_format, self.cv_quality, self.cv_where = combos
+            go = self.buttons(page, [("Convert", self.convert_start),
+                                     ("How far is it", self.convert_progress),
+                                     ("Stop converting", self.convert_stop)])
+            self.add_tab(page, "Convert Music", [self.cv_list] + add + combos + go, "convert")
+            self.connect("destroy", lambda *a: self.cv_job and self.cv_job.update(stop=True))
+            self.convert_show()
+
+        def on_convert_choice(self, combo, pref):
+            self.prefs[pref] = combo.get_active_id()
+            save_json(PREFS, self.prefs)
+
+        def on_convert_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) in ("Delete", "KP_Delete") and plain(event):
+                self.convert_remove()
+                return True
+            return False
+
+        def convert_show(self, keep=0):
+            self.fill(self.cv_list, self.cv_items, "No files added yet. Add files or a folder.")
+            row = self.cv_list.get_row_at_index(min(keep, max(0, len(self.cv_items) - 1)))
+            if row is not None and self.cv_items:
+                self.cv_list.select_row(row)
+
+        def convert_take(self, pairs):
+            """Add (path, base) pairs to the list, leaving out any already on it.
+            base is the folder whose folders below it are kept in the
+            Converted folder: a file's own, or the one above a folder added."""
+            have = {i["path"] for i in self.cv_items}
+            new = []
+            for path, base in pairs:
+                path = os.path.realpath(path)
+                if path in have or not os.path.isfile(path):
+                    continue
+                have.add(path)
+                rel = os.path.relpath(path, base)
+                new.append({"name": rel if not rel.startswith("..") else os.path.basename(path),
+                            "path": path, "base": base})
+            self.cv_items += new
+            self.convert_show(len(self.cv_items) - len(new))
+            self.say(f"Added {free_count(len(new), 'file')}. "
+                     f"{free_count(len(self.cv_items), 'file')} to convert."
+                     if new else "No new music files were found there.")
+
+        def convert_dialog(self, folder):
+            d = Gtk.FileChooserDialog(
+                title="Add a folder of music" if folder else "Add music files",
+                transient_for=self, modal=True,
+                action=Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Add", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            if not folder:
+                d.set_select_multiple(True)
+                music = Gtk.FileFilter()
+                music.set_name("Music files")
+                for ending in sorted(AUDIO_TYPES):
+                    music.add_pattern("*" + ending)
+                    music.add_pattern("*" + ending.upper())
+                anything = Gtk.FileFilter()
+                anything.set_name("All files")
+                anything.add_pattern("*")
+                d.add_filter(music)
+                d.add_filter(anything)
+            dirs = music_dirs()
+            if dirs:
+                d.set_current_folder(dirs[0])
+            chosen = d.get_filenames() if d.run() == Gtk.ResponseType.OK else []
+            d.destroy()
+            return chosen
+
+        def convert_add_files(self):
+            files = self.convert_dialog(False)
+            if files:
+                self.convert_take([(f, os.path.dirname(f)) for f in files])
+
+        def convert_add_folder(self):
+            for top in self.convert_dialog(True):
+                found = sorted(audio_files(top), key=natural)
+                self.convert_take([(f, os.path.dirname(top.rstrip("/")) or "/")
+                                   for f in found])
+
+        def convert_remove(self):
+            row = self.cv_list.get_selected_row()
+            item = getattr(row, "item", None) if row else None
+            if item is None:
+                self.say("Select a file first.")
+                return
+            at = self.cv_items.index(item)
+            self.cv_items.remove(item)
+            self.cv_list.want_focus = True
+            self.convert_show(at)
+            self.say(f"Took {os.path.basename(item['path'])} off the list.")
+
+        def convert_clear(self):
+            if self.cv_job:
+                self.say("Wait until converting is done, or stop it first.")
+                return
+            self.cv_items = []
+            self.convert_show()
+            self.say("The list is empty.")
+
+        def convert_start(self):
+            if self.cv_job:
+                self.say("Already converting. How far is it says how far.")
+                return
+            if not self.cv_items:
+                self.say("Add files or a folder first.")
+                return
+            if not shutil.which("ffmpeg"):
+                self.say("ffmpeg isn't installed, so music can't be converted.")
+                return
+            fmt = self.cv_format.get_active_id() or "mp3"
+            quality = self.cv_quality.get_active_id() or "best"
+            top = None
+            if self.cv_where.get_active_id() == "music":
+                top = os.path.join(music_dirs()[0] if music_dirs()
+                                   else os.path.expanduser("~/Music"), "Converted")
+            items = list(self.cv_items)
+            job = self.cv_job = {"stop": False, "done": 0, "total": len(items), "now": ""}
+            kind = CONVERT_FORMATS[fmt][0].split(":")[0]
+            self.say(f"Converting {free_count(len(items), 'file')} to {kind}. You can carry "
+                     "on meanwhile; you are told when it is done.")
+
+            def work():
+                made, skipped, failed = [], [], []
+                for item in items:
+                    if job["stop"]:
+                        break
+                    job["now"] = os.path.basename(item["path"])
+                    target = convert_where(item["path"], item["base"], fmt, top)
+                    if os.path.exists(target):
+                        skipped.append(item)
+                    else:
+                        try:
+                            if convert_file(item["path"], target, fmt, quality,
+                                            lambda: job["stop"]):
+                                made.append(item)
+                        except ConvertError as e:
+                            failed.append(item)
+                            GLib.idle_add(self.say, f"{job['now']} wasn't converted: {e}.")
+                    job["done"] += 1
+                GLib.idle_add(done, made, skipped, failed)
+
+            def done(made, skipped, failed):
+                self.cv_job = None
+                finished = {i["path"] for i in made + skipped}
+                self.cv_items = [i for i in self.cv_items if i["path"] not in finished]
+                self.convert_show()
+                said = [f"Converted {free_count(len(made), 'file')} to {kind}"]
+                if top and made:
+                    said.append("They are in the Converted folder in your Music folder")
+                if skipped:
+                    said.append(f"{free_count(len(skipped), 'file')} had been converted "
+                                "already, and were left as they were")
+                if failed:
+                    said.append(f"{free_count(len(failed), 'file')} couldn't be, and "
+                                f"{'stays' if len(failed) == 1 else 'stay'} on the list")
+                if job["stop"]:
+                    said.insert(0, "Stopped converting")
+                self.say(". ".join(said) + ".")
+                if not job["stop"]:
+                    notify("Converting music is done", said[0] + ".")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def convert_progress(self):
+            job = self.cv_job
+            if not job:
+                self.say("Nothing is being converted.")
+                return
+            self.say(f"File {min(job['done'] + 1, job['total'])} of {job['total']}: {job['now']}.")
+
+        def convert_stop(self):
+            if not self.cv_job:
+                self.say("Nothing is being converted.")
+                return
+            self.cv_job["stop"] = True
+            self.say("Stopping.")
 
         # ----- Audiobooks -----
         def build_audiobooks(self):
