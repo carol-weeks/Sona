@@ -90,7 +90,7 @@ Alt and a category's underlined letter goes straight to it:
   Alt+B Browse TuneIn, Alt+P Pandora, Alt+O Podcasts,
   Alt+E Episodes, Alt+S Podcast Search, Alt+Y YouTube,
   Alt+M Music Library, Alt+A Audiobooks, Alt+V Described Movies,
-  Alt+C CD, Alt+L Log.
+  Alt+J Films and Videos, Alt+C CD, Alt+L Log.
 F10: the menus.
 
 In a list of stations:
@@ -151,6 +151,13 @@ Described Movies:
   downloaded. Enter carries on from where you stopped, as with a book,
   and Delete removes it from this computer.
 
+Films and Videos:
+  Alt+J opens your Videos folder. Enter opens a folder or plays a film's
+  sound from where you stopped. Backspace goes back one folder.
+  A film's row says its length and whether a track is marked as audio
+  description. That track plays first. Control+J or Next sound track
+  changes the sound while the film plays. Your choice stays with that file.
+
 CD:
   Put an audio CD in the drive and go to the CD category. The track
   names come from MusicBrainz, the free music database; Type the names
@@ -173,7 +180,8 @@ Sleep timer:
 Players:
   mpv plays most things. VLC plays CDs, and is tried by itself when mpv
   can't play something. To use VLC for everything, tick Play
-  Everything with VLC in the Media menu.
+  Everything with VLC in the Media menu. Films and Videos uses mpv
+  to choose and change sound tracks.
 
 Podcasts:
   Podcast Search looks in Apple Podcasts, gpodder.net and fyyd, or one
@@ -1559,17 +1567,19 @@ except (ImportError, OSError, AttributeError):
 #     language "nar" (narration), French television "qad".
 # Some television recordings carry the describer's voice alone, for the
 # receiver to mix with the film's sound; ffprobe marks those "dependent".
-# mpv doesn't offer them, and alone they would be a voice with no film,
-# so they are left out here.
+# Alone they would be a voice with no film, so they are left out here.
 
 VIDEO_TYPES = {".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".mpg", ".mpeg", ".ts",
                ".m2ts", ".mts", ".wmv", ".flv", ".ogv", ".vob", ".divx", ".3gp", ".asf"}
 # How long each video is and what sound tracks it has, kept so a folder is
-# only looked through once.
+# only probed again when a file changes.
 VIDEO_CACHE = os.path.join(CACHE_DIR, "videos.json")
 # Raised when what is kept about a file changes, so that every file is
 # asked about again.
-VIDEO_KNOWS = 1
+VIDEO_KNOWS = 2
+VIDEO_CACHE_LOCK = threading.Lock()
+# A separate mpv reply from those that report where playback has reached.
+VIDEO_TRACK_REQUEST = 9
 # The sound track someone chose for a file with Next sound track.
 VIDEO_CHOICES = os.path.join(CONFIG_DIR, "videos.json")
 # The codes files give a track's language (two letters, or three, and some
@@ -1604,12 +1614,13 @@ VIDEO_NO_LANGUAGE = {"", "und", "unk", "mis", "mul", "zxx", "qaa", "nar", "qad"}
 # Audio", "Described Video", "Audiodeskription", "Audiodescripción",
 # "DVS", "for the visually impaired", "Hörfilm", "Syntolkning".
 VIDEO_DESCRIBED = re.compile(
-    r"audio[\s._-]*desc|\w*des[ck]r[iy]\w*|\bdvs\b|visual(ly)?[\s._-]*impair"
-    r"|vision[\s._-]*impair|\bblind\b|sehbehindert|malvoyant|h[öo]rfilm|syns?tolk"
+    r"\b(?:audio[\s._-]*)?des(?:cription|criptive|cribed|kription|cripción)\b"
+    r"|\bdvs\b|visual(ly)?[\s._-]*impair"
+    r"|vision[\s._-]*impair|for the blind\b|sehbehindert|malvoyant|h[öo]rfilm|syns?tolk"
     r"|kuvailutulk", re.I)
-# "AD" by itself and in capitals: "English AD", "[AD]", "AD 5.1". Not the
+# "AD" as a separate word: "English AD", "[AD]", "AD 5.1". Not the
 # letters inside a word.
-VIDEO_AD = re.compile(r"(?<![A-Za-z])AD(?![A-Za-z])")
+VIDEO_AD = re.compile(r"(?<![^\W_])AD(?![^\W_])", re.I)
 VIDEO_COMMENTARY = re.compile(r"comment|kommentar", re.I)
 # What an MP4 has for a handler name when nobody gave the track a name:
 # the name of the program that wrote the file.
@@ -1634,45 +1645,48 @@ def video_language(code):
 def video_tracks(streams):
     """The sound tracks to choose from, out of what ffprobe says of a
     file's streams: [{"number", "language", "name", "sound", "described",
-    "flagged", "commentary", "first"}]. number is what mpv knows the track
-    by: its place among all the file's sound tracks, counted from 1."""
+    "flagged", "commentary", "first"}]. number counts sound tracks from 1.
+    index is ffprobe's stream index, used to find this track in mpv."""
     tracks, number = [], 0
-    for s in streams:
+    for index, s in enumerate(streams):
         if not isinstance(s, dict) or s.get("codec_type") != "audio":
             continue
         number += 1
         flags = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
+        flags = {key for key, value in flags.items() if value in (1, "1")}
         tags = s.get("tags") if isinstance(s.get("tags"), dict) else {}
         tags = {str(k).lower(): str(v).strip() for k, v in tags.items()}
-        if flags.get("dependent"):
+        if "dependent" in flags:
             continue    # the describer's voice alone: see above
         name = tags.get("title") or tags.get("name") or ""
         handler = tags.get("handler_name") or ""
         code = tags.get("language", "").lower()
-        flagged = bool(flags.get("visual_impaired") or flags.get("descriptions"))
+        flagged = bool(flags & {"visual_impaired", "descriptions"})
         named = any(VIDEO_DESCRIBED.search(text) or VIDEO_AD.search(text)
                     for text in (name, handler))
         if not name and not VIDEO_HANDLER.search(handler):
             name = handler
         tracks.append({
-            "number": number, "language": video_language(code), "name": name,
+            "number": number, "index": s.get("index", index),
+            "language": video_language(code), "name": name,
             "sound": {1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"}.get(s.get("channels"), ""),
             "described": flagged or named or code in ("nar", "qad"), "flagged": flagged,
-            "commentary": bool(flags.get("comment") or VIDEO_COMMENTARY.search(name)),
-            "first": bool(flags.get("default"))})
+            "commentary": bool("comment" in flags or VIDEO_COMMENTARY.search(name)),
+            "first": "default" in flags})
     return tracks
 
 
 def video_probe(path):
     """What ffprobe says of a video file: {"length": in seconds, "tracks":
-    its sound tracks, "picture": whether it has one}. Raises
+    its sound tracks}. Raises
     FileNotFoundError when ffprobe isn't installed, and another OSError
     when the file can't be read as a video."""
     try:
         done = subprocess.run(
             ["ffprobe", "-v", "error", "-print_format", "json", "-show_entries",
-             "format=duration:stream=codec_type,channels:stream_tags:stream_disposition",
-             path], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+             "format=duration:stream=index,codec_type,channels:stream_tags:stream_disposition",
+             "-protocol_whitelist", "file", "-i", path],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     except subprocess.TimeoutExpired as e:
         raise OSError("ffprobe took too long over it") from e
     try:
@@ -1683,11 +1697,7 @@ def video_probe(path):
         raise OSError("ffprobe couldn't read it")
     form = data.get("format") if isinstance(data.get("format"), dict) else {}
     streams = [s for s in data["streams"] if isinstance(s, dict)]
-    # (A picture that is only the cover, as music files have, doesn't count.)
-    picture = any(s.get("codec_type") == "video"
-                  and not (s.get("disposition") or {}).get("attached_pic") for s in streams)
-    return {"length": seconds(str(form.get("duration") or "")),
-            "tracks": video_tracks(streams), "picture": picture}
+    return {"length": seconds(str(form.get("duration") or "")), "tracks": video_tracks(streams)}
 
 
 def video_pick(tracks, language=None):
@@ -1730,117 +1740,92 @@ def video_label(track):
 
 
 def video_says(tracks, number):
-    """The sentence that says which sound track plays: "Sound track 2 of 3:
-    English, audio description." With one track only there is nothing to
-    choose, so it is only said when that one is described."""
-    place = next((i for i, t in enumerate(tracks) if t["number"] == number), None)
-    if place is None:
-        return ""
-    label = video_label(tracks[place])
-    if len(tracks) > 1:
-        return f"Sound track {place + 1} of {len(tracks)}" + (f": {label}." if label else ".")
-    return f"Sound track: {label}." if tracks[place]["described"] else ""
+    """Say which track plays even when a film has only one unnamed track."""
+    for place, track in enumerate(tracks, 1):
+        if track["number"] == number:
+            label = video_label(track)
+            return f"Sound track {place} of {len(tracks)}" + (f", {label}." if label else ".")
+    return ""
 
 
 def video_about(video, state):
-    """What is said of a video after its name: how long it is, whether it
-    has audio description, and where you stopped."""
-    tracks = video.get("tracks")
-    bits = [video.get("length") and how_long(video["length"])]
-    if video.get("unread"):
-        bits.append("this file could not be read")
-    elif tracks is not None and not tracks:
-        bits.append("no sound")
-    elif tracks and any(t["described"] for t in tracks):
+    bits = [how_long(video["length"]) if video.get("length") else "length unknown"]
+    if video.get("error"):
+        bits.append(video["error"])
+    elif not video["tracks"]:
+        bits.append("no playable sound track")
+    elif any(t["described"] for t in video["tracks"]):
         bits.append("with audio description")
+    else:
+        bits.append("no track marked as audio description")
     if state.get("finished"):
         bits.append("finished")
     elif state.get("pos"):
         bits.append(f"stopped {how_long(state['pos'])} in")
-    return ", ".join(b for b in bits if b)
+    return ", ".join(bits)
 
 
-def video_count(folder):
-    """How many videos a folder has, in it and in the folders inside it."""
-    count = 0
-    for _folder, subs, files in os.walk(folder):
-        subs[:] = [d for d in subs if not d.startswith(".")]
-        count += sum(1 for name in files if not name.startswith(".")
-                     and os.path.splitext(name)[1].lower() in VIDEO_TYPES)
-    return count
-
-
-def video_list(folder):
-    """One folder of videos: (folders, videos, ffprobe). folders are the
-    ones inside it that have videos in them, [{"name", "path", "count"}].
-    videos are its own, [{"name", "path", "length", "tracks", "picture"}];
-    one that can't be read has "unread" set, and its tracks are None when
-    ffprobe isn't installed (ffprobe is then False). Raises OSError when
-    the folder itself can't be read."""
+def video_list(folder, cancelled=None):
+    """Read one level, so a slow disk needn't be searched to open a folder."""
+    with os.scandir(folder) as entries:
+        visible = sorted((e for e in entries if not e.name.startswith(".")),
+                         key=lambda e: natural(e.name))
     folders, videos = [], []
-    for name in sorted(os.listdir(folder), key=natural):
-        if name.startswith("."):
-            continue
-        path = os.path.join(folder, name)
-        if os.path.isdir(path):
-            count = video_count(path)
-            if count:
-                folders.append({"name": name, "path": path, "count": count})
-        elif os.path.splitext(name)[1].lower() in VIDEO_TYPES:
-            videos.append({"name": os.path.splitext(name)[0], "path": path})
-    # A file is asked about again only when it has changed.
     cache = load_json(VIDEO_CACHE, {})
-    stamps, new = {}, []
-    for v in videos:
+    changes = {}
+    for entry in visible:
+        if cancelled is not None and cancelled.is_set():
+            return [], []
         try:
-            st = os.stat(v["path"])
-            stamps[v["path"]] = [st.st_mtime, st.st_size, VIDEO_KNOWS]
+            if entry.is_dir():
+                folders.append({"name": entry.name, "path": entry.path, "kind": "folder",
+                                "about": "folder"})
+                continue
+            stem, extension = os.path.splitext(entry.name)
+            if extension.lower() not in VIDEO_TYPES or not entry.is_file():
+                continue
+            st = entry.stat()
+            stamp = [st.st_mtime_ns, st.st_size, VIDEO_KNOWS]
         except OSError:
-            stamps[v["path"]] = None
-        got = cache.get(v["path"])
-        if not (stamps[v["path"]] and isinstance(got, list) and len(got) == 2
-                and got[0] == stamps[v["path"]] and isinstance(got[1], dict)):
-            new.append(v["path"])
-
-    def probe(path):
-        try:
-            return video_probe(path)
-        except FileNotFoundError:
-            return None
-        except OSError:
-            return {"length": 0, "tracks": [], "picture": False, "unread": True}
-
-    fresh = {}
-    if new and shutil.which("ffprobe"):
-        # A few at a time: a folder of films on a slow disk takes a while
-        # the first time, and they don't wait for one another.
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            fresh = {p: info for p, info in zip(new, pool.map(probe, new)) if info is not None}
-    for v in videos:
-        if v["path"] in fresh:
-            info = fresh[v["path"]]
-        elif v["path"] in new:
-            info = {"length": 0, "tracks": None, "picture": True}
+            continue    # it disappeared while the folder was open
+        cached = cache.get(entry.path)
+        if (isinstance(cached, list) and len(cached) == 2 and cached[0] == stamp
+                and isinstance(cached[1], dict) and isinstance(cached[1].get("tracks"), list)):
+            info = cached[1]
         else:
-            info = cache[v["path"]][1]
-        v.update(info)
-    # What is kept: the answers just got, less the files that have gone
-    # from this folder, and less those of folders that are no longer
-    # there. Other folders' are left as they are.
+            try:
+                info = video_probe(entry.path)
+                changes[entry.path] = [stamp, info]
+            except FileNotFoundError:
+                info = {"error": "install ffprobe to read the sound tracks"}
+            except OSError:
+                info = {"error": "couldn't read the sound tracks. Check that the file opens"}
+        videos.append(dict(info, name=stem, path=entry.path))
+    # Two folders may finish loading in either order after a quick Backspace.
+    # Merge just this scan's changes into the newest copy of the cache.
     here = {v["path"] for v in videos}
-    lost = {d for d in {os.path.dirname(p) for p in cache} if not os.path.isdir(d)}
-    gone = [p for p in cache if (os.path.dirname(p) == folder and p not in here)
-            or os.path.dirname(p) in lost]
-    if fresh or gone:
-        for p in gone:
-            del cache[p]
-        cache.update({p: [stamps[p], info] for p, info in fresh.items() if stamps[p]})
-        try:
-            save_json(VIDEO_CACHE, cache)
-        except OSError:
-            pass
-    return folders, videos, not new or len(fresh) == len(new)
+    gone = [path for path in cache if os.path.dirname(path) == folder and path not in here]
+    if changes or gone:
+        with VIDEO_CACHE_LOCK:
+            latest = load_json(VIDEO_CACHE, {})
+            for path in gone:
+                if latest.get(path) == cache[path]:
+                    latest.pop(path, None)
+            latest.update(changes)
+            try:
+                save_json(VIDEO_CACHE, latest)
+            except OSError:
+                pass    # the files can be read again next time
+    return folders, videos
+
+
+def video_available(tracks, playing_tracks):
+    """ffprobe counts all streams. mpv has its own IDs for sound tracks.
+    Match the file's stream indices, including when mpv skips a track."""
+    ids = {t["ff-index"]: t["id"] for t in playing_tracks
+           if t.get("type") == "audio" and not t.get("external") and not t.get("dependent")
+           and isinstance(t.get("ff-index"), int) and isinstance(t.get("id"), int)}
+    return [dict(t, aid=ids[t["index"]]) for t in tracks if t["index"] in ids]
 
 
 def video_choice(path):
@@ -1857,28 +1842,6 @@ def video_remember(path, number):
         data["tracks"] = {}
     data["tracks"][path] = number
     save_json(VIDEO_CHOICES, data)
-
-
-def video_mpv_words(number, picture):
-    """The extra words mpv is started with for a video: which sound track
-    to play, and the picture when it is wanted."""
-    words = [f"--aid={number}"] if number else []
-    if picture:
-        # This brings back the picture that mpv is otherwise started
-        # without. mpv shows it in a window of its own, which must not
-        # take the keyboard: the person is here, with a screen reader, and
-        # mpv's window says nothing. A window that may not take the
-        # keyboard is put behind the one in use, so it is also told to
-        # stay on top, and to fill the screen as a film should.
-        words += ["--vid=auto", "--focus-on=never", "--ontop", "--fs"]
-    return words
-
-
-def video_at_end(player):
-    """Whether mpv stopped at the video's end, or near enough. With the
-    picture on show mpv has a window of its own, and closing that window
-    ends mpv in just the way the end of the film does."""
-    return player.duration - player.position <= 5 * player.rate + 10
 
 
 def die_with_us(parent=os.getpid()):
@@ -1970,10 +1933,13 @@ class Mpv:
     def connect(self):
         if self.proc.poll() is not None or self.stopping:
             return False
+        s = None
         try:
             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             s.connect(self.path)
         except OSError:
+            if s is not None:
+                s.close()
             self.tries += 1
             return self.tries < 100  # ten seconds
         s.setblocking(False)
@@ -1988,6 +1954,7 @@ class Mpv:
         self.send("observe_property", 5, "speed")
         self.send("observe_property", 6, "duration")
         self.send("observe_property", 7, "file-size")
+        self.on_event(self, "connected", None)
         # Where it is, asked every two seconds: watching it would send a
         # message many times a second.
         self.glib.timeout_add(2000, self.ask_position)
@@ -2003,13 +1970,15 @@ class Mpv:
             pass
         return True
 
-    def send(self, *command):
+    def send(self, *command, request_id=0):
         if self.sock is None:
-            return
+            return False
+        message = json.dumps({"command": list(command), "request_id": request_id}) + "\n"
         try:
-            self.sock.send((json.dumps({"command": list(command)}) + "\n").encode())
+            self.sock.sendall(message.encode())
+            return True
         except OSError:
-            pass
+            return False
 
     def readable(self, fd, cond):
         try:
@@ -2030,6 +1999,8 @@ class Mpv:
                 continue
             if msg.get("event") == "property-change":
                 self.changed(msg.get("name"), msg.get("data"))
+            elif msg.get("request_id") == VIDEO_TRACK_REQUEST:
+                self.on_event(self, "track-set", msg.get("error"))
             elif msg.get("request_id") == 7 and isinstance(msg.get("data"), (int, float)):
                 self.position = float(msg["data"])
             elif msg.get("request_id") == 8 and isinstance(msg.get("data"), (int, float)):
@@ -2060,6 +2031,8 @@ class Mpv:
             self.on_event(self, "speed", round(data, 2))
         elif name == "duration" and isinstance(data, (int, float)):
             self.duration = float(data)
+        elif name == "track-list" and data:
+            self.on_event(self, "tracks", data)
         elif name == "file-size" and isinstance(data, (int, float)):
             self.size = float(data)
 
@@ -2709,6 +2682,7 @@ def run_gui():
                 ("Slo_wer (Podcasts)", lambda: self.speed(-0.1), "<Control><Shift>Down"),
                 (None, None, None),
                 ("_Next Track or Song", self.next_song, "<Control>n"),
+                ("Next Sound Track (Films and Videos)", self.video_next_track, "<Control>j"),
                 ("Pre_vious Track", self.previous_song, "<Control>b"),
                 ("Sleep _Timer...", self.sleep_timer, "<Control>t"),
                 ("_Like This Song (Pandora)", self.like, "<Control>l"),
@@ -2745,6 +2719,7 @@ def run_gui():
             self.build_library()
             self.build_audiobooks()
             self.build_described()
+            self.build_videos()
             self.build_cd()
             self.build_log()
 
@@ -3139,7 +3114,7 @@ def run_gui():
                     "pandora": self.pd_list, "podcasts": self.pc_list,
                     "episodes": self.ep_list, "podsearch": self.ps_list,
                     "youtube": self.yt_list, "music": self.lib_list, "audiobooks": self.ab_list,
-                    "described": self.dm_list, "cd": self.cd_list}.get(self.current_id())
+                    "described": self.dm_list, "videos": self.vid_list, "cd": self.cd_list}.get(self.current_id())
 
         def selected_item(self):
             lb = self.page_list()
@@ -3272,7 +3247,7 @@ def run_gui():
             if self.current_id() in ("podcasts", "episodes", "podsearch"):
                 self.say("Podcasts aren't kept in Favorites. Subscribe to them instead.")
                 return
-            if self.current_id() in ("music", "audiobooks", "described", "cd", "youtube"):
+            if self.current_id() in ("music", "audiobooks", "described", "videos", "cd", "youtube"):
                 self.say("Favorites are for radio stations.")
                 return
             item = self.selected_item()
@@ -3354,6 +3329,8 @@ def run_gui():
             if page == "audiobooks":
                 self.book_play()
                 return
+            if page == "videos":
+                return self.videos_enter()
             if page == "described":
                 self.described_enter()
                 return
@@ -3425,18 +3402,20 @@ def run_gui():
             use_vlc = vlc or self.prefs.get("use_vlc") or not shutil.which("mpv")
             if use_vlc and not shutil.which("vlc"):
                 use_vlc = False
-            # Only mpv can ask yt-dlp for a YouTube video's sound.
-            youtube = (playing or {}).get("service") == "youtube"
-            if youtube:
+            # YouTube needs yt-dlp. Local films use mpv's sound track controls.
+            service = (playing or {}).get("service")
+            mpv_only = service in ("youtube", "video")
+            if mpv_only:
                 use_vlc = False
             kind = Vlc if use_vlc else Mpv
             self.playing = playing
             self.now = None
             self.asked = None
-            self.player = kind(GLib, source, title, self.on_mpv, start=start,
+            on_event = self.video_event if service == "video" else self.on_mpv
+            self.player = kind(GLib, source, title, on_event, start=start,
                                volume=self.prefs.get("volume", 80), extra=extra,
                                speed=self.rate)
-            self.player.retry = None if use_vlc or youtube else (
+            self.player.retry = None if use_vlc or mpv_only else (
                 source, title, playing, start, extra)
 
         def on_mpv(self, player, kind, data):
@@ -4561,14 +4540,12 @@ def run_gui():
             pos = int(self.player.position)
             if p.get("service") == "podcast" and pos > 5 and not done:
                 self.episode_state(p["feed"], p["id"], pos=pos, played=False)
-            elif p.get("service") in ("audiobook", "described"):
-                # (A described film keeps its place the way a book does,
-                # and in the same file.)
-                books = load_json(AUDIOBOOK_STATE, {})
+            elif p.get("service") in ("audiobook", "described", "video"):
+                if p["service"] == "video" and "track" not in p:
+                    return True    # a film that couldn't start keeps its old place
+                # A film keeps its place the way a book does, in the same file.
                 at = p["file"] + 1 if done else p["file"]
-                books[p["book"]] = {"file": at, "pos": 0 if done else pos,
-                                    "when": time.time()}
-                save_json(AUDIOBOOK_STATE, books)
+                self.save_book_place(p, {"file": at, "pos": 0 if done else pos})
             return True
 
         def episode_notes(self):
@@ -4703,7 +4680,7 @@ def run_gui():
         # ----- the queue: albums, CDs and books play one file after another -----
         def queue_word(self):
             return {"audiobook": "part", "described": "part", "cd": "track", "music": "song",
-                    "youtube": "video"}.get(
+                    "youtube": "video", "video": "video"}.get(
                 (self.playing or {}).get("service"), "track")
 
         def play_queue(self, items, index=0, start=0):
@@ -4738,12 +4715,10 @@ def run_gui():
                 self.say(f"Finished {done['name']}.")
                 self.refresh_episode_list()
                 return
-            if done and done.get("service") in ("audiobook", "described"):
-                books = load_json(AUDIOBOOK_STATE, {})
+            if done and done.get("service") in ("audiobook", "described", "video"):
                 last = self.qpos + 1 >= len(self.queue)
-                books[done["book"]] = {"file": 0 if last else done["file"] + 1, "pos": 0,
-                                       "when": time.time(), "finished": last}
-                save_json(AUDIOBOOK_STATE, books)
+                self.save_book_place(done, {"file": 0 if last else done["file"] + 1,
+                                            "pos": 0, "finished": last})
             if self.queue and self.qpos + 1 < len(self.queue):
                 self.play_queue_at(self.qpos + 1)
                 return
@@ -4752,7 +4727,7 @@ def run_gui():
             self.queue = []
             self.status.set_text("Nothing is playing.")
             ends = {"audiobook": "The end of the book.", "described": "The end.",
-                    "cd": "The end of the CD.",
+                    "cd": "The end of the CD.", "video": f"Finished {(done or {}).get('name', '')}.",
                     "music": "That's the end of the list.",
                     "youtube": "That's the end of the list."
                     if several else f"Finished {(done or {}).get('name', '')}."}
@@ -5533,158 +5508,118 @@ def run_gui():
             self.say("Signed out of Audio Vault. What you downloaded stays.")
 
         # ----- Films and Videos: the Videos folder -----
+        def save_book_place(self, playing, place):
+            # Books and films share one list of places. Stop must still
+            # work if the disk fills up. Say that once while it is full.
+            books = load_json(AUDIOBOOK_STATE, {})
+            books[playing["book"]] = dict(place, when=time.time())
+            try:
+                save_json(AUDIOBOOK_STATE, books)
+                playing.pop("place_error", None)
+            except OSError:
+                if not playing.get("place_error"):
+                    self.say(f"Couldn't save your place in {playing['name']}. Check that "
+                             "your settings folder is writable and has space.")
+                playing["place_error"] = True
+
         def build_videos(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "The films and videos in the Videos folder in your home "
-                      "folder. Enter opens a folder, or plays a video: its sound, from "
-                      "where you stopped, with the audio description when the file has "
-                      "one. Backspace goes back. While it plays, Control+J goes to the "
-                      "file's next sound track. Play with the picture shows the picture "
-                      "as well, for someone watching with you.")
+            self.note(page, "Enter opens a folder or plays a film's sound from where you "
+                      "stopped. Backspace goes back. A marked audio description track plays "
+                      "first. Control+J changes the sound track and remembers your choice.")
             self.vid_list = self.make_list("Videos", "Looking at the Videos folder.",
                                            self.on_videos_key)
             self.vid_frame = self.titled("Videos", self.vid_list)
             page.pack_start(self.vid_frame, True, True, 0)
             btns = self.buttons(page, [
                 ("Open or play", self.videos_enter),
-                ("Play with the picture", lambda: self.video_play(picture=True)),
+                ("Next sound track", self.video_next_track),
                 ("Start from the beginning", lambda: self.video_play(from_start=True))])
             btns += self.buttons(page, [
-                ("Next sound track", self.video_next_track),
                 ("Back", self.videos_back),
-                ("Look for new videos", lambda: self.videos_refresh(True))])
-            # No letter of the name is free for Alt, so the letter is put
-            # after it, as menus do, and is said with the name.
+                ("Look for new videos", self.videos_refresh)])
             self.add_tab(page, "Films and Videos (_J)", [self.vid_list] + btns, "videos")
-            page.on_show = lambda: self.videos_refresh(False)
-            self.vid_trail = []     # the folders opened inside the Videos folder
-            self.vid_wanted = None  # the look at a folder whose answer is awaited
+            self.vid_trail = []
+            self.vid_wanted = None
+            self.videos_fill([], "Looking at the Videos folder.")
+            page.on_show = self.videos_refresh
 
-        def videos_refresh(self, speak=False, land=None, focus=False):
-            """Fill the list with the folder that is open. speak: it was
-            asked for, so what was found is said. land: the path of the
-            row to land on; without it the selection stays on the row it
-            is on. focus: a folder was just opened or left, so the focus
-            goes to the list."""
-            top = video_dir()
-            if speak and not os.path.isdir(top):
-                try:
-                    os.makedirs(top)
-                    self.say("Made the Videos folder in your home folder. Copy films and "
-                             "videos into it, then press Look for new videos.")
-                except OSError as e:
-                    self.say(f"Couldn't make the Videos folder: {e.strerror or e}")
-                return
-            # A folder that was open and has gone (deleted, or its disk
-            # unplugged): back to the nearest one that is still there.
-            while self.vid_trail and not os.path.isdir(self.vid_trail[-1]):
-                self.vid_trail.pop()
-            folder = self.vid_trail[-1] if self.vid_trail else top
-            title = os.path.basename(folder.rstrip("/")) if self.vid_trail else "Videos"
-            row = self.vid_list.get_selected_row()
-            if land is None and row is not None and getattr(row, "item", None):
-                land = row.item["path"]
-            # Only the last folder asked for is shown, however quickly
-            # several are.
-            self.vid_wanted = wanted = [folder]
-            # told: something has been said about this look, so its end is
-            # said too.
-            told = [speak]
-            if speak:
-                self.say("Looking for videos.")
+        def videos_fill(self, items, empty):
+            # Even when focus is on the categories or a button, Tab must be
+            # able to reach the row that explains an empty folder.
+            self.fill(self.vid_list, items or [{"name": empty}], empty)
+            if not items:
+                self.vid_list.get_row_at_index(0).item = None
 
-            def slow():
-                # Each new video is opened to find its length and its sound
-                # tracks. With many, or a slow disk, that takes a while the
-                # first time; after that it is remembered.
-                waiting[0] = None
-                if self.vid_wanted is wanted and not told[0] and self.current_id() == "videos":
-                    told[0] = True
-                    self.say(f"Looking through {title}. The first time, this can take a "
-                             "while.")
-                return False
-            waiting = [GLib.timeout_add(2000, slow)]
+        def videos_refresh(self, land=None):
+            folder = self.vid_trail[-1] if self.vid_trail else video_dir()
+            inside = bool(self.vid_trail)
+            title = os.path.basename(folder) or folder
+            self.vid_frame.set_label(title)
+            self.vid_list.get_accessible().set_name(title)
+            if self.vid_wanted is not None:
+                self.vid_wanted.set()
+            self.vid_wanted = wanted = threading.Event()
+            self.say(f"Looking in {title} for videos.")
 
             def work():
                 try:
-                    found, error = video_list(folder), None
-                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
-                    found, error = ([], [], True), e
-                GLib.idle_add(done, found, error)
+                    folders, videos = video_list(folder, wanted)
+                    error = None
+                except FileNotFoundError:
+                    folders, videos = [], []
+                    error = (f"The folder {folder} is missing. Backspace goes back."
+                             if inside else f"Put films in {folder}, then choose "
+                             "Look for new videos.")
+                except OSError:
+                    folders, videos = [], []
+                    error = (f"Couldn't read {folder}. Check that the folder is available "
+                             "and that you can open it.")
+                GLib.idle_add(done, folders, videos, error)
 
-            def done(found, error):
+            def done(folders, videos, error):
                 if self.vid_wanted is not wanted:
-                    return False    # another folder was asked for meanwhile
+                    return False    # a later request owns the list now
                 self.vid_wanted = None
-                if waiting[0]:
-                    GLib.source_remove(waiting[0])
-                folders, videos, probed = found
                 state = load_json(AUDIOBOOK_STATE, {})
-                items = [{"kind": "folder", "name": f["name"], "path": f["path"],
-                          "about": f"folder, {f['count']} video{'s' * (f['count'] != 1)}"}
-                         for f in folders]
-                items += [{"kind": "video", "name": v["name"], "path": v["path"], "video": v,
-                           "about": video_about(v, state.get(v["path"], {}))} for v in videos]
-                self.vid_frame.set_label(title)
-                self.vid_list.get_accessible().set_name(title)
-                rows = [r for r in self.vid_list.get_children() if getattr(r, "item", None)]
-                if items and not focus and ([(r.item["path"], r.item["about"]) for r in rows]
-                                            == [(i["path"], i["about"]) for i in items]):
-                    # Nothing to say has changed: the rows stay as they
-                    # are, so the screen reader doesn't read the one you
-                    # are on over again. What is known of each file is
-                    # still brought up to date.
-                    for r, i in zip(rows, items):
-                        r.item = i
-                else:
-                    if error is not None:
-                        empty = "This folder couldn't be read."
-                    elif self.vid_trail:
-                        empty = "No videos in this folder. Backspace goes back."
-                    else:
-                        empty = ("No videos yet. Copy films and videos into the Videos "
-                                 "folder in your home folder, then press Look for new "
-                                 "videos.")
-                    self.vid_list.want_focus = focus
-                    self.fill(self.vid_list, items, empty)
-                    keep = next((n for n, i in enumerate(items) if i["path"] == land), 0)
-                    if keep:
-                        self.vid_list.select_row(self.vid_list.get_row_at_index(keep))
-                if error is not None:
-                    self.say(f"Couldn't look in {title}: "
-                             f"{getattr(error, 'strerror', None) or error}")
-                    return False
-                if not probed and told[0]:
-                    self.say("ffprobe isn't installed, so how long each video is and "
-                             "which sound tracks it has aren't known. The videos still "
-                             "play.")
-                count = " and ".join(
-                    f"{n} {word}{'s' * (n != 1)}" for n, word in
-                    ((len(folders), "folder"), (len(videos), "video")) if n) or "no videos"
-                # Said aloud when it was asked for or took long. When a
-                # folder was opened or left the focus lands on a row,
-                # which the screen reader reads by itself.
-                if told[0] or focus:
-                    self.say(f"{title}: {count}.", speak=told[0])
+                items = folders + [
+                    {"kind": "video", "name": v["name"], "path": v["path"], "video": v,
+                     "about": video_about(v, state.get(v["path"], {}))} for v in videos]
+                empty = error or (f"No videos in {title}. Backspace goes back."
+                                  if self.vid_trail else f"No videos yet. Put films in "
+                                  f"{folder}, then choose Look for new videos.")
+                # The person may have moved to a different row while we looked.
+                row = self.vid_list.get_selected_row()
+                keep = land or (row.item["path"] if row and row.item else None)
+                self.videos_fill(items, empty)
+                for n, item in enumerate(items):
+                    if item["path"] == keep:
+                        self.vid_list.select_row(self.vid_list.get_row_at_index(n))
+                        break
+                count = " and ".join(f"{n} {word}{'s' * (n != 1)}" for n, word in
+                                     ((len(folders), "folder"), (len(videos), "video")) if n)
+                self.say(f"{title} has {count}." if items else empty,
+                         speak=self.current_id() == "videos")
                 return False
 
             threading.Thread(target=work, daemon=True).start()
 
         def videos_go(self, land=None):
-            """Show the folder now at the end of the trail, with the focus
-            in the list. Until it has been looked at the list holds one
-            row that says so: the rows of the folder before would open
-            the wrong thing."""
-            name = os.path.basename(self.vid_trail[-1]) if self.vid_trail else "Videos"
+            # Clear the old rows before returning to the keyboard. Enter
+            # pressed twice must never open a row from the previous folder.
             self.vid_list.want_focus = True
-            self.fill(self.vid_list, [], f"Looking in {name}.")
-            self.videos_refresh(land=land, focus=True)
+            self.videos_fill([], "Opening the folder.")
+            self.videos_refresh(land=land)
 
         def videos_enter(self):
             item = self.selected_on(self.vid_list)
             if item is None:
                 self.say("Select a folder or a video first.")
             elif item["kind"] == "folder":
+                if os.path.realpath(item["path"]) in {
+                        os.path.realpath(p) for p in [video_dir(), *self.vid_trail]}:
+                    self.say("That folder links back to one you already opened.")
+                    return
                 self.vid_trail.append(item["path"])
                 self.videos_go()
             else:
@@ -5703,103 +5638,125 @@ def run_gui():
                 return True
             return False
 
-        def video_play(self, picture=False, from_start=False):
-            """Play the selected video's sound, from where it was stopped,
-            on its sound track with audio description if it has one.
-            picture: with mpv's window showing the picture as well."""
+        def video_play(self, from_start=False):
             item = self.selected_on(self.vid_list)
             if item is None or item["kind"] != "video":
                 self.say("Select a video first." if item is None else
-                         "That is a folder. Enter opens it; then select a video.")
-                return
-            if not shutil.which("mpv"):
-                self.say("mpv isn't installed, so videos can't play.")
+                         "That is a folder. Enter opens it. Then select a video.")
                 return
             v = item["video"]
             path, name = v["path"], v["name"]
-            if not os.path.exists(path):
-                self.say(f"{name} isn't in the folder any more.")
-                self.videos_refresh()
+            if not os.path.isfile(path):
+                self.say(f"{name} is no longer here. Choose Look for new videos.")
                 return
-            # None: what the file holds isn't known (ffprobe couldn't read
-            # it, or isn't installed). mpv is then left to choose.
-            tracks = None if v.get("unread") else v.get("tracks")
-            if picture and not v.get("picture"):
-                self.say("This file has no picture, so only its sound plays.", speak=False)
-                picture = False
-            if tracks is not None and not tracks and not picture:
-                self.say(f"{name} has no sound, so there is nothing to hear. Play with "
-                         "the picture shows it.")
+            if v.get("error"):
+                self.say(f"{name}: {v['error']}. Then choose Look for new videos.")
                 return
+            if not v["tracks"]:
+                self.say(f"{name} has no sound track that can play on its own.")
+                return
+            if not shutil.which("mpv"):
+                self.say("Install mpv to play the sound from this film.")
+                return
+            # If this same film is still playing, use its latest place,
+            # including a skip since the last automatic save.
+            self.keep_position()
             st = load_json(AUDIOBOOK_STATE, {}).get(path, {})
-            if st.get("finished"):
-                st = {}
-            if from_start:
-                # The saved place is written over as soon as it plays
-                # again, so this can't be taken back: ask first.
-                if st.get("pos") and not self.confirm(
-                        f"Start {name} from the beginning? Where you stopped will be "
-                        "forgotten.", "Start from the beginning"):
-                    return
-                st = {}
-            number = None
-            if tracks:
-                # The track chosen for this file before, if it still has
-                # it; or the described one; or the file's own first choice.
-                number = video_choice(path)
-                if not any(t["number"] == number for t in tracks):
-                    number = video_pick(tracks) or video_first(tracks)
-            # Starting a few seconds early picks up the thread.
-            start = max(0, st.get("pos", 0) - 3)
-            self.stop(quiet=True)
-            label = next((video_label(t) for t in tracks or [] if t["number"] == number), "")
-            # Its place is kept as a book's is, and in the same file; a
-            # video is a book of one part.
-            self.playing = {"service": "video", "book": path, "file": 0, "name": name,
-                            "about": label, "tracks": tracks, "track": number}
-            self.now = None
-            self.asked = None
-            # Always mpv, and never VLC in its place: only mpv is told
-            # which sound track to play, and asked to change it.
-            self.player = Mpv(GLib, path, name, self.video_event, start=start,
-                              volume=self.prefs.get("volume", 80),
-                              extra=video_mpv_words(number, picture), speed=self.rate)
-            self.player.retry = None
-            where = f", from {how_long(start)}" if start else ""
-            self.say(" ".join(x for x in (
-                f"{name}{where}{', with the picture' if picture else ''}.",
-                video_says(tracks or [], number)) if x))
-            self.status.set_text(f"{label}{': ' if label else ''}{name}")
+            pos = 0 if st.get("finished") else st.get("pos", 0)
+            if from_start and pos and not self.confirm(
+                    f"Start {name} from the beginning? Where you stopped will be forgotten.",
+                    "Start from the beginning"):
+                return
+            # A film is a book of one part for saving a place. Start paused
+            # so the first sound is on the chosen track. Using the same
+            # demuxer as ffprobe gives each stream the same index in both.
+            playing = {"service": "video", "book": path, "file": 0, "name": name,
+                       "tracks": v["tracks"]}
+            try:
+                self.play_queue([{"source": path, "title": name, "playing": playing,
+                                  "extra": ("--pause", "--demuxer=lavf", "--audio-display=no",
+                                            "--force-window=no",
+                                            "--demuxer-lavf-o=protocol_whitelist=file")}],
+                                start=0 if from_start else max(0, pos - 3))
+            except OSError:
+                self.playing = None
+                self.queue = []
+                self.status.set_text("Nothing is playing.")
+                self.say(f"Couldn't start mpv for {name}. Check that mpv can open this file.")
+                return
+            GLib.timeout_add_seconds(30, self.video_start_timeout, self.player)
+
+        def video_start_timeout(self, player):
+            if player is self.player and "track" not in self.playing:
+                self.stop(quiet=True)
+                self.say("The film didn't start. Check that the file opens, then try again.")
+            return False
 
         def video_event(self, player, kind, data):
-            """What mpv reports while a video plays. It is dealt with as
-            for anything else that plays, but for how a video ends."""
-            path, mine = player.url, player is self.player
-            if kind == "finished" and mine and not video_at_end(player):
-                # mpv's own window, with the picture, was closed part way
-                # through (Q in that window does it too). The place is
-                # kept, as when it is stopped from here.
-                name = self.playing["name"]
-                self.keep_position()
-                self.on_mpv(player, "ended", None)
-                self.say(f"Stopped {name}: the window with the picture was closed. Play "
-                         "it again to carry on from where it stopped.")
-            elif kind == "finished" and mine:
-                self.on_mpv(player, kind, data)
-                books = load_json(AUDIOBOOK_STATE, {})
-                books[path] = {"file": 0, "pos": 0, "when": time.time(), "finished": True}
-                save_json(AUDIOBOOK_STATE, books)
-            elif kind == "ended" and mine and data:
-                if player.duration:
-                    data += " Play it again to carry on from where it stopped."
+            p = self.playing
+            if player is not self.player:
+                if kind in ("finished", "ended"):
+                    self.video_row(player.url)
+                return
+            if kind == "connected":
+                player.send("observe_property", 8, "track-list")
+            elif kind == "tracks":
+                if "available" in p:
+                    return
+                tracks = p["available"] = video_available(p["tracks"], data)
+                if not tracks:
+                    self.stop(quiet=True)
+                    self.say("Couldn't match a playable sound track to this film. "
+                             "Choose Look for new videos and try again.")
+                    return
+                number = video_choice(p["book"])
+                chosen = next((t for t in tracks if t["number"] == number), None)
+                if chosen is None:
+                    number = video_pick(tracks) or video_first(tracks)
+                    chosen = next(t for t in tracks if t["number"] == number)
+                self.video_set_track(chosen)
+            elif kind == "track-set":
+                chosen = p.pop("pending", None)
+                if chosen is None:
+                    return
+                starting = "track" not in p
+                if data != "success":
+                    if starting:
+                        self.stop(quiet=True)
+                    self.say("Couldn't select that sound track. Choose Look for new videos "
+                             "and try again.")
+                    return
+                number = chosen["number"]
+                message = video_says(p["available"], number)
+                if starting:
+                    if not player.send("set_property", "pause", False):
+                        self.stop(quiet=True)
+                        self.say("Couldn't start the film's sound. Try playing it again.")
+                        return
                 else:
-                    data = ("This video couldn't be played. The file may be damaged, or "
-                            "of a kind this computer can't play.")
-                self.on_mpv(player, kind, data)
+                    try:
+                        video_remember(p["book"], number)
+                    except OSError:
+                        message += " Couldn't save this choice. Check your settings folder."
+                p["track"] = number
+                p["about"] = video_label(chosen)
+                self.say(message)
+                self.status.set_text(f"{p['name']}. {message}")
             else:
+                if kind == "ended" and data:
+                    data = (f"{p['name']} stopped early. Play it again to carry on."
+                            if player.duration else f"Couldn't play {p['name']}. Check "
+                            "that the file opens, then choose Look for new videos.")
                 self.on_mpv(player, kind, data)
-            if kind in ("finished", "ended"):
-                self.video_row(path)
+                if kind in ("finished", "ended"):
+                    self.video_row(player.url)
+
+        def video_set_track(self, track):
+            # Announce and remember the choice only after mpv accepts it.
+            self.playing["pending"] = track
+            if not self.player.send("set_property", "aid", track["aid"],
+                                    request_id=VIDEO_TRACK_REQUEST):
+                self.video_event(self.player, "track-set", "disconnected")
 
         def video_row(self, path):
             """Put where a video stopped in its row of the list. The row is
@@ -5822,28 +5779,15 @@ def run_gui():
                 self.say("Changing the sound track is for films and videos, and none is "
                          "playing.")
                 return
-            tracks = p["tracks"]
-            if tracks is None:
-                self.say("This file's sound tracks couldn't be read, so they can't be "
-                         "changed here.")
+            if "track" not in p or p.get("pending"):
+                self.say("The sound track is still being selected. Try again in a moment.")
                 return
-            if len(tracks) < 2:
-                self.say("This video has only one sound track." if tracks
-                         else "This video has no sound.")
+            tracks = p["available"]
+            if len(tracks) == 1:
+                self.say("This film has only one sound track. " + video_says(tracks, p["track"]))
                 return
-            if self.player.sock is None:
-                self.say("It is still starting. Try again in a moment.")
-                return
-            here = next((i for i, t in enumerate(tracks) if t["number"] == p["track"]), -1)
-            track = tracks[(here + 1) % len(tracks)]
-            self.player.send("set_property", "aid", track["number"])
-            p["track"], p["about"] = track["number"], video_label(track)
-            try:
-                video_remember(p["book"], track["number"])
-            except OSError:
-                pass
-            self.say(video_says(tracks, track["number"]))
-            self.status.set_text(f"{p['about']}{': ' if p['about'] else ''}{p['name']}")
+            here = next(i for i, t in enumerate(tracks) if t["number"] == p["track"])
+            self.video_set_track(tracks[(here + 1) % len(tracks)])
 
         # ----- CD -----
         def build_cd(self):
@@ -5883,7 +5827,7 @@ def run_gui():
         def on_use_vlc(self, item):
             self.prefs["use_vlc"] = item.get_active()
             save_json(PREFS, self.prefs)
-            self.say("Everything will play with VLC." if item.get_active()
+            self.say("VLC will play everything except YouTube and local videos." if item.get_active()
                      else "mpv plays, and VLC is used when mpv can't, and for CDs.")
 
         def cd_load(self, speak):
