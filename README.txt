@@ -366,8 +366,14 @@ with the arrow keys, like a document. The message box is where you type.
   messages" lists them.
 - Enter says "Message sent" with what you wrote. While Claude is
   working, Enter queues the message instead ("Message queued", with what
-  you wrote), and it is sent by itself when Claude finishes. Escape stops
-  Claude and puts a queued message back in the message box.
+  you wrote). When Claude finishes, queued messages are sent one at a
+  time, each with "Queued message being sent". Escape stops Claude and
+  puts queued messages back in the message box.
+- Each thing Claude does is said the same way, with the file's name and
+  then its folder: "Claude is editing sona.nix, in ~/Projects/Sona",
+  "Claude is deleting old.txt, in ~/Documents". When Claude runs tests
+  or waits on GitHub's checks, the window says every minute that they
+  are still running, and then whether they ended with an error.
 - Escape stops Claude while it works. F2 says what it is doing.
 - When Claude wants to run a command or change a file, a dialog says
   what it wants to do. Allow lets it once. Allow always stops it asking
