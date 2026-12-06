@@ -331,6 +331,7 @@ class Session:
         self.loop = GLib.MainLoop()
         self.parts = []
         self.ending = None
+        self.by_signal = False
         self.bus = None
         self.clients = {}         # object path -> {"sender", "app", "answered"}
         self.client_ids = {}      # object path -> registration id on the bus
@@ -684,7 +685,16 @@ class Session:
                     pass
         if self.ending == "relogin":
             relogin()
+        elif self.ending == "logout" and not self.by_signal:
+            to_console()
         self.loop.quit()
+
+    def end_by_signal(self):
+        """Told to stop (the computer is shutting down, or the login
+        screen is stopping): end, but don't start anything afterwards."""
+        if not self.ending:
+            self.by_signal = True
+        return self.end("logout")
 
     def run(self):
         Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE,
@@ -692,9 +702,9 @@ class Session:
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             try:
                 from gi.repository import GLibUnix
-                GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, number, self.end, "logout")
+                GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, number, self.end_by_signal)
             except (ImportError, AttributeError, TypeError):
-                GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, self.end, "logout")
+                GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, self.end_by_signal)
         GLib.idle_add(self.bring_up)
         self.loop.run()
 
@@ -729,7 +739,26 @@ def relogin():
                         "restart", "display-manager.service"],
                        stdin=subprocess.DEVNULL, timeout=10, check=True)
     except (OSError, subprocess.SubprocessError) as e:
-        log(f"Couldn't start the login screen again, so this is a plain log out: {e}")
+        log(f"Couldn't start the login screen again, so going to the text console: {e}")
+        to_console()
+
+
+def to_console():
+    """After a log out that doesn't come straight back: go to the text
+    console on tty1, where Fenrir reads the login, instead of staying at
+    the login screen, which doesn't talk. Starting that console stops the
+    login screen (they share tty1); it isn't turned off, so the next start
+    of the computer logs in by itself as always, and start-sona at the
+    console starts it again sooner. Started by start-sona, the desktop
+    already ends at the console, so there is nothing to do."""
+    if os.environ.get("SONA_STARTX"):
+        return
+    try:
+        subprocess.run(["systemctl", "--no-block", "--no-ask-password",
+                        "start", "autovt@tty1.service"],
+                       stdin=subprocess.DEVNULL, timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"Couldn't go to the text console, so this ends at the login screen: {e}")
 
 
 # ---------- asking, and telling the session ----------
