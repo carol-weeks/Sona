@@ -10,6 +10,14 @@ says.
 December 6, 2026
 ----------------
 
+- Five new sound packs made for Sona: Coffee House (a warm electric
+  piano and a spoon on a cup), Arcade (8-bit game sounds), Orchestra
+  (strings, horns and timpani), Woodland (marimba, wood, water drops and
+  birds) and Country (guitar, banjo, pedal steel, harmonica and a train
+  whistle). In every pack, good news goes up, bad news goes down and a
+  question rises without settling. Choose one in Sona Manager: Sound,
+  then Sound pack. Your current sound pack stays as it is.
+
 - Sona Media Center can record the radio. While a station plays, press
   Control+R to record it, and Control+R again to stop. Recordings go in
   the Radio Recordings folder in your Music folder. In the new Recordings
