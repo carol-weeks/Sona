@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Sona Arcade
+Comment=Press start: bleeps, coins and power-ups from an imaginary 8-bit game.
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

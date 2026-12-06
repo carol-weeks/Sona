@@ -269,6 +269,141 @@
             };
             testScript = builtins.readFile ./checks/vm-test.py;
           };
+          # Sona's talking login screen (login-screen.nix), in a virtual
+          # machine nobody sees, on a computer where automatic login was
+          # turned off the old way (sona.consoleLogin): it must say "Sona
+          # login" and ask for the password, say that a wrong password is
+          # wrong, and then log in to a desktop where the screen reader
+          # talks. What comes out of the machine's sound card is recorded
+          # into this build's result (checks/login-test.py).
+          #     nix build -L .#sona-login-test
+          sona-login-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-login-screen-talks";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            node.specialArgs = sonaArgs;
+            nodes.machine = { pkgs, ... }: {
+              imports = sonaModules {
+                dir = ./.;
+                users = [ "sona" ];
+                modules = [
+                  testPerson
+                  {
+                    # Automatic login off, as Sona Manager turned it off
+                    # before December 2026: the person is still named.
+                    services.displayManager.autoLogin.enable = lib.mkForce false;
+                    sona.consoleLogin = true;
+                    users.users.sona.password = "sona";
+                  }
+                ];
+              };
+              virtualisation.memorySize = 4096;
+              virtualisation.cores = 4;
+              virtualisation.diskSize = 8192;
+              virtualisation.qemu.options = [
+                "-audiodev none,id=nowhere"
+                "-device intel-hda"
+                "-device hda-output,audiodev=nowhere"
+              ];
+              environment.systemPackages = [
+                (pkgs.writeShellScriptBin "sona-test-as" ''
+                  uid=$(id -u sona)
+                  file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                  {
+                    echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                    echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                    echo "rm -f $file"
+                    printf '%s\n' "$1"
+                  } > "$file"
+                  ${pkgs.coreutils}/bin/chown sona "$file"
+                  exec su - sona -c ". $file"
+                '')
+              ];
+            };
+            testScript = builtins.readFile ./checks/login-test.py;
+          };
+          # Braille displays (braille.nix, and "sona braille" in Sona
+          # Manager), in a small virtual machine nobody sees: BRLTTY must
+          # start for a USB braille plug and for the display chosen in Sona
+          # Manager, at once and after a restart, and a program signing in
+          # the way Linda does must get in and show braille on a stand-in
+          # display (checks/braille-test.py). No real display, no Bluetooth.
+          #     nix build -L .#sona-braille-test
+          sona-braille-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-braille-displays";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            nodes.machine = { pkgs, ... }: {
+              imports = [ ./braille.nix ];
+              services.brltty.enable = true;
+              # Otherwise the idle USB controller sleeps and misses the plug.
+              boot.kernelParams = [ "usbcore.autosuspend=-1" ];
+              users.users.alice = { isNormalUser = true; extraGroups = [ "brlapi" ]; };
+              users.users.bob.isNormalUser = true;
+              virtualisation.qemu.options = [
+                # Where the USB serial plug goes in, and what is behind it.
+                "-device qemu-xhci,id=usb"
+                "-chardev ringbuf,id=brl"
+              ];
+              environment.systemPackages = [ pkgs.python3 ];
+              # BrlAPI's own library, from BRLTTY itself.
+              environment.variables.SONA_TEST_LIBBRLAPI = "${pkgs.brltty}/lib/libbrlapi.so";
+              environment.etc."sona-test/sona".source = ./sona-tools/sona;
+              environment.etc."sona-test/braille-standin.py".source = ./checks/braille-standin.py;
+              environment.etc."sona-test/braille-client.py".source = ./checks/braille-client.py;
+            };
+            testScript = builtins.readFile ./checks/braille-test.py;
+          };
+          # Sona with a finger: the same virtual machine, with a made-up
+          # touchscreen (checks/touch.py), tapping, holding and swiping in
+          # the windows people use most (checks/touch-test.py). Not run by
+          # GitHub; by hand, after a change to how windows take the mouse:
+          #     nix build -L .#sona-touch-test
+          sona-touch-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-with-a-finger";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            node.specialArgs = sonaArgs;
+            nodes.machine = { pkgs, ... }: {
+              imports = sonaModules {
+                dir = ./.;
+                users = [ "sona" ];
+                modules = [ testPerson ];
+              };
+              virtualisation.memorySize = 4096;
+              virtualisation.cores = 4;
+              virtualisation.diskSize = 8192;
+              virtualisation.qemu.options = [
+                "-audiodev none,id=nowhere"
+                "-device intel-hda"
+                "-device hda-output,audiodev=nowhere"
+              ];
+              boot.kernelModules = [ "uinput" ];
+              environment.systemPackages = [
+                (pkgs.writeShellScriptBin "sona-test-as" ''
+                  uid=$(id -u sona)
+                  file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                  {
+                    echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                    echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                    echo "rm -f $file"
+                    printf '%s\n' "$1"
+                  } > "$file"
+                  ${pkgs.coreutils}/bin/chown sona "$file"
+                  exec su - sona -c ". $file"
+                '')
+                # The made-up touchscreen, and where things are on the
+                # screen (checks/touch.py).
+                (pkgs.writeShellScriptBin "sona-test-touch" ''
+                  export GI_TYPELIB_PATH=${pkgs.at-spi2-core}/lib/girepository-1.0:${pkgs.glib.out}/lib/girepository-1.0:${pkgs.gobject-introspection}/lib/girepository-1.0
+                  exec ${pkgs.python3.withPackages (ps: [ ps.evdev ps.pyatspi ps.pygobject3 ])}/bin/python3 ${./checks/touch.py} "$@"
+                '')
+                pkgs.xdotool
+                pkgs.xinput
+                pkgs.xdpyinfo
+                pkgs.xwininfo
+                pkgs.xprop
+              ];
+            };
+            testScript = builtins.readFile ./checks/touch-test.py;
+          };
           teamtalk = pkgs.callPackage ./teamtalk.nix { };
           rsgames = pkgs.callPackage ./rsgames.nix { };
           barnard = pkgs.callPackage ./barnard.nix { };
@@ -317,6 +452,10 @@
               # How notifications are turned into the words that are
               # spoken and listed (checks/notify-test.py).
               python3 ${./checks/notify-test.py} ${self}
+              # Dictation: writing down while the person talks, cut only in
+              # pauses, and the graphics card used only when it has shown
+              # it works (checks/dictate-test.py).
+              python3 ${./checks/dictate-test.py} ${self}
               # Sona Media Center's Audio Vault part, against a stand-in
               # for the website (checks/audiovault-test.py).
               python3 ${./checks/audiovault-test.py} ${self}

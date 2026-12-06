@@ -10,6 +10,96 @@ says.
 December 6, 2026
 ----------------
 
+- Braille displays work. Before, Linda showed nothing on a braille
+  display: BRLTTY, which drives the display, turned Linda away, and a
+  Bluetooth display was never used at all. Now a USB display works as
+  soon as it is plugged in and switched on. For a Bluetooth display,
+  pair it in Sona Manager, Bluetooth, then choose it in the new Sona
+  Manager category Braille Display (under Devices). It then works at
+  every start of the computer, and comes back by itself when it is
+  switched on again. To read and type contracted braille, choose
+  "English (Unified English Braille Code) grade 2" in Linda: Linda+N,
+  Preferences, Settings, Braille, Output table and Input table. Your
+  Linda settings are not changed.
+
+- When an update needs no restart and nothing on the desktop changed,
+  Sona now says so: "No restart, or logging out and back in, is needed:
+  no desktop changes were made." Before, it only said that no restart
+  was needed, which left you wondering about logging out.
+- Dictation (Alt+Shift+D) is much quicker. It now writes down what you
+  say while you are still talking, a piece at every pause, so when you
+  press Alt+Shift+D the second time, only the last few words are left to
+  do. The text is then typed about three times faster than before. On a
+  long paragraph the wait after you stop goes from about eight seconds
+  to about two on a fast computer, and it helps old computers even more.
+  The keys, sounds and messages are the same as before, and the text is
+  still typed all at once, at the end. Where the pieces meet, sentences
+  keep their punctuation and capitals, as if it had all been written
+  down in one go.
+- Two dictations in a row are no longer typed stuck together
+  ("microphone.Can we"): when you dictate again into the same window
+  within five minutes, a space goes between them.
+- Dictation uses your computer's graphics card when it is faster than
+  the processor: NVIDIA, AMD and Intel alike. This is tried once, by
+  itself, the first time you dictate, and again only after a graphics
+  driver update. If the card is slower, or ever fails, dictation quietly
+  goes on without it. With a fast graphics card, dictation also
+  downloads a more accurate speech model once, in the background (about
+  550 MB), and uses it once it is there. To keep the small model, put
+  the word small in a file called dictate-model in the folder
+  .config/sona in your home folder.
+- Each dictation used to leave a small program waiting for ten minutes
+  after it was over. It now ends at once.
+
+- Five new sound packs made for Sona: Coffee House (a warm electric
+  piano and a spoon on a cup), Arcade (8-bit game sounds), Orchestra
+  (strings, horns and timpani), Woodland (marimba, wood, water drops and
+  birds) and Country (guitar, banjo, pedal steel, harmonica and a train
+  whistle). In every pack, good news goes up, bad news goes down and a
+  question rises without settling. Choose one in Sona Manager: Sound,
+  then Sound pack. Your current sound pack stays as it is.
+
+- Sona's login screen talks. If you turned automatic login off, your
+  computer used to start at a text screen read by Fenrir, where you had
+  to type your user name, your password and then start-sona. Now it
+  starts at a login screen that speaks by itself: it says "Sona login"
+  and asks for your password (with several people on the computer, you
+  choose yourself with the arrow keys first). Each letter of the password
+  is said as "star", a wrong password is said to be wrong, and Caps Lock
+  is said when it changes. F1 says the keys; Alt+S shuts down and Alt+R
+  restarts, after asking. Your keyring is opened with the password you
+  type. Logging out now ends at this login screen too, instead of the
+  text console. If you use automatic login, nothing changes when the
+  computer starts. Automatic login is not switched on or off for anyone.
+  If your computer starts at the text console now, it gets the new login
+  screen after the next restart. If you prefer the text console, turn on
+  sona.textConsoleLogin in Sona Manager's Settings. The README's
+  "Logging in" says more.
+
+- Sona's windows work better with a mouse and with a touchscreen, for
+  sighted family and friends. Nothing changes for the keyboard or the
+  screen reader: every key works as before, and Linda says the same.
+  What is new:
+  - The Desktop: a right click, or a finger held on a line, opens its
+    menu, which now also has "Open the Sona Main Menu" (when opened by
+    mouse or finger). Its lines are taller, easier to hit.
+  - Sona Media Center, Talking Maps and the Sona Jukebox queue: a click
+    or a tap on a line only selects it, so the buttons can be used on
+    it; a double click does what Enter does. Before, a single click
+    already played, opened or saved it.
+  - Search boxes in Sona Manager, Sona Media Center and Sona Jukebox
+    have a magnifying glass at the end that searches, for an on-screen
+    keyboard without an Enter key.
+  - Talking Clock: a click on a setting changes it, and a right click on
+    an alarm gives Change, Switch on or off and Delete.
+  - Talking Maps has a Menu button for its settings menu (and Quit).
+  - Virtual Cables: right click menus on apps and devices, and a Mute
+    button by each volume.
+  - The sound card chooser has buttons to click, and links in the Claude
+    Code Window open with a click.
+  - Some windows fit smaller screens: Sona Manager, Talking Maps and
+    Sona Media Center can be made narrower than before.
+
 - Sona Media Center plays SiriusXM (Alt+Z), with your own SiriusXM
   subscription. Type your SiriusXM email address and password on its
   page and press Sign in. The channels are a plain list: arrow up and
