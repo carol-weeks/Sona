@@ -6198,6 +6198,29 @@ def finish_advice():
     return kind, " ".join(words)
 
 
+NO_DESKTOP_CHANGE = "no desktop changes were made"
+
+
+def print_finish_advice():
+    """After sona update (or track, or linda-updates) on the command line:
+    what is still to do, or that logging out isn't needed either."""
+    words = finish_advice()[1]
+    if words:
+        print(words)
+    elif nothing_to_finish():
+        print("Logging out and back in isn't needed either: "
+              + NO_DESKTOP_CHANGE + ".")
+
+
+def nothing_to_finish():
+    """True when a change needs neither a restart nor logging out and back
+    in, because nothing the desktop started with was changed. False when
+    that can't be known (the desktop didn't note what it started from)."""
+    started = read(SESSION_SYSTEM).strip()
+    return bool(started and os.path.isdir(started) and not login_change_waiting()
+                and not restart_needed() and not logout_needed() and not linda_changed())
+
+
 # ---------- fingerprint ----------
 
 ENROLL_TEXT = {
@@ -7444,8 +7467,8 @@ def cli(argv):
         elif cmd in ("add", "install", "remove", "uninstall", "update", "upgrade", "undo"):
             code = as_root(argv)
             if code is not None:
-                if code == 0 and cmd in ("update", "upgrade") and finish_advice()[1]:
-                    print(finish_advice()[1])
+                if code == 0 and cmd in ("update", "upgrade"):
+                    print_finish_advice()
                 return code
             if cmd in ("add", "install"):
                 result = do_add(args, log)
@@ -7491,8 +7514,8 @@ def cli(argv):
             elif args[0] in ("direct", "with-sona"):
                 code = as_root(argv)
                 if code is not None:
-                    if code == 0 and finish_advice()[1]:
-                        print(finish_advice()[1])
+                    if code == 0:
+                        print_finish_advice()
                     return code
                 result_out(do_linda_direct(args[0] == "direct", log))
             else:
@@ -7506,8 +7529,8 @@ def cli(argv):
             else:
                 code = as_root(argv)
                 if code is not None:
-                    if code == 0 and finish_advice()[1]:
-                        print(finish_advice()[1])
+                    if code == 0:
+                        print_finish_advice()
                     return code
                 result_out(do_track(args[0], log))
         elif cmd == "braille":
@@ -8899,6 +8922,11 @@ def run_gui(update=False, tab=None):
             self.refresh_pending()
             kind, words = ("", "") if error else finish_advice()
             if not kind:
+                if not error and not words and nothing_to_finish():
+                    result = result.replace(
+                        " No restart is needed.",
+                        " No restart, or logging out and back in, is needed: "
+                        + NO_DESKTOP_CHANGE + ".")
                 self.tell((result + " " + words).strip(), error)
                 return
             text = (result.replace(" No restart is needed.", "") + " " + words).strip()
