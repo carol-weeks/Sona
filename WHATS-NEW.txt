@@ -30,6 +30,23 @@ December 6, 2026
 - Each dictation used to leave a small program waiting for ten minutes
   after it was over. It now ends at once.
 
+- Sona's login screen talks. If you turned automatic login off, your
+  computer used to start at a text screen read by Fenrir, where you had
+  to type your user name, your password and then start-sona. Now it
+  starts at a login screen that speaks by itself: it says "Sona login"
+  and asks for your password (with several people on the computer, you
+  choose yourself with the arrow keys first). Each letter of the password
+  is said as "star", a wrong password is said to be wrong, and Caps Lock
+  is said when it changes. F1 says the keys; Alt+S shuts down and Alt+R
+  restarts, after asking. Your keyring is opened with the password you
+  type. Logging out now ends at this login screen too, instead of the
+  text console. If you use automatic login, nothing changes when the
+  computer starts. Automatic login is not switched on or off for anyone.
+  If your computer starts at the text console now, it gets the new login
+  screen after the next restart. If you prefer the text console, turn on
+  sona.textConsoleLogin in Sona Manager's Settings. The README's
+  "Logging in" says more.
+
 - Sona Media Center can record the radio. While a station plays, press
   Control+R to record it, and Control+R again to stop. Recordings go in
   the Radio Recordings folder in your Music folder. In the new Recordings
