@@ -28,6 +28,10 @@ Terminal:
                          advanced: every service NixOS has (or the ones
                          matching WORDS); switch one with its full name,
                          for example sona service services.jellyfin on
+    sona braille         how BRLTTY finds your braille display; sona braille
+                         usb, sona braille auto, or sona braille bluetooth
+                         ADDRESS NAME changes it (sona braille list shows
+                         the paired Bluetooth devices)
     sona sighted-help    let a sighted helper in with TeamViewer (sighted-help stop
                          ends it)
     sona gethelp         let a helper connect with Linda Remote (stophelp ends it)
@@ -2148,6 +2152,219 @@ def bt_devices():
              for a, n, k, p, c in found]
     return sorted(found, key=lambda d: (not d[4], not d[3], d[1] == "Unnamed device",
                                         d[1].lower()))
+
+
+# ---------- Braille displays ----------
+#
+# BRLTTY drives the display, and Linda shows braille on it through BRLTTY.
+# A USB display starts BRLTTY by itself when it is plugged in (BRLTTY's
+# udev rules). A Bluetooth display is named in /etc/brltty.conf, which
+# BRLTTY's brltty.path watches: it starts BRLTTY when the file is there,
+# also at every start of the computer. braille.nix has the rest.
+
+BRLTTY_CONF = "/etc/brltty.conf"
+# The first line of a /etc/brltty.conf that Sona Manager wrote. braille.nix
+# looks for it too: while it is there, the BRLTTY that would start by
+# itself for a USB display stays away, because this one looks on USB too.
+BRLTTY_MARK = "# Sona Manager"
+# The drivers BRLTTY tries by itself on USB (Programs/config.c,
+# autodetectableBrailleDrivers_USB), HumanWare's first. Named one by one
+# for a display that connects as a Bluetooth keyboard-like device (HID):
+# BRLTTY can't find the driver for one of those by itself.
+BRLTTY_USB_DRIVERS = ["hw", "al", "bm", "bn", "cn", "dp", "eu", "fs", "hd", "hm",
+                      "ht", "ic", "mt", "pg", "pm", "sk", "vo"]
+# How Bluetooth braille displays begin their names (BRLTTY's
+# Programs/bluetooth_names.c, and its udev rules for HID displays).
+BRAILLE_BT_NAMES = (
+    "Actilino", "Activator", "Active Braille", "Active Star", "ALVA BC",
+    "APH Chameleon", "APH Mantis", "Basic Braille", "BAUM", "Baum", "BrailleConnect",
+    "BrailleEDGE", "BrailleMe", "BMpk", "BMsmart", "BM32", "BM-NextTouch",
+    "BrailleNote", "BrailleSense", "Braille Star", "Braillex", "Brailliant",
+    "Braillino", "B2G", "Conny", "DotPad", "Easy Braille", "Esys", "Focus",
+    "Humanware BrailleOne", "HWG Brailliant", "MB248", "NLS eReader", "Orbit Reader",
+    "Pronto!", "Refreshabraille", "SmartBeetle", "SuperVario", "TSM", "VarioConnect",
+    "VarioUltra", "Mantis", "Chameleon")
+# These connect over Bluetooth as HID devices (BRLTTY's 90-brltty-hid.rules):
+# BRLTTY reaches them as hid:address=..., with HumanWare's driver.
+BRAILLE_HID_NAMES = ("Brailliant BI 40X", "Brailliant BI 20X", "APH Chameleon 20",
+                     "APH Mantis Q40", "NLS eReader", "Humanware BrailleOne")
+BT_ADDRESS = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
+
+
+def braille_known(name):
+    """True if a Bluetooth device's name is one of a braille display."""
+    return name.lower().startswith(tuple(n.lower() for n in BRAILLE_BT_NAMES))
+
+
+def braille_conf_text(choice, address="", name=""):
+    """The /etc/brltty.conf for a choice: "auto" (any display, over USB or
+    Bluetooth, found by BRLTTY itself) or "bluetooth" (this display). The
+    "usb" choice has no file: BRLTTY's udev rules start it for a USB
+    display."""
+    lines = [f"{BRLTTY_MARK}, Braille display. Chosen there; written again or "
+             "removed there.",
+             "# Each display named here is tried in turn, again every few seconds "
+             "until one answers."]
+    if choice == "auto":
+        lines += ["# choice auto", "braille-driver auto", "braille-device usb:,bluetooth:"]
+    elif choice == "bluetooth":
+        if not BT_ADDRESS.fullmatch(address):
+            raise RuntimeError(f"{address} is not a Bluetooth address.")
+        address = address.upper()
+        # Kept on one line, as a note: a name can have any letters in it.
+        name = re.sub(r"[\x00-\x1f]", " ", name).strip() or address
+        lines.append(f"# choice bluetooth {address} {name}")
+        if name.lower().startswith(tuple(n.lower() for n in BRAILLE_HID_NAMES)):
+            lines += ["braille-driver " + ",".join(BRLTTY_USB_DRIVERS),
+                      f"braille-device hid:address={address},usb:"]
+        else:
+            lines += ["braille-driver auto", f"braille-device bluetooth:{address},usb:"]
+    else:
+        raise RuntimeError(f"There is no braille choice called {choice}.")
+    return "\n".join(lines) + "\n"
+
+
+def braille_chosen():
+    """What /etc/brltty.conf says: ("usb",) when there is none, ("auto",),
+    ("bluetooth", address, name), or ("own",) for one Sona Manager didn't
+    write."""
+    try:
+        with open(BRLTTY_CONF) as f:
+            text = f.read()
+    except FileNotFoundError:
+        return ("usb",)
+    except OSError:
+        return ("own",)
+    if not text.startswith(BRLTTY_MARK):
+        return ("own",)
+    for line in text.splitlines():
+        parts = line.split(" ", 4)
+        if parts[:2] == ["#", "choice"] and len(parts) >= 3:
+            if parts[2] == "bluetooth" and len(parts) >= 4:
+                return ("bluetooth", parts[3], parts[4] if len(parts) > 4 else parts[3])
+            if parts[2] == "auto":
+                return ("auto",)
+    return ("own",)
+
+
+def braille_on():
+    """True if BRLTTY is switched on (Services, Braille displays)."""
+    return os.path.exists("/etc/systemd/system/brltty.path")
+
+
+def brltty_running():
+    """The names of the BRLTTYs running now: brltty@-etc-brltty.conf for the
+    chosen display, brltty@-sys-... for a USB one."""
+    try:
+        out = subprocess.run(["systemctl", "list-units", "--plain", "--no-legend",
+                              "--state=active", "brltty@*.service"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line.split()[0] for line in out.splitlines() if line.strip()]
+
+
+def brltty_others():
+    """True if a BRLTTY runs that Sona didn't start: one started by hand, say.
+    It may hold the display, so that the chosen one can't have it."""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                if f.read().strip() != "brltty":
+                    continue
+            with open(f"/proc/{pid}/cgroup") as f:
+                if "/brltty@" not in f.read():
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def brltty_usb_devices():
+    """The /sys paths of USB devices BRLTTY's udev rules know as braille
+    displays (they set BRLTTY_BRAILLE_DRIVER on them)."""
+    found = []
+    base = "/sys/bus/usb/devices"
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return found
+    for n in names:
+        if ":" in n:
+            continue    # an interface, not a device
+        path = os.path.realpath(os.path.join(base, n))
+        try:
+            out = subprocess.run(["udevadm", "info", "--query=property", "--path", path],
+                                 capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if "BRLTTY_BRAILLE_DRIVER=" in out:
+            found.append(path)
+    return found
+
+
+def do_braille(choice, address="", name=""):
+    """As root: choose how BRLTTY finds the braille display, and start it
+    that way now."""
+    import time
+    if not braille_on():
+        raise RuntimeError("Braille displays are switched off. Switch them on first: "
+                           "Sona Manager, Services, Braille displays.")
+    if choice == "usb":
+        if braille_chosen()[0] == "own":
+            raise RuntimeError(f"{BRLTTY_CONF} was written by someone else, so it was "
+                               "left as it is. Remove it to go back to USB only.")
+        try:
+            os.remove(BRLTTY_CONF)
+        except FileNotFoundError:
+            pass
+    else:
+        write_file(BRLTTY_CONF, braille_conf_text(choice, address, name))
+        os.chmod(BRLTTY_CONF, 0o644)
+    # BRLTTY's own units can't be started or stopped by hand
+    # (RefuseManualStart): brltty.path starts its BRLTTY, and stopping the
+    # path lets that BRLTTY go, because nothing else needs it.
+    subprocess.run(["systemctl", "stop", "brltty.path"], capture_output=True, timeout=30)
+    for _ in range(40):
+        if "brltty@-etc-brltty.conf.service" not in brltty_running():
+            break
+        time.sleep(0.25)
+    if choice == "usb":
+        # A display that is plugged in now gets its own BRLTTY again, as
+        # if it had been pulled out and plugged in. (Only "add" would do
+        # nothing: the unit that starts BRLTTY for it is still there from
+        # when it was plugged in, and BRLTTY's units can't be started by
+        # hand.) Only for devices BRLTTY's rules know as braille displays.
+        for path in brltty_usb_devices():
+            for action in ("remove", "add"):
+                subprocess.run(["udevadm", "trigger", "--settle", f"--action={action}", path],
+                               capture_output=True, timeout=20)
+    else:
+        # The BRLTTY started for a USB display goes: the chosen one looks
+        # on USB too, and two would fight over the display.
+        for unit in brltty_running():
+            if unit.startswith(("brltty@-sys-", "brltty@-dev-")):
+                subprocess.run(["systemctl", "kill", unit], capture_output=True, timeout=10)
+    r = subprocess.run(["systemctl", "start", "brltty.path"], capture_output=True,
+                       text=True, timeout=30)
+    if r.returncode != 0:
+        raise RuntimeError("BRLTTY didn't start: " + (r.stderr.strip() or "no reason given."))
+    if brltty_others():
+        # Not stopped here: someone started it on purpose, and it may be the
+        # braille they are reading right now.
+        return ("Done, but another BRLTTY is running that Sona didn't start, and it "
+                "may keep the display to itself. Restart the computer, or stop that "
+                "BRLTTY, and the chosen one takes over.")
+    if choice == "usb":
+        return ("Done. BRLTTY starts by itself when a braille display is plugged in "
+                "over USB.")
+    if choice == "auto":
+        return ("Done. BRLTTY looks for a braille display over USB and Bluetooth, now "
+                "and at every start of the computer.")
+    return (f"Done. BRLTTY uses {name or address} over Bluetooth, now and at every start "
+            "of the computer. Switch the display on; it is found within a few seconds.")
 
 
 # ---------- settings, the System category, and accounts ----------
@@ -6764,7 +6981,7 @@ LOCK = None
 # must not keep anyone from changing a password, adding a printer or
 # ending sighted help.
 UNLOCKED = {"password", "passwd", "printer-find", "printer-add", "printer-remove",
-            "vmware-tools", "clean-schedule"}
+            "vmware-tools", "clean-schedule", "braille"}
 
 
 def one_change_at_a_time(argv):
@@ -7293,6 +7510,41 @@ def cli(argv):
                         print(finish_advice()[1])
                     return code
                 result_out(do_track(args[0], log))
+        elif cmd == "braille":
+            if not args:
+                now = braille_chosen()
+                if now[0] == "bluetooth":
+                    print(f"BRLTTY uses {now[2]} ({now[1]}) over Bluetooth, and USB "
+                          "displays too.")
+                else:
+                    print({"usb": "BRLTTY starts by itself when a braille display is "
+                                  "plugged in over USB.",
+                           "auto": "BRLTTY looks for a braille display over USB and "
+                                   "Bluetooth by itself.",
+                           "own": f"{BRLTTY_CONF} was written by someone else."}[now[0]])
+                running = brltty_running()
+                print("BRLTTY is running." if running else "BRLTTY is not running now.")
+                if brltty_others():
+                    print("Another BRLTTY is running that Sona didn't start.")
+                print("Change it with: sona braille usb, sona braille auto, or sona braille "
+                      "bluetooth ADDRESS NAME (sona braille list shows the paired ones).")
+                return 0
+            if args[0] == "list":
+                for address, name, _kind, paired, connected in bt_devices():
+                    if paired:
+                        print(f"{address} {name}{', connected' if connected else ''}"
+                              f"{', a braille display' if braille_known(name) else ''}")
+                return 0
+            if args[0] not in ("usb", "auto", "bluetooth") or (
+                    args[0] == "bluetooth" and (len(args) < 2
+                                                or not BT_ADDRESS.fullmatch(args[1]))):
+                print("Say sona braille usb, sona braille auto, or sona braille bluetooth "
+                      "ADDRESS NAME, with the address from sona braille list.")
+                return 2
+            code = as_root(argv)
+            if code is not None:
+                return code
+            print(do_braille(args[0], *(args[1:2]), " ".join(args[2:])))
         elif cmd in ("help", "-h", "--help"):
             print(__doc__.strip())
         else:
@@ -7862,6 +8114,7 @@ def run_gui(update=False, tab=None):
             self.build_power()
             self.build_bluetooth()
             self.build_headset()
+            self.build_braille()
             self.build_hardware()
             self.build_advanced()
             self.build_games()
@@ -9882,8 +10135,8 @@ def run_gui(update=False, tab=None):
             ("software", "Software", ["find", "popular", "installed", "advanced",
                                       "defaults", "games", "teamtalk"]),
             ("soundspeech", "Sound and Speech", ["sound", "speech"]),
-            ("devices", "Devices", ["keyboard", "display", "bluetooth", "headset",
-                                    "printers", "hardware"]),
+            ("devices", "Devices", ["keyboard", "display", "bluetooth", "braille",
+                                    "headset", "printers", "hardware"]),
             ("network", "Network and Accounts", ["network", "cloud", "accounts",
                                                  "security"]),
             ("system", "System", ["system", "power", "startup", "disk", "menu",
@@ -10588,6 +10841,136 @@ def run_gui(update=False, tab=None):
                 self.say(f"{name}: {dict(choices)[got]}.")
                 self.refresh_headset()
             self.background(lambda: headset_set(option, got), done)
+
+        # ----- Braille display category -----
+
+        def build_braille(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "How BRLTTY finds your braille display. A USB display "
+                      "needs nothing here: it works when it is plugged in. For a "
+                      "Bluetooth display, pair it in the Bluetooth category first, then "
+                      "choose it here with Enter or Use the selected choice. It then "
+                      "works at every start of the computer, and again by itself when it "
+                      "comes back. Linda shows braille when its braille display is "
+                      "Automatic or BRLTTY, and the braille table, for example Unified "
+                      "English Braille grade 2, is chosen in Linda too: Linda+N, "
+                      "Preferences, Settings, Braille.")
+            self.braille_list = self.make_list(
+                "Braille display", None, "Looking for braille displays.")
+            page.pack_start(self.titled("Braille display", self.braille_list), True, True, 0)
+            btns = self.buttons(page, [
+                ("Use the selected choice", self.braille_use),
+                ("Pair a display in Bluetooth", lambda: self.go_to("bluetooth")),
+                ("Look again", lambda: self.refresh_braille(True))])
+            self.keyed(self.braille_list, {"Return": self.braille_use,
+                                           "KP_Enter": self.braille_use})
+            page.on_show = self.refresh_braille
+            self.add_tab(page, "Braille Display", [self.braille_list] + btns, "braille")
+
+        def refresh_braille(self, announce=False):
+            keep = self.selected(self.braille_list)
+
+            def read():
+                adapter = bt_adapter()
+                try:
+                    devices = bt_devices() if adapter else []
+                except subprocess.TimeoutExpired:
+                    devices = []
+                return (braille_on(), braille_chosen(), brltty_running(), adapter,
+                        [d for d in devices if d[3]], brltty_others())
+
+            def done(result, error):
+                if error:
+                    self.fill(self.braille_list, [("", "Couldn't look: " + str(result))])
+                    return
+                on, chosen, running, adapter, paired, others = result
+                if not on:
+                    self.fill(self.braille_list, [(
+                        "", "Braille displays are switched off. Switch them on in "
+                            "Services, Braille displays, then come back here.")])
+                    return
+                if running:
+                    status = "BRLTTY is running" + (
+                        ", for a USB display." if all(u.startswith(("brltty@-sys", "brltty@-dev"))
+                                                      for u in running) else ".")
+                else:
+                    status = "BRLTTY is not running: no display is chosen or plugged in."
+                if others:
+                    status += (" Another BRLTTY is running that Sona didn't start, "
+                               "for example one started by hand.")
+                if chosen[0] == "own":
+                    status += (f" {BRLTTY_CONF} was written by someone else. Choosing "
+                               "here replaces it.")
+
+                def mark(key):
+                    return ", chosen" if key == chosen[0] or (
+                        chosen[0] == "bluetooth" and key == "bt " + chosen[1]) else ""
+                rows = [("", status),
+                        ("usb", "USB only: BRLTTY starts when a display is plugged in"
+                                + mark("usb")),
+                        ("auto", "Any display over USB or Bluetooth, found by BRLTTY by "
+                                 "its name. Not for HumanWare displays over Bluetooth: "
+                                 "choose those by name below" + mark("auto"))]
+                shown = set()
+                for address, name, _kind, _paired, connected in paired:
+                    key = "bt " + address.upper()
+                    shown.add(key)
+                    rows.append((key, f"{name}, Bluetooth"
+                                      + (", connected" if connected else "")
+                                      + ("" if braille_known(name)
+                                         else ", not known as a braille display")
+                                      + mark(key)))
+                if chosen[0] == "bluetooth" and "bt " + chosen[1] not in shown:
+                    rows.append(("bt " + chosen[1], f"{chosen[2]}, Bluetooth, not paired "
+                                 "any more" + mark("bt " + chosen[1])))
+                if not adapter:
+                    rows.append(("", "No Bluetooth found, or Bluetooth is switched off "
+                                     "in Services."))
+                elif adapter.get("Powered") != "yes":
+                    rows.append(("", "Bluetooth is off. Turn it on in the Bluetooth "
+                                     "category to use a Bluetooth display."))
+                elif not paired:
+                    rows.append(("", "No Bluetooth device is paired yet. Pair your "
+                                     "display in the Bluetooth category."))
+                # Braille displays first, then the other paired devices.
+                head, devices = rows[:3], rows[3:]
+                devices.sort(key=lambda r: ("not known" in r[1], r[0] == ""))
+                self.fill(self.braille_list, head + devices)
+                if keep:
+                    self.reselect(self.braille_list, keep)
+                if announce:
+                    self.say(status)
+            self.background(read, done)
+
+        def braille_use(self):
+            key = self.need(self.braille_list, "Nothing to choose yet. Choose Look again.")
+            if not key or not self.free():
+                return
+            row = self.braille_list.get_selected_row()
+            if key in ("usb", "auto"):
+                args = [key]
+                start = "Changing how BRLTTY finds your braille display."
+            else:
+                address = key.split(" ", 1)[1]
+                name = row.plain_text.split(", Bluetooth")[0]
+                if "not known as a braille display" in row.plain_text and not self.ask(
+                        f"{name} isn't known as a braille display. Use it anyway?"):
+                    return
+                # Trusted, so Bluetooth lets it connect again by itself when
+                # it is switched on. Pairing here in Sona Manager does this
+                # too; a display paired another way may not be.
+                try:
+                    bt("trust", address, timeout=10)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+                args = ["bluetooth", address, name]
+                start = f"Setting up {name}."
+
+            def done(result, error):
+                self.tell(result, error)
+                self.refresh_braille()
+            self.work(start + " You may be asked for your password.",
+                      self.as_root(["braille", *args]), done)
 
         # ----- Power category -----
 

@@ -257,7 +257,7 @@ let
 in
 {
   # Sona Manager (sona-tools.nix).
-  imports = [ ./sona-tools.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ];
+  imports = [ ./sona-tools.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ./braille.nix ];
 
   # ===== Network, time and language =====
 
@@ -501,7 +501,9 @@ in
   # Fenrir sends keys back through uinput.
   hardware.uinput.enable = lib.mkIf on.fenrir true;
 
-  # BRLTTY, for braille displays.
+  # BRLTTY, for braille displays: USB ones start it when plugged in,
+  # Bluetooth ones are chosen in Sona Manager, Braille display. The rest
+  # is in braille.nix.
   services.brltty.enable = on.braille;
 
   # ===== Sound =====
