@@ -39,7 +39,8 @@ What you get
   text consoles (Control+Alt+F2 to F6) a third screen reader, Fenrir,
   talks, so there is speech even if the desktop doesn't start.
 - Linda Remote, already set up for Sona support (see below).
-- Braille display support (BRLTTY).
+- Braille displays over USB and Bluetooth, with Linda (BRLTTY; see
+  "Braille displays" below).
 - Dictation: press Alt+Shift+D, talk, and press Alt+Shift+D again. What
   you said is typed where you are. It runs on this computer; nothing you
   say is sent anywhere. It writes down while you talk, so the text comes
@@ -125,6 +126,46 @@ Insert. Most NVDA commands work the same, for example:
   does instead of doing it. Press Linda+1 again to turn it off.
 - Linda+Alt+A: say the last reply of Claude Code or Codex again. Pressed
   twice, it opens in a window you can read with the arrow keys.
+
+
+Braille displays
+----------------
+
+Linda shows braille on a braille display through BRLTTY, which Sona
+starts for you. (Linda's own display drivers, from NVDA, only work on
+Windows. On Linux, BRLTTY is the way in.)
+
+- Over USB: plug the display in and switch it on. BRLTTY starts by
+  itself for it, and Linda finds it a few seconds later. Nothing to set
+  up.
+- Over Bluetooth: first pair the display, in Sona Manager, Devices,
+  Bluetooth: put the display in pairing mode, choose Search for devices,
+  then select it and press Enter. Then go to Devices, Braille Display
+  (the "Pair a display in Bluetooth" button there takes you to
+  Bluetooth), select your display in the list and press Enter. From then
+  on BRLTTY looks for it at every start of the computer, and finds it
+  again by itself, within a few seconds, when it is switched on or comes
+  back in range. A USB display still works while one is chosen.
+  HumanWare displays that connect as a Bluetooth keyboard-like device
+  (Brailliant BI 20X and 40X, BrailleOne, Chameleon 20, Mantis Q40, NLS
+  eReader) work this way too.
+- "Any display over USB or Bluetooth" in the same list lets BRLTTY look
+  for a display by its Bluetooth name. "USB only" goes back to how it
+  was at first.
+- In a terminal: sona braille says how it is set up, sona braille list
+  shows the paired Bluetooth devices, and sona braille bluetooth ADDRESS
+  NAME, sona braille auto or sona braille usb changes it.
+
+In Linda: Linda+N, Preferences, Settings, Braille.
+- Braille display: Automatic (as Sona sets it) or BRLTTY. Either one
+  uses BRLTTY. If you chose another display there, braille won't show.
+- Output table and Input table: the braille code. For contracted
+  English braille choose "English (Unified English Braille Code) grade
+  2" for both, to read and to type in grade 2.
+
+If no braille shows: check that Braille displays is On in Sona Manager,
+Services; that the Bluetooth display is paired and switched on; and
+that Linda's braille display is Automatic or BRLTTY.
 
 
 Getting help with Linda Remote

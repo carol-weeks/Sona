@@ -321,6 +321,37 @@
             };
             testScript = builtins.readFile ./checks/login-test.py;
           };
+          # Braille displays (braille.nix, and "sona braille" in Sona
+          # Manager), in a small virtual machine nobody sees: BRLTTY must
+          # start for a USB braille plug and for the display chosen in Sona
+          # Manager, at once and after a restart, and a program signing in
+          # the way Linda does must get in and show braille on a stand-in
+          # display (checks/braille-test.py). No real display, no Bluetooth.
+          #     nix build -L .#sona-braille-test
+          sona-braille-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-braille-displays";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            nodes.machine = { pkgs, ... }: {
+              imports = [ ./braille.nix ];
+              services.brltty.enable = true;
+              # Otherwise the idle USB controller sleeps and misses the plug.
+              boot.kernelParams = [ "usbcore.autosuspend=-1" ];
+              users.users.alice = { isNormalUser = true; extraGroups = [ "brlapi" ]; };
+              users.users.bob.isNormalUser = true;
+              virtualisation.qemu.options = [
+                # Where the USB serial plug goes in, and what is behind it.
+                "-device qemu-xhci,id=usb"
+                "-chardev ringbuf,id=brl"
+              ];
+              environment.systemPackages = [ pkgs.python3 ];
+              # BrlAPI's own library, from BRLTTY itself.
+              environment.variables.SONA_TEST_LIBBRLAPI = "${pkgs.brltty}/lib/libbrlapi.so";
+              environment.etc."sona-test/sona".source = ./sona-tools/sona;
+              environment.etc."sona-test/braille-standin.py".source = ./checks/braille-standin.py;
+              environment.etc."sona-test/braille-client.py".source = ./checks/braille-client.py;
+            };
+            testScript = builtins.readFile ./checks/braille-test.py;
+          };
           # Sona with a finger: the same virtual machine, with a made-up
           # touchscreen (checks/touch.py), tapping, holding and swiping in
           # the windows people use most (checks/touch-test.py). Not run by
