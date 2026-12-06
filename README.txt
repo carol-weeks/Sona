@@ -45,7 +45,9 @@ What you get
 - Programs made for Sona: Sona Manager (everything about the computer,
   see below), the Sona Main Menu, Sona Media Center (radio, podcasts,
   YouTube, music, audiobooks, films and television with audio
-  description from Audio Vault, and CDs), Talking Maps (weather, places
+  description from Audio Vault, free audiobooks from LibriVox, radio
+  from all over the world, old time radio from the Internet Archive,
+  and CDs), Talking Maps (weather, places
   nearby, directions and weather alerts), the Talking Clock (chimes,
   alarms and timers), Postroom (email, made for screen readers), Virtual
   Cables, the Claude Code Window (the AI helper Claude Code in a window,

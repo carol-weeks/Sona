@@ -313,6 +313,9 @@
               # (checks/video-test.py; the part with real files needs
               # ffmpeg and skips itself here).
               python3 ${./checks/video-test.py} ${self}
+              # LibriVox, World Radio and the Internet Archive, against
+              # stand-ins for the three services (checks/free-sources-test.py).
+              python3 ${./checks/free-sources-test.py} ${self}
               touch $out
             '';
           # The installer's hardware detection, tried on made-up computers:
