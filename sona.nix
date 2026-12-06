@@ -140,9 +140,14 @@ let
       exit 1
     fi
     if ! command -v startx >/dev/null; then
-      echo "This computer starts the desktop by itself, so start-sona is not needed."
-      echo "To log in at this text screen every time, turn automatic login off"
-      echo "in Sona Manager, Accounts, Automatic login."
+      # This computer logs in by itself. After a log out that ended here,
+      # start the login screen again, which logs in by itself.
+      echo "Starting the Sona desktop. You are logged in automatically, and this text screen closes."
+      if systemctl --no-ask-password restart display-manager.service; then
+        exit 0
+      fi
+      echo "The desktop could not be started from here. Restart the computer with:"
+      echo "systemctl reboot"
       exit 1
     fi
     log="''${XDG_STATE_HOME:-$HOME/.local/state}/sona"
@@ -297,18 +302,28 @@ in
   # LightDM is the login screen. Each computer turns on auto-login for its
   # own user, so you go straight to the desktop.
   services.xserver.displayManager.lightdm.enable = !config.sona.consoleLogin;
-  # The login screen doesn't talk, so when Sona Manager logs out to finish
-  # an update, sona-session logs straight back in by starting the login
-  # screen again, which logs in by itself as when the computer starts
-  # ("sona-session relogin"). This lets the person who logs in
-  # automatically do that, without a password, and nobody else.
+  # The login screen doesn't talk, and Linda can't read it. So Log out
+  # logs straight back in, by starting the login screen again, which logs
+  # in by itself as when the computer starts ("sona-session relogin").
+  # A log out that doesn't come back (a program asked for it) goes to the
+  # text console instead, where Fenrir reads the login: starting the
+  # console on tty1 stops the login screen, which shares that screen. It
+  # is only stopped, not turned off, so the next start logs in by itself
+  # as always, and start-sona at the console starts it again sooner.
+  # This lets the person who logs in automatically do both, without a
+  # password, and nobody else.
   security.polkit.extraConfig =
     let user = config.services.displayManager.autoLogin.user; in
     lib.mkIf (!config.sona.consoleLogin && user != null) ''
       polkit.addRule(function(action, subject) {
         if (action.id == "org.freedesktop.systemd1.manage-units" &&
-            action.lookup("unit") == "display-manager.service" &&
-            action.lookup("verb") == "restart" &&
+            ((action.lookup("unit") == "display-manager.service" &&
+              action.lookup("verb") == "restart") ||
+             // autovt@ is another name for getty@, and systemd asks
+             // with the unit's own name.
+             ((action.lookup("unit") == "autovt@tty1.service" ||
+               action.lookup("unit") == "getty@tty1.service") &&
+              action.lookup("verb") == "start")) &&
             subject.user == "${user}" && subject.local && subject.active) {
           return polkit.Result.YES;
         }
@@ -327,13 +342,14 @@ in
   # working in and end it. So Sona Manager makes that change for the next
   # start instead of right away ("rebuild" in sona-tools/sona). If you
   # change sona.consoleLogin by hand, use "nixos-rebuild boot" and restart.
-  # Said by Fenrir above the place to type the user name.
-  services.getty.helpLine = lib.mkIf config.sona.consoleLogin ''
+  # Said by Fenrir above the place to type the user name. (Also after a
+  # log out that ends at the text console; see the login screen above.)
+  services.getty.helpLine = ''
     Welcome to Sona. Type your user name and press Enter, then type your
     password and press Enter. The password is not read out.
   '';
   # Said after logging in at a text console.
-  environment.loginShellInit = lib.mkIf config.sona.consoleLogin ''
+  environment.loginShellInit = ''
     case "$(tty 2>/dev/null)" in
       /dev/tty[0-9]*)
         if [ -z "$DISPLAY" ]; then
@@ -585,8 +601,10 @@ in
       ${user} = {
         extraGroups = lib.mkIf on.scanning [ "scanner" "lp" ];
         # For speech at the text console login; see "Logging in at the text
-        # console" further up.
-        linger = lib.mkIf config.sona.consoleLogin true;
+        # console" further up. With automatic login too: after a log out
+        # that ends at the text console, Fenrir's voice still needs this
+        # person's sound server, which would otherwise stop.
+        linger = true;
       };
     }
     # The "sshd" system account, for Sona Assist's own login service when
