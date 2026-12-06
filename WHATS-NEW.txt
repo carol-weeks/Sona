@@ -10,6 +10,13 @@ says.
 December 5, 2026
 ----------------
 
+- Logging out no longer leaves you at a silent screen. The login screen
+  doesn't talk, so after Log Out (in the menu or the shut down window),
+  or Sona Manager's "Log out now" after an update, nothing said what to
+  press or when you could log back in. Now Sona closes every program and
+  logs you straight back in, and the desktop starts fresh. If you start
+  the desktop at the text console with start-sona, it starts again there.
+
 - Claude Code Window: "Allow always" no longer seems to do nothing. For
   a long command, Claude Code only offers to allow that exact command,
   so the next one that differs a little asked again. The dialog now
