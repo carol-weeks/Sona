@@ -1,0 +1,1472 @@
+#!/usr/bin/env python3
+"""Notifications: what programs tell you is spoken, and kept in a list.
+
+    sona-notify               the Notifications window (also: sona-notify show)
+    sona-notify last          say the newest notification again (for a key)
+    sona-notify quiet on      do not disturb: nothing is spoken and no sound
+                              plays, but the list still fills
+    sona-notify quiet off     notifications are spoken again
+    sona-notify quiet toggle  the one or the other (for a key)
+    sona-notify daemon        runs from login: takes the notifications that
+                              programs send. With --replace it takes over
+                              from a notification program already running.
+
+Programs send their notifications to org.freedesktop.Notifications on the
+session bus (the Desktop Notifications specification, version 1.2). Sona
+shows no pop-up window for them. Each one plays a sound (through
+sona-sounds, so the sound pack and the "Event sounds" switch count), is
+spoken as "Program: summary. body" by the screen reader (Linda's
+agentSpeech add-on; without Linda, speech-dispatcher's spd-say), and is
+kept in the list of the last 100.
+
+Settings are in ~/.config/sona/notifications.json:
+    {"quiet": false, "speak": true, "sound": true}
+The list is kept in ~/.local/state/sona/notifications.json, so it is still
+there after a restart. What a notification offers to do (Open, Reply...)
+only works while the program that sent it is still running and waiting.
+"""
+
+import collections
+import contextlib
+import fcntl
+import html
+import json
+import math
+import os
+import queue
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+CONFIG = os.path.expanduser("~/.config/sona/notifications.json")
+STATE = os.path.expanduser("~/.local/state/sona/notifications.json")
+DEFAULTS = {"quiet": False, "speak": True, "sound": True}
+
+NAME = "org.freedesktop.Notifications"
+PATH = "/org/freedesktop/Notifications"
+SPEC = "org.freedesktop.Notifications"
+# Sona's own questions to the part that runs from login, on the same object:
+# the window asks for the list, and asks for a notification to be answered
+# or removed. That part alone keeps the list and knows who is waiting.
+OURS = "org.sona.Notifications"
+WINDOW_ID = "org.sona.NotifyWindow"
+
+KEEP = 100              # this many notifications stay in the list
+RAW_LIMIT = 20000       # no more of a body than this is even looked at
+SUMMARY_LIMIT = 200
+BODY_LIMIT = 1000       # what is kept of a body, and shown in the window
+SPEAK_LIMIT = 300       # what is spoken of a notification when it comes
+MAX_ACTIONS = 8
+MAX_ID = 2 ** 31 - 1    # some programs keep the number in a signed integer
+LAST_ID = 2 ** 32 - 1   # the largest number a program can ask for itself
+# A notification that a program changes again and again (a download's
+# progress, the volume) is spoken once in this many seconds at most. The
+# last change is always spoken.
+UPDATE_GAP = 4.0
+# The very same words from the same program are not spoken twice within
+# this many seconds.
+SAME_GAP = 3.0
+# When many come at once (a chat program catching up), the first few are
+# spoken and the rest are counted: "And 12 more notifications."
+FLOOD = 5
+FLOOD_SECONDS = 10.0
+FLOOD_PAUSE = 3.0
+# A notification its program marks as passing ("transient": a song's name,
+# "Wi-Fi connected") leaves the list by itself after this long, unless the
+# program asks for longer.
+PASSING_SECONDS = 60
+# Why a notification is over, as the specification numbers the reasons.
+EXPIRED, DISMISSED, CLOSED = 1, 2, 3
+
+INTROSPECTION = """
+<node>
+  <interface name="org.freedesktop.Notifications">
+    <method name="GetCapabilities">
+      <arg type="as" name="capabilities" direction="out"/>
+    </method>
+    <method name="Notify">
+      <arg type="s" name="app_name" direction="in"/>
+      <arg type="u" name="replaces_id" direction="in"/>
+      <arg type="s" name="app_icon" direction="in"/>
+      <arg type="s" name="summary" direction="in"/>
+      <arg type="s" name="body" direction="in"/>
+      <arg type="as" name="actions" direction="in"/>
+      <arg type="a{sv}" name="hints" direction="in"/>
+      <arg type="i" name="expire_timeout" direction="in"/>
+      <arg type="u" name="id" direction="out"/>
+    </method>
+    <method name="CloseNotification">
+      <arg type="u" name="id" direction="in"/>
+    </method>
+    <method name="GetServerInformation">
+      <arg type="s" name="name" direction="out"/>
+      <arg type="s" name="vendor" direction="out"/>
+      <arg type="s" name="version" direction="out"/>
+      <arg type="s" name="spec_version" direction="out"/>
+    </method>
+    <signal name="NotificationClosed">
+      <arg type="u" name="id"/>
+      <arg type="u" name="reason"/>
+    </signal>
+    <signal name="ActionInvoked">
+      <arg type="u" name="id"/>
+      <arg type="s" name="action_key"/>
+    </signal>
+    <signal name="ActivationToken">
+      <arg type="u" name="id"/>
+      <arg type="s" name="activation_token"/>
+    </signal>
+  </interface>
+  <interface name="org.sona.Notifications">
+    <method name="List">
+      <arg type="s" name="json" direction="out"/>
+    </method>
+    <method name="Invoke">
+      <arg type="u" name="id" direction="in"/>
+      <arg type="s" name="action_key" direction="in"/>
+      <arg type="s" name="activation_token" direction="in"/>
+      <arg type="b" name="done" direction="out"/>
+    </method>
+    <method name="Remove">
+      <arg type="u" name="id" direction="in"/>
+      <arg type="b" name="done" direction="out"/>
+    </method>
+    <method name="Clear">
+      <arg type="u" name="removed" direction="out"/>
+    </method>
+    <signal name="Changed"/>
+  </interface>
+</node>
+"""
+
+
+# ---------- settings and the list on disk ----------
+
+def load_settings():
+    try:
+        with open(CONFIG) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    # Only a plain true or false counts. Anything else in the file (it was
+    # mended by hand, say) is taken as the usual setting, so that one odd
+    # line never silences every notification. What this program doesn't
+    # know is kept as it is: a newer Sona may have put it there.
+    for key, usual in DEFAULTS.items():
+        if not isinstance(data.get(key), bool):
+            data[key] = usual
+    return data
+
+
+def write_json(path, data, private=False):
+    """Written under another name first, and given its own only when it is
+    whole: a file cut off in the writing would be an empty list, or lost
+    settings, at the next start. Call it inside changing(path)."""
+    tmp = path + ".tmp"
+    # The list holds other people's messages: for this user only.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o644)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def changing(path):
+    """One at a time in this file's folder, from reading the file to
+    saving it. The settings may be changed by the window, by the key for
+    do not disturb and by Sona Manager; the list is written by one
+    notification program, or by two for a moment when one takes over from
+    the other. Without this, what one saved between another's reading and
+    saving was lost, or two wrote the unfinished file at once."""
+    lock = None
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        lock = os.open(os.path.dirname(path), os.O_RDONLY)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError:
+        pass                # better without it than nothing saved at all
+    try:
+        yield
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def set_quiet(want):
+    """Switches do not disturb: True, False, or None for the other way
+    round. Gives back what it is now; raises OSError if it can't be saved."""
+    with changing(CONFIG):
+        settings = load_settings()
+        settings["quiet"] = (not settings["quiet"]) if want is None else want
+        write_json(CONFIG, settings)
+    return settings["quiet"]
+
+
+def load_list():
+    """The list as it was saved, newest first, and the number the next
+    notification gets. Only what can be worked with is kept: one odd entry
+    must not stop the notifications from coming."""
+    try:
+        with open(STATE) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    items, seen = [], set()
+    saved = data.get("items")
+    for old in saved if isinstance(saved, list) else []:
+        if not isinstance(old, dict):
+            continue
+        ident, when = old.get("id"), old.get("time")
+        if (not isinstance(ident, int) or isinstance(ident, bool) or not 0 < ident <= LAST_ID
+                or ident in seen):
+            continue
+        if not isinstance(when, (int, float)) or isinstance(when, bool) or not math.isfinite(when):
+            continue
+        item = {"id": ident, "time": when, "asked": old.get("asked") is True}
+        for key, limit in (("app", 100), ("summary", SUMMARY_LIMIT + 50),
+                           ("body", BODY_LIMIT + 50), ("tag", 100)):
+            value = old.get(key)
+            item[key] = one_line(value)[:limit] if isinstance(value, str) else ""
+        seen.add(ident)
+        items.append(item)
+    items = items[:KEEP]
+    # The numbers carry on where they were: a program that still holds an
+    # old number must not close, or write over, somebody else's notification.
+    following = data.get("next_id")
+    if (not isinstance(following, int) or isinstance(following, bool)
+            or not 0 < following <= MAX_ID):
+        following = 1
+    following = max([following] + [item["id"] + 1 for item in items if item["id"] < MAX_ID])
+    return items, following
+
+
+# ---------- from what a program sent to words ----------
+
+# The marks a body may carry (a little HTML). Only these are taken out; any
+# other "<...>" is text: "a < b", an email address, "<stdio.h>".
+MARKS = {"a", "b", "big", "blockquote", "body", "br", "center", "cite", "code", "del", "div",
+         "em", "font", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "html", "i", "img", "ins",
+         "kbd", "li", "mark", "ol", "p", "pre", "q", "s", "small", "span", "strike", "strong",
+         "sub", "sup", "table", "tbody", "td", "th", "thead", "tr", "tt", "u", "ul"}
+# The ones that start a new line on a screen: a pause when spoken.
+BREAKS = {"blockquote", "br", "div", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol",
+          "p", "pre", "table", "tr", "ul"}
+TAG = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9]*)(\s[^<>]*)?/?\s*>")
+ALT = re.compile(r"""\balt\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.I)
+LINK = re.compile(r"""\b(?:https?|ftp|file)://[^\s<>"']+|\bmailto:[^\s<>"']+""", re.I)
+# Characters that are no text: the control characters, and halves of
+# characters that cannot be written to a file or sent on.
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff\ufffe\uffff]")
+SOUND_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+DESKTOP_ENTRY = re.compile(r"[A-Za-z0-9_.-]{1,200}")
+
+
+def one_line(text):
+    """Text on one line: no control characters, one space between words."""
+    return " ".join(CONTROL.sub(" ", text).split())
+
+
+def join_sentences(parts):
+    """The parts one after another, each ending as a sentence does."""
+    out = ""
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        if out and out[-1] not in ".!?:;,":
+            out += "."
+        out += (" " if out else "") + part
+    return out
+
+
+def spoken_link(match):
+    """What stands in for a web address. Read out letter by letter, an
+    address is a minute of "h t t p s colon slash slash"."""
+    url, after = match.group(0), ""
+    # A full stop or bracket right after the address belongs to the sentence.
+    while url and url[-1] in ".,;:!?)]}":
+        url, after = url[:-1], url[-1] + after
+    try:
+        parts = urllib.parse.urlsplit(url)
+        scheme = parts.scheme.lower()
+        if scheme == "mailto":
+            return (urllib.parse.unquote(parts.path) or "an email address") + after
+        if scheme == "file":
+            name = os.path.basename(urllib.parse.unquote(parts.path).rstrip("/"))
+            return (name or "a file") + after
+        host = parts.hostname or ""
+    except ValueError:
+        host = ""
+    host = host[4:] if host.startswith("www.") else host
+    return (f"link to {host}" if host else "link") + after
+
+
+def cut(text, limit, more):
+    """The text, or its start: up to the end of a sentence if one ends in
+    the last third, otherwise up to a whole word."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    stop = max(head.rfind(". "), head.rfind("! "), head.rfind("? "))
+    if stop >= limit * 2 // 3:
+        return head[:stop + 1] + more
+    space = head.rfind(" ")
+    # (Not when the cut happens to fall right after a word.)
+    if space >= limit // 2 and not text[limit].isspace():
+        head = head[:space]
+    return head.rstrip(" ,;:.") + "..." + more
+
+
+def clean_summary(text):
+    return cut(one_line(LINK.sub(spoken_link, text[:RAW_LIMIT])), SUMMARY_LIMIT, "")
+
+
+def clean_body(text):
+    """A body as plain words: marks out, links by their text, web addresses
+    by their site, each line a sentence, and no longer than is kept."""
+    def mark(match):
+        name = match.group(2).lower()
+        if name not in MARKS:
+            return match.group(0)
+        if name == "img":
+            # A picture is given by its description, if it has one.
+            alt = ALT.search(match.group(3) or "")
+            return f" {alt.group(1) or alt.group(2) or ''} " if alt else " "
+        return "\n" if name in BREAKS else ""
+    text = TAG.sub(mark, text[:RAW_LIMIT])
+    # After the marks, so that "&lt;b&gt;", which is how a program writes
+    # a real "<b>", stays in the text.
+    text = html.unescape(text)
+    text = LINK.sub(spoken_link, text)
+    for end in ("\r\n", "\r", "\u2028", "\u2029"):
+        text = text.replace(end, "\n")
+    lines = [one_line(line) for line in text.split("\n")]
+    return cut(join_sentences(lines), BODY_LIMIT, " (The rest was left out.)")
+
+
+def sentence(item):
+    """A notification as one sentence: "Program: summary. body"."""
+    app = item.get("app") or ""
+    text = join_sentences([item.get("summary") or "", item.get("body") or ""])
+    if not text:
+        text = "a notification with no words"
+    # (A program that starts with its own name is not named twice: "Sona
+    # is up to date", but "Mail: Mailbox full".)
+    named = text.lower().startswith(app.lower()) and not text[len(app):len(app) + 1].isalnum()
+    if app and not named:
+        text = f"{app}: {text}"
+    return text
+
+
+def spoken(text):
+    return cut(text, SPEAK_LIMIT, " There is more.")
+
+
+def ago(seconds):
+    minutes = int(max(0, seconds) // 60)
+    if minutes < 1:
+        return "just now"
+    if minutes < 60:
+        return "1 minute ago" if minutes == 1 else f"{minutes} minutes ago"
+    hours = minutes // 60
+    if hours < 24:
+        return "1 hour ago" if hours == 1 else f"{hours} hours ago"
+    days = hours // 24
+    return "yesterday" if days == 1 else f"{days} days ago"
+
+
+def row_text(item, now, limit=None):
+    """A notification's line in the window, and what "last" says: its
+    words (no more than limit of them), how long ago it came, and what it
+    offers. With no time given, the line without the "how long ago"."""
+    words = sentence(item)
+    parts = [words if limit is None else cut(words, limit, " There is more.")]
+    if now is not None:
+        parts.append(ago(now - item["time"]))
+    if item.get("default"):
+        parts.append("Enter opens it")
+    labels = [label for _key, label in item.get("actions") or []]
+    if labels:
+        parts.append("Buttons: " + ", ".join(labels))
+    text = join_sentences(parts)
+    return text if text[-1] in ".!?" else text + "."
+
+
+# ---------- speech ----------
+
+def to_reader(text):
+    """Hands the text to the screen reader to speak with its own voice
+    (Linda's agentSpeech add-on, the way sona-agent-speech does). False if
+    no screen reader took it.
+
+    It goes as an "alert": spoken at once, whatever window has the focus.
+    As a "reply" it would be taken for an AI helper's answer: kept back
+    when its end happens to be on a terminal's screen, and repeated by
+    the key for the helper's last reply."""
+    folder = os.environ.get("XDG_RUNTIME_DIR")
+    if not folder:
+        return False
+    request = json.dumps({"kind": "alert", "text": text, "source": "Notifications",
+                          "pids": []}).encode() + b"\n"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1.0)
+            s.connect(os.path.join(folder, "sona-agent-speech.sock"))
+            s.sendall(request)
+            return s.recv(16) == b"ok\n"
+    except OSError:
+        return False
+
+
+def speak(text):
+    """Says the text: the screen reader first (one voice, and its stop key
+    works), speech-dispatcher otherwise. Never raises."""
+    try:
+        if not text or to_reader(text):
+            return
+        # "--": a text that starts with a dash is text, not an option.
+        subprocess.run(["spd-say", "-P", "message", "--", text], timeout=10,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# ---------- the session bus ----------
+
+def gio():
+    from gi.repository import Gio, GLib
+    return Gio, GLib
+
+
+def ask(method, args=None, bus=None):
+    """A question to the part that runs from login. None when it is not
+    running, or when the notification program that runs is not Sona's."""
+    try:
+        Gio, GLib = gio()
+        bus = bus or Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        reply = bus.call_sync(NAME, PATH, OURS, method, args, None,
+                              Gio.DBusCallFlags.NONE, 3000, None)
+        return reply.unpack()[0]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def current_list(bus=None):
+    """The notifications, newest first, and whether they come from the part
+    that runs from login (True) or only from the file it keeps (False)."""
+    got = ask("List", bus=bus)
+    if isinstance(got, str):
+        with contextlib.suppress(ValueError):
+            items = json.loads(got)
+            if isinstance(items, list):
+                return items, True
+    return load_list()[0], False
+
+
+def owner_words(bus, Gio, GLib):
+    """Who has the notifications now, for the message: "process 1234,
+    mate-notification-daemon"."""
+    try:
+        def call(method):
+            return bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                 "org.freedesktop.DBus", method, GLib.Variant("(s)", (NAME,)),
+                                 None, Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+        pid = call("GetConnectionUnixProcessID")
+        with open(f"/proc/{pid}/comm") as f:
+            return f" (process {pid}, {f.read().strip()})"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def hint(hints, name):
+    """One of a notification's hints, or None. Only the one asked for is
+    read: a picture among them can be many megabytes."""
+    try:
+        return hints.lookup_value(name, None)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def hint_text(hints, name):
+    value = hint(hints, name)
+    if value is not None and value.get_type_string() == "s":
+        return value.get_string()
+    return ""
+
+
+def hint_number(hints, name):
+    """A hint that is a number, or None. Programs are not careful about the
+    kind of number, or send it as text."""
+    value = hint(hints, name)
+    if value is None:
+        return None
+    kind = value.get_type_string()
+    try:
+        if kind in ("y", "n", "q", "i", "u", "x", "t", "b"):
+            return int(value.unpack())
+        if kind == "d" and math.isfinite(value.get_double()):
+            return int(value.get_double())
+        if kind == "s":
+            text = value.get_string().strip().lower()
+            return 1 if text in ("true", "yes") else int(text)
+    except (ValueError, OverflowError):
+        pass
+    return None
+
+
+def hint_flag(hints, name):
+    return bool(hint_number(hints, name))
+
+
+PROGRAM_NAMES = {}
+
+
+def program_name(entry):
+    """The name a program has in the menu, from the name of its menu entry.
+    Programs that send through GTK's own notifications give no name, only
+    this."""
+    if not DESKTOP_ENTRY.fullmatch(entry):
+        return ""
+    if entry not in PROGRAM_NAMES:
+        try:
+            import gi
+            try:
+                gi.require_version("GioUnix", "2.0")
+                from gi.repository import GioUnix as where
+            except (ValueError, ImportError):
+                # An older GLib, where it is still in Gio.
+                from gi.repository import Gio as where
+            file = entry if entry.endswith(".desktop") else entry + ".desktop"
+            name = one_line(where.DesktopAppInfo.new(file).get_name() or "")[:100]
+        except Exception:  # noqa: BLE001
+            name = ""       # no such menu entry: then it has no name
+        if not name:
+            # (Not remembered: the program may be installed in a moment.)
+            return ""
+        if len(PROGRAM_NAMES) > 500:
+            PROGRAM_NAMES.clear()
+        PROGRAM_NAMES[entry] = name
+    return PROGRAM_NAMES[entry]
+
+
+def program(app_name, hints):
+    """What to call the program that sent a notification."""
+    name = one_line(app_name[:1000])[:100]
+    # notify-send is the tool scripts send with, not who is talking.
+    if name.lower() == "notify-send":
+        name = ""
+    return name or program_name(hint_text(hints, "desktop-entry")[:300])
+
+
+# ---------- the part that runs from login ----------
+
+def daemon(replace):
+    Gio, GLib = gio()
+
+    class Notifier:
+        def __init__(self):
+            self.items, self.next_id = load_list()
+            # By number: who is still waiting for an answer (the sender,
+            # what it offers, whether it stays after an answer).
+            self.live = {}
+            self.passing = {}       # timers of the ones that leave by themselves
+            self.said = {}          # what was last spoken of each, when, its heading
+            self.waiting = {}       # a change still to be spoken
+            self.timers = {}        # ... and the timer that will speak it
+            self.spoken_at = collections.deque()
+            self.unsaid = 0
+            self.unsaid_timer = 0
+            self.sounded = 0.0
+            self.children = []
+            self.save_timer = 0
+            self.saved_at = 0.0
+            self.save_fault = None
+            self.owned = False
+            self.status = 0
+            self.bus = None
+            self.loop = GLib.MainLoop()
+            # Speech has a thread of its own. Handing a text to the screen
+            # reader can take a second, and the program that sent the
+            # notification waits for its answer meanwhile.
+            self.words = queue.Queue()
+            threading.Thread(target=self.mouth, daemon=True).start()
+
+        # --- the name on the bus ---
+
+        def run(self):
+            flags = Gio.BusNameOwnerFlags.ALLOW_REPLACEMENT | Gio.BusNameOwnerFlags.DO_NOT_QUEUE
+            if replace:
+                flags |= Gio.BusNameOwnerFlags.REPLACE
+            Gio.bus_own_name(Gio.BusType.SESSION, NAME, flags,
+                             self.on_bus, self.on_name, self.on_lost)
+            # Stopped from outside (logging out): the list is saved first.
+            for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                try:
+                    import gi
+                    gi.require_version("GLibUnix", "2.0")
+                    from gi.repository import GLibUnix
+                    GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, number, self.stop)
+                except (ValueError, ImportError, AttributeError):
+                    # An older GLib, where it has its old name.
+                    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, self.stop)
+            self.loop.run()
+            # Only what is not in the file yet is written on the way out.
+            # One that never had the name, or has just been replaced, would
+            # otherwise put its own older list over the newer one's.
+            if self.save_timer or self.save_fault:
+                self.save()
+            return self.status
+
+        def stop(self, *_):
+            self.loop.quit()
+            return True
+
+        def on_bus(self, bus, _name):
+            self.bus = bus
+            node = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION)
+            for interface in node.interfaces:
+                bus.register_object(PATH, interface, self.on_call, None, None)
+            # A program that has gone can't be answered any more.
+            bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus",
+                                 "NameOwnerChanged", "/org/freedesktop/DBus", None,
+                                 Gio.DBusSignalFlags.NONE, self.on_owner)
+
+        def on_name(self, _bus, _name):
+            self.owned = True
+
+        def on_lost(self, bus, _name):
+            if bus is None:
+                # (After a start that went well, this is the session ending.)
+                if not self.owned:
+                    print("sona-notify: there is no session bus, so no notifications can "
+                          "be taken.", file=sys.stderr)
+                    self.status = 1
+            elif self.owned:
+                print("sona-notify: another notification program took over. Stopping.",
+                      file=sys.stderr)
+            else:
+                # Not fought over: two programs that each take the name
+                # from the other would never end.
+                print("sona-notify: another notification program is already running"
+                      f"{owner_words(bus, Gio, GLib)}."
+                      + (" It does not let itself be replaced." if replace else
+                         " Run \"sona-notify daemon --replace\" to take over from it."),
+                      file=sys.stderr)
+                self.status = 1
+            self.loop.quit()
+
+        def on_owner(self, _bus, _sender, _path, _interface, _signal, params):
+            name, _old, new = params.unpack()
+            if new or not name.startswith(":"):
+                return
+            gone = [ident for ident, live in self.live.items() if live["sender"] == name]
+            for ident in gone:
+                del self.live[ident]
+            if gone:
+                self.changed()
+
+        # --- what programs ask ---
+
+        def on_call(self, _bus, sender, _path, interface, method, params, invocation):
+            try:
+                reply = (self.spec_call(sender, method, params) if interface == SPEC
+                         else self.own_call(method, params))
+            except Exception as e:  # noqa: BLE001
+                # (Never the words of a notification: only what kind of
+                # trouble it was.)
+                print(f"sona-notify: {method} failed: {type(e).__name__}", file=sys.stderr)
+                invocation.return_dbus_error(OURS + ".Error", "The request could not be handled.")
+                return
+            invocation.return_value(reply)
+
+        def spec_call(self, sender, method, params):
+            if method == "Notify":
+                try:
+                    ident = self.notify(sender, params)
+                except Exception as e:  # noqa: BLE001
+                    # Whatever was wrong with it, the sender gets a number
+                    # and carries on: a notification must never break the
+                    # program that sent it.
+                    print(f"sona-notify: a notification could not be taken: "
+                          f"{type(e).__name__}", file=sys.stderr)
+                    ident = params.get_child_value(1).get_uint32() or self.fresh_id()
+                return GLib.Variant("(u)", (ident,))
+            if method == "CloseNotification":
+                # The program takes it back: it leaves the list.
+                self.close(params.get_child_value(0).get_uint32(), CLOSED)
+                return None
+            if method == "GetCapabilities":
+                # No pictures, and no "action-icons": what a notification
+                # offers is shown by its words. "persistence": they are
+                # kept until answered or removed. "sound": programs leave
+                # the sound to us and don't play one of their own as well.
+                return GLib.Variant("(as)", (["actions", "body", "body-hyperlinks",
+                                              "body-markup", "persistence", "sound"],))
+            if method == "GetServerInformation":
+                return GLib.Variant("(ssss)", ("sona-notify", "Sona", "1", "1.2"))
+            raise ValueError(method)
+
+        def own_call(self, method, params):
+            if method == "List":
+                return GLib.Variant("(s)", (json.dumps(self.listing()),))
+            if method == "Invoke":
+                ident, key, token = params.unpack()
+                return GLib.Variant("(b)", (self.invoke(ident, key, token),))
+            if method == "Remove":
+                ident = params.get_child_value(0).get_uint32()
+                there = self.find(ident) is not None
+                self.close(ident, DISMISSED)
+                return GLib.Variant("(b)", (there,))
+            if method == "Clear":
+                count = len(self.items)
+                for item in list(self.items):
+                    self.close(item["id"], DISMISSED)
+                return GLib.Variant("(u)", (count,))
+            raise ValueError(method)
+
+        def listing(self):
+            out = []
+            for item in self.items:
+                live = self.live.get(item["id"])
+                actions = live["actions"] if live else []
+                out.append({**item,
+                            "default": any(key == "default" for key, _ in actions),
+                            "actions": [[key, label] for key, label in actions
+                                        if key != "default"]})
+            return out
+
+        # --- a notification comes ---
+
+        def notify(self, sender, params):
+            hints = params.get_child_value(6)
+            app = program(params.get_child_value(0).get_string(), hints)
+            replaces = params.get_child_value(1).get_uint32()
+            summary = clean_summary(params.get_child_value(3).get_string())
+            body = clean_body(params.get_child_value(4).get_string())
+            timeout = params.get_child_value(7).get_int32()
+            # How far along something is, for programs that give it as a
+            # number beside the text (the volume, a download).
+            value = hint_number(hints, "value")
+            if value is not None and 0 <= value <= 100 and f"{value}%" not in summary + body:
+                body = join_sentences([body, f"{value} percent"])
+            actions = self.actions_of(params.get_child_value(5))
+            # Programs that send a new notification each time, instead of
+            # changing their last one, mark the ones that belong together.
+            tag = one_line(hint_text(hints, "x-canonical-private-synchronous")[:300]
+                           or hint_text(hints, "x-dunst-stack-tag")[:300])[:100]
+
+            old = self.find(replaces) if replaces else None
+            if old is None and tag and not replaces:
+                old = next((i for i in self.items if i["tag"] == tag and i["app"] == app), None)
+            item = {"app": app, "summary": summary, "body": body, "tag": tag,
+                    "asked": bool(actions)}
+            now = time.time()
+            was = None
+            if old is not None:
+                ident = old["id"]
+                was = (dict(old), self.live.get(ident))
+                same = all(old[key] == item[key] for key in ("app", "summary", "body"))
+                old.update(item)
+                if not same:
+                    # News: it goes to the top, and its time starts again.
+                    old["time"] = now
+                    self.items.remove(old)
+                    self.items.insert(0, old)
+                item = old
+            else:
+                # The number asked for is given even when that notification
+                # has gone: the program goes on using it.
+                ident = replaces or self.fresh_id()
+                if self.next_id <= ident < MAX_ID:
+                    self.next_id = ident + 1
+                item.update(id=ident, time=now)
+                self.items.insert(0, item)
+                for extra in self.items[KEEP:]:
+                    self.close(extra["id"], EXPIRED)
+
+            # Who to tell when it is answered or removed, for as long as
+            # that program is there.
+            self.live[ident] = {"sender": sender, "actions": actions,
+                                "resident": hint_flag(hints, "resident")}
+            self.set_passing(ident, hint_flag(hints, "transient"), timeout)
+
+            settings = load_settings()
+            loud = not settings["quiet"]
+            text = sentence(item)
+            if old is not None:
+                # Changed by its program. The same words are not said
+                # again, changed words not too often, and without the sound.
+                if not same and loud and settings["speak"]:
+                    self.say_change(ident, text, (app, summary), body)
+            elif loud:
+                last = self.items[1] if len(self.items) > 1 else None
+                twice = (last is not None and sentence(last) == text
+                         and now - last["time"] < SAME_GAP)
+                if not twice and not self.flooded(settings["speak"]):
+                    if settings["sound"] and not hint_flag(hints, "suppress-sound"):
+                        self.sound(hints)
+                    if settings["speak"]:
+                        self.said[ident] = (text, time.monotonic(), (app, summary))
+                        self.words.put(spoken(text))
+            # (Sent again just as it was, nothing has changed: the window
+            # is not made to read the list again many times a second.)
+            if was != (dict(item), self.live.get(ident)):
+                self.changed()
+            return ident
+
+        def actions_of(self, actions):
+            """What a notification offers: (key, words) pairs. They come as
+            one list: key, words, key, words."""
+            out = []
+            for n in range(0, min(actions.n_children() - 1, MAX_ACTIONS * 2), 2):
+                key = actions.get_child_value(n).get_string()[:200]
+                label = one_line(actions.get_child_value(n + 1).get_string()[:500])[:60]
+                if key and key not in [k for k, _ in out]:
+                    out.append((key, label or ("Open" if key == "default" else key[:60])))
+            return out
+
+        def fresh_id(self):
+            used = {item["id"] for item in self.items}
+            while True:
+                ident = self.next_id
+                self.next_id = ident + 1 if ident < MAX_ID else 1
+                if ident not in used:
+                    return ident
+
+        def find(self, ident):
+            return next((item for item in self.items if item["id"] == ident), None)
+
+        def set_passing(self, ident, passing, timeout):
+            timer = self.passing.pop(ident, None)
+            if timer:
+                GLib.source_remove(timer)
+            # 0 is the program's way to say "never by itself".
+            if passing and timeout != 0:
+                seconds = max(PASSING_SECONDS, min(timeout // 1000, 86400))
+                self.passing[ident] = GLib.timeout_add_seconds(seconds, self.passed, ident)
+
+        def passed(self, ident):
+            self.passing.pop(ident, None)
+            self.close(ident, EXPIRED)
+            return False
+
+        # --- a notification goes ---
+
+        def close(self, ident, reason):
+            """Takes a notification off the list and tells its program why
+            (if it is still there to be told)."""
+            item = self.find(ident)
+            live = self.live.pop(ident, None)
+            if live:
+                self.emit("NotificationClosed", GLib.Variant("(uu)", (ident, reason)),
+                          live["sender"])
+            for timers in (self.passing, self.timers):
+                timer = timers.pop(ident, None)
+                if timer:
+                    GLib.source_remove(timer)
+            self.said.pop(ident, None)
+            self.waiting.pop(ident, None)
+            if item is not None:
+                self.items.remove(item)
+                self.changed()
+
+        def invoke(self, ident, key, token):
+            """Does what a notification offers: tells its program, which
+            does the rest. False if nobody is waiting for that any more."""
+            live = self.live.get(ident)
+            if not live or key not in [k for k, _ in live["actions"]]:
+                return False
+            if token:
+                # Lets the program bring its window to the front: without
+                # it the window manager may keep the window behind.
+                self.emit("ActivationToken", GLib.Variant("(us)", (ident, token)),
+                          live["sender"])
+            self.emit("ActionInvoked", GLib.Variant("(us)", (ident, key)), live["sender"])
+            if not live["resident"]:
+                self.close(ident, DISMISSED)
+            return True
+
+        def emit(self, name, args, to=None, interface=SPEC):
+            try:
+                self.bus.emit_signal(to, PATH, interface, name, args)
+            except Exception:  # noqa: BLE001
+                pass
+
+        def changed(self):
+            self.emit("Changed", None, interface=OURS)
+            # Saved at once, so that little is lost if this program is
+            # stopped hard or replaced; but while a notification changes
+            # many times a second, only every two seconds.
+            if not self.save_timer:
+                wait = max(0.0, 2 - (time.monotonic() - self.saved_at))
+                self.save_timer = GLib.timeout_add(int(wait * 1000), self.save)
+
+        def save(self):
+            self.save_timer = 0
+            self.saved_at = time.monotonic()
+            try:
+                with changing(STATE):
+                    write_json(STATE, {"next_id": self.next_id, "items": self.items},
+                               private=True)
+                self.save_fault = None
+            except Exception as e:  # noqa: BLE001
+                # A full disk, say. The notifications are still taken and
+                # spoken; this is said once, not at every one of them.
+                if type(e).__name__ != self.save_fault:
+                    self.save_fault = type(e).__name__
+                    print(f"sona-notify: the list could not be saved: {self.save_fault}",
+                          file=sys.stderr)
+            return False
+
+        # --- sound and speech ---
+
+        def sound(self, hints):
+            now = time.monotonic()
+            if now - self.sounded < 1:      # a burst is one sound, not a rattle
+                return
+            self.sounded = now
+            events = []
+            name = hint_text(hints, "sound-name")[:100]
+            if SOUND_NAME.fullmatch(name):
+                events.append(name)
+            if hint_number(hints, "urgency") == 2:
+                events.append("dialog-warning")
+            events += ["message-new-instant", "message", "dialog-information", "bell"]
+            # sona-sounds picks the sound from the chosen sound pack, and
+            # plays nothing while Event sounds is off.
+            try:
+                child = subprocess.Popen(["sona-sounds", "play", *events],
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL)
+            except OSError:
+                return
+            self.children.append(child)
+            if len(self.children) == 1:
+                GLib.timeout_add_seconds(2, self.reap)
+
+        def reap(self):
+            self.children = [child for child in self.children if child.poll() is None]
+            return bool(self.children)
+
+        def mouth(self):
+            while True:
+                speak(self.words.get())
+
+        def flooded(self, speaking):
+            """Whether so many have just been spoken that this one is only
+            counted. The count is said once they stop coming."""
+            now = time.monotonic()
+            while self.spoken_at and now - self.spoken_at[0] > FLOOD_SECONDS:
+                self.spoken_at.popleft()
+            if len(self.spoken_at) < FLOOD:
+                self.spoken_at.append(now)
+                return False
+            if speaking:
+                self.unsaid += 1
+                if self.unsaid_timer:
+                    GLib.source_remove(self.unsaid_timer)
+                self.unsaid_timer = GLib.timeout_add(int(FLOOD_PAUSE * 1000), self.say_unsaid)
+            return True
+
+        def say_unsaid(self):
+            count, self.unsaid, self.unsaid_timer = self.unsaid, 0, 0
+            settings = load_settings()
+            if count and settings["speak"] and not settings["quiet"]:
+                self.words.put("And 1 more notification." if count == 1
+                               else f"And {count} more notifications.")
+            return False
+
+        def say_change(self, ident, text, heading, body):
+            """Speaks a changed notification: now, if it has not been spoken
+            for a while, otherwise when that while is over, and then as it
+            is by then."""
+            self.waiting[ident] = (text, heading, body)
+            if ident in self.timers:
+                return
+            last = self.said.get(ident)
+            wait = UPDATE_GAP - (time.monotonic() - last[1]) if last else 0
+            if wait <= 0:
+                self.say_waiting(ident)
+            else:
+                self.timers[ident] = GLib.timeout_add(int(wait * 1000) + 1,
+                                                      self.say_waiting, ident)
+
+        def say_waiting(self, ident):
+            self.timers.pop(ident, None)
+            text, heading, body = self.waiting.pop(ident, (None, None, None))
+            last = self.said.get(ident)
+            settings = load_settings()
+            # (It may have gone back to what was said last, or do not
+            # disturb was switched on meanwhile. And many notifications
+            # changing at once are a crowd like any other.)
+            if (text and (not last or last[0] != text) and settings["speak"]
+                    and not settings["quiet"] and not self.flooded(True)):
+                # Of a notification that still has the heading that was
+                # spoken, only what changed below it: "40 percent", not
+                # "Files: Copying holiday.zip" every time.
+                short = bool(last and last[2] == heading and body)
+                self.said[ident] = (text, time.monotonic(), heading)
+                self.words.put(spoken(body if short else text))
+            return False
+
+    return Notifier().run()
+
+
+# ---------- the window ----------
+
+def gtk():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib, Gio
+    return Gtk, Gdk, GLib, Gio
+
+
+NOT_RUNNING = ("That can't be done now: Sona's notification program is not running. "
+               "The list shows what it saved last.")
+
+
+def window_app():
+    Gtk, Gdk, GLib, Gio = gtk()
+
+    class Window(Gtk.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title="Notifications")
+            self.set_default_size(640, 480)
+            self.items = {}         # by number, as the list was last read
+            self.ours = False       # whether Sona's notification program answers
+            self.shown = None       # whose buttons are shown
+            self.refresh_timer = 0
+            self.settle_timer = 0
+            self.settled = False
+            try:
+                self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            except GLib.Error:
+                self.bus = None
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            box.set_border_width(8)
+            self.add(box)
+            note = Gtk.Label(label="Enter does what the selected notification offers, as a "
+                             "rule opening it. Tab goes to its other buttons, if it has "
+                             "any. Delete removes it. Escape closes this window.", xalign=0)
+            note.set_line_wrap(True)
+            box.pack_start(note, False, False, 0)
+            frame = Gtk.Frame(label="Notifications, newest first")
+            self.list = Gtk.ListBox()
+            self.list.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            # (A click selects; a double click, like Enter, answers.)
+            self.list.set_activate_on_single_click(False)
+            self.list.get_accessible().set_name("Notifications")
+            self.list.set_sort_func(lambda a, b: a.place - b.place)
+            sw = Gtk.ScrolledWindow()
+            sw.add(self.list)
+            sw.set_min_content_height(200)
+            frame.add(sw)
+            box.pack_start(frame, True, True, 0)
+            # The selected notification's own buttons (Reply, Mark as read).
+            self.buttons = Gtk.Box(spacing=6)
+            box.pack_start(self.buttons, False, False, 0)
+            bar = Gtk.Box(spacing=6)
+            self.remove_button = Gtk.Button.new_with_mnemonic("_Remove")
+            self.remove_button.connect("clicked", lambda w: self.remove())
+            clear = Gtk.Button.new_with_mnemonic("Clear _all")
+            clear.connect("clicked", lambda w: self.clear())
+            self.quiet = Gtk.CheckButton.new_with_mnemonic("Do _not disturb")
+            self.quiet_handler = self.quiet.connect("toggled", self.on_quiet)
+            self.close_button = Gtk.Button.new_with_mnemonic("_Close")
+            self.close_button.connect("clicked", lambda w: self.close())
+            for b in (self.remove_button, clear, self.quiet, self.close_button):
+                bar.pack_start(b, True, True, 0)
+            box.pack_start(bar, False, False, 0)
+
+            self.connect("key-press-event", self.on_key)
+            self.list.connect("key-press-event", self.on_list_key)
+            self.list.connect("row-activated", lambda lb, row: self.answer(row))
+            self.select_handler = self.list.connect("row-selected",
+                                                    lambda lb, row: self.show_buttons())
+            self.watches = []
+            if self.bus is not None:
+                # The list is read again whenever it changes, and when
+                # the notification program stops or starts.
+                self.watches = [
+                    self.bus.signal_subscribe(None, OURS, "Changed", PATH, None,
+                                              Gio.DBusSignalFlags.NONE, self.soon),
+                    self.bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus",
+                                              "NameOwnerChanged", "/org/freedesktop/DBus",
+                                              NAME, Gio.DBusSignalFlags.NONE, self.soon)]
+            self.start_daemon()
+            self.refresh()
+            # The times ("5 minutes ago") move on.
+            self.tick_timer = GLib.timeout_add_seconds(30, self.tick)
+            self.connect("destroy", self.on_destroy)
+            self.show_all()
+            row = self.list.get_selected_row()
+            if row is not None:
+                row.grab_focus()
+
+        def on_destroy(self, _w):
+            for timer in (self.tick_timer, self.refresh_timer, self.settle_timer):
+                if timer:
+                    GLib.source_remove(timer)
+            for watch in self.watches:
+                self.bus.signal_unsubscribe(watch)
+
+        def front(self):
+            """Brings the window forward, asking for the keyboard the way a
+            newly started program would, so the window manager lets it."""
+            stamp = Gdk.CURRENT_TIME
+            try:
+                import gi
+                gi.require_version("GdkX11", "3.0")
+                from gi.repository import GdkX11
+                stamp = GdkX11.x11_get_server_time(self.get_window())
+            except (ValueError, ImportError, TypeError):
+                pass
+            self.present_with_time(stamp)
+
+        def usable(self):
+            """Whether the list can be changed: Sona's notification program
+            has to do it. If it has stopped, it is started again first."""
+            if not self.ours:
+                self.start_daemon()
+                self.refresh()
+            return self.ours
+
+        def start_daemon(self):
+            """If no notification program is running at all (it stopped,
+            or was never started), Sona's is started, so the window is of
+            use. One that is running, Sona's or not, is left alone."""
+            if self.bus is None or ask("List", bus=self.bus) is not None:
+                return
+            try:
+                owned = self.bus.call_sync(
+                    "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                    "NameHasOwner", GLib.Variant("(s)", (NAME,)), None,
+                    Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+                if owned:
+                    return
+                subprocess.Popen([os.path.realpath(__file__), "daemon"],
+                                 start_new_session=True, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (GLib.Error, OSError):
+                return
+            end = time.monotonic() + 3
+            while time.monotonic() < end and ask("List", bus=self.bus) is None:
+                time.sleep(0.1)
+
+        # --- the list ---
+
+        def soon(self, *_):
+            """Reads the list again in a moment: a download's progress may
+            change it many times a second."""
+            if not self.refresh_timer:
+                self.refresh_timer = GLib.timeout_add(150, self.refresh)
+
+        def tick(self):
+            self.refresh()
+            return True
+
+        def refresh(self):
+            if self.refresh_timer:
+                GLib.source_remove(self.refresh_timer)
+                self.refresh_timer = 0
+            items, self.ours = current_list(self.bus)
+            now = time.time()
+            self.items, rows = {}, []
+            for item in items:
+                # (Read from the file, the list was checked; from the bus
+                # it is the notification program's own.)
+                if isinstance(item, dict) and isinstance(item.get("id"), int):
+                    with contextlib.suppress(KeyError, TypeError, ValueError):
+                        rows.append((item["id"], row_text(item, now), row_text(item, None)))
+                        self.items[item["id"]] = item
+            # The buttons follow when the list is whole again. Changed
+            # in the middle, while the selected line was taken out and no
+            # other chosen yet, a button with the keyboard on it went and
+            # left the keyboard nowhere.
+            with self.list.handler_block(self.select_handler):
+                # An empty list still has a line, so that it can be
+                # reached and says that it is empty.
+                self.fill(rows or [(None, "No notifications.", "")])
+            self.show_buttons()
+            quiet = load_settings()["quiet"]
+            if self.quiet.get_active() != quiet:
+                with self.quiet.handler_block(self.quiet_handler):
+                    self.quiet.set_active(quiet)
+            return False
+
+        def fill(self, rows):
+            """Makes the list show these rows (number, line, the line without
+            its time), newest first. Only what changed is touched: putting
+            all the rows in anew takes the keyboard away from the row it is
+            on, and the screen reader then reads that row again."""
+            lb = self.list
+            old = lb.get_children()
+            by_key = {row.key: row for row in old}
+            wanted = [key for key, _, _ in rows]
+            selected = lb.get_selected_row()
+            # is_focus: the row the keyboard is on in this window, also
+            # while another window has the keyboard.
+            had_focus = any(row.is_focus() for row in old)
+            # Where to go when the selected row is taken away: the next
+            # row that stays, or else the nearest one before it.
+            target = selected.key if selected is not None else None
+            if selected is not None and target not in wanted:
+                places = sorted(old, key=lambda row: row.place)
+                at = places.index(selected)
+                stay = ([row.key for row in places[at + 1:] if row.key in wanted]
+                        or [row.key for row in reversed(places[:at]) if row.key in wanted])
+                target = stay[0] if stay else None
+            for row in old:
+                if row.key not in wanted:
+                    lb.remove(row)
+            active = self.is_active()
+            for place, (key, text, words) in enumerate(rows):
+                row = by_key.get(key)
+                if row is None:
+                    row = Gtk.ListBoxRow()
+                    row.key, row.words, row.place = key, None, place
+                    label = Gtk.Label(xalign=0)
+                    label.set_line_wrap(True)
+                    label.set_margin_start(6)
+                    row.add(label)
+                    lb.add(row)
+                    row.show_all()
+                row.place = place
+                # The screen reader reads the row the keyboard is on again
+                # whenever its line changes. So that row keeps its line
+                # while only its time has moved on, and while its program
+                # is still changing it (a download's progress, several
+                # times a second): then it gets the new line once, when
+                # the changes have stopped for a moment.
+                if active and row.is_focus() and row.words is not None:
+                    if row.words == words:
+                        continue
+                    if not self.settled:
+                        self.settle()
+                        continue
+                if row.get_child().get_text() != text:
+                    row.get_child().set_text(text)
+                    row.get_accessible().set_name(text)
+                row.words = words
+            lb.invalidate_sort()
+            row = next((r for r in lb.get_children() if r.key == target), None)
+            if row is None or target is None:
+                row = lb.get_row_at_index(0)
+            if row is not None and row is not lb.get_selected_row():
+                lb.select_row(row)
+            if row is not None and had_focus and not row.is_focus():
+                row.grab_focus()
+
+        def settle(self):
+            """Reads the list again once two seconds have gone by without
+            a change to the row the keyboard is on (see fill)."""
+            if self.settle_timer:
+                GLib.source_remove(self.settle_timer)
+            self.settle_timer = GLib.timeout_add(2000, self.on_settled)
+
+        def on_settled(self):
+            self.settle_timer = 0
+            self.settled = True
+            self.refresh()
+            self.settled = False
+            return False
+
+        def selected(self):
+            row = self.list.get_selected_row()
+            return row.key if row is not None else None
+
+        def show_buttons(self):
+            item = self.items.get(self.selected())
+            actions = [(key, label) for key, label in item.get("actions") or []] if item else []
+            wanted = (item["id"], actions) if actions else None
+            if wanted == self.shown:
+                return          # left alone: the keyboard may be on one of them
+            had_focus = any(b.is_focus() for b in self.buttons.get_children())
+            for b in self.buttons.get_children():
+                self.buttons.remove(b)
+            self.shown = wanted
+            for key, label in actions:
+                # Its words are the program's own: no underlined letter.
+                b = Gtk.Button(label=label)
+                b.connect("clicked", lambda w, i=item["id"], k=key, t=label:
+                          self.invoke(i, k, f"{t}: done."))
+                self.buttons.pack_start(b, False, False, 0)
+            self.buttons.show_all()
+            # The button the keyboard was on has gone with its
+            # notification: back to the list, not nowhere.
+            row = self.list.get_selected_row()
+            if had_focus and row is not None:
+                row.grab_focus()
+
+        # --- what can be done ---
+
+        def say(self, text):
+            # On its own, so the window never stands still while the
+            # screen reader is busy.
+            threading.Thread(target=speak, args=(text,), daemon=True).start()
+
+        def on_key(self, _w, e):
+            if Gdk.keyval_name(e.keyval) == "Escape":
+                self.close()
+                return True
+            return False
+
+        def on_list_key(self, _w, e):
+            name = Gdk.keyval_name(e.keyval)
+            if name in ("Delete", "KP_Delete"):
+                self.remove()
+                return True
+            # Tab leaves the list. Left to itself it goes to the next
+            # line, and the buttons are a hundred Tabs away.
+            if name in ("Tab", "KP_Tab", "ISO_Left_Tab") and not e.state & (
+                    Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
+                own = self.buttons.get_children()
+                if name == "ISO_Left_Tab" or e.state & Gdk.ModifierType.SHIFT_MASK:
+                    self.close_button.grab_focus()
+                else:
+                    (own[0] if own else self.remove_button).grab_focus()
+                return True
+            return False
+
+        def answer(self, row):
+            """Enter on a notification: what it offers first of all."""
+            item = self.items.get(row.key)
+            if item is None:
+                self.say("No notifications.")
+            elif not self.usable():
+                self.say(NOT_RUNNING)
+            elif item.get("default"):
+                self.invoke(item["id"], "default", "Opening.")
+            elif item.get("actions"):
+                self.say("Enter does nothing for this one. It has buttons: "
+                         + ", ".join(label for _key, label in item["actions"])
+                         + ". Tab goes to them.")
+            elif item.get("asked"):
+                self.say("The program that sent this is no longer waiting for an answer.")
+            else:
+                self.say("This notification has nothing to open.")
+
+        def invoke(self, ident, key, done):
+            # The time of the key press, for the program whose window is
+            # to come to the front (see the daemon's invoke).
+            stamp = Gtk.get_current_event_time()
+            token = f"sona-notify_TIME{stamp}" if stamp else ""
+            if ask("Invoke", GLib.Variant("(uss)", (ident, key, token)), self.bus):
+                self.say(done)
+            else:
+                self.say("That can no longer be done. The program that sent it is not "
+                         "waiting any more.")
+            self.refresh()
+
+        def remove(self):
+            ident = self.selected()
+            if ident is None:
+                self.say("No notifications.")
+                return
+            if not self.usable():
+                self.say(NOT_RUNNING)
+                return
+            done = ask("Remove", GLib.Variant("(u)", (ident,)), self.bus)
+            self.say("Removed." if done else "That one is no longer there.")
+            self.refresh()
+
+        def clear(self):
+            if not self.usable():
+                self.say(NOT_RUNNING)
+                return
+            count = ask("Clear", bus=self.bus)
+            self.refresh()
+            self.say(NOT_RUNNING if count is None else
+                     "No notifications to remove." if not count else
+                     "1 notification removed." if count == 1 else
+                     f"All {count} notifications removed.")
+
+        def on_quiet(self, check):
+            try:
+                quiet = set_quiet(check.get_active())
+            except OSError:
+                self.say("Do not disturb could not be changed.")
+                self.refresh()
+                return
+            self.say(QUIET_WORDS[quiet])
+
+    class App(Gtk.Application):
+        def __init__(self):
+            super().__init__(application_id=WINDOW_ID)
+            self.win = None
+
+        def do_activate(self):
+            # One window: started a second time, the first comes forward.
+            if self.win is None:
+                self.win = Window(self)
+                self.win.connect("destroy", lambda w: setattr(self, "win", None))
+            self.win.front()
+
+    return App()
+
+
+def window():
+    return window_app().run([])
+
+
+# ---------- the commands for keys ----------
+
+QUIET_WORDS = {True: "Do not disturb on.", False: "Do not disturb off."}
+
+
+def say_last():
+    items, _ = current_list()
+    if not items:
+        speak("No notifications.")
+        return 0
+    try:
+        newest = dict(items[0])
+        # (What it offers belongs to the window, not here.)
+        newest.pop("default", None)
+        newest.pop("actions", None)
+        speak(row_text(newest, time.time(), SPEAK_LIMIT))
+    except (KeyError, TypeError, ValueError):
+        speak("The newest notification can't be read.")
+        return 1
+    return 0
+
+
+def quiet(arg):
+    try:
+        now = set_quiet({"on": True, "off": False, "toggle": None}[arg])
+    except OSError as e:
+        speak("Do not disturb could not be changed.")
+        print(f"sona-notify: the settings could not be saved: {e}", file=sys.stderr)
+        return 1
+    speak(QUIET_WORDS[now])
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if args in ([], ["show"]):
+        return window()
+    if args in (["daemon"], ["daemon", "--replace"]):
+        return daemon("--replace" in args)
+    if args == ["last"]:
+        return say_last()
+    if len(args) == 2 and args[0] == "quiet" and args[1] in ("on", "off", "toggle"):
+        return quiet(args[1])
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

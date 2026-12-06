@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Sona desktop's own settings.
+
+  Sona used to keep these in MATE's settings. The names of the settings
+  and what their values mean are the same as MATE's were, so that what a
+  person chose there could be carried over one to one the first time the
+  Sona desktop starts (home.nix, "Settings carried over from MATE").
+
+  The values here are where a new account starts. Once a person changes
+  one, in Sona Manager, their value is kept and no update touches it.
+
+  sona-settings (sona-tools/sona-settings) watches these and makes each
+  one take effect; Sona Manager reads and changes them.
+-->
+<schemalist>
+  <enum id="org.sona.desktop.PowerAction">
+    <value nick="blank" value="0"/>
+    <value nick="suspend" value="1"/>
+    <value nick="shutdown" value="2"/>
+    <value nick="hibernate" value="3"/>
+    <value nick="interactive" value="4"/>
+    <value nick="nothing" value="5"/>
+  </enum>
+  <enum id="org.sona.desktop.NumLock">
+    <value nick="off" value="0"/>
+    <value nick="on" value="1"/>
+    <value nick="unknown" value="2"/>
+  </enum>
+  <enum id="org.sona.desktop.Handedness">
+    <value nick="right" value="0"/>
+    <value nick="left" value="1"/>
+    <value nick="mouse" value="2"/>
+  </enum>
+
+  <!-- The look: buttons and menus, icons, window borders, fonts. -->
+  <schema id="org.sona.desktop.interface" path="/org/sona/desktop/interface/">
+    <key name="gtk-theme" type="s"><default>'Windows XP Luna'</default></key>
+    <key name="icon-theme" type="s"><default>'Windows XP'</default></key>
+    <key name="window-theme" type="s"><default>'Windows XP Luna'</default></key>
+    <key name="font-name" type="s"><default>'Sans 10'</default></key>
+    <key name="monospace-font-name" type="s"><default>'Monospace 10'</default></key>
+    <key name="cursor-blink" type="b"><default>true</default></key>
+    <key name="cursor-blink-time" type="i"><default>1200</default></key>
+    <!-- How many times bigger everything is drawn: 1, 2, or 0 to choose
+         by itself (2 on a very sharp screen). -->
+    <key name="window-scaling-factor" type="i"><default>0</default></key>
+    <!-- Dots per inch for text; 0 is the usual 96. -->
+    <key name="font-dpi" type="d"><default>0</default></key>
+  </schema>
+
+  <!-- Desktop sounds: the sound pack, and whether they play at all. -->
+  <schema id="org.sona.desktop.sound" path="/org/sona/desktop/sound/">
+    <key name="theme-name" type="s"><default>'oxygen'</default></key>
+    <key name="event-sounds" type="b"><default>true</default></key>
+    <key name="input-feedback-sounds" type="b"><default>false</default></key>
+  </schema>
+
+  <schema id="org.sona.desktop.keyboard" path="/org/sona/desktop/keyboard/">
+    <key name="repeat" type="b"><default>true</default></key>
+    <key name="rate" type="i"><default>30</default></key>
+    <key name="delay" type="i"><default>500</default></key>
+    <!-- More keyboard layouts than the system's one (System, in Sona
+         Manager), for someone who switches between them, written as MATE
+         wrote them: "us", or "de" and the variant after a tab. Empty:
+         the system's layout, untouched. -->
+    <key name="layouts" type="as"><default>[]</default></key>
+    <key name="options" type="as"><default>[]</default></key>
+    <!-- What Num Lock is set to at log in. "unknown" leaves it alone. -->
+    <key name="numlock-state" enum="org.sona.desktop.NumLock"><default>'off'</default></key>
+  </schema>
+
+  <!-- Typing help: sticky keys, slow keys, bounce keys, mouse keys. -->
+  <schema id="org.sona.desktop.typing-help" path="/org/sona/desktop/typing-help/">
+    <key name="stickykeys-enable" type="b"><default>false</default></key>
+    <key name="stickykeys-latch-to-lock" type="b"><default>true</default></key>
+    <key name="slowkeys-enable" type="b"><default>false</default></key>
+    <key name="slowkeys-delay" type="i"><default>300</default></key>
+    <key name="bouncekeys-enable" type="b"><default>false</default></key>
+    <key name="bouncekeys-delay" type="i"><default>300</default></key>
+    <key name="togglekeys-enable" type="b"><default>false</default></key>
+    <key name="mousekeys-enable" type="b"><default>false</default></key>
+    <key name="mousekeys-max-speed" type="i"><default>10</default></key>
+    <key name="mousekeys-accel-time" type="i"><default>300</default></key>
+    <key name="mousekeys-init-delay" type="i"><default>300</default></key>
+  </schema>
+
+  <schema id="org.sona.desktop.mouse" path="/org/sona/desktop/mouse/">
+    <key name="left-handed" type="b"><default>false</default></key>
+    <key name="motion-acceleration" type="d"><default>-1</default></key>
+    <key name="motion-threshold" type="i"><default>-1</default></key>
+    <key name="drag-threshold" type="i"><default>8</default></key>
+    <key name="double-click" type="i"><default>400</default></key>
+    <key name="middle-button-enabled" type="b"><default>true</default></key>
+    <key name="locate-pointer" type="b"><default>false</default></key>
+    <key name="cursor-theme" type="s"><default>''</default></key>
+    <key name="cursor-size" type="i"><default>24</default></key>
+  </schema>
+
+  <schema id="org.sona.desktop.touchpad" path="/org/sona/desktop/touchpad/">
+    <key name="touchpad-enabled" type="b"><default>true</default></key>
+    <key name="disable-while-typing" type="b"><default>false</default></key>
+    <key name="tap-to-click" type="b"><default>false</default></key>
+    <key name="vertical-edge-scrolling" type="b"><default>true</default></key>
+    <key name="horizontal-edge-scrolling" type="b"><default>false</default></key>
+    <key name="vertical-two-finger-scrolling" type="b"><default>true</default></key>
+    <key name="horizontal-two-finger-scrolling" type="b"><default>false</default></key>
+    <key name="natural-scroll" type="b"><default>false</default></key>
+    <key name="two-finger-click" type="i"><default>0</default></key>
+    <key name="three-finger-click" type="i"><default>0</default></key>
+    <key name="tap-button-one-finger" type="i"><default>1</default></key>
+    <key name="tap-button-two-finger" type="i"><default>3</default></key>
+    <key name="tap-button-three-finger" type="i"><default>2</default></key>
+    <key name="left-handed" enum="org.sona.desktop.Handedness"><default>'mouse'</default></key>
+    <key name="motion-acceleration" type="d"><default>-1</default></key>
+    <key name="motion-threshold" type="i"><default>-1</default></key>
+  </schema>
+
+  <!-- Power: the lid, the power button, and sleeping when not in use. -->
+  <schema id="org.sona.desktop.power" path="/org/sona/desktop/power/">
+    <key name="button-power" enum="org.sona.desktop.PowerAction"><default>'interactive'</default></key>
+    <key name="button-lid-battery" enum="org.sona.desktop.PowerAction"><default>'suspend'</default></key>
+    <key name="button-lid-ac" enum="org.sona.desktop.PowerAction"><default>'suspend'</default></key>
+    <key name="sleep-computer-battery" type="i"><default>0</default></key>
+    <key name="sleep-computer-ac" type="i"><default>0</default></key>
+    <key name="sleep-display-battery" type="i"><default>600</default></key>
+    <key name="sleep-display-ac" type="i"><default>1800</default></key>
+    <!-- When the battery is nearly empty (percentage-action). -->
+    <key name="action-critical-battery" enum="org.sona.desktop.PowerAction"><default>'hibernate'</default></key>
+    <key name="percentage-low" type="i"><default>10</default></key>
+    <key name="percentage-critical" type="i"><default>3</default></key>
+    <key name="percentage-action" type="i"><default>2</default></key>
+  </schema>
+
+  <!-- The screen lock. Off unless someone switches it on: a locked screen
+       says nothing, and has to be unlocked blind. -->
+  <schema id="org.sona.desktop.lock" path="/org/sona/desktop/lock/">
+    <key name="enabled" type="b"><default>false</default></key>
+    <!-- Minutes without a key or the mouse before the screen locks. -->
+    <key name="idle-minutes" type="i"><default>5</default></key>
+    <!-- Lock when the computer goes to sleep. -->
+    <key name="on-sleep" type="b"><default>false</default></key>
+  </schema>
+</schemalist>

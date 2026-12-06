@@ -1,28 +1,28 @@
 # home.nix: your own settings, looked after by Home Manager.
 #
 # configuration.nix sets up the whole computer. This file sets up your own
-# account: your MATE settings, the XP look, the sound packs, and what plays
-# when you log in and out or plug in a USB device. It is applied every time you run nixos-rebuild, so a
-# new computer gets the same desktop as the old one.
+# account: the desktop's settings, the sound packs, and what plays when
+# you log in and out or plug in a USB device. It is applied every time you
+# run nixos-rebuild, so a new computer gets the same desktop as the old one.
 #
-# MATE keeps its settings in a settings store called dconf. Each group below
-# under "dconf.settings" is one folder of that store. You can still change
-# settings in MATE's Control Center as normal, but the ones written here go
-# back to these values at the next rebuild. To keep a change for good, change
-# it here instead.
+# The desktop keeps its settings in a settings store called dconf. Each
+# group below under "dconf.settings" is one folder of that store. The ones
+# written here go back to these values at the next rebuild. To keep a
+# change for good, change it here instead.
 #
 # What is a matter of taste is not written there: the look of the desktop,
-# the screensaver and screen lock, Num Lock, and the sounds. Those are set
-# once for a new account ("desktopDefaults" and "soundPackDefault" further
-# down) and then left alone, so what someone chose stays through updates.
+# the screen lock, Num Lock, the sounds, the keyboard and mouse. Those are
+# Sona's own settings (sona-tools/org.sona.desktop.gschema.xml says where
+# a new account starts), changed in Sona Manager, and no update touches
+# what someone chose.
 
 { pkgs, lib, ... }:
 
 let
   xp = pkgs.callPackage ./xp-theme.nix { };
 
-  # sona-sounds plays the sounds MATE does not play by itself (log in, log
-  # out, USB devices), from the sound pack chosen in Sound Preferences.
+  # sona-sounds plays the desktop's sounds (log in, log out, USB devices,
+  # windows), from the sound pack chosen in Sona Manager's Sound category.
   sona-sounds = pkgs.writeShellScriptBin "sona-sounds" ''
     export SONA_SOUND_PLAYER=${pkgs.pulseaudio}/bin/paplay
     export SONA_DCONF=${pkgs.dconf}/bin/dconf
@@ -91,22 +91,6 @@ in
   home.packages = [ sona-sounds ] ++ soundPacks;
 
   dconf.settings = {
-    # ===== Accessibility =====
-
-    # The XP look is not here: it is where a new account starts, and after
-    # that the look is the person's own choice (desktopDefaults below).
-    "org/mate/desktop/interface" = {
-      # Keeps programs readable by screen readers.
-      accessibility = true;
-    };
-
-    # ===== Sounds =====
-
-    # The sound pack, event sounds and click sounds aren't set here, so
-    # what you choose in Sona Manager's Sound category stays chosen. New
-    # accounts start with Oxygen and event sounds on (soundPackDefault
-    # below); click sounds stay off, MATE's default.
-
     # ===== Screen readers =====
 
     # Programs made for GNOME check these. Accessibility on, and Orca does
@@ -119,15 +103,34 @@ in
       screen-reader-enabled = false;
     };
 
-    # ===== Your MATE settings from Arch =====
+    # ===== Keys =====
 
-    # Control+Alt+T opens a terminal, Terminator (below). Control+Alt+N
-    # starts the screen reader, as it starts NVDA on Windows: if it was
-    # closed it comes back, and if it is running it restarts. That is Linda, unless you
-    # chose another (sona-reader, reader.nix).
-    # The terminal MATE opens: with Control+Alt+T, "Open in Terminal" in
-    # the file manager, and the menu. Terminator, not MATE Terminal
-    # (sona.nix). -x runs a command in it.
+    # Sona's keys (Control+Alt+T, Control+Alt+N and the rest) are listed
+    # in sona-desktop.nix. These are the window manager's own.
+    "org/gnome/desktop/wm/keybindings" = {
+      # Alt+F1 and Alt+F2 are let go of here, so that they reach Sona's
+      # keys: the Sona Main Menu and the Run window.
+      panel-main-menu = lib.hm.gvariant.mkEmptyArray lib.hm.gvariant.type.string;
+      panel-run-dialog = lib.hm.gvariant.mkEmptyArray lib.hm.gvariant.type.string;
+      # Super+D (Windows+D): show the desktop, as on Windows.
+      # Control+Alt+D does the same.
+      show-desktop = [ "<Super>d" "<Primary><Alt>d" ];
+    };
+
+    # ===== For the desktop that is still running during the update =====
+
+    # The update that brings the Sona desktop is installed while the
+    # person is still in MATE, and MATE stays on the screen until they
+    # restart. These are MATE's settings as Sona always wrote them. They
+    # are kept here for now for one reason: taking them out would make
+    # Home Manager clear them at once, and then, in that still-running
+    # MATE, the Super key would no longer open the menu and Control+Alt+N
+    # would no longer start the screen reader. The Sona desktop does not
+    # read them. They can go in a later version, when every computer has
+    # restarted into the Sona desktop.
+    "org/mate/desktop/interface" = {
+      accessibility = true;
+    };
     "org/mate/desktop/applications/terminal" = {
       exec = "terminator";
       exec-arg = "-x";
@@ -135,25 +138,11 @@ in
     "org/mate/marco/global-keybindings" = {
       run-command-terminal = "<Primary><Alt>t";
       run-command-1 = "<Primary><Alt>n";
-      # Alt+Shift+D: dictation. Press it, talk, and press it again; what
-      # you said is typed into the window you are in.
       run-command-2 = "<Alt><Shift>d";
-      # Control+Alt+K: the Talking Clock says the time and date.
       run-command-3 = "<Primary><Alt>k";
-      # Super+Space: the Sona Main Menu. A tap of the Super (Windows) key
-      # alone does the same (xcape, sona-tools.nix).
       run-command-4 = "<Mod4>space";
-      # Control+Alt+S: the next sound output, said through it. For when
-      # speech went to a sound card you can't hear. (run-command-5 is
-      # left for Sona Manager's Main Menu category, which gives it Alt+F1.)
       run-command-6 = "<Primary><Alt>s";
-      # Control+Alt+H: Get Support. Sona Manager opens on that category,
-      # with every way of getting help from a person. Without a screen
-      # reader running, or pressed twice, Sona Assist opens instead,
-      # speaking by itself, so it works when the screen reader doesn't.
       run-command-7 = "<Primary><Alt>h";
-      # Super+D (Windows+D): show the desktop, as on Windows. MATE's own
-      # key for it is Control+Alt+D.
       show-desktop = "<Mod4>d";
     };
     "org/mate/marco/keybinding-commands" = {
@@ -164,36 +153,30 @@ in
       command-6 = "sona-sound next";
       command-7 = "sona support-key";
     };
-    # Control+Alt+E opens email, Control+Alt+W the web browser and
-    # Control+Shift+Alt+H your home folder.
     "org/mate/settings-daemon/plugins/media-keys" = {
       email = "<Primary><Alt>e";
       www = "<Primary><Alt>w";
       home = "<Primary><Shift><Alt>h";
     };
-    # No screensaver, no screen lock and Num Lock off are where a new
-    # account starts, not rules (desktopDefaults below).
-
-    # ===== Log out, restart and shut down =====
-    # Make sure nothing has hidden Log Out, Switch User or Shut Down from
-    # the menu, the Alt+F4 desktop dialog or Ctrl+Alt+Delete. These go back
-    # on at every update, in case a setting got changed by mistake.
     "org/mate/lockdown" = {
       disable-log-out = false;
       disable-user-switching = false;
       disable-lock-screen = false;
       disable-command-line = false;
     };
+    "org/mate/session" = {
+      logout-prompt = true;
+    };
+
+    # ===== Log out, restart and shut down =====
+    # Make sure nothing has hidden Log Out, Switch User or the command
+    # line from programs that ask. These go back on at every update, in
+    # case a setting got changed by mistake.
     "org/gnome/desktop/lockdown" = {
       disable-log-out = false;
       disable-user-switching = false;
       disable-lock-screen = false;
       disable-command-line = false;
-    };
-    # Ask before logging out or shutting down, so the dialog with Shut Down
-    # and Restart comes up.
-    "org/mate/session" = {
-      logout-prompt = true;
     };
   };
 
@@ -261,32 +244,16 @@ in
   # ===== The menu =====
 
   # Sona Manager's tabs have their own menu entries (sona-tools.nix). These
-  # MATE entries do the same jobs, so they are hidden from the menu to
-  # avoid two of each. They still work if started another way (the volume
-  # icon on the panel still opens MATE's sound settings).
+  # entries do the same jobs, so they are hidden from the menu to avoid
+  # two of each. They still work if started another way.
   xdg.dataFile = lib.genAttrs
     (map (id: "applications/${id}.desktop") [
-      "mate-volume-control"       # Sound: Sona's Sound tab
       "system-config-printer"     # Print Settings: Printers and Scanners
       "cups"                      # Manage Printing (a web page): the same
-      "mate-session-properties"   # Startup Applications: Startup Programs
-      "mate-system-info"          # System Information: Sona's System tab
       "blueman-manager"           # Bluetooth Manager: Sona's Bluetooth tab
       "blueman-adapters"          # Bluetooth Adapters: the same tab
-      "mate-power-preferences"    # Power Management: Sona's Power tab
-      "mate-default-applications-properties" # Preferred Applications: Default Programs
-      "mate-display-properties"   # Displays: Sona's Display tab
-      "mate-keyboard"             # Keyboard: Keyboard and Mouse
-      "mate-settings-mouse"       # Mouse: Keyboard and Mouse
-      "mate-time-admin"           # Time And Date: the System tab's time zone; the
-                                  # clock sets itself from the internet
-      "mate-about-me"             # About Me: Accounts, and Sign-in and Security
-      "mate-at-properties"        # Assistive Technologies: switching these off
-                                  # can stop Linda reading programs
-      "mate-screensaver-preferences" # Screensaver: Sona keeps it off
-      "mate-network-properties"   # Network Proxy: rarely needed
-      "mate-notification-properties" # Popup Notifications: only where they appear
-      "mozo"                      # Main Menu: the menu editor, hard to use
+      "thunar-settings"           # File Manager Settings: in Thunar's Edit menu
+      "thunar-bulk-rename"        # Bulk Rename: in Thunar, on several files
     ])
     (path: {
       text = ''
@@ -318,60 +285,55 @@ in
     export GIO_USE_VFS=local
   '';
 
-  # ===== The look, the screen lock and Num Lock: set once, then yours =====
+  # ===== Settings carried over from MATE =====
 
-  # A new account starts with the Windows XP look (Luna for buttons, menus,
-  # window borders and title bars, and the XP icons), no screensaver, no
-  # screen lock, and Num Lock off. These are starting points. Once an
-  # account has a value for one of them it is left alone, so a look someone
-  # chose (a high-contrast theme, for someone with low vision), a screen
-  # lock they switched on, or Num Lock left on stays through every update.
+  # Sona used to run inside MATE and kept people's choices in MATE's
+  # settings: the look, the sound pack and Event sounds, the keyboard,
+  # mouse and touchpad, the power settings, the screen lock, Num Lock, and
+  # keys they made themselves. The first time this runs for an account,
+  # each of those is copied to Sona's own setting of the same meaning
+  # (sona-settings carry-over), so nobody's desktop changes by the change
+  # of desktop. Only once: after that, Sona's settings are the person's.
   #
-  # They used to be written at every update, which put Sona's choices back
-  # over the person's own. The first update after that stopped, Home
-  # Manager clears them (it clears whatever it no longer writes). So what
-  # each one is gets remembered before Home Manager's step and put back
-  # after it: nobody's desktop changes by the change itself, not even for
-  # someone who had just picked another look.
-  home.activation.desktopRemember = lib.hm.dag.entryBefore [ "dconfSettings" ] ''
-    declare -A sonaWas=()
-    for key in \
-        /org/mate/desktop/interface/gtk-theme \
-        /org/mate/desktop/interface/icon-theme \
-        /org/mate/marco/general/theme \
-        /org/mate/screensaver/idle-activation-enabled \
-        /org/mate/screensaver/lock-enabled \
-        /org/mate/desktop/peripherals/keyboard/numlock-state; do
-      sonaWas[$key]=$(${sona-dconf} read "$key")
-    done
-  '';
-  home.activation.desktopDefaults = lib.hm.dag.entryAfter [ "dconfSettings" ] ''
-    # once KEY VALUE: if KEY has no value, give it the one it had before
-    # this update, or else VALUE, where a new account starts.
-    once() {
-      ${sona-dconf} default "$1" "''${sonaWas[$1]:-$2}"
-    }
-    once /org/mate/desktop/interface/gtk-theme "'Windows XP Luna'"
-    once /org/mate/desktop/interface/icon-theme "'Windows XP'"
-    # Marco is MATE's window manager.
-    once /org/mate/marco/general/theme "'Windows XP Luna'"
-    once /org/mate/screensaver/idle-activation-enabled false
-    once /org/mate/screensaver/lock-enabled false
-    once /org/mate/desktop/peripherals/keyboard/numlock-state "'off'"
-    unset -f once
-    unset sonaWas
+  # Like sona-dconf above: the file helpers are off, there is a time
+  # limit, and what it prints is not waited for.
+  home.activation.carryOverFromMate = lib.hm.dag.entryAfter [ "dconfSettings" ] ''
+    marker="''${XDG_STATE_HOME:-$HOME/.local/state}/sona/carried-over-from-mate"
+    if [ ! -e "$marker" ] && [ -x /run/current-system/sw/bin/sona-settings ]; then
+      if GIO_USE_VFS=local ${pkgs.coreutils}/bin/timeout 120 \
+          /run/current-system/sw/bin/sona-settings carry-over > /dev/null 2>&1 < /dev/null; then
+        ${pkgs.coreutils}/bin/mkdir -p "''${marker%/*}"
+        : > "$marker"
+      fi
+    fi
   '';
 
-  # A new account starts with the Oxygen sound pack. Once a pack is picked,
-  # it is left alone, even by rebuilds.
-  home.activation.soundPackDefault = lib.hm.dag.entryAfter [ "dconfSettings" ] ''
-    ${sona-dconf} default /org/mate/desktop/sound/theme-name "'oxygen'"
-    # Event sounds start on (MATE's own default is off). Once someone
-    # switches them off in Sona Manager's Sound category, that stays.
-    ${sona-dconf} default /org/mate/desktop/sound/event-sounds true
+  # Where a new account's windows start: the title bar's buttons where
+  # MATE had them (menu on the left; minimize, maximize and close on the
+  # right) and its font. Set once, then left alone.
+  home.activation.windowDefaults = lib.hm.dag.entryAfter [ "carryOverFromMate" ] ''
+    ${sona-dconf} default /org/gnome/desktop/wm/preferences/button-layout "'menu:minimize,maximize,close'"
+    ${sona-dconf} default /org/gnome/desktop/wm/preferences/titlebar-font "'Sans Bold 10'"
   '';
 
-  # The log in sound. This makes a MATE startup entry.
+  # Thunar, the file manager, starts in its list view (one file on a line,
+  # which a screen reader reads best) for an account that has not set it
+  # up yet. After that the view is the person's own choice.
+  home.activation.fileManagerDefaults = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    thunar="''${XDG_CONFIG_HOME:-$HOME/.config}/xfce4/xfconf/xfce-perchannel-xml/thunar.xml"
+    if [ ! -e "$thunar" ]; then
+      ${pkgs.coreutils}/bin/mkdir -p "''${thunar%/*}"
+      {
+        echo '<?xml version="1.0" encoding="UTF-8"?>'
+        echo '<channel name="thunar" version="1.0">'
+        echo '  <property name="default-view" type="string" value="ThunarDetailsView"/>'
+        echo '  <property name="last-view" type="string" value="ThunarDetailsView"/>'
+        echo '</channel>'
+      } > "$thunar"
+    fi
+  '';
+
+  # The log in sound. This makes a startup entry.
   xdg.configFile."autostart/sona-login-sound.desktop".text = ''
     [Desktop Entry]
     Type=Application
@@ -381,8 +343,8 @@ in
   '';
 
   # USB device sounds, and the log out sound when you log out, restart or
-  # shut down. sona-sounds asks the MATE session to tell it when the session
-  # is about to end and plays the sound then, before the sound system stops.
+  # shut down. sona-sounds asks the session to tell it when the session is
+  # about to end and plays the sound then, before the sound system stops.
   # (A service that played it as it was stopped came too late: by then the
   # sound system was already gone.)
   xdg.configFile."autostart/sona-sounds.desktop".text = ''
@@ -391,7 +353,7 @@ in
     Name=Desktop sounds
     Exec=${sona-sounds}/bin/sona-sounds session
     NoDisplay=true
-    X-MATE-AutoRestart=true
+    X-Sona-AutoRestart=true
   '';
 
   # The Home Manager release this file was first written for. Like

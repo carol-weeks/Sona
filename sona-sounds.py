@@ -1,5 +1,5 @@
-# sona-sounds.py: the desktop sounds MATE does not play by itself, from the
-# sound pack chosen in MATE's Sound Preferences (Sound Theme).
+# sona-sounds.py: the desktop's sounds, from the sound pack chosen in Sona
+# Manager's Sound category (Sound pack).
 #
 #   sona-sounds play EVENT...   play the first of these sounds the pack has
 #   sona-sounds login           the log in sound
@@ -8,8 +8,8 @@
 #                               pulled out, and the log out sound when you log
 #                               out, restart or shut down
 #
-# MATE's power manager already plays the power cable and battery sounds, and
-# MATE itself the window and error sounds, so those are not played here.
+# The power cable and battery sounds are played by sona-settings, through
+# "sona-sounds play".
 #
 # Event names are the standard Linux ones (desktop-login, device-added...).
 # A pack that has no sound for an event falls back to the pack it is based
@@ -30,16 +30,21 @@ LOGIN = ["desktop-login", "service-login", "system-bootup"]
 LOGOUT = ["desktop-logout", "desktop-logoff", "service-logout", "system-shutdown"]
 
 
+# Where an account that has chosen nothing starts (the same as in
+# sona-tools/org.sona.desktop.gschema.xml).
+STARTS_AS = {"theme-name": "oxygen", "event-sounds": "true"}
+
+
 def setting(key):
-	"""A value from MATE's sound settings, or None."""
+	"""A value from the desktop's sound settings (org.sona.desktop.sound)."""
 	try:
 		out = subprocess.run(
-			[DCONF, "read", f"/org/mate/desktop/sound/{key}"],
+			[DCONF, "read", f"/org/sona/desktop/sound/{key}"],
 			capture_output=True, text=True, timeout=5,
 		).stdout.strip()
 	except Exception:
-		return None
-	return out.strip("'") if out else None
+		out = ""
+	return out.strip("'") if out else STARTS_AS.get(key)
 
 
 def soundDirs():
@@ -217,10 +222,10 @@ def session():
 		print(f"sona-sounds: no window sounds: {e}", file=sys.stderr)
 
 	# ----- Log out, restart and shut down -----
-	# Signed up with the MATE session as a program that wants to know when
-	# the session ends. MATE asks such programs before anything is stopped,
-	# so the sound plays while the sound system still works, and MATE waits
-	# for it to finish.
+	# Signed up with the session (sona-session) as a program that wants to
+	# know when the session ends. The session asks such programs before
+	# anything is stopped, so the sound plays while the sound system still
+	# works, and the session waits for it to finish.
 	try:
 		bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 
@@ -236,8 +241,8 @@ def session():
 				GLib.Variant("(ss)", ("sona-sounds", startupId)),
 			).unpack()[0]
 
-		# MATE gives a program it starts an ID to sign up with. Started some
-		# other way, the ID may be another program's, so sign up without one.
+		# The session gives a program it starts an ID to sign up with. Started
+		# some other way, the ID may be another program's, so sign up without one.
 		try:
 			client = register(os.environ.get("DESKTOP_AUTOSTART_ID", ""))
 		except GLib.Error:

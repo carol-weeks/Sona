@@ -6,7 +6,7 @@
 #   - the Windows XP icons, also from B00merang
 #   - the real Windows XP sounds, from archive.org (the same download your
 #     Arch XP kit used)
-# home.nix then tells MATE to use them.
+# They are where a new account's look starts (org.sona.desktop.gschema.xml).
 
 {
   lib,
@@ -40,7 +40,7 @@ let
   };
 
   # Which XP sound plays for which desktop event. The names on the left are
-  # the standard Linux event names that MATE and other programs ask for; the
+  # the standard Linux event names that the desktop and programs ask for; the
   # names on the right are the XP sound files.
   soundMap = {
     "desktop-login" = "Windows XP Startup";
