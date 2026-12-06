@@ -7,6 +7,17 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 6, 2026
+----------------
+
+- If you are ever logged out without being logged straight back in (a
+  program asked for it, say), you now end up at the text console, where
+  Fenrir reads the login, instead of the login screen, which says
+  nothing. Log in there and type start-sona to get your desktop back.
+  Restarting the computer also brings it back, and logs you in
+  automatically as always.
+
+
 December 5, 2026
 ----------------
 

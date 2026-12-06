@@ -23,7 +23,9 @@
 #   - A USB stick is made ready when plugged in, said aloud, and removed
 #     safely from the Desktop.
 #   - The Claude Code Window opens, and the screen reader reads it.
-#   - Logging out ends the desktop.
+#   - Log out logs straight back in. A log out that doesn't come back
+#     ends at the text console, where Fenrir talks, and start-sona there,
+#     or the next start of the computer, logs in by itself again.
 #   - Fenrir, the screen reader for the text consoles, is running.
 #   - Sona Manager's commands work, and its window opens.
 #
@@ -447,7 +449,50 @@ with subtest("Logging out to finish an update logs straight back in"):
     machine.wait_until_succeeds("pgrep -u sona -f 'bin/[.]?metacity'", timeout=120)
     machine.succeed("systemctl is-active display-manager.service")
 
-with subtest("Logging out ends the desktop"):
+SESSION = "pgrep -u sona -f 'bin/[.]?sona-session'"
+METACITY = "pgrep -u sona -f 'bin/[.]?metacity'"
+
+with subtest("A log out that doesn't come back ends at the text console, which talks"):
+    # The login screen doesn't talk and Linda can't read it, so a log out
+    # that doesn't log straight back in (here, one a program asks for)
+    # must end where Fenrir reads the login.
     machine.succeed(person("sona-session logout"))
-    machine.wait_until_fails("pgrep -u sona -f 'bin/[.]?sona-session'", timeout=60)
-    machine.wait_until_fails("pgrep -u sona -f 'bin/[.]?metacity'", timeout=30)
+    machine.wait_until_fails(SESSION, timeout=60)
+    machine.wait_until_fails(METACITY, timeout=30)
+    machine.wait_until_fails("systemctl is-active display-manager.service", timeout=60)
+    machine.wait_for_unit("autovt@tty1.service", timeout=60)
+    machine.wait_until_tty_matches("1", "login: ", timeout=60)
+    # Fenrir's voice uses the person's sound server: it must still be
+    # there once logging out is long over.
+    machine.sleep(15)
+    machine.succeed("systemctl is-active user@1000.service")
+    machine.wait_for_unit("fenrir.service", timeout=60)
+    record("console")
+    machine.send_key("ctrl-alt-f2")
+    machine.sleep(4)
+    machine.send_key("ctrl-alt-f1")
+    machine.sleep(4)
+    assert heard("console") > HEARD, "Fenrir said nothing at the text console after logging out."
+
+with subtest("start-sona at that console logs straight back in"):
+    machine.succeed("echo sona:sona | chpasswd")
+    machine.send_chars("sona\n")
+    machine.wait_until_tty_matches("1", "Password: ", timeout=30)
+    machine.send_chars("sona\n")
+    machine.wait_until_tty_matches("1", "start-sona", timeout=30)
+    machine.send_chars("start-sona\n")
+    machine.wait_until_succeeds(SESSION, timeout=120)
+    machine.wait_until_succeeds(METACITY, timeout=120)
+    machine.succeed("systemctl is-active display-manager.service")
+
+with subtest("After a log out to the console, the next start logs in by itself"):
+    machine.sleep(10)
+    machine.succeed(person("sona-session logout"))
+    machine.wait_until_fails("systemctl is-active display-manager.service", timeout=60)
+    # (Shut down and start again: the test's own restart presses
+    # Control+Alt+Delete, which does nothing while Fenrir holds the keyboard.)
+    machine.shutdown()
+    machine.start()
+    machine.wait_for_unit("display-manager.service", timeout=180)
+    machine.wait_until_succeeds(SESSION, timeout=180)
+    machine.wait_until_succeeds(METACITY, timeout=120)
