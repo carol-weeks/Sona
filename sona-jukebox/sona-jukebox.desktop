@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sona Jukebox
+GenericName=Shared Listening Room
+Comment=Play the same music, podcasts and radio on every computer at home, together
+Exec=sona-jukebox
+Icon=multimedia-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=jukebox;party;listen;together;sync;queue;soundboard;sound board;radio;podcast;music;

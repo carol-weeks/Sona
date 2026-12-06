@@ -181,6 +181,9 @@ let
   # code lives in Sona, in the talking-maps folder; package.nix there says
   # how it is built.
   talking-maps-app = pkgs.callPackage ./talking-maps/package.nix { };
+  # Sona Jukebox: a listening room shared by the computers in a home. Its
+  # code is in the sona-jukebox folder.
+  sona-jukebox-app = pkgs.callPackage ./sona-jukebox/package.nix { };
 
   # GitHub Notifier (github.com/chasecichorz/github-notifier), a helper
   # that runs in the background from login. For someone signed in to
@@ -242,6 +245,13 @@ in
 
   # NetworkManager: Sona Manager's Network category, and nmcli.
   networking.networkmanager.enable = true;
+
+  # Sona Jukebox: other computers at home find a room (47830 and 47832),
+  # join it (47830) and fetch its songs and sounds (47831). Nothing
+  # listens on these until someone hosts a room, and joining needs the
+  # room's code.
+  networking.firewall.allowedTCPPorts = [ 47830 47831 ];
+  networking.firewall.allowedUDPPorts = [ 47830 47832 ];
 
   # The Wi-Fi country, from the time zone (America/Chicago is the US), set
   # at startup. Without it Wi-Fi starts out in a careful worldwide mode
@@ -668,6 +678,7 @@ in
     postroom-mail
     sona-media-center-app
     talking-maps-app
+    sona-jukebox-app
     github-notifier-app
     sona-dictate
     sona-reader
@@ -709,6 +720,9 @@ in
     # rain, sunny days, severe weather and traffic
     # (the talking-maps folder).
     talking-maps-app
+    # Sona Jukebox: every computer at home plays the same queue together
+    # (the sona-jukebox folder).
+    sona-jukebox-app
     # GitHub Notifier, in the background, for people who use GitHub.
     github-notifier-app
     # Opening a Windows program in the file manager runs it with Wine.
