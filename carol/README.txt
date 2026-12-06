@@ -3,8 +3,8 @@ Carol's programs
 
 Carol, a Sona user, wrote these three programs for people who use a
 screen reader, and asked for them to come with Sona. They are hers;
-Sona only packages them. Her license is still to come: see
-LICENSE-PENDING.txt.
+Sona only packages them. They are under the GNU General Public License,
+version 3 (LICENSE in this folder).
 
 - lifepulse-atlas: LifePulse Atlas, a life simulation game (Games).
 - storyshelf: Story Shelf, to write, read aloud and publish stories,

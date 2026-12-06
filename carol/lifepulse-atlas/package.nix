@@ -33,6 +33,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
+    license = lib.licenses.gpl3Only;
     description = "Accessible life simulation game: jobs, school, the DMV, marriage and family";
     mainProgram = "lifepulse-atlas";
     platforms = lib.platforms.linux;

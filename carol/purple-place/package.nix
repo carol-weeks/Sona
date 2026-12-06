@@ -32,6 +32,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
+    license = lib.licenses.gpl3Only;
     description = "Three accessible games in one window: Memory Match, Dress Up Shop and Cupcake Corner";
     mainProgram = "purple-place";
     platforms = lib.platforms.linux;

@@ -33,6 +33,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
+    license = lib.licenses.gpl3Only;
     description = "Accessible program to write, read aloud and publish stories, poems and novels";
     mainProgram = "storyshelf";
     platforms = lib.platforms.linux;
