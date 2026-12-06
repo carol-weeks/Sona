@@ -10,6 +10,11 @@ says.
 December 6, 2026
 ----------------
 
+- Windows games and programs in Wine can run smoother: Sona now switches
+  on the Linux kernel's ntsync, which Wine uses by itself to let a
+  program's parts wait for each other faster. Nothing to set up; it
+  takes effect after the next restart.
+
 - Braille displays work. Before, Linda showed nothing on a braille
   display: BRLTTY, which drives the display, turned Linda away, and a
   Bluetooth display was never used at all. Now a USB display works as

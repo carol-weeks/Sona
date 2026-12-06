@@ -520,6 +520,12 @@ in
   # Lets PipeWire run at high priority, so sound doesn't crackle.
   security.rtkit.enable = true;
 
+  # ntsync: the kernel's help for Windows programs in Wine. Wine uses it by
+  # itself when /dev/ntsync is there, so games and other Windows programs
+  # wait for each other faster and stutter less. Without Wine it does
+  # nothing.
+  boot.kernelModules = [ "ntsync" ];
+
   # ===== Graphics =====
 
   # Graphics support, plus 32-bit graphics for Wine.
