@@ -7,7 +7,7 @@ made for blind people using a screen reader. It is laid out like Sona
 Manager, so it works well with the Linda screen reader.
 
 Sona Media Center isn't made by, or connected with, iHeartMedia, TuneIn,
-Pandora, YouTube or Google.
+Pandora, YouTube, Google or Apple.
 
 ## What it does
 
@@ -81,6 +81,17 @@ Pandora, YouTube or Google.
   folder, as Artist, then Album. You sign in at bandcamp.com in your web
   browser, and Sona Media Center takes that sign in (its "identity"
   cookie only) from the browser.
+- Apple Music: search Apple Music's catalogue for songs, albums and
+  artists, with no account. Enter plays a song's 30-second preview, or
+  opens an album or an artist. Copy link (Control+C in the list) copies
+  the Apple Music address; Open in Apple Music opens it in your web
+  browser, where you sign in to hear all of it. Nothing from Apple Music
+  is downloaded. For testing, SONA_ITUNES_URL points the search elsewhere.
+- Convert Music: change your own music files (FLAC, MP3, M4A, WAV and so
+  on) to MP3, M4A (AAC), FLAC, Opus, Ogg Vorbis or WAV, at the quality you
+  choose, next to each file or in the Converted folder in your Music
+  folder. The song names and, in MP3, M4A and FLAC, the cover picture are
+  kept. Files with copy protection can't be converted.
 - Play an Address (Control+O): any radio stream, or a page yt-dlp can
   play the sound of. Control+Shift+C copies the address of what is
   playing. A station that drops after playing a while is connected again
@@ -133,6 +144,8 @@ The window has a list of categories on the left and a page for each.
   Movies, Alt+J Films and Videos, Alt+U Continue Listening, Alt+X
   LibriVox, Alt+W World Radio, Alt+R Internet Archive, Alt+G Recordings,
   Alt+Q Spotify, Alt+Z SiriusXM, Alt+K Bandcamp, Alt+C CD, Alt+L Log.
+  Apple Music and Convert Music have no Alt key (every letter is
+  taken): choose them in the list of categories.
 - Control+O: play an address. Control+Shift+C: copy the address of what
   is playing.
 - Control+R: record the station that is playing, or stop.
@@ -222,6 +235,12 @@ go-between on 127.0.0.1 that fetches the stream's pieces and asks
 SiriusXM for the key that unlocks them, with your session. The steps
 were learnt from sxm-player by yob15662 (Apache 2.0) and stream-providers
 by profullstack (MIT); no code of theirs is copied.
+
+Apple Music is searched with Apple's public search (the iTunes Search
+API, itunes.apple.com/search and /lookup), in the store of the country
+in LANG. Previews play with mpv. Convert Music uses ffprobe to look at a
+file and ffmpeg to convert it, writing a hidden part file that is only
+renamed once it is whole.
 
 Bandcamp purchases are listed with the requests bandcamp.com's own pages
 make (collection_summary and fancollection), and fetched from each
