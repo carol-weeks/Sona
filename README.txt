@@ -298,9 +298,9 @@ settings, keys you made) was carried over.
 - The Desktop (Super+D) is one plain list of what is in your Desktop
   folder, with your home folder and the trash at the top. Enter opens
   the selected one. The Menu key or Shift+F10 shows what else can be
-  done. Delete moves it to the trash, F2 renames it, and a letter jumps
-  to the next name that starts with it. Alt+F4 on the Desktop asks
-  whether to shut down, restart, log out or sleep.
+  done, and has "Shut down, restart or log out" too. Delete moves it
+  to the trash, F2 renames it, and a letter jumps to the next name that
+  starts with it.
 - Files is Thunar. It starts in its list view, one file on a line. Its
   left pane has your folders, the trash, and USB sticks and drives.
 - Notifications are said aloud when they come, and kept. Super+N opens

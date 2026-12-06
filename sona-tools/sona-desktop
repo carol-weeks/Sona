@@ -85,8 +85,8 @@ class Desktop(Gtk.Window):
         self.view.connect("key-press-event", self.key)
         self.view.connect("button-press-event", self.click)
         self.view.connect("popup-menu", lambda *_: self.menu() or True)
-        # The Desktop is never closed: Alt+F4 here asks about leaving, as
-        # it did on MATE's Desktop.
+        # The Desktop is never closed. (Window managers don't offer to
+        # close a desktop; if one ever does, it asks about leaving.)
         self.connect("delete-event", lambda *_: self.leave() or True)
 
         self.folder = Gio.File.new_for_path(desktop_folder())
@@ -128,6 +128,8 @@ class Desktop(Gtk.Window):
     def fill(self):
         self.filling = 0
         keep = self.selected()
+        model, it = self.view.get_selection().get_selected()
+        was_at = model.get_path(it).get_indices()[0] if it else 0
         rows = []
         try:
             children = self.folder.enumerate_children(
@@ -157,8 +159,10 @@ class Desktop(Gtk.Window):
         self.store.append(("Trash", TRASH))
         for row in rows:
             self.store.append(row)
-        # The focus stays on the line it was on, or the first.
-        place = 0
+        # The focus stays on the line it was on. If that one is gone (it
+        # was moved to the trash), it stays at the same place in the
+        # list, on what came after it.
+        place = min(was_at, len(self.store) - 1)
         if keep:
             for i, row in enumerate(self.store):
                 if row[1] == keep[1]:

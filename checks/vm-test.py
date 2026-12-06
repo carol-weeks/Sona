@@ -319,8 +319,18 @@ with subtest("The screen reader reads the Sona desktop's own windows"):
     loud = heard("files")
     assert loud > HEARD, f"The file manager opened and the screen reader said nothing ({loud})."
     said("files-down", "Down", 4, "Down Arrow moved in the file manager's list")
+    # Alt+Tab, held: Tab twice, then let go. Two windows are open (the
+    # text editor and the file manager), so this lands on another window.
+    machine.sleep(2)
+    record("alt-tab")
+    machine.succeed(person("xdotool keydown alt key Tab sleep 3 key Tab sleep 3 keyup alt"))
+    machine.sleep(6)
+    loud = heard("alt-tab")
+    assert loud > HEARD, f"Alt+Tab switched windows and the screen reader said nothing ({loud})."
+    # Closing a window with Alt+F4 lands on another window or the Desktop.
+    said("alt-f4", "alt+F4", 7, "Alt+F4 closed a window")
     for name in ("desktop", "desktop-down", "run-window", "leave-window", "leave-window-tab",
-                 "files", "files-down", "notification", "screen-reader"):
+                 "files", "files-down", "alt-tab", "alt-f4", "notification", "screen-reader"):
         machine.copy_from_machine(f"/tmp/{name}.wav")
 
 with subtest("Fenrir is ready on the text consoles"):
