@@ -54,7 +54,8 @@ What you get
   see below), and Sona Assist (help from a person, see below).
 - More programs: Brave (web browser), Evolution (email, contacts and
   calendar), Thunderbird (email), Spotify, TeamTalk 5, RS Games
-  (accessible online games, under Games in the menu), VLC, Wine with Wine
+  (accessible online games, under Games in the menu), two audio games by
+  Josh (Open Road Trucker and Road Ready, also under Games), VLC, Wine with Wine
   Access (so Windows programs talk with Linda), Steam, VMware
   Workstation, Syncthing, the Terminator terminal, the Onboard on-screen
   keyboard, the AI coding helpers Claude Code and Codex for the terminal,

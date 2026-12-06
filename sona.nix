@@ -8,7 +8,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, postroom, station, github-notifier, ... }:
+{ config, lib, pkgs, linda, postroom, station, github-notifier, open-road-trucker, road-ready, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -200,6 +200,10 @@ let
         $out/etc/xdg/autostart/github-notifier.desktop
     '';
   });
+  # Josh's audio games, from their own GitHub. To bring new versions in:
+  #     nix flake update open-road-trucker road-ready
+  open-road-trucker-game = pkgs.callPackage "${open-road-trucker}/package.nix" { };
+  road-ready-game = pkgs.callPackage "${road-ready}/sona/package.nix" { };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
   # RHVoice with English only: its 8 English voices (Alan, BDL, CLB, Dasha,
@@ -678,6 +682,8 @@ in
     talking-maps-app
     sona-jukebox-app
     github-notifier-app
+    open-road-trucker-game
+    road-ready-game
     sona-dictate
     sona-reader
     sona-assist
@@ -722,6 +728,9 @@ in
     sona-jukebox-app
     # GitHub Notifier, in the background, for people who use GitHub.
     github-notifier-app
+    # Josh's audio games: Open Road Trucker and Road Ready.
+    open-road-trucker-game
+    road-ready-game
     # Opening a Windows program in the file manager runs it with Wine.
     wine-open
     # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's
