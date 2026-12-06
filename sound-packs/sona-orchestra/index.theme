@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Sona Orchestra
+Comment=A small orchestra in your computer: pizzicato, horns, strings and timpani.
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

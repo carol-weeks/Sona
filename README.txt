@@ -28,8 +28,9 @@ What you get
   reader, with the Windows XP look. It has no panel and no icons to
   hunt for: the menu, the Desktop, notifications and the time are each
   one key away (see "The Sona desktop" below).
-- Sound packs to choose from: Oxygen (the default), Windows XP, Ocean, Yaru
-  and freedesktop. Pick one in Sona Manager's Sound category, under Sound
+- Sound packs to choose from: Oxygen (the default), Sona's own five
+  (Coffee House, Arcade, Orchestra, Woodland and Country; see
+  sound-packs/README.txt), Windows XP, Ocean, Yaru and freedesktop. Pick one in Sona Manager's Sound category, under Sound
   pack. The log in, log out and USB plug-in sounds follow your choice. To
   add your own pack, put a sound theme folder in ~/.local/share/sounds.
 - Linda, the screen reader. Linda is NVDA made to run on Linux, with the

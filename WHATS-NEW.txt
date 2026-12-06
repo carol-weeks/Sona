@@ -10,6 +10,14 @@ says.
 December 6, 2026
 ----------------
 
+- Five new sound packs made for Sona: Coffee House (a warm electric
+  piano and a spoon on a cup), Arcade (8-bit game sounds), Orchestra
+  (strings, horns and timpani), Woodland (marimba, wood, water drops and
+  birds) and Country (guitar, banjo, pedal steel, harmonica and a train
+  whistle). In every pack, good news goes up, bad news goes down and a
+  question rises without settling. Choose one in Sona Manager: Sound,
+  then Sound pack. Your current sound pack stays as it is.
+
 - Sona's login screen talks. If you turned automatic login off, your
   computer used to start at a text screen read by Fenrir, where you had
   to type your user name, your password and then start-sona. Now it
