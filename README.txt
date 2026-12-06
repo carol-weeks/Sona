@@ -85,7 +85,7 @@ These work anywhere on the desktop.
   Control+Shift+Alt+H: your home folder.
 - Super+D: the Desktop, where this README and What's new in Sona are.
 - Super+N: the list of notifications. Super+Shift+N says the newest one
-  again.
+  again. Super+Control+N switches "do not disturb" on and off.
 - Alt+Tab: the next window. Alt+F4: close the window. Alt+F2: run a
   command. Alt+F1: the Sona Main Menu, like the Super key.
 - Control+Alt+Delete: shut down, restart, log out or sleep.
@@ -304,11 +304,15 @@ settings, keys you made) was carried over.
 - Files is Thunar. It starts in its list view, one file on a line. Its
   left pane has your folders, the trash, and USB sticks and drives.
 - Notifications are said aloud when they come, and kept. Super+N opens
-  the list: Enter does what the notification offers, Delete removes it.
-  "sona-notify quiet on" in a terminal stops them being said (they are
-  still kept); "sona-notify quiet off" brings them back.
+  the list: Enter does what the notification offers, Tab goes to its
+  other buttons, Delete removes it, Escape closes the list.
+  Super+Control+N (or the Do not disturb box in that window) stops them
+  being said; they are still kept. Press it again to hear them again.
 - A USB stick or drive is ready to use when you plug it in, and Sona
-  says so. It is in Files; it no longer opens a window by itself.
+  says so. It is on the Desktop, after the trash, and in Files; it no
+  longer opens a window by itself. Before you unplug it, press the Menu
+  key on it on the Desktop and choose Safely remove; Sona says when it
+  can be unplugged.
 - There is no panel. The time: Control+Alt+K. Sound, network, Bluetooth
   and the battery: Sona Manager. Open windows: Alt+Tab.
 - The look (theme, icons, window borders, text size) is in Sona

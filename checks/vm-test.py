@@ -20,6 +20,8 @@
 #     Desktop, the settings, the keys, notifications (which must be
 #     spoken), and the window that asks about shutting down.
 #   - Settings a person chose while Sona ran inside MATE are carried over.
+#   - A USB stick is made ready when plugged in, said aloud, and removed
+#     safely from the Desktop.
 #   - Logging out ends the desktop.
 #   - Fenrir, the screen reader for the text consoles, is running.
 #   - Sona Manager's commands work, and its window opens.
@@ -332,6 +334,56 @@ with subtest("The screen reader reads the Sona desktop's own windows"):
     for name in ("desktop", "desktop-down", "run-window", "leave-window", "leave-window-tab",
                  "files", "files-down", "alt-tab", "alt-f4", "notification", "screen-reader"):
         machine.copy_from_machine(f"/tmp/{name}.wav")
+
+with subtest("A USB stick is made ready when plugged in, said aloud, and removed safely"):
+    import tempfile
+    stick = tempfile.mkdtemp() + "/stick.img"
+    with open(stick, "wb") as f:
+        f.truncate(64 * 1024 * 1024)
+
+    def plug(number):
+        machine.send_monitor_command(
+            f"drive_add 0 if=none,id=stick{number},file={stick},format=raw")
+        machine.send_monitor_command(
+            f"device_add usb-storage,bus=usb.0,drive=stick{number},id=plugged{number},removable=on")
+        machine.wait_until_succeeds("lsblk -S -n -o NAME,TRAN | grep -q usb", timeout=60)
+
+    # First the stick is given files and a name, STICK. (A stick that is
+    # empty when it is plugged in is rightly left alone.)
+    plug(1)
+    device = "/dev/" + machine.succeed(
+        "lsblk -S -n -o NAME,TRAN | awk '$2 == \"usb\" { print $1; exit }'").strip()
+    machine.succeed(f"mkfs.ext4 -q -F -L STICK {device} && sync")
+    machine.send_monitor_command("device_del plugged1")
+    machine.wait_until_fails("lsblk -S -n -o NAME,TRAN | grep -q usb", timeout=60)
+    machine.sleep(3)
+    # Now it is plugged in, the way a person does it.
+    record("usb-stick")
+    plug(2)
+    machine.wait_until_succeeds("findmnt -n /run/media/sona/STICK", timeout=60)
+    machine.sleep(10)
+    loud = heard("usb-stick")
+    assert loud > HEARD, f"A USB stick was plugged in and nothing was said ({loud})."
+    # It is on the Desktop, after the home folder and the trash. The Menu
+    # key there offers Safely remove.
+    machine.succeed(person("xdotool key super+d"))
+    machine.sleep(3)
+    machine.succeed(person("xdotool key Home"))
+    machine.succeed(person("xdotool key Down"))
+    machine.succeed(person("xdotool key Down"))
+    machine.sleep(2)
+    record("usb-remove")
+    machine.succeed(person("xdotool key Menu"))
+    machine.sleep(2)
+    machine.succeed(person("xdotool key Down"))
+    machine.succeed(person("xdotool key Down"))
+    machine.succeed(person("xdotool key Return"))
+    machine.wait_until_fails("findmnt -n /run/media/sona/STICK", timeout=60)
+    machine.sleep(8)
+    loud = heard("usb-remove")
+    assert loud > HEARD, f"A USB stick was removed safely and nothing was said ({loud})."
+    machine.copy_from_machine("/tmp/usb-stick.wav")
+    machine.copy_from_machine("/tmp/usb-remove.wav")
 
 with subtest("Fenrir is ready on the text consoles"):
     machine.wait_for_unit("fenrir.service", timeout=120)

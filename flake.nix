@@ -231,6 +231,8 @@
                 "-audiodev none,id=nowhere"
                 "-device intel-hda"
                 "-device hda-output,audiodev=nowhere"
+                # Somewhere to plug a USB stick in, while the test runs.
+                "-device qemu-xhci,id=usb"
               ];
               environment.systemPackages = [
                 # Run a command as the logged-in person, inside their
@@ -301,6 +303,9 @@
             { nativeBuildInputs = [ pkgs.python3 pkgs.python3Packages.pyflakes pkgs.shellcheck ]; }
             ''
               bash ${./checks/programs.sh} ${self}
+              # How notifications are turned into the words that are
+              # spoken and listed (checks/notify-test.py).
+              python3 ${./checks/notify-test.py} ${self}
               touch $out
             '';
           # The installer's hardware detection, tried on made-up computers:

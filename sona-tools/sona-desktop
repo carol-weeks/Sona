@@ -11,13 +11,19 @@ Super+D. Without it the screen reader would have nothing to stand on and
 would say nothing.
 
 Keys in the list:
-    Enter           open the file, folder or program
+    Enter           open the file, folder, program or drive
     Menu key        (or Shift+F10) what can be done with it
     Delete          move it to the trash
     F2              rename it
     F5              read the folder again
     a letter        jump to the next name that starts with it
-The first two lines are always your home folder and the trash.
+The first two lines are always your home folder and the trash. After them
+come the USB sticks and drives that are plugged in.
+
+The Desktop also looks after those drives, as MATE's file manager did: a
+USB stick or drive is made ready to use when it is plugged in (and at log
+in), and that is said aloud, by a notification. "Safely remove" in a
+drive's menu makes it safe to unplug.
 
 MATE's file manager used to draw the Desktop, as a field of icons.
 """
@@ -26,6 +32,7 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 
 import gi
 gi.require_version("Gtk", "3.0")
@@ -33,6 +40,22 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 HOME, TRASH = "home", "trash"
+# A drive's line holds this and then where the drive's files are.
+DRIVE = "drive:"
+
+
+def notify(summary, body=""):
+    """A notification, which sona-notify says aloud and keeps in its list."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call(
+            "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications", "Notify",
+            GLib.Variant("(susssasa{sv}i)",
+                         ("Sona", 0, "drive-removable-media", summary, body, [], {}, -1)),
+            None, Gio.DBusCallFlags.NONE, 3000, None, None, None)
+    except GLib.Error:
+        pass
 
 
 def desktop_folder():
@@ -100,6 +123,19 @@ class Desktop(Gtk.Window):
         except GLib.Error:
             self.monitor = None
         self.filling = 0
+        # USB sticks and drives.
+        self.began = time.monotonic()
+        self.mounts = {}          # where its files are -> the drive, for the list
+        self.removing = set()     # being removed safely: said here, not twice
+        try:
+            self.volumes = Gio.VolumeMonitor.get()
+            self.volumes.connect("volume-added", lambda _m, v: self.make_ready(v))
+            self.volumes.connect("mount-added", self.drive_came)
+            self.volumes.connect("mount-removed", self.drive_went)
+            for volume in self.volumes.get_volumes():
+                self.make_ready(volume)
+        except (GLib.Error, TypeError):
+            self.volumes = None
         self.fill()
 
     def fit(self):
@@ -157,6 +193,8 @@ class Desktop(Gtk.Window):
         self.store.clear()
         self.store.append(("Home folder", HOME))
         self.store.append(("Trash", TRASH))
+        for row in self.drive_rows():
+            self.store.append(row)
         for row in rows:
             self.store.append(row)
         # The focus stays on the line it was on. If that one is gone (it
@@ -175,6 +213,99 @@ class Desktop(Gtk.Window):
         model, it = self.view.get_selection().get_selected()
         return (model[it][0], model[it][1]) if it else None
 
+    # ----- USB sticks and drives -----
+
+    def drive_rows(self):
+        """A line for each drive that is plugged in and ready. Only real
+        drives: cloud folders and network folders are not listed here."""
+        self.mounts = {}
+        rows = []
+        if self.volumes is None:
+            return rows
+        for mount in self.volumes.get_mounts():
+            if mount.is_shadowed() or mount.get_volume() is None:
+                continue
+            uri = mount.get_root().get_uri()
+            self.mounts[uri] = mount
+            rows.append((mount.get_name() + ", drive", DRIVE + uri))
+        return sorted(rows, key=lambda r: r[0].lower())
+
+    def make_ready(self, volume):
+        """Make a drive usable, if it is one that is meant to be used
+        straight away (a USB stick; not a floppy drive, and not a
+        partition of the computer's own disk)."""
+        try:
+            if volume.get_mount() is not None or not volume.can_mount() \
+                    or not volume.should_automount():
+                return
+            volume.mount(Gio.MountMountFlags.NONE, Gtk.MountOperation.new(self), None,
+                         self.made_ready, None)
+        except (GLib.Error, TypeError):
+            pass
+
+    def made_ready(self, volume, result, _data):
+        try:
+            volume.mount_finish(result)
+        except GLib.Error as e:
+            # Said only when it is news: not for a drive that was ready
+            # already, and not for a password window that was closed.
+            if not (e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.ALREADY_MOUNTED)
+                    or e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.FAILED_HANDLED)):
+                notify(f"{volume.get_name()} can't be used.", e.message)
+
+    def drive_came(self, _monitor, mount):
+        self.fill_soon()
+        if mount.is_shadowed() or mount.get_volume() is None:
+            return
+        # Drives that were plugged in already at log in are made ready
+        # quietly; one plugged in later is said.
+        if time.monotonic() - self.began > 20:
+            notify(f"{mount.get_name()} is ready to use.",
+                   "It is on the Desktop and in Files. Before you unplug it, press the "
+                   "Menu key on it on the Desktop and choose Safely remove.")
+
+    def drive_went(self, _monitor, mount):
+        self.fill_soon()
+        uri = mount.get_root().get_uri()
+        if uri in self.removing:
+            self.removing.discard(uri)
+        elif uri in self.mounts:
+            notify(f"{mount.get_name()} was removed.")
+
+    def safely_remove(self):
+        row = self.selected()
+        mount = self.mounts.get(row[1][len(DRIVE):]) if row and row[1].startswith(DRIVE) else None
+        if mount is None:
+            self.say("This is not a drive.")
+            return
+        name, uri = mount.get_name(), mount.get_root().get_uri()
+        self.removing.add(uri)
+        self.say(f"Removing {name} safely. Wait until you are told it can be unplugged.")
+        operation = Gtk.MountOperation.new(self)
+        drive = mount.get_drive()
+
+        def done(source, result, how):
+            try:
+                getattr(source, how)(result)
+            except GLib.Error as e:
+                self.removing.discard(uri)
+                self.say(f"{name} can't be removed yet: {e.message} Close the programs "
+                         "that use it and try again.")
+                return
+            self.fill()
+            self.say(f"{name} can be unplugged now.")
+
+        # A USB stick is switched off as well (stop); a card or disc is
+        # only let go of (eject, or unmount).
+        if drive is not None and drive.can_stop():
+            drive.stop(Gio.MountUnmountFlags.NONE, operation, None, done, "stop_finish")
+        elif mount.can_eject():
+            mount.eject_with_operation(Gio.MountUnmountFlags.NONE, operation, None, done,
+                                       "eject_with_operation_finish")
+        else:
+            mount.unmount_with_operation(Gio.MountUnmountFlags.NONE, operation, None, done,
+                                         "unmount_with_operation_finish")
+
     # ----- what can be done -----
 
     def open(self):
@@ -187,6 +318,8 @@ class Desktop(Gtk.Window):
             problem = open_uri(Gio.File.new_for_path(os.path.expanduser("~")).get_uri())
         elif what == TRASH:
             problem = open_uri("trash:///")
+        elif what.startswith(DRIVE):
+            problem = open_uri(what[len(DRIVE):])
         elif what.endswith(".desktop"):
             try:
                 app = Gio.DesktopAppInfo.new_from_filename(what)
@@ -215,7 +348,7 @@ class Desktop(Gtk.Window):
 
     def to_trash(self):
         row = self.selected()
-        if not row or row[1] in (HOME, TRASH):
+        if not row or row[1] in (HOME, TRASH) or row[1].startswith(DRIVE):
             self.say("This one can't be moved to the trash.")
             return
         name, path = row
@@ -229,7 +362,7 @@ class Desktop(Gtk.Window):
 
     def rename(self):
         row = self.selected()
-        if not row or row[1] in (HOME, TRASH):
+        if not row or row[1] in (HOME, TRASH) or row[1].startswith(DRIVE):
             self.say("This one can't be renamed.")
             return
         old = os.path.basename(row[1])
@@ -274,12 +407,19 @@ class Desktop(Gtk.Window):
 
     def menu(self, event=None):
         menu = Gtk.Menu()
-        for label, action in (("_Open", self.open),
-                              ("Open the Desktop _folder in Files", self.show_in_files),
-                              ("Re_name", self.rename),
-                              ("Move to the _trash", self.to_trash),
-                              ("Read the Desktop _again", self.fill),
-                              ("_Shut down, restart or log out", self.leave)):
+        row = self.selected()
+        if row and row[1].startswith(DRIVE):
+            entries = (("_Open", self.open),
+                       ("Safely _remove", self.safely_remove),
+                       ("_Shut down, restart or log out", self.leave))
+        else:
+            entries = (("_Open", self.open),
+                       ("Open the Desktop _folder in Files", self.show_in_files),
+                       ("Re_name", self.rename),
+                       ("Move to the _trash", self.to_trash),
+                       ("Read the Desktop _again", self.fill),
+                       ("_Shut down, restart or log out", self.leave))
+        for label, action in entries:
             item = Gtk.MenuItem(label=label, use_underline=True)
             item.connect("activate", lambda _i, a=action: a())
             menu.append(item)

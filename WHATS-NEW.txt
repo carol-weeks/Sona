@@ -28,7 +28,8 @@ December 5, 2026
     folder, not a field of icons. Enter opens, Delete moves to the
     trash, F2 renames, the Menu key shows more.
   - Notifications are said aloud and kept. Super+N opens the list;
-    Super+Shift+N says the newest one again.
+    Super+Shift+N says the newest one again; Super+Control+N switches
+    "do not disturb" on and off (they are kept, but not said).
   - Files is Thunar (it was Caja). It starts in a list view.
   - Text files open in Xed (was Pluma), PDFs in Xreader (was Atril),
     pictures in Xviewer (was Eye of MATE), archives in Xarchiver (was
@@ -37,7 +38,9 @@ December 5, 2026
     If you had picked Pluma, Atril or Caja as a default program, the
     new one opens instead.
   - A USB stick is ready when you plug it in, and Sona says so. It no
-    longer opens a window by itself; it is in Files.
+    longer opens a window by itself; it is on the Desktop and in Files.
+    To unplug it safely: the Menu key on it on the Desktop, then Safely
+    remove. Sona says when it can be unplugged.
   - The look (theme, icons, window borders, text size) is now in Sona
     Manager's Display category. MATE's themes are still there to
     choose from, so a look you chose is kept.

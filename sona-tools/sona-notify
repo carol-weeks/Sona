@@ -63,6 +63,7 @@ BODY_LIMIT = 1000       # what is kept of a body, and shown in the window
 SPEAK_LIMIT = 300       # what is spoken of a notification when it comes
 MAX_ACTIONS = 8
 MAX_ID = 2 ** 31 - 1    # some programs keep the number in a signed integer
+LAST_ID = 2 ** 32 - 1   # the largest number a program can ask for itself
 # A notification that a program changes again and again (a download's
 # progress, the volume) is spoken once in this many seconds at most. The
 # last change is always spoken.
@@ -167,32 +168,31 @@ def load_settings():
 def write_json(path, data, private=False):
     """Written under another name first, and given its own only when it is
     whole: a file cut off in the writing would be an empty list, or lost
-    settings, at the next start."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    try:
-        # The list holds other people's messages: for this user only.
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o644)
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f, indent=2)
-            f.write("\n")
-        os.replace(tmp, path)
-    finally:
-        with contextlib.suppress(OSError):
-            os.remove(tmp)
+    settings, at the next start. Call it inside changing(path)."""
+    tmp = path + ".tmp"
+    # The list holds other people's messages: for this user only.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o644)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
 
 
 @contextlib.contextmanager
-def changing():
-    """One at a time, from reading the settings to saving them: the window,
-    the key for do not disturb and Sona Manager may all change them."""
+def changing(path):
+    """One at a time in this file's folder, from reading the file to
+    saving it. The settings may be changed by the window, by the key for
+    do not disturb and by Sona Manager; the list is written by one
+    notification program, or by two for a moment when one takes over from
+    the other. Without this, what one saved between another's reading and
+    saving was lost, or two wrote the unfinished file at once."""
     lock = None
     try:
-        os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
-        lock = os.open(os.path.dirname(CONFIG), os.O_RDONLY)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        lock = os.open(os.path.dirname(path), os.O_RDONLY)
         fcntl.flock(lock, fcntl.LOCK_EX)
     except OSError:
-        pass                # better without it than no way to switch it
+        pass                # better without it than nothing saved at all
     try:
         yield
     finally:
@@ -203,7 +203,7 @@ def changing():
 def set_quiet(want):
     """Switches do not disturb: True, False, or None for the other way
     round. Gives back what it is now; raises OSError if it can't be saved."""
-    with changing():
+    with changing(CONFIG):
         settings = load_settings()
         settings["quiet"] = (not settings["quiet"]) if want is None else want
         write_json(CONFIG, settings)
@@ -227,7 +227,7 @@ def load_list():
         if not isinstance(old, dict):
             continue
         ident, when = old.get("id"), old.get("time")
-        if (not isinstance(ident, int) or isinstance(ident, bool) or not 0 < ident <= MAX_ID
+        if (not isinstance(ident, int) or isinstance(ident, bool) or not 0 < ident <= LAST_ID
                 or ident in seen):
             continue
         if not isinstance(when, (int, float)) or isinstance(when, bool) or not math.isfinite(when):
@@ -246,8 +246,8 @@ def load_list():
     if (not isinstance(following, int) or isinstance(following, bool)
             or not 0 < following <= MAX_ID):
         following = 1
-    following = max([following] + [item["id"] + 1 for item in items])
-    return items, following if following <= MAX_ID else 1
+    following = max([following] + [item["id"] + 1 for item in items if item["id"] < MAX_ID])
+    return items, following
 
 
 # ---------- from what a program sent to words ----------
@@ -360,8 +360,10 @@ def sentence(item):
     text = join_sentences([item.get("summary") or "", item.get("body") or ""])
     if not text:
         text = "a notification with no words"
-    # (A program that starts with its own name is not named twice.)
-    if app and not text.lower().startswith(app.lower()):
+    # (A program that starts with its own name is not named twice: "Sona
+    # is up to date", but "Mail: Mailbox full".)
+    named = text.lower().startswith(app.lower()) and not text[len(app):len(app) + 1].isalnum()
+    if app and not named:
         text = f"{app}: {text}"
     return text
 
@@ -537,21 +539,24 @@ def program_name(entry):
     if not DESKTOP_ENTRY.fullmatch(entry):
         return ""
     if entry not in PROGRAM_NAMES:
-        name = ""
         try:
             import gi
             try:
                 gi.require_version("GioUnix", "2.0")
                 from gi.repository import GioUnix as where
             except (ValueError, ImportError):
+                # An older GLib, where it is still in Gio.
                 from gi.repository import Gio as where
             file = entry if entry.endswith(".desktop") else entry + ".desktop"
-            name = where.DesktopAppInfo.new(file).get_name() or ""
+            name = one_line(where.DesktopAppInfo.new(file).get_name() or "")[:100]
         except Exception:  # noqa: BLE001
-            pass            # no such menu entry: then it has no name
+            name = ""       # no such menu entry: then it has no name
+        if not name:
+            # (Not remembered: the program may be installed in a moment.)
+            return ""
         if len(PROGRAM_NAMES) > 500:
             PROGRAM_NAMES.clear()
-        PROGRAM_NAMES[entry] = one_line(name)[:100]
+        PROGRAM_NAMES[entry] = name
     return PROGRAM_NAMES[entry]
 
 
@@ -576,7 +581,7 @@ def daemon(replace):
             # what it offers, whether it stays after an answer).
             self.live = {}
             self.passing = {}       # timers of the ones that leave by themselves
-            self.said = {}          # what was last spoken of each, and when
+            self.said = {}          # what was last spoken of each, when, its heading
             self.waiting = {}       # a change still to be spoken
             self.timers = {}        # ... and the timer that will speak it
             self.spoken_at = collections.deque()
@@ -586,6 +591,7 @@ def daemon(replace):
             self.children = []
             self.save_timer = 0
             self.saved_at = 0.0
+            self.save_fault = None
             self.owned = False
             self.status = 0
             self.bus = None
@@ -604,10 +610,22 @@ def daemon(replace):
                 flags |= Gio.BusNameOwnerFlags.REPLACE
             Gio.bus_own_name(Gio.BusType.SESSION, NAME, flags,
                              self.on_bus, self.on_name, self.on_lost)
+            # Stopped from outside (logging out): the list is saved first.
             for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-                GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, self.stop)
+                try:
+                    import gi
+                    gi.require_version("GLibUnix", "2.0")
+                    from gi.repository import GLibUnix
+                    GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, number, self.stop)
+                except (ValueError, ImportError, AttributeError):
+                    # An older GLib, where it has its old name.
+                    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, self.stop)
             self.loop.run()
-            self.save()
+            # Only what is not in the file yet is written on the way out.
+            # One that never had the name, or has just been replaced, would
+            # otherwise put its own older list over the newer one's.
+            if self.save_timer or self.save_fault:
+                self.save()
             return self.status
 
         def stop(self, *_):
@@ -759,7 +777,6 @@ def daemon(replace):
                 ident = old["id"]
                 was = (dict(old), self.live.get(ident))
                 same = all(old[key] == item[key] for key in ("app", "summary", "body"))
-                same_start = old["app"] == app and old["summary"] == summary
                 old.update(item)
                 if not same:
                     # News: it goes to the top, and its time starts again.
@@ -770,22 +787,18 @@ def daemon(replace):
             else:
                 # The number asked for is given even when that notification
                 # has gone: the program goes on using it.
-                ident = replaces if 0 < replaces <= MAX_ID else self.fresh_id()
-                if ident >= self.next_id:
-                    self.next_id = ident + 1 if ident < MAX_ID else 1
+                ident = replaces or self.fresh_id()
+                if self.next_id <= ident < MAX_ID:
+                    self.next_id = ident + 1
                 item.update(id=ident, time=now)
                 self.items.insert(0, item)
                 for extra in self.items[KEEP:]:
                     self.close(extra["id"], EXPIRED)
 
-            self.live.pop(ident, None)
-            if actions and sender:
-                self.live[ident] = {"sender": sender, "actions": actions,
-                                    "resident": hint_flag(hints, "resident")}
-            elif sender:
-                # Nothing to answer, but the program is still told when
-                # the notification is removed.
-                self.live[ident] = {"sender": sender, "actions": [], "resident": False}
+            # Who to tell when it is answered or removed, for as long as
+            # that program is there.
+            self.live[ident] = {"sender": sender, "actions": actions,
+                                "resident": hint_flag(hints, "resident")}
             self.set_passing(ident, hint_flag(hints, "transient"), timeout)
 
             settings = load_settings()
@@ -795,10 +808,7 @@ def daemon(replace):
                 # Changed by its program. The same words are not said
                 # again, changed words not too often, and without the sound.
                 if not same and loud and settings["speak"]:
-                    # (Of a notification that keeps its heading, only what
-                    # changed below it: "40 percent", not all of it again.)
-                    short = body if same_start and body else text
-                    self.say_change(ident, text, spoken(short))
+                    self.say_change(ident, text, (app, summary), body)
             elif loud:
                 last = self.items[1] if len(self.items) > 1 else None
                 twice = (last is not None and sentence(last) == text
@@ -807,7 +817,7 @@ def daemon(replace):
                     if settings["sound"] and not hint_flag(hints, "suppress-sound"):
                         self.sound(hints)
                     if settings["speak"]:
-                        self.said[ident] = (text, time.monotonic())
+                        self.said[ident] = (text, time.monotonic(), (app, summary))
                         self.words.put(spoken(text))
             # (Sent again just as it was, nothing has changed: the window
             # is not made to read the list again many times a second.)
@@ -906,10 +916,17 @@ def daemon(replace):
             self.save_timer = 0
             self.saved_at = time.monotonic()
             try:
-                write_json(STATE, {"next_id": self.next_id, "items": self.items}, private=True)
+                with changing(STATE):
+                    write_json(STATE, {"next_id": self.next_id, "items": self.items},
+                               private=True)
+                self.save_fault = None
             except Exception as e:  # noqa: BLE001
-                print(f"sona-notify: the list could not be saved: {type(e).__name__}",
-                      file=sys.stderr)
+                # A full disk, say. The notifications are still taken and
+                # spoken; this is said once, not at every one of them.
+                if type(e).__name__ != self.save_fault:
+                    self.save_fault = type(e).__name__
+                    print(f"sona-notify: the list could not be saved: {self.save_fault}",
+                          file=sys.stderr)
             return False
 
         # --- sound and speech ---
@@ -970,11 +987,11 @@ def daemon(replace):
                                else f"And {count} more notifications.")
             return False
 
-        def say_change(self, ident, text, words):
+        def say_change(self, ident, text, heading, body):
             """Speaks a changed notification: now, if it has not been spoken
             for a while, otherwise when that while is over, and then as it
             is by then."""
-            self.waiting[ident] = (text, words)
+            self.waiting[ident] = (text, heading, body)
             if ident in self.timers:
                 return
             last = self.said.get(ident)
@@ -987,15 +1004,20 @@ def daemon(replace):
 
         def say_waiting(self, ident):
             self.timers.pop(ident, None)
-            text, words = self.waiting.pop(ident, (None, None))
+            text, heading, body = self.waiting.pop(ident, (None, None, None))
             last = self.said.get(ident)
             settings = load_settings()
             # (It may have gone back to what was said last, or do not
-            # disturb was switched on meanwhile.)
+            # disturb was switched on meanwhile. And many notifications
+            # changing at once are a crowd like any other.)
             if (text and (not last or last[0] != text) and settings["speak"]
-                    and not settings["quiet"]):
-                self.said[ident] = (text, time.monotonic())
-                self.words.put(words)
+                    and not settings["quiet"] and not self.flooded(True)):
+                # Of a notification that still has the heading that was
+                # spoken, only what changed below it: "40 percent", not
+                # "Files: Copying holiday.zip" every time.
+                short = bool(last and last[2] == heading and body)
+                self.said[ident] = (text, time.monotonic(), heading)
+                self.words.put(spoken(body if short else text))
             return False
 
     return Notifier().run()
@@ -1012,7 +1034,7 @@ def gtk():
 
 
 NOT_RUNNING = ("That can't be done now: Sona's notification program is not running. "
-               "The list shows what it last saved.")
+               "The list shows what it saved last.")
 
 
 def window_app():
@@ -1026,6 +1048,8 @@ def window_app():
             self.ours = False       # whether Sona's notification program answers
             self.shown = None       # whose buttons are shown
             self.refresh_timer = 0
+            self.settle_timer = 0
+            self.settled = False
             try:
                 self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
             except GLib.Error:
@@ -1054,22 +1078,23 @@ def window_app():
             self.buttons = Gtk.Box(spacing=6)
             box.pack_start(self.buttons, False, False, 0)
             bar = Gtk.Box(spacing=6)
-            for text, fn in (("_Remove", self.remove), ("Clear _all", self.clear)):
-                b = Gtk.Button.new_with_mnemonic(text)
-                b.connect("clicked", lambda w, f=fn: f())
-                bar.pack_start(b, True, True, 0)
+            self.remove_button = Gtk.Button.new_with_mnemonic("_Remove")
+            self.remove_button.connect("clicked", lambda w: self.remove())
+            clear = Gtk.Button.new_with_mnemonic("Clear _all")
+            clear.connect("clicked", lambda w: self.clear())
             self.quiet = Gtk.CheckButton.new_with_mnemonic("Do _not disturb")
             self.quiet_handler = self.quiet.connect("toggled", self.on_quiet)
-            bar.pack_start(self.quiet, True, True, 0)
-            close = Gtk.Button.new_with_mnemonic("_Close")
-            close.connect("clicked", lambda w: self.close())
-            bar.pack_start(close, True, True, 0)
+            self.close_button = Gtk.Button.new_with_mnemonic("_Close")
+            self.close_button.connect("clicked", lambda w: self.close())
+            for b in (self.remove_button, clear, self.quiet, self.close_button):
+                bar.pack_start(b, True, True, 0)
             box.pack_start(bar, False, False, 0)
 
             self.connect("key-press-event", self.on_key)
             self.list.connect("key-press-event", self.on_list_key)
             self.list.connect("row-activated", lambda lb, row: self.answer(row))
-            self.list.connect("row-selected", lambda lb, row: self.show_buttons())
+            self.select_handler = self.list.connect("row-selected",
+                                                    lambda lb, row: self.show_buttons())
             self.watches = []
             if self.bus is not None:
                 # The list is read again whenever it changes, and when
@@ -1091,7 +1116,7 @@ def window_app():
                 row.grab_focus()
 
         def on_destroy(self, _w):
-            for timer in (self.tick_timer, self.refresh_timer):
+            for timer in (self.tick_timer, self.refresh_timer, self.settle_timer):
                 if timer:
                     GLib.source_remove(timer)
             for watch in self.watches:
@@ -1110,6 +1135,14 @@ def window_app():
                 pass
             self.present_with_time(stamp)
 
+        def usable(self):
+            """Whether the list can be changed: Sona's notification program
+            has to do it. If it has stopped, it is started again first."""
+            if not self.ours:
+                self.start_daemon()
+                self.refresh()
+            return self.ours
+
         def start_daemon(self):
             """If no notification program is running at all (it stopped,
             or was never started), Sona's is started, so the window is of
@@ -1123,7 +1156,7 @@ def window_app():
                     Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
                 if owned:
                     return
-                subprocess.Popen([os.path.realpath(sys.argv[0]), "daemon"],
+                subprocess.Popen([os.path.realpath(__file__), "daemon"],
                                  start_new_session=True, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except (GLib.Error, OSError):
@@ -1158,9 +1191,14 @@ def window_app():
                     with contextlib.suppress(KeyError, TypeError, ValueError):
                         rows.append((item["id"], row_text(item, now), row_text(item, None)))
                         self.items[item["id"]] = item
-            # An empty list still has a line, so that it can be reached
-            # and says that it is empty.
-            self.fill(rows or [(None, "No notifications.", "")])
+            # The buttons follow when the list is whole again. Changed
+            # in the middle, while the selected line was taken out and no
+            # other chosen yet, a button with the keyboard on it went and
+            # left the keyboard nowhere.
+            with self.list.handler_block(self.select_handler):
+                # An empty list still has a line, so that it can be
+                # reached and says that it is empty.
+                self.fill(rows or [(None, "No notifications.", "")])
             self.show_buttons()
             quiet = load_settings()["quiet"]
             if self.quiet.get_active() != quiet:
@@ -1206,11 +1244,18 @@ def window_app():
                     lb.add(row)
                     row.show_all()
                 row.place = place
-                # The row the keyboard is on keeps its line while only
-                # its time has moved on: the screen reader would read the
-                # whole line again every time.
-                if row.words is not None and row.words == words and active and row.is_focus():
-                    continue
+                # The screen reader reads the row the keyboard is on again
+                # whenever its line changes. So that row keeps its line
+                # while only its time has moved on, and while its program
+                # is still changing it (a download's progress, several
+                # times a second): then it gets the new line once, when
+                # the changes have stopped for a moment.
+                if active and row.is_focus() and row.words is not None:
+                    if row.words == words:
+                        continue
+                    if not self.settled:
+                        self.settle()
+                        continue
                 if row.get_child().get_text() != text:
                     row.get_child().set_text(text)
                     row.get_accessible().set_name(text)
@@ -1223,6 +1268,20 @@ def window_app():
                 lb.select_row(row)
             if row is not None and had_focus and not row.is_focus():
                 row.grab_focus()
+
+        def settle(self):
+            """Reads the list again once two seconds have gone by without
+            a change to the row the keyboard is on (see fill)."""
+            if self.settle_timer:
+                GLib.source_remove(self.settle_timer)
+            self.settle_timer = GLib.timeout_add(2000, self.on_settled)
+
+        def on_settled(self):
+            self.settle_timer = 0
+            self.settled = True
+            self.refresh()
+            self.settled = False
+            return False
 
         def selected(self):
             row = self.list.get_selected_row()
@@ -1265,8 +1324,19 @@ def window_app():
             return False
 
         def on_list_key(self, _w, e):
-            if Gdk.keyval_name(e.keyval) in ("Delete", "KP_Delete"):
+            name = Gdk.keyval_name(e.keyval)
+            if name in ("Delete", "KP_Delete"):
                 self.remove()
+                return True
+            # Tab leaves the list. Left to itself it goes to the next
+            # line, and the buttons are a hundred Tabs away.
+            if name in ("Tab", "KP_Tab", "ISO_Left_Tab") and not e.state & (
+                    Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
+                own = self.buttons.get_children()
+                if name == "ISO_Left_Tab" or e.state & Gdk.ModifierType.SHIFT_MASK:
+                    self.close_button.grab_focus()
+                else:
+                    (own[0] if own else self.remove_button).grab_focus()
                 return True
             return False
 
@@ -1275,7 +1345,7 @@ def window_app():
             item = self.items.get(row.key)
             if item is None:
                 self.say("No notifications.")
-            elif not self.ours:
+            elif not self.usable():
                 self.say(NOT_RUNNING)
             elif item.get("default"):
                 self.invoke(item["id"], "default", "Opening.")
@@ -1305,7 +1375,7 @@ def window_app():
             if ident is None:
                 self.say("No notifications.")
                 return
-            if not self.ours:
+            if not self.usable():
                 self.say(NOT_RUNNING)
                 return
             done = ask("Remove", GLib.Variant("(u)", (ident,)), self.bus)
@@ -1313,7 +1383,7 @@ def window_app():
             self.refresh()
 
         def clear(self):
-            if not self.ours:
+            if not self.usable():
                 self.say(NOT_RUNNING)
                 return
             count = ask("Clear", bus=self.bus)

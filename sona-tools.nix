@@ -76,6 +76,17 @@ let
       Terminal=false
       Categories=Utility;Clock;
       EOF
+      # Notifications: the list of them, in the menu (Super+N opens it too).
+      cat > $out/share/applications/sona-notify.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Notifications
+      Comment=What programs told you, kept in a list; they are said aloud when they come
+      Exec=sona-notify
+      Icon=preferences-system-notifications
+      Terminal=false
+      Categories=Utility;
+      EOF
       mkdir -p $out/etc/xdg/autostart
       cat > $out/etc/xdg/autostart/sona-clock.desktop <<EOF
       [Desktop Entry]

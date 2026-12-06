@@ -10,7 +10,8 @@
 #   sona-settings   makes the settings take effect: the look, keyboard,
 #                   mouse, touchpad, power, the lock   (sona-tools/sona-settings)
 #   sona-notify     says notifications aloud and keeps a list of them
-#   sona-desktop    the Desktop: your Desktop folder as one plain list
+#   sona-desktop    the Desktop: your Desktop folder as one plain list. It
+#                   also makes USB sticks and drives ready when plugged in
 #   Thunar          the file manager
 #
 # There is no panel. What the panel showed is said by keys instead: the
@@ -118,11 +119,14 @@ let
         sona support-key
 
     # Super+N: the list of notifications. Super+Shift+N says the newest
-    # one again.
+    # one again. Super+Control+N switches "do not disturb" on and off:
+    # while it is on, notifications are kept but not said.
     super + n
         sona-notify show
     super + shift + n
         sona-notify last
+    super + ctrl + n
+        sona-notify quiet toggle
 
     # Control+Alt+E opens email, Control+Alt+W the web browser and
     # Control+Shift+Alt+H your home folder.
@@ -211,7 +215,6 @@ in
       playerctl         # the keyboard's music keys
       maim              # the Print Screen key
       libnotify         # notify-send
-      udiskie           # USB sticks and drives are ready to use when plugged in
       dconf
       polkit_gnome
       # The file manager's and other programs' own settings windows.
@@ -260,19 +263,6 @@ in
         <directories/>
       </action>
       </actions>
-    '';
-
-    # USB sticks and drives: ready to use when plugged in, and said aloud
-    # (a notification, which sona-notify speaks). They are not opened in a
-    # window by themselves; they are in Thunar's list of places.
-    environment.etc."xdg/autostart/sona-drives.desktop".text = ''
-      [Desktop Entry]
-      Type=Application
-      Name=USB sticks and drives are ready when plugged in
-      Comment=Makes a USB stick or drive usable as soon as it is plugged in, and says so
-      Exec=udiskie --no-tray --automount --notify
-      X-Sona-AutoRestart=true
-      NoDisplay=true
     '';
 
     # ===== The services a desktop needs (MATE used to ask for these) =====
