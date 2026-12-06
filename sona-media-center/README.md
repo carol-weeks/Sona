@@ -4,8 +4,7 @@ Radio, podcasts, YouTube, your music, audiobooks, films with audio description a
 Sona Media Center was called Sona Radio; the `sona-radio` command still
 starts it, and its settings are moved over the first time. Sona Media Center is
 made for blind people using a screen reader. It is laid out like Sona
-Manager, so it works well with the Linda screen reader. It also works
-with Orca.
+Manager, so it works well with the Linda screen reader.
 
 Sona Media Center isn't made by, or connected with, iHeartMedia, TuneIn,
 Pandora, YouTube or Google.

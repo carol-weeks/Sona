@@ -33,9 +33,8 @@ What you get
   pack. The log in, log out and USB plug-in sounds follow your choice. To
   add your own pack, put a sound theme folder in ~/.local/share/sounds.
 - Linda, the screen reader. Linda is NVDA made to run on Linux, with the
-  openevv voice. It starts by itself when you log in. If you would rather
-  use Orca, choose it in Sona Manager's Speech category, under Screen
-  reader; if Orca ever fails to start, Linda starts in its place. On the
+  openevv voice. It starts by itself when you log in. Sona is made for
+  Linda: its own programs and keys are built around it. On the
   text consoles (Control+Alt+F2 to F6) a third screen reader, Fenrir,
   talks, so there is speech even if the desktop doesn't start.
 - Linda Remote, already set up for Sona support (see below).
