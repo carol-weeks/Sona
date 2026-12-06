@@ -10,6 +10,33 @@ says.
 December 6, 2026
 ----------------
 
+- Sona Media Center can record the radio. While a station plays, press
+  Control+R to record it, and Control+R again to stop. Recordings go in
+  the Radio Recordings folder in your Music folder. In the new Recordings
+  category (Alt+G), "Record later" records one of your favorite stations
+  at a time you choose, once or every week, even with the window closed,
+  as long as you are logged in. If a recording was missed because the
+  computer was off or asleep, you are told the next time you open Sona
+  Media Center. Enter plays a recording, and Delete removes it.
+
+- Podcasts can download new episodes by themselves. In a podcast's
+  episodes, tick "Download new episodes by themselves". It is off until
+  you tick it. New episodes come down every hour, even with the window
+  closed, and a notification tells you. Only the newest few are kept (5
+  at first; change it in Podcasts). Older ones you have played are
+  removed. One you haven't played, or downloaded yourself, never is.
+
+- Sona Media Center plays Spotify (Alt+Q). It needs your own Spotify
+  Premium account. Press "Sign in to Spotify": Spotify's page opens in
+  your web browser, and its address and code are also on the page, so
+  you can sign in on your phone instead. Then search for songs, albums,
+  artists and playlists, or open your own playlists, liked songs and
+  albums. Enter plays a song and the ones after it. The usual keys work:
+  Control+P to pause, Control+N and Control+B for the next and previous
+  song, the volume, the sleep timer and the keyboard's music keys. This
+  is new and has not yet been tried with a real Spotify account, so tell
+  us if something goes wrong.
+
 - Sona Media Center has three new places to find free sound, with no
   account needed.
   - LibriVox (Alt+X): free audiobooks read by volunteers. Search for a
