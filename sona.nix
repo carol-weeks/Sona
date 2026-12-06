@@ -21,7 +21,6 @@ let
   virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
   teamtalk = pkgs.callPackage ./teamtalk.nix { };
   rsgames = pkgs.callPackage ./rsgames.nix { };
-  claude-desktop = pkgs.callPackage ./claude-desktop.nix { };
   barnard = pkgs.callPackage ./barnard.nix { };
   fenrir = pkgs.callPackage ./fenrir.nix { };
 
@@ -612,9 +611,9 @@ in
 
   # Sona's own parts that are offered ready-built (ready-built.nix): the
   # ones NixOS's store does not have, that take time to build, and that we
-  # may pass on. Left out on purpose: TeamTalk, RS Games, the Claude app
-  # and the Windows XP look, which are not ours to hand out. Each computer
-  # goes on making those from their makers' own downloads.
+  # may pass on. Left out on purpose: TeamTalk, RS Games and the Windows XP
+  # look, which are not ours to hand out. Each computer goes on making
+  # those from their makers' own downloads.
   sona.readyBuilt = [
     linda.packages.x86_64-linux.default
     openevv-speechd
@@ -738,9 +737,6 @@ in
     claude-code
     codex
     antigravity-cli
-    # Claude Desktop, Anthropic's app for Claude: Chat and Claude Code in a
-    # window. From Anthropic's official Linux package (claude-desktop.nix).
-    claude-desktop
     # Headset settings (battery, sidetone).
     headsetcontrol
     # Game tools.
@@ -774,14 +770,21 @@ in
   });
   systemd.tmpfiles.rules = lib.mkMerge [
     (lib.mkIf on.vmware [ "d /var/lib/sona/vmware-tools 0755 root root -" ])
-    # Claude Desktop writes its own location, /opt/claude-desktop, into the
-    # "open at login" entry and the browser extension's helper (see
-    # claude-desktop.nix). These make that location lead to the installed
-    # app, whichever version it is.
+    # The Claude desktop app is no longer part of Sona (December 2026: it
+    # was unstable). While it was, Sona made /opt/claude-desktop with two
+    # links into the app, because the app wrote that location into its
+    # "open at login" entry. Left behind, the links would go on starting
+    # the old app at login for a while, until its files were cleaned away,
+    # and then lead nowhere. These take away what Sona put there: the two
+    # links, and the folder if nothing else is in it. Anything of yours is
+    # left alone, the app's own settings in your home folder too. (Tried
+    # on a scratch folder: with something else in the folder, the folder
+    # and that file stay, and systemd writes one line in its log about
+    # it; on a computer that never had the folder nothing happens.)
     [
-      "d /opt/claude-desktop 0755 root root -"
-      "L+ /opt/claude-desktop/claude-desktop - - - - ${claude-desktop}/bin/claude-desktop"
-      "L+ /opt/claude-desktop/resources - - - - ${claude-desktop.unwrapped}/lib/claude-desktop/resources"
+      "r /opt/claude-desktop/claude-desktop"
+      "r /opt/claude-desktop/resources"
+      "r /opt/claude-desktop"
     ]
   ];
   # The list of discs for Sona Manager, and the program that makes a disc

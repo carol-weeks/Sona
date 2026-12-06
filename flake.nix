@@ -257,7 +257,6 @@
           };
           teamtalk = pkgs.callPackage ./teamtalk.nix { };
           rsgames = pkgs.callPackage ./rsgames.nix { };
-          claude-desktop = pkgs.callPackage ./claude-desktop.nix { };
           barnard = pkgs.callPackage ./barnard.nix { };
           fenrir = pkgs.callPackage ./fenrir.nix { };
           sona-dictate = pkgs.callPackage ./dictate.nix { };

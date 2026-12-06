@@ -52,9 +52,9 @@ What you get
   (accessible online games, under Games in the menu), VLC, Wine with Wine
   Access (so Windows programs talk with Linda), Steam, VMware
   Workstation, Syncthing, the Terminator terminal, the Onboard on-screen
-  keyboard, Claude (Anthropic's app) and the AI coding helpers Claude
-  Code and Codex, which read their replies aloud, and many command line
-  tools (git, yt-dlp, sox, wormhole and more).
+  keyboard, the AI coding helpers Claude Code and Codex for the terminal,
+  which read their replies aloud, and many command line tools (git,
+  yt-dlp, sox, wormhole and more).
 - Automatic login, so Linda can start talking straight away.
 - A welcome window the first time you log in.
 - The boot menu beeps when it appears, so you know the computer is about

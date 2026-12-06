@@ -3200,9 +3200,36 @@ def entry_for_mate(e):
     return (not only or "MATE" in only) and "MATE" not in never
 
 
+# What is said of a startup entry whose program is gone (see program_gone).
+GONE = "its program is no longer installed"
+
+
+def program_gone(entry):
+    """Whether the program a startup entry would start is no longer on
+    this computer: it was taken out of Sona (the Claude desktop app, in
+    December 2026), or removed with Sona Manager. The entry then starts
+    nothing, and used to be listed as "on" all the same. Only a plain
+    program name or path is looked for; a command that can't be read
+    counts as there."""
+    import shlex
+    for key in ("TryExec", "Exec"):
+        try:
+            words = shlex.split(entry.get(key, ""))
+        except ValueError:
+            return False
+        if not words:
+            continue
+        program = words[0]
+        if (not os.path.exists(program) if os.path.isabs(program)
+                else shutil.which(program) is None):
+            return True
+    return False
+
+
 def startup_programs():
     """(file name, name, comment, on, yours) for programs that start at login.
-    yours: added by you (not part of Sona or a program's own)."""
+    yours: added by you (not part of Sona or a program's own). The comment
+    is GONE for one of yours whose program is no longer installed."""
     system = {}
     for d in reversed(autostart_dirs()):
         if os.path.isdir(d):
@@ -3233,8 +3260,12 @@ def startup_programs():
             out.append((f, f[:-8], "This file can't be read, so it starts nothing.", False,
                         f not in system and not managed))
             continue
-        out.append((f, base.get("Name", f[:-8]), base.get("Comment", ""), entry_enabled(e),
-                    f not in system and not managed))
+        yours = f not in system and not managed
+        # Only looked for with entries of your own: Sona's own are always
+        # there, and some are started in ways this can't follow.
+        gone = yours and program_gone(e)
+        out.append((f, base.get("Name", f[:-8]), GONE if gone else base.get("Comment", ""),
+                    entry_enabled(e), yours))
     return sorted(out, key=lambda x: x[1].lower())
 
 
@@ -12705,7 +12736,9 @@ def run_gui(update=False, tab=None):
         def refresh_startup(self):
             keep = self.selected(self.startup)
             self.fill(self.startup, [
-                (f, f"{name}, {'on' if on else 'off'}{', added by you' if yours else ''}"
+                (f, f"{name}, starts nothing: {GONE}. Delete takes it off this list."
+                 if comment == GONE else
+                    f"{name}, {'on' if on else 'off'}{', added by you' if yours else ''}"
                     f"{': ' + comment if comment else ''}")
                 for f, name, comment, on, yours in startup_programs()])
             self.reselect(self.startup, keep)
@@ -12715,6 +12748,12 @@ def run_gui(update=False, tab=None):
             if not f:
                 return
             item = {i[0]: i for i in startup_programs()}[f]
+            if item[2] == GONE:
+                # Switching it "on" would say it starts at login, and it
+                # can't.
+                self.say(f"{item[1]} can't start at login: {GONE}. Delete takes it "
+                         "off this list.")
+                return
             on = item[3]
             if on and f == "linda.desktop" and not self.ask(
                     "Turn off Linda at login? Linda is your screen reader: the computer "

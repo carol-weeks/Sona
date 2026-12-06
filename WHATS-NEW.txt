@@ -41,6 +41,19 @@ December 5, 2026
   Claude Code in the terminal (type claude) is unchanged. The README
   has a section about the window.
 
+- The Claude desktop app is no longer part of Sona. It was Anthropic's
+  beta app for Linux, and with a screen reader it turned out unstable
+  and buggy. After this update it is gone from the menu. For Claude
+  Code there is the Claude Code Window above, and the terminal; for
+  plain chat there is claude.ai in the web browser.
+  - Your Claude account and your sign-in for Claude Code are not
+    touched. The app's own settings stay where they were, in the folder
+    .config/Claude in your home folder; delete it if you like.
+  - If you had the app open at login, or added it to Startup Programs,
+    that entry now starts nothing. Sona Manager's Startup Programs
+    says so on its line, and Delete takes it off the list. The same is
+    now said of any program you added there and later removed.
+
 - Updates and installs are quicker: Sona's own parts now come
   ready-built. Until now every computer built Linda, the voices, Sona
   Manager and Sona's other programs itself, at each update that touched
