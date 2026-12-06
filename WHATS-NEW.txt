@@ -10,6 +10,37 @@ says.
 December 5, 2026
 ----------------
 
+- New program: the Claude Code Window. It is Claude Code, the AI helper
+  from the terminal, in a window made for screen readers. It is in the
+  menu under Programming as "Claude Code Window", or type sona-claude.
+  - The window has two parts: the conversation, which you read with the
+    arrow keys like any text, and a box to type your message in. Enter
+    sends it, Shift+Enter starts a new line, and F6 goes between the
+    two parts.
+  - Each reply is read aloud when it is finished, by Linda itself, and
+    Linda+Alt+A repeats it. It is never said twice. "Read aloud" in the
+    window chooses what is spoken: replies, everything Claude does, or
+    nothing. If you switched off "AI helpers read their replies aloud"
+    in Sona Manager, the window starts on nothing.
+  - When Claude wants to run a command or change a file, a dialog says
+    what it wants to do, with the buttons Allow, Allow always and Deny.
+    A question from Claude comes as a dialog with the choices.
+  - Up Arrow in the empty message box brings back messages you sent
+    before, and "My messages" lists them.
+  - After each reply up to three suggested follow-ups appear as buttons
+    right after the message box; Alt+1, Alt+2 and Alt+3 send them. They
+    are made by a second, small request to Claude after each reply,
+    which is given your last message and the reply and nothing else.
+    "Suggest follow-ups" in the window switches this off.
+  - Buttons for the rest: Stop (or Escape), New conversation, Resume
+    (carry on an earlier conversation, also one from the terminal),
+    Model, Permission mode, Folder, Commands, Copy last reply and Save
+    conversation. F1 reads all the keys.
+  - It uses your own Claude sign-in. If Claude Code is not signed in
+    yet, the window says so and has a Sign in button.
+  Claude Code in the terminal (type claude) is unchanged. The README
+  has a section about the window.
+
 - Updates and installs are quicker: Sona's own parts now come
   ready-built. Until now every computer built Linda, the voices, Sona
   Manager and Sona's other programs itself, at each update that touched

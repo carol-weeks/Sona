@@ -43,6 +43,7 @@ let
     installPhase = ''
       install -Dm755 sona $out/bin/sona
       install -Dm755 sona-agent-speech $out/bin/sona-agent-speech
+      install -Dm755 sona-claude $out/bin/sona-claude
       install -Dm755 sona-clock $out/bin/sona-clock
       install -Dm755 sona-menu $out/bin/sona-menu
       install -Dm755 sona-sound $out/bin/sona-sound
@@ -63,6 +64,23 @@ let
       Icon=alarm-clock
       Terminal=false
       Categories=Utility;Clock;
+      EOF
+      # The Claude Code Window: Claude Code (the claude program, sona.nix)
+      # in a window made for screen readers. It finds claude by its name
+      # when it runs. The program itself is not built into this package,
+      # on purpose: Claude Code is not ours to pass on, and a package
+      # that held it could not be offered ready-built (ready-built.py).
+      cat > $out/share/applications/sona-claude.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Claude Code Window
+      Comment=Claude Code, the AI helper, in a window made for screen readers
+      Exec=sona-claude
+      Icon=utilities-terminal
+      Terminal=false
+      Categories=Development;Utility;
+      Keywords=AI;Claude;Anthropic;assistant;helper;chat;
+      StartupWMClass=sona-claude
       EOF
       mkdir -p $out/etc/xdg/autostart
       cat > $out/etc/xdg/autostart/sona-clock.desktop <<EOF
@@ -174,7 +192,7 @@ let
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';
     postFixup = ''
-      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped .sona-keyring-wrapped; do
+      for f in .sona-wrapped .sona-claude-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped .sona-keyring-wrapped; do
         [ -e $out/bin/$f ] && sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/$f
       done
     '';
@@ -392,7 +410,11 @@ in
 
       # AI coding helpers in the terminal read their replies aloud
       # (sona-agent-speech), because scrolling back doesn't work well with a
-      # screen reader. These are settings for everyone on the computer;
+      # screen reader. (The Claude Code Window, sona-claude, runs Claude
+      # Code too, and these hooks run there as well. It reads the replies
+      # aloud itself, so it starts Claude Code with SONA_AGENT_SPEECH_OFF=1
+      # and sona-agent-speech keeps quiet.)
+      # These are settings for everyone on the computer;
       # people's own settings files stay theirs. Claude Code also gets its
       # screen reader mode. Its newer Screen Reader Mode ("axScreenReader"),
       # no progress bar, and no session name in the terminal's title are set

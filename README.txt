@@ -45,7 +45,8 @@ What you get
   YouTube, music, audiobooks and CDs), Talking Maps (weather, places
   nearby, directions and weather alerts), the Talking Clock (chimes,
   alarms and timers), Postroom (email, made for screen readers), Virtual
-  Cables, and Sona Assist (help from a person, see below).
+  Cables, the Claude Code Window (the AI helper Claude Code in a window,
+  see below), and Sona Assist (help from a person, see below).
 - More programs: Brave (web browser), Evolution (email, contacts and
   calendar), Thunderbird (email), Spotify, TeamTalk 5, RS Games
   (accessible online games, under Games in the menu), VLC, Wine with Wine
@@ -279,6 +280,58 @@ search list straight away) and how Programs are shown. It can also take
 MATE's own menu (Applications, Places, System) off the panel; Alt+F1 then
 opens the Sona Main Menu too. Until you do that, Alt+F1 opens MATE's menu
 as before.
+
+
+The Claude Code Window
+----------------------
+
+Claude Code is Anthropic's AI helper: you tell it in plain words what you
+want done on the computer or in your code, and it does it, asking first.
+In a terminal (type claude) its replies scroll by. The Claude Code Window
+is the same Claude Code in a window made for screen readers. It is in the
+menu under Programming, or type sona-claude.
+
+The window has two parts. The conversation is a plain text that you read
+with the arrow keys, like a document. The message box is where you type.
+
+- Enter sends your message. Shift+Enter starts a new line.
+- Each reply is read aloud when it is finished. Linda+Alt+A repeats it.
+  The "Read aloud" button chooses what is spoken: replies, everything
+  Claude does, or nothing.
+- F6 goes between the message box and the conversation. After a new
+  reply it puts you at the start of that reply. In the conversation,
+  Alt+Up Arrow and Alt+Down Arrow go to the message before or after and
+  read it.
+- Up Arrow in the empty message box brings back the messages you sent
+  before; Alt+Up Arrow and Alt+Down Arrow do so at any time. "My
+  messages" lists them.
+- Escape stops Claude while it works. F2 says what it is doing.
+- When Claude wants to run a command or change a file, a dialog says
+  what it wants to do. Allow lets it once. Allow always stops it asking
+  about the same kind of thing, and the dialog says what that covers.
+  Deny refuses. When Claude has a question for you, the choices come as
+  a dialog too.
+- After each reply up to three suggested follow-ups appear as buttons
+  right after the message box. Alt+1, Alt+2 and Alt+3 send them. They
+  come from a second, small request to Claude, which is given your last
+  message and the reply. "Suggest follow-ups" switches this off.
+- The other buttons: New conversation, Resume (carry on an earlier
+  conversation, also one from the terminal), Model, Permission mode,
+  Folder (where Claude works), Commands (Claude Code's slash commands),
+  Copy last reply and Save conversation. Each has an Alt key, and F1
+  reads all of this in the window.
+
+It uses your own Claude account. If Claude Code is not signed in yet, the
+window says so, and its Sign in button opens a terminal where Claude Code
+asks you to sign in.
+
+What you chose in the window (folder, model, permission mode, what is
+read aloud) is kept in claude.json in the folder .config/sona in your
+home folder. Next to it are claude-history.json, the messages you sent,
+and claude-sessions.json, which conversations were started in the
+window. The conversations themselves are kept by Claude Code, as always.
+Resume lists the ones from the window and from the terminal, not the
+ones other programs start in the background.
 
 
 Station: radio broadcasting
