@@ -488,6 +488,14 @@
               python3 ${./checks/bandcamp-test.py} ${self}
               # Play an Address: only web addresses (checks/play-address-test.py).
               python3 ${./checks/play-address-test.py} ${self}
+              # Apple Music search against a stand-in for Apple's search,
+              # and Convert Music (checks/apple-convert-test.py; the part
+              # that converts real files needs ffmpeg and skips itself here).
+              python3 ${./checks/apple-convert-test.py} ${self}
+              # Apple Music played in Apple's own web player, driven through
+              # Firefox's remote control, against a stand-in Firefox
+              # (checks/apple-web-test.py; needs Python's websockets).
+              ${pkgs.python3.withPackages (ps: [ ps.websockets ])}/bin/python3 ${./checks/apple-web-test.py} ${self}
               touch $out
             '';
           # The installer's hardware detection, tried on made-up computers:

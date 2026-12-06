@@ -26,6 +26,30 @@ December 6, 2026
     your network until you press Control+H again or close Story Shelf;
     it is never on by itself, and only your published works are shared.
 
+- Sona Media Center has two new categories. Apple Music searches Apple
+  Music for songs, albums and artists, with no account needed: Enter
+  plays a 30-second preview, Copy link (or Control+C in the list)
+  copies the Apple Music address to paste anywhere, and Open in Apple
+  Music opens it in your web browser to hear all of it with your own
+  account. Convert Music changes your own music files to another kind,
+  such as FLAC to MP3, at the quality you choose, keeping the song names
+  and cover pictures. Every Alt letter is taken, so choose them in the
+  list of categories, or with Control+Page Down.
+
+- Apple Music in Sona Media Center now plays whole songs, with your own
+  Apple Music subscription. Enter on a song plays it in Apple's own web
+  player, which opens in a Firefox window of Media Center's own, and
+  the Now Playing keys work as usual: Control+P pauses, Control+N and
+  Control+B go to the next and previous song, Alt+Right and Alt+Left
+  skip, and Control+I says what is playing. Press Sign in to Apple Music
+  once and sign in with your Apple ID; until then Apple plays 30 seconds
+  of each song. Your everyday Firefox isn't touched.
+
+- Windows games and programs in Wine can run smoother: Sona now switches
+  on the Linux kernel's ntsync, which Wine uses by itself to let a
+  program's parts wait for each other faster. Nothing to set up; it
+  takes effect after the next restart.
+
 - Braille displays work. Before, Linda showed nothing on a braille
   display: BRLTTY, which drives the display, turned Linda away, and a
   Bluetooth display was never used at all. Now a USB display works as

@@ -96,6 +96,8 @@ Alt and a category's underlined letter goes straight to it:
   Alt+Z SiriusXM, Alt+K Bandcamp.
   (Spotify is Alt+Q, SiriusXM Alt+Z and Bandcamp Alt+K because every
   letter of their names is taken.)
+  Apple Music and Convert Music have no Alt key, as every letter is
+  taken: choose them in the list of categories, or with Control+Page Down.
 F10: the menus.
 Control+O: play an address: a radio station's stream, or a YouTube,
 SoundCloud or other page whose sound can be played. Keep it in
@@ -316,6 +318,31 @@ Bandcamp (Alt+K):
   purchase downloads it, or plays it when it is here already. Download
   all that aren't here yet fetches the rest, one after another. How far
   is the download, and Stop downloading, as for Audio Vault.
+
+Apple Music:
+  Search Apple Music for songs, albums or artists (choose which in
+  Search for). Enter on a song plays it, and the songs after it follow;
+  Enter on an album or an artist opens it; Backspace goes back. Songs
+  play in Apple's own web player, in a Firefox window of Sona Media
+  Center's own, which opens the first time; Control+P, Control+N,
+  Control+B, Alt+Right and Left, Control+Up and Down and Control+I work
+  as for everything else. Press Sign in to Apple Music once, and sign in
+  with your Apple ID in the window that opens, to hear whole songs;
+  without it Apple plays 30 seconds of each. Show the Apple Music window
+  brings that window forward. Play preview plays the 30 seconds straight
+  away, without Apple's player. Copy link, or Control+C in the list,
+  copies the Apple Music address; Control+Shift+C copies the song
+  playing. Nothing from Apple Music is downloaded or saved.
+
+Convert Music:
+  Change your own music files to another kind: MP3, M4A, FLAC, Opus, Ogg
+  Vorbis or WAV. Add files, or a whole folder; Delete takes a file off
+  the list. Choose the kind, the quality, and whether the new files go
+  next to each file or in the Converted folder in your Music folder, then
+  press Convert. The files you have stay as they are, and the new ones
+  keep the song names. How far is it says which file it is on. Files
+  with copy protection (such as Apple Music subscription songs) can't be
+  converted, and are said to be so.
 
 Control+Q quits. The radio stops when the window closes."""
 
@@ -5806,6 +5833,596 @@ def bc_keep(part, name, item, top=None):
         av_remove(part)
 
 
+# ---------- Apple Music: search, previews and links ----------
+#
+# Apple's public search (the iTunes Search API) finds songs, albums and
+# artists in the Apple Music catalogue. It needs no account. Each song has
+# a 30-second preview, which plays here, and an address on
+# music.apple.com, which opens in the web browser, where you sign in to
+# Apple Music to hear all of it. Sona Media Center doesn't download or
+# save anything from Apple Music.
+
+APPLE_URL = (os.environ.get("SONA_ITUNES_URL") or "https://itunes.apple.com").rstrip("/")
+APPLE_MOST = 50     # results of a search
+APPLE_KINDS = {"song": ("Songs", "song"), "album": ("Albums", "album"),
+               "artist": ("Artists", "musicArtist")}
+
+
+def apple_country():
+    """Apple's store for this computer's country (from LANG: en_GB is gb),
+    the United States's if it can't be told."""
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        m = re.match(r"[a-z]{2,3}_([A-Za-z]{2})\b", os.environ.get(name) or "")
+        if m:
+            return m.group(1).lower()
+    return "us"
+
+
+def apple_link(url):
+    """An Apple Music address, without the "uo" tracking part the search
+    adds; anything not on an Apple site is no address at all."""
+    try:
+        u = urllib.parse.urlsplit(str(url or ""))
+    except ValueError:
+        return ""
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not (host == "apple.com" or host.endswith(".apple.com")):
+        return ""
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(u.query) if k != "uo"]
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path,
+                                    urllib.parse.urlencode(query), ""))
+
+
+def apple_item(x, in_album=False):
+    """One search or lookup result as a row; None for what isn't a song,
+    an album or an artist (music videos, for one). in_album: the album's
+    name isn't said again on each of its songs."""
+    if not isinstance(x, dict):
+        return None
+    kind = x.get("wrapperType")
+    artist = free_text(x.get("artistName"))
+    if kind == "track" and x.get("kind") == "song":
+        title = free_text(x.get("trackName")) or "Untitled"
+        album = free_text(x.get("collectionName"))
+        about = [f"by {artist}" if artist else "",
+                 f"from {album}" if album and not in_album else "",
+                 how_long(int(x.get("trackTimeMillis") or 0) // 1000)
+                 if x.get("trackTimeMillis") else "",
+                 "explicit" if x.get("trackExplicitness") == "explicit" else ""]
+        preview = str(x.get("previewUrl") or "")
+        return {"kind": "song", "name": ", ".join([title] + [a for a in about if a]),
+                "title": title, "artist": artist, "id": str(x.get("trackId") or ""),
+                "link": apple_link(x.get("trackViewUrl")),
+                "preview": preview if preview.startswith("https://") else "",
+                "disc": number(x.get("discNumber")), "track": number(x.get("trackNumber"))}
+    if kind == "collection":
+        title = free_text(x.get("collectionName")) or "Untitled"
+        count = number(x.get("trackCount"))
+        year = str(x.get("releaseDate") or "")[:4]
+        about = [f"by {artist}" if artist else "",
+                 free_count(count, "song") if count else "", year if year.isdigit() else ""]
+        return {"kind": "album", "id": x.get("collectionId"), "folder": True,
+                "name": ", ".join([title] + [a for a in about if a]), "title": title,
+                "artist": artist, "link": apple_link(x.get("collectionViewUrl")),
+                "date": str(x.get("releaseDate") or "")}
+    if kind == "artist":
+        genre = free_text(x.get("primaryGenreName"))
+        return {"kind": "artist", "id": x.get("artistId"), "folder": True,
+                "name": artist + (f", {genre}" if genre else ""), "title": artist,
+                "link": apple_link(x.get("artistLinkUrl"))}
+    return None
+
+
+def apple_get(path, **params):
+    params.setdefault("country", apple_country())
+    data = free_json(f"{APPLE_URL}/{path}?{urllib.parse.urlencode(params)}", "Apple Music")
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        raise free_odd("Apple Music")
+    return data["results"]
+
+
+def apple_search(words, kind="song"):
+    found = apple_get("search", term=words, media="music", entity=APPLE_KINDS[kind][1],
+                      limit=APPLE_MOST)
+    return [i for i in map(apple_item, found) if i and i["kind"] == kind]
+
+
+def apple_album(ident):
+    """An album's songs, in order."""
+    found = [i for i in (apple_item(x, in_album=True)
+                         for x in apple_get("lookup", id=ident, entity="song", limit=200))
+             if i and i["kind"] == "song"]
+    return sorted(found, key=lambda i: (i["disc"], i["track"]))
+
+
+def apple_artist(ident):
+    """An artist's albums, newest first."""
+    found = [i for i in map(apple_item, apple_get("lookup", id=ident, entity="album", limit=200))
+             if i and i["kind"] == "album"]
+    return sorted(found, key=lambda i: i["date"], reverse=True)
+
+
+# ----- Apple Music, played by Apple's own web player -----
+#
+# Full songs from Apple Music are copy protected, so they can't be played
+# by mpv. Apple's web player (music.apple.com) plays them, in a web browser
+# that can play protected media: Firefox, with Widevine. Sona Media Center
+# opens music.apple.com in a Firefox window of its own (its own profile,
+# in APPLE_PROFILE, so your everyday Firefox isn't touched), where you sign
+# in to Apple Music once. It then tells Apple's player, through Firefox's
+# remote control (WebDriver BiDi, on 127.0.0.1 only), which songs to play,
+# and to pause, skip, seek and change the volume, and asks it what is
+# playing. Nothing is downloaded or saved. Without a sign in, Apple's
+# player plays only the previews.
+
+APPLE_PROFILE = os.path.join(CONFIG_DIR, "apple-music-firefox")
+APPLE_START = (os.environ.get("SONA_APPLE_WEB_URL") or "https://music.apple.com").rstrip("/")
+# Firefox's settings in that profile: protected media (Widevine) on,
+# playing without a click allowed, and the keyboard's music keys left to
+# Sona Media Center; no first-run pages.
+APPLE_FIREFOX_PREFS = {
+    "media.eme.enabled": True,
+    "media.gmp-widevinecdm.enabled": True,
+    "media.gmp-widevinecdm.visible": True,
+    "media.autoplay.default": 0,
+    "media.hardwaremediakeys.enabled": False,
+    "browser.shell.checkDefaultBrowser": False,
+    "browser.aboutwelcome.enabled": False,
+    "browser.startup.homepage_override.mstone": "ignore",
+    "datareporting.policy.dataSubmissionPolicyBypassNotification": True,
+    "browser.tabs.warnOnClose": False,
+    "browser.sessionstore.resume_from_crash": False,
+    # Apple's sign-in window is opened by the page when asked from here,
+    # not by a click, which Firefox would otherwise block.
+    "dom.disable_open_during_load": False,
+}
+# What Apple's player says it is doing (MusicKit's PlaybackStates).
+APPLE_PLAYING, APPLE_PAUSED, APPLE_STOPPED, APPLE_ENDED, APPLE_COMPLETED = 2, 3, 4, 5, 10
+APPLE_STATUS_JS = """(() => {
+  const k = window.MusicKit, m = k && k.getInstance && k.getInstance();
+  if (!m) return JSON.stringify({ready: false});
+  const i = m.nowPlayingItem;
+  return JSON.stringify({ready: true, auth: !!m.isAuthorized, state: m.playbackState,
+    position: m.currentPlaybackTime || 0, duration: m.currentPlaybackDuration || 0,
+    volume: m.volume, id: i ? String(i.id || "") : "", name: i ? i.title || "" : "",
+    artist: i ? i.artistName || "" : "", album: i ? i.albumName || "" : "",
+    index: m.nowPlayingItemIndex, count: m.queue ? m.queue.length : 0});
+})()"""
+
+
+def apple_prefs_text():
+    return "".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n"
+                   for k, v in APPLE_FIREFOX_PREFS.items())
+
+
+def apple_play_js(ids, index):
+    """Apple's player: play these songs (Apple Music catalogue numbers),
+    from ids[index]."""
+    ids = [str(i) for i in ids if str(i).isdigit()]
+    if not ids:
+        raise ValueError("no songs")
+    index = max(0, min(int(index), len(ids) - 1))
+    return ("(async () => { const m = MusicKit.getInstance();"
+            f" await m.setQueue({{songs: {json.dumps(ids)}}});"
+            f" if ({index}) await m.changeToMediaAtIndex({index});"
+            " await m.play(); return 'ok'; })()")
+
+
+def apple_song_link(ident, country=None):
+    return f"https://music.apple.com/{country or apple_country()}/song/{ident}" \
+        if str(ident).isdigit() else ""
+
+
+class AppleWebError(Exception):
+    pass
+
+
+class AppleWeb:
+    """music.apple.com in Firefox, driven through WebDriver BiDi.
+
+    on_event(self, kind, data) is called in the window's own loop with
+    ("ready", signed in) once Apple's player is there, ("signed_in", bool)
+    when that changes, ("song", row) when a new song starts, ("paused",
+    bool), ("finished", None) at the end of the songs asked for,
+    ("failed", words) when they didn't start, ("message", words) and
+    ("ended", words or None) when Firefox is gone.
+
+    position and duration are in seconds, and paused is kept, as the
+    window's other players keep them."""
+
+    def __init__(self, glib, on_event, program=None):
+        self.glib = glib
+        self.on_event = on_event
+        self.stopping = False
+        self.gone = False
+        self.ready = False
+        self.signed_in = None
+        self.paused = False
+        self.position = 0.0
+        self.duration = 0.0
+        self.active = False       # playing what the window asked for
+        self.seen = False         # ... and it has begun
+        self.song = None          # the song playing, as last said
+        self.index = 0
+        self.count = 0
+        self.ws = None
+        self.context = None
+        self.ids = 0
+        program = program or shutil.which("firefox")
+        if not program:
+            raise AppleWebError("Firefox isn't installed, and Apple Music plays in Firefox.")
+        os.makedirs(APPLE_PROFILE, mode=0o700, exist_ok=True)
+        os.chmod(APPLE_PROFILE, 0o700)
+        with open(os.path.join(APPLE_PROFILE, "user.js"), "w") as f:
+            f.write(apple_prefs_text())
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        parent = os.getpid()
+        self.proc = subprocess.Popen(
+            [program, "--no-remote", "--new-instance", "--profile", APPLE_PROFILE,
+             "--remote-debugging-port", str(self.port), "--new-window",
+             f"{APPLE_START}/{apple_country()}/home"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, preexec_fn=lambda: die_with_us(parent))
+        glib.child_watch_add(glib.PRIORITY_DEFAULT, self.proc.pid, self.exited)
+        self.jobs = queue.Queue()
+        threading.Thread(target=self.worker, daemon=True).start()
+
+    # --- talking to Firefox (the worker thread only) ---
+    def post(self, kind, data=None):
+        self.glib.idle_add(lambda: self.on_event(self, kind, data) and False)
+
+    def call(self, method, params, timeout=30):
+        self.ids += 1
+        ident = self.ids
+        self.ws.send(json.dumps({"id": ident, "method": method, "params": params}))
+        end = time.monotonic() + timeout
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise AppleWebError("Firefox didn't answer.")
+            msg = json.loads(self.ws.recv(timeout=left))
+            if msg.get("id") == ident:
+                if msg.get("type") == "error":
+                    raise AppleWebError(msg.get("message") or msg.get("error") or "error")
+                return msg.get("result") or {}
+
+    def run_js(self, expr, timeout=30):
+        """What expr gives in Apple's page (a string, a number or a
+        boolean), awaited if it is a promise."""
+        try:
+            res = self.call("script.evaluate", {"expression": expr, "awaitPromise": True,
+                                                "target": {"context": self.context}}, timeout)
+        except AppleWebError as e:
+            if "no such frame" in str(e).lower() or "context" in str(e).lower():
+                self.context = self.top_context()
+                res = self.call("script.evaluate", {"expression": expr, "awaitPromise": True,
+                                                    "target": {"context": self.context}}, timeout)
+            else:
+                raise
+        if res.get("type") == "exception":
+            raise AppleWebError((res.get("exceptionDetails") or {}).get("text") or "error")
+        return (res.get("result") or {}).get("value")
+
+    def top_context(self):
+        tree = self.call("browsingContext.getTree", {"maxDepth": 0})
+        contexts = tree.get("contexts") or []
+        for c in contexts:
+            if str(c.get("url", "")).startswith(APPLE_START):
+                return c["context"]
+        if not contexts:
+            raise AppleWebError("The Apple Music window is closed.")
+        return contexts[0]["context"]
+
+    def connect(self):
+        from websockets.sync.client import connect
+        end = time.monotonic() + 60
+        while True:
+            try:
+                self.ws = connect(f"ws://127.0.0.1:{self.port}/session", max_size=None,
+                                  open_timeout=5)
+                break
+            except (OSError, Exception) as e:  # noqa: BLE001  (not up yet)
+                if self.gone or time.monotonic() > end:
+                    raise AppleWebError("Firefox didn't start its remote control.") from e
+                time.sleep(0.5)
+        self.call("session.new", {"capabilities": {}})
+        self.context = self.top_context()
+        # Apple's page sets its player up a few seconds after it loads.
+        end = time.monotonic() + 90
+        while True:
+            st = json.loads(self.run_js(APPLE_STATUS_JS) or "{}")
+            if st.get("ready"):
+                return st
+            if time.monotonic() > end:
+                raise AppleWebError("Apple Music's web player didn't load. Check the "
+                                    "internet connection, and try again.")
+            time.sleep(1)
+
+    def worker(self):
+        try:
+            st = self.connect()
+        except Exception as e:  # noqa: BLE001  (said, not lost)
+            if not self.gone:
+                self.post("failed", str(e) if isinstance(e, AppleWebError)
+                          else f"Apple Music couldn't be reached: {plain_error(e)}")
+                self.quit()
+            return
+        self.ready = True
+        self.signed_in = bool(st.get("auth"))
+        self.post("ready", self.signed_in)
+        while not self.gone:
+            try:
+                job = self.jobs.get(timeout=1)
+            except queue.Empty:
+                job = "status"
+            if job is None:
+                break
+            try:
+                if job == "status":
+                    self.status_seen(json.loads(self.run_js(APPLE_STATUS_JS, 10) or "{}"))
+                elif job[0] == "activate":
+                    self.call("browsingContext.activate", {"context": self.context})
+                else:
+                    expr, problem = job
+                    try:
+                        self.run_js(expr)
+                    except AppleWebError as e:
+                        if problem:
+                            self.active = False
+                            self.post("failed", f"{problem} ({e})")
+            except Exception:  # noqa: BLE001  (Firefox closing; exited() says so)
+                if self.gone:
+                    break
+                time.sleep(1)
+        try:
+            self.call("session.end", {}, 5)
+            self.ws.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def status_seen(self, st):
+        if not st.get("ready"):
+            return
+        auth = bool(st.get("auth"))
+        if auth != self.signed_in:
+            self.signed_in = auth
+            self.post("signed_in", auth)
+        if not self.active:
+            return
+        state = st.get("state")
+        self.position = float(st.get("position") or 0)
+        self.duration = float(st.get("duration") or 0)
+        self.index, self.count = int(st.get("index") or 0), int(st.get("count") or 0)
+        if state == APPLE_PLAYING:
+            self.seen = True
+        if st.get("id") and st.get("id") != self.song and state == APPLE_PLAYING:
+            self.song = st["id"]
+            self.post("song", {"id": st["id"], "name": st.get("name") or "",
+                               "by": st.get("artist") or "", "album": st.get("album") or "",
+                               "index": self.index, "count": self.count})
+        paused = state == APPLE_PAUSED
+        if self.seen and paused != self.paused and state in (APPLE_PLAYING, APPLE_PAUSED):
+            self.paused = paused
+            self.post("paused", paused)
+        if self.seen and (state == APPLE_COMPLETED or (
+                state in (APPLE_ENDED, APPLE_STOPPED) and self.index + 1 >= self.count)):
+            self.active = False
+            self.post("finished", None)
+
+    def send(self, expr, problem=None):
+        self.jobs.put((expr, problem))
+
+    # --- what the window asks for ---
+    def play(self, ids, index=0):
+        self.active = True
+        self.seen = False
+        self.paused = False
+        self.song = None
+        self.position = self.duration = 0.0
+        self.send(apple_play_js(ids, index), "Apple Music wouldn't play that.")
+
+    def pause(self):
+        if not self.active:
+            return
+        self.paused = not self.paused
+        self.send("MusicKit.getInstance()." + ("pause()" if self.paused else "play()"))
+        self.on_event(self, "paused", self.paused)
+
+    def next_song(self):
+        if self.index + 1 >= self.count:
+            return "This is the last song."
+        self.send("MusicKit.getInstance().skipToNextItem()")
+        return None
+
+    def previous_song(self):
+        if self.position > 5 or self.index == 0:
+            self.send("MusicKit.getInstance().seekToTime(0)")
+            return "Start of the song."
+        self.send("MusicKit.getInstance().skipToPreviousItem()")
+        return None
+
+    def seek(self, secs):
+        self.send("(m => m.seekToTime(Math.max(0, (m.currentPlaybackTime || 0) + "
+                  f"{float(secs)})))(MusicKit.getInstance())")
+
+    def speed(self, step):
+        self.on_event(self, "message", "Apple Music can't play faster or slower.")
+
+    def volume(self, step):
+        self.send("(m => { m.volume = Math.min(1, Math.max(0, m.volume + "
+                  f"{float(step) / 100})); return 'ok'; }})(MusicKit.getInstance())")
+
+    def sign_in(self):
+        self.send("MusicKit.getInstance().authorize().then(() => 'ok')")
+
+    def show(self):
+        """Bring the Apple Music window to the front."""
+        self.jobs.put(("activate", None))
+
+    def sign_out(self):
+        self.send("MusicKit.getInstance().unauthorize().then(() => 'ok')")
+
+    def stop(self, now=False):
+        """Stop playing. now: close the Apple Music window (the window
+        closing)."""
+        self.active = False
+        if now:
+            self.quit()
+        elif not self.gone:
+            self.send("Promise.resolve(MusicKit.getInstance().stop()).then(() => 'ok')")
+
+    def quit(self):
+        self.stopping = True
+        self.jobs.put(None)
+        if self.proc.poll() is None:
+            try:
+                self.proc.terminate()
+            except OSError:
+                pass
+
+    def exited(self, pid, status):
+        self.gone = True
+        self.ready = False
+        self.jobs.put(None)
+        self.on_event(self, "ended", None if self.stopping else
+                      "The Apple Music window was closed.")
+
+
+# ---------- Convert Music: your own music files, to another kind ----------
+#
+# ffmpeg changes music files from one kind to another (FLAC to MP3, say),
+# keeping their names (tags) and, where the new kind can hold it, the
+# cover picture. Files locked with copy protection (DRM), such as songs
+# from an Apple Music subscription, can't be converted, and are said to
+# be so.
+
+CONVERT_FORMATS = {
+    "mp3": ("MP3: plays everywhere", ".mp3",
+            {"best": ["-b:a", "320k"], "good": ["-q:a", "2"], "small": ["-q:a", "5"]},
+            ["-c:a", "libmp3lame", "-id3v2_version", "3"]),
+    "m4a": ("M4A (AAC): for iPhones and other Apple things", ".m4a",
+            {"best": ["-b:a", "256k"], "good": ["-b:a", "192k"], "small": ["-b:a", "128k"]},
+            ["-c:a", "aac", "-movflags", "+faststart"]),
+    "flac": ("FLAC: nothing of the sound is lost, bigger files", ".flac", {},
+             ["-c:a", "flac", "-compression_level", "8"]),
+    "opus": ("Opus: small files, good quality", ".opus",
+             {"best": ["-b:a", "192k"], "good": ["-b:a", "128k"], "small": ["-b:a", "96k"]},
+             ["-c:a", "libopus"]),
+    "ogg": ("Ogg Vorbis", ".ogg",
+            {"best": ["-q:a", "8"], "good": ["-q:a", "5"], "small": ["-q:a", "3"]},
+            ["-c:a", "libvorbis"]),
+    "wav": ("WAV: not compressed, very big files", ".wav", {}, ["-c:a", "pcm_s16le"]),
+}
+CONVERT_QUALITIES = [("best", "Best quality, bigger files"), ("good", "Good quality"),
+                     ("small", "Smaller files")]
+# The kinds that can keep a file's cover picture.
+CONVERT_COVERS = {"mp3", "m4a", "flac"}
+# How a copy-protected file shows itself: its ending, or its sound's kind.
+CONVERT_LOCKED_ENDINGS = {".m4p", ".m4v"}
+CONVERT_LOCKED_TAGS = {"drms", "drmi", "enca", "encv", "p608"}
+
+
+class ConvertError(Exception):
+    pass
+
+
+def convert_where(path, base, fmt, top=None):
+    """Where path's converted copy goes: next to it, or with top, in top,
+    in the same folders below it as path is below base. A copy of the same
+    kind beside the file gets "(converted)" in its name."""
+    folder = os.path.dirname(path)
+    if top:
+        rel = os.path.relpath(folder, base)
+        folder = top if rel in (".", "") or rel.startswith("..") else os.path.join(top, rel)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    target = os.path.join(folder, stem + CONVERT_FORMATS[fmt][1])
+    if os.path.realpath(target) == os.path.realpath(path):
+        target = os.path.join(folder, f"{stem} (converted){CONVERT_FORMATS[fmt][1]}")
+    return target
+
+
+def convert_probe(path):
+    """What ffprobe finds in path: (the cover picture's stream, or None;
+    whether it is copy protected). ConvertError if it has no sound."""
+    if os.path.splitext(path)[1].lower() in CONVERT_LOCKED_ENDINGS:
+        raise ConvertError("it is copy protected, so it can't be converted")
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json",
+                              "--", path], capture_output=True, text=True, timeout=60,
+                             preexec_fn=die_with_us)
+        streams = json.loads(out.stdout or "{}").get("streams") or []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise ConvertError("it could not be read") from None
+    if any(str(s.get("codec_tag_string", "")).lower() in CONVERT_LOCKED_TAGS for s in streams):
+        raise ConvertError("it is copy protected, so it can't be converted")
+    if not any(s.get("codec_type") == "audio" for s in streams):
+        raise ConvertError("it has no sound in it" if out.returncode == 0
+                           else "it isn't a music file Sona Media Center can read")
+    cover = next((s.get("index") for s in streams if s.get("codec_type") == "video"
+                  and (s.get("disposition") or {}).get("attached_pic")), None)
+    return cover
+
+
+def convert_command(path, part, fmt, quality, cover=None):
+    _text, _ending, qualities, codec = CONVERT_FORMATS[fmt]
+    args = ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", path, "-map", "0:a:0"]
+    if cover is not None and fmt in CONVERT_COVERS:
+        args += ["-map", f"0:{int(cover)}", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
+    return args + ["-map_metadata", "0", *codec, *qualities.get(quality, []), "--", part]
+
+
+def convert_file(path, target, fmt, quality, should_stop=lambda: False):
+    """Convert one file. Returns False if it was stopped; ConvertError says
+    why it couldn't be done. What is half written never stays."""
+    if not shutil.which("ffmpeg"):
+        raise ConvertError("ffmpeg isn't installed")
+    cover = convert_probe(path)
+    folder = os.path.dirname(target)
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as e:
+        raise ConvertError(f"its folder could not be made: {e.strerror or e}") from None
+    part = os.path.join(folder, "." + os.path.basename(target) + ".part"
+                        + CONVERT_FORMATS[fmt][1])
+    try:
+        for attempt in (cover, None):
+            proc = subprocess.Popen(convert_command(path, part, fmt, quality, attempt),
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                    preexec_fn=die_with_us)
+            err = []
+            reader = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
+            reader.start()
+            while proc.poll() is None:
+                if should_stop():
+                    end_now(proc)
+                    return False
+                time.sleep(0.2)
+            reader.join(5)
+            if proc.returncode == 0:
+                os.replace(part, target)
+                return True
+            if attempt is None or cover is None:
+                break
+            # The cover picture is in a kind the new file can't hold: once
+            # more without it.
+        text = (err[0] if err else b"").decode(errors="replace").lower()
+        if any(w in text for w in ("drm", "encrypt", "decrypt")):
+            raise ConvertError("it is copy protected, so it can't be converted")
+        if "no space" in text:
+            raise ConvertError("the disk is full")
+        raise ConvertError("ffmpeg couldn't convert it")
+    except OSError as e:
+        raise ConvertError(f"it could not be saved: {e.strerror or e}") from None
+    finally:
+        if os.path.exists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+
+
 def nm(text):
     return text.replace("_", "")
 
@@ -5969,6 +6586,7 @@ def run_gui():
             self.build_podsearch()
             self.build_youtube()
             self.build_library()
+            self.build_convert()
             self.build_audiobooks()
             self.build_described()
             self.build_videos()
@@ -6136,11 +6754,18 @@ def run_gui():
             page.tab_stops = stops
             page.tab_id = tab_id
             page.tab_title = nm(title)
-            i = title.index("_")
-            page.tab_letter = title[i + 1].lower()
-            page.tab_markup = (GLib.markup_escape_text(title[:i]) + "<u>"
-                               + GLib.markup_escape_text(title[i + 1]) + "</u>"
-                               + GLib.markup_escape_text(title[i + 2:]))
+            if "_" not in title:
+                # Every letter is taken (Apple Music, Convert Music): the
+                # page is reached from the list of categories, or with
+                # Control+Page Down.
+                page.tab_letter = None
+                page.tab_markup = GLib.markup_escape_text(title)
+            else:
+                i = title.index("_")
+                page.tab_letter = title[i + 1].lower()
+                page.tab_markup = (GLib.markup_escape_text(title[:i]) + "<u>"
+                                   + GLib.markup_escape_text(title[i + 1]) + "</u>"
+                                   + GLib.markup_escape_text(title[i + 2:]))
             self.page_of[tab_id] = page
             self.tabs.add_named(page, tab_id)
 
@@ -7388,7 +8013,9 @@ def run_gui():
                     "videos": self.vid_list, "cd": self.cd_list,
                     "recordings": self.rec_list, "spotify": self.sp_list,
                     "siriusxm": getattr(self, "sxm_list", None),
-                    "bandcamp": getattr(self, "bc_list", None)}.get(self.current_id())
+                    "bandcamp": getattr(self, "bc_list", None),
+                    "applemusic": getattr(self, "am_list", None),
+                    "convert": getattr(self, "cv_list", None)}.get(self.current_id())
 
         def selected_item(self):
             lb = self.page_list()
@@ -7590,8 +8217,10 @@ def run_gui():
                     self.pandora_play(row.get_index())
                 return
             page = self.current_id()
-            if page in ("worldradio", "librivox", "archive"):
+            if page in ("worldradio", "librivox", "archive", "applemusic"):
                 return self.free_enter(page)
+            if page == "convert":
+                return self.convert_start()
             if page == "podcasts":
                 self.podcast_open()
                 return
@@ -7974,6 +8603,8 @@ def run_gui():
                 kind, _, ident = str(player.track or "").partition(":")[2].partition(":")
                 if kind and ident:
                     text = f"https://open.spotify.com/{kind}/{ident}"
+            elif playing.get("service") == "applemusic" and playing.get("link"):
+                text, what = playing["link"], "Copied the Apple Music link."
             elif isinstance(player, Pianobar) or playing.get("service") == "siriusxm":
                 self.say(f"{SERVICES.get(playing.get('service'), ('Pandora',))[0]} has no "
                          "address to share for what is playing.")
@@ -8006,6 +8637,11 @@ def run_gui():
             episode in the queue."""
             if isinstance(self.player, Librespot):
                 return self.spotify_next()
+            if isinstance(self.player, AppleWeb):
+                said = self.player.next_song()
+                if said:
+                    self.say(said)
+                return
             if isinstance(self.player, Pianobar):
                 self.say("Next song.")
                 self.player.next_song()
@@ -8024,6 +8660,11 @@ def run_gui():
             start, the one before."""
             if isinstance(self.player, Librespot):
                 return self.spotify_previous()
+            if isinstance(self.player, AppleWeb):
+                said = self.player.previous_song()
+                if said:
+                    self.say(said)
+                return
             if not self.queue or self.player is None or isinstance(self.player, Pianobar):
                 self.say("There's no previous track." if self.player else "Nothing is playing.")
                 return
@@ -9681,7 +10322,8 @@ def run_gui():
             if self.player is None:
                 self.say("Nothing is playing.")
                 return False
-            if not isinstance(self.player, (Mpv, Vlc, Librespot)) or self.playing.get("service") in SERVICES:
+            if not isinstance(self.player, (Mpv, Vlc, Librespot, AppleWeb)) or \
+                    self.playing.get("service") in SERVICES:
                 self.say(f"{what} doesn't work on live radio or Pandora.")
                 return False
             return True
@@ -9806,7 +10448,7 @@ def run_gui():
                         "SupportedUriSchemes": GLib.Variant("as", []),
                         "SupportedMimeTypes": GLib.Variant("as", [])}.get(prop)
             playing = self.player is not None
-            several = len(self.queue) > 1 or isinstance(self.player, (Pianobar, Librespot))
+            several = len(self.queue) > 1 or isinstance(self.player, (Pianobar, Librespot, AppleWeb))
             seekable = playing and isinstance(self.player, (Mpv, Vlc)) \
                 and (self.playing or {}).get("service") not in SERVICES
             values = {
@@ -9822,7 +10464,8 @@ def run_gui():
                     "xesam:title": GLib.Variant("s", self.music_title())}
                     if playing else {}),
                 "CanGoNext": GLib.Variant("b", playing and several),
-                "CanGoPrevious": GLib.Variant("b", playing and (len(self.queue) > 1 or isinstance(self.player, Librespot))),
+                "CanGoPrevious": GLib.Variant("b", playing and (len(self.queue) > 1 or isinstance(
+                    self.player, (Librespot, AppleWeb)))),
                 "CanPlay": GLib.Variant("b", playing),
                 "CanPause": GLib.Variant("b", playing),
                 "CanSeek": GLib.Variant("b", bool(seekable)),
@@ -10554,11 +11197,12 @@ def run_gui():
             self.build_worldradio()
             self.build_librivox()
             self.build_archive()
+            self.build_applemusic()
             # Their places among the categories: World Radio with the
             # other radio, LibriVox and the Internet Archive after
-            # Audiobooks.
+            # Audiobooks, Apple Music after Bandcamp.
             for tab_id, after in (("worldradio", "browse"), ("librivox", "audiobooks"),
-                                  ("archive", "librivox")):
+                                  ("archive", "librivox"), ("applemusic", "bandcamp")):
                 ids = [p.tab_id for p in self.tabs.get_children()]
                 if after in ids:
                     self.tabs.child_set_property(self.page_of[tab_id], "position",
@@ -10752,7 +11396,7 @@ def run_gui():
 
         def free_enter(self, key):
             {"worldradio": self.world_enter, "librivox": self.librivox_enter,
-             "archive": self.archive_enter}[key]()
+             "archive": self.archive_enter, "applemusic": self.apple_enter}[key]()
 
         def world_search(self):
             words = self.wr_find.get_text().strip()
@@ -10865,6 +11509,285 @@ def run_gui():
                 self.say("Select a recording first. Download saves all of its sound files.")
                 return
             self.free_get("archive", item)
+
+        # ----- Apple Music: search, previews and links -----
+        def build_applemusic(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Search Apple Music for songs, albums and artists. Enter on a "
+                      "song plays it, and the songs after it follow; Enter on an album or "
+                      "an artist opens it, and Backspace goes back. Songs play in Apple's "
+                      "own web player, in a Firefox window of Sona Media Center's own; the "
+                      "keys in the Now Playing menu work as usual. Sign in to Apple Music "
+                      "once to hear whole songs; without it, Apple plays 30 seconds of "
+                      "each. Play preview plays the 30 seconds straight away, without "
+                      "Apple's player. Copy link, or Control+C in the list, puts the Apple "
+                      "Music address on the clipboard, to paste anywhere.")
+            self.am_find = self.search_box(page, "Search Apple Music:", "Search Apple Music",
+                                           self.apple_search)
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Search for:")
+            self.am_kind = Gtk.ComboBoxText()
+            for key, (text, _entity) in APPLE_KINDS.items():
+                self.am_kind.append(key, text)
+            self.am_kind.set_active_id(self.prefs.get("apple_kind", "song"))
+            if self.am_kind.get_active_id() is None:
+                self.am_kind.set_active_id("song")
+            self.am_kind.connect("changed", self.on_apple_kind)
+            self.name_combo(self.am_kind, "Search for")
+            lab.set_mnemonic_widget(self.am_kind)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.am_kind, True, True, 0)
+            page.pack_start(box, False, False, 0)
+            empty = "Type a song, an album or an artist in the search box and press Enter."
+            self.am_list = self.make_list("Apple Music", empty,
+                                          lambda w, e: self.on_apple_key(e))
+            self.am_frame = self.titled("Apple Music", self.am_list)
+            page.pack_start(self.am_frame, True, True, 0)
+            self.apple = None           # AppleWeb while its window is open
+            self.apple_signing = False  # sign in once Apple's player is ready
+            btns = self.buttons(page, [("Play or open", self.apple_enter),
+                                       ("Play preview", self.apple_preview),
+                                       ("Copy link", self.apple_copy),
+                                       ("Open in your web browser", self.apple_open),
+                                       ("Back", lambda: self.free_back("applemusic"))])
+            btns += self.buttons(page, [("Sign in to Apple Music", self.apple_sign_in),
+                                        ("Show the Apple Music window", self.apple_show),
+                                        ("Sign out of Apple Music", self.apple_sign_out)])
+            self.add_tab(page, "Apple Music", [self.am_find, self.am_kind, self.am_list] + btns,
+                         "applemusic")
+            page.search_widget = self.am_find
+            self.free_page("applemusic", "Apple Music", self.am_list, self.am_frame,
+                           "Apple Music", [], empty)
+
+        def on_apple_kind(self, combo):
+            self.prefs["apple_kind"] = combo.get_active_id()
+            save_json(PREFS, self.prefs)
+
+        def on_apple_key(self, event):
+            key = Gdk.keyval_name(event.keyval)
+            control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+            if control and not event.state & Gdk.ModifierType.MOD1_MASK and key in ("c", "C"):
+                self.apple_copy()
+                return True
+            return self.on_free_key("applemusic", event)
+
+        def apple_search(self):
+            words = self.am_find.get_text().strip()
+            if not words:
+                self.free_top("applemusic")
+                return
+            kind = self.am_kind.get_active_id() or "song"
+            word = {"song": "song", "album": "album", "artist": "artist"}[kind]
+            self.free_open("applemusic", f"Apple Music {APPLE_KINDS[kind][0].lower()}: {words}",
+                           lambda: apple_search(words, kind),
+                           f"Searching Apple Music for {words}.",
+                           lambda rows: f"{free_count(len(rows), word)} found.",
+                           f"Apple Music has no {word}s for {words}. Try other words.",
+                           under=0, loading="Searching.")
+
+        def apple_enter(self):
+            item = self.selected_on(self.am_list)
+            if item is None:
+                self.say("Search first, then select a song, an album or an artist.")
+                return
+            if item["kind"] == "album":
+                self.free_open("applemusic", item["title"] + (f", by {item['artist']}"
+                                                              if item.get("artist") else ""),
+                               lambda: apple_album(item["id"]), f"Opening {item['title']}.",
+                               lambda rows: (f"{free_count(len(rows), 'song')}. Enter plays "
+                                             "the previews from the selected one."),
+                               "Apple Music lists no songs on it.")
+                return
+            if item["kind"] == "artist":
+                self.free_open("applemusic", item["title"], lambda: apple_artist(item["id"]),
+                               f"Opening {item['title']}.",
+                               lambda rows: f"{free_count(len(rows), 'album')}. Enter opens one.",
+                               "Apple Music lists no albums by them.")
+                return
+            # A song: in Apple's player, and the songs after it.
+            songs = self.apple_songs()
+            if item not in songs or not item.get("id"):
+                self.say("Apple Music gave no way to play that song.")
+                return
+            lib = self.apple_start()
+            if lib is None:
+                return
+            self.stop(quiet=True)
+            self.player = lib
+            self.playing = {"service": "applemusic", "name": item["name"],
+                            "about": "Apple Music", "link": item.get("link", "")}
+            self.status.set_text(f"Apple Music: {item['name']}")
+            if not lib.ready:
+                self.say(f"Opening Apple Music for {item['title']}. It starts in a few "
+                         "seconds.")
+            elif not lib.signed_in:
+                self.say(f"{item['title']}: 30 seconds only, as you aren't signed in to "
+                         "Apple Music.")
+            lib.play([s["id"] for s in songs], songs.index(item))
+
+        def apple_songs(self):
+            """The songs on the list showing."""
+            p = self.free_pages["applemusic"]
+            rows = (p["trail"][-1]["items"] if p["trail"] else [])
+            return [i for i in rows if i.get("kind") == "song" and i.get("id")]
+
+        def apple_preview(self):
+            """Play preview: the song's 30 seconds, with mpv, straight away."""
+            item = self.selected_on(self.am_list)
+            if item is None or item.get("kind") != "song":
+                self.say("Select a song first.")
+                return
+            p = self.free_pages["applemusic"]
+            rows = (p["trail"][-1]["items"] if p["trail"] else [])
+            songs = [i for i in rows if i.get("kind") == "song" and i.get("preview")]
+            if item not in songs:
+                self.say("Apple Music has no preview of this song. Enter plays it in "
+                         "Apple's player.")
+                return
+            self.play_queue([{"source": s["preview"], "title": s["title"],
+                              "playing": {"service": "applemusic", "name": s["name"],
+                                          "about": "Apple Music preview",
+                                          "link": s.get("link", "")}}
+                             for s in songs], songs.index(item))
+
+        def apple_start(self):
+            """Apple's web player, its window opened if it isn't; None,
+            having said why, if it can't be."""
+            if self.apple is not None and not self.apple.gone:
+                return self.apple
+            try:
+                self.apple = AppleWeb(GLib, self.on_apple)
+            except (AppleWebError, OSError) as e:
+                self.apple = None
+                self.say(str(e) if isinstance(e, AppleWebError)
+                         else f"Firefox couldn't be started: {plain_error(e)}")
+                return None
+            return self.apple
+
+        def apple_sign_in(self):
+            lib = self.apple_start()
+            if lib is None:
+                return
+            if lib.ready and lib.signed_in:
+                self.say("You are signed in to Apple Music already.")
+                return
+            self.say("Apple's sign-in window is opening in Firefox. Sign in there with "
+                     "your Apple ID. You are told here when you are signed in."
+                     + ("" if lib.ready else " Apple Music is loading first."))
+            if lib.ready:
+                lib.sign_in()
+            else:
+                self.apple_signing = True
+
+        def apple_sign_out(self):
+            if self.apple is None or not self.apple.ready:
+                self.say("The Apple Music window isn't open. Sign out happens there; "
+                         "open it with Sign in to Apple Music or by playing a song.")
+                return
+            self.apple.sign_out()
+            self.say("Signing out of Apple Music.")
+
+        def apple_show(self):
+            lib = self.apple_start()
+            if lib is not None:
+                self.say("The Apple Music window." if lib.ready else
+                         "Opening the Apple Music window.")
+                lib.show()
+
+        def on_apple(self, lib, kind, data):
+            mine = lib is self.player
+            if kind == "ended":
+                if mine:
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                if lib is self.apple:
+                    self.apple = None
+                    self.apple_signing = False
+                    if data:
+                        self.say(data)
+                return
+            if lib is not self.apple:
+                return
+            if kind == "ready":
+                if self.apple_signing:
+                    self.apple_signing = False
+                    if not data:
+                        lib.sign_in()
+                        return
+                    self.say("You are signed in to Apple Music already.")
+                if not data:
+                    self.say("Apple Music is open, but you aren't signed in, so songs play "
+                             "for 30 seconds only. To hear whole songs, press Sign in to "
+                             "Apple Music on the Apple Music page.", speak=not mine)
+            elif kind == "signed_in":
+                self.say("Signed in to Apple Music. Whole songs play now." if data
+                         else "Signed out of Apple Music.")
+            elif kind == "song":
+                if not mine:
+                    return
+                about = ", ".join(x for x in (f"by {data['by']}" if data["by"] else "",
+                                              f"from {data['album']}" if data["album"] else "")
+                                  if x)
+                first = not self.playing.get("began")
+                self.playing.update({"name": data["name"], "about": about, "began": True,
+                                     "link": apple_song_link(data["id"])})
+                self.status.set_text(f"Apple Music: {data['name']}"
+                                     + (f", {about}" if about else ""))
+                count = (f", song {data['index'] + 1} of {data['count']}"
+                         if data["count"] > 1 else "")
+                if first:
+                    self.say(f"{data['name']}{', ' + about if about else ''}{count}.")
+                else:
+                    self.say(f"Now playing: {data['name']}" + (f", {about}" if about else ""),
+                             speak=self.say_songs_item.get_active())
+            elif kind == "paused":
+                if mine:
+                    self.is_paused = data
+                    if self.asked == "pause":
+                        self.asked = None
+                        self.say("Paused." if data else "Playing.")
+            elif kind in ("finished", "failed"):
+                if mine:
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                    self.say(data or "That's the end.")
+                elif kind == "failed" and data:
+                    self.say(data)
+            elif kind == "message":
+                self.say(data)
+
+        def apple_selected_link(self):
+            item = self.selected_on(self.am_list)
+            if item is None:
+                self.say("Search first, then select a song, an album or an artist.")
+                return None
+            if not item.get("link"):
+                self.say("Apple Music gave no address for that.")
+                return None
+            return item
+
+        def apple_copy(self):
+            item = self.apple_selected_link()
+            if item is None:
+                return
+            clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clip.set_text(item["link"], -1)
+            clip.store()
+            self.say(f"Copied the Apple Music link to {item['title']}.")
+
+        def apple_open(self):
+            item = self.apple_selected_link()
+            if item is None:
+                return
+            try:
+                Gio.AppInfo.launch_default_for_uri(item["link"], None)
+                self.say(f"Opening {item['title']} in your web browser.")
+            except GLib.Error as e:
+                self.say(f"The web browser could not be opened: {e.message}")
 
         def free_get(self, kind, item):
             """Download a LibriVox book into the Audiobooks folder, or an
@@ -10986,6 +11909,229 @@ def run_gui():
             self.free_jobs.clear()
             for page in self.free_pages.values():
                 page["wanted"] = None
+
+        # ----- Convert Music: your own files, to another kind -----
+        def build_convert(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Change your own music files to another kind, such as FLAC or "
+                      "M4A to MP3. Add files or a whole folder, choose the kind and the "
+                      "quality, and press Convert. The files you have stay as they are; the "
+                      "new ones keep the song names and, in MP3, M4A and FLAC, the cover "
+                      "picture. Delete takes the selected file off the list. Files with "
+                      "copy protection, such as songs from an Apple Music subscription, "
+                      "can't be converted.")
+            self.cv_items = []      # {"name", "path", "base"} (see convert_take)
+            self.cv_job = None      # the conversion running
+            self.cv_list = self.make_list("Files to convert", "No files added yet.",
+                                          self.on_convert_key)
+            page.pack_start(self.titled("Files to convert", self.cv_list), True, True, 0)
+            add = self.buttons(page, [("Add files...", self.convert_add_files),
+                                      ("Add a folder...", self.convert_add_folder),
+                                      ("Remove from the list", self.convert_remove),
+                                      ("Clear the list", self.convert_clear)])
+            combos = []
+            for label, name, choices, pref, default in (
+                    ("Convert to:", "Convert to",
+                     [(k, v[0]) for k, v in CONVERT_FORMATS.items()], "convert_format", "mp3"),
+                    ("Quality:", "Quality", CONVERT_QUALITIES, "convert_quality", "best"),
+                    ("Put the new files:", "Put the new files",
+                     [("beside", "Next to each file"),
+                      ("music", "In the Converted folder in your Music folder")],
+                     "convert_where", "beside")):
+                box = Gtk.Box(spacing=6)
+                lab = Gtk.Label(label=label)
+                combo = Gtk.ComboBoxText()
+                for key, text in choices:
+                    combo.append(key, text)
+                combo.set_active_id(self.prefs.get(pref, default))
+                if combo.get_active_id() is None:
+                    combo.set_active_id(default)
+                combo.connect("changed", lambda c, pref=pref: self.on_convert_choice(c, pref))
+                self.name_combo(combo, name)
+                lab.set_mnemonic_widget(combo)
+                box.pack_start(lab, False, False, 6)
+                box.pack_start(combo, True, True, 0)
+                page.pack_start(box, False, False, 0)
+                combos.append(combo)
+            self.cv_format, self.cv_quality, self.cv_where = combos
+            go = self.buttons(page, [("Convert", self.convert_start),
+                                     ("How far is it", self.convert_progress),
+                                     ("Stop converting", self.convert_stop)])
+            self.add_tab(page, "Convert Music", [self.cv_list] + add + combos + go, "convert")
+            self.connect("destroy", lambda *a: self.cv_job and self.cv_job.update(stop=True))
+            self.convert_show()
+
+        def on_convert_choice(self, combo, pref):
+            self.prefs[pref] = combo.get_active_id()
+            save_json(PREFS, self.prefs)
+
+        def on_convert_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) in ("Delete", "KP_Delete") and plain(event):
+                self.convert_remove()
+                return True
+            return False
+
+        def convert_show(self, keep=0):
+            self.fill(self.cv_list, self.cv_items, "No files added yet. Add files or a folder.")
+            row = self.cv_list.get_row_at_index(min(keep, max(0, len(self.cv_items) - 1)))
+            if row is not None and self.cv_items:
+                self.cv_list.select_row(row)
+
+        def convert_take(self, pairs):
+            """Add (path, base) pairs to the list, leaving out any already on it.
+            base is the folder whose folders below it are kept in the
+            Converted folder: a file's own, or the one above a folder added."""
+            have = {i["path"] for i in self.cv_items}
+            new = []
+            for path, base in pairs:
+                path = os.path.realpath(path)
+                if path in have or not os.path.isfile(path):
+                    continue
+                have.add(path)
+                rel = os.path.relpath(path, base)
+                new.append({"name": rel if not rel.startswith("..") else os.path.basename(path),
+                            "path": path, "base": base})
+            self.cv_items += new
+            self.convert_show(len(self.cv_items) - len(new))
+            self.say(f"Added {free_count(len(new), 'file')}. "
+                     f"{free_count(len(self.cv_items), 'file')} to convert."
+                     if new else "No new music files were found there.")
+
+        def convert_dialog(self, folder):
+            d = Gtk.FileChooserDialog(
+                title="Add a folder of music" if folder else "Add music files",
+                transient_for=self, modal=True,
+                action=Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Add", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            if not folder:
+                d.set_select_multiple(True)
+                music = Gtk.FileFilter()
+                music.set_name("Music files")
+                for ending in sorted(AUDIO_TYPES):
+                    music.add_pattern("*" + ending)
+                    music.add_pattern("*" + ending.upper())
+                anything = Gtk.FileFilter()
+                anything.set_name("All files")
+                anything.add_pattern("*")
+                d.add_filter(music)
+                d.add_filter(anything)
+            dirs = music_dirs()
+            if dirs:
+                d.set_current_folder(dirs[0])
+            chosen = d.get_filenames() if d.run() == Gtk.ResponseType.OK else []
+            d.destroy()
+            return chosen
+
+        def convert_add_files(self):
+            files = self.convert_dialog(False)
+            if files:
+                self.convert_take([(f, os.path.dirname(f)) for f in files])
+
+        def convert_add_folder(self):
+            for top in self.convert_dialog(True):
+                found = sorted(audio_files(top), key=natural)
+                self.convert_take([(f, os.path.dirname(top.rstrip("/")) or "/")
+                                   for f in found])
+
+        def convert_remove(self):
+            row = self.cv_list.get_selected_row()
+            item = getattr(row, "item", None) if row else None
+            if item is None:
+                self.say("Select a file first.")
+                return
+            at = self.cv_items.index(item)
+            self.cv_items.remove(item)
+            self.cv_list.want_focus = True
+            self.convert_show(at)
+            self.say(f"Took {os.path.basename(item['path'])} off the list.")
+
+        def convert_clear(self):
+            if self.cv_job:
+                self.say("Wait until converting is done, or stop it first.")
+                return
+            self.cv_items = []
+            self.convert_show()
+            self.say("The list is empty.")
+
+        def convert_start(self):
+            if self.cv_job:
+                self.say("Already converting. How far is it says how far.")
+                return
+            if not self.cv_items:
+                self.say("Add files or a folder first.")
+                return
+            if not shutil.which("ffmpeg"):
+                self.say("ffmpeg isn't installed, so music can't be converted.")
+                return
+            fmt = self.cv_format.get_active_id() or "mp3"
+            quality = self.cv_quality.get_active_id() or "best"
+            top = None
+            if self.cv_where.get_active_id() == "music":
+                top = os.path.join(music_dirs()[0] if music_dirs()
+                                   else os.path.expanduser("~/Music"), "Converted")
+            items = list(self.cv_items)
+            job = self.cv_job = {"stop": False, "done": 0, "total": len(items), "now": ""}
+            kind = CONVERT_FORMATS[fmt][0].split(":")[0]
+            self.say(f"Converting {free_count(len(items), 'file')} to {kind}. You can carry "
+                     "on meanwhile; you are told when it is done.")
+
+            def work():
+                made, skipped, failed = [], [], []
+                for item in items:
+                    if job["stop"]:
+                        break
+                    job["now"] = os.path.basename(item["path"])
+                    target = convert_where(item["path"], item["base"], fmt, top)
+                    if os.path.exists(target):
+                        skipped.append(item)
+                    else:
+                        try:
+                            if convert_file(item["path"], target, fmt, quality,
+                                            lambda: job["stop"]):
+                                made.append(item)
+                        except ConvertError as e:
+                            failed.append(item)
+                            GLib.idle_add(self.say, f"{job['now']} wasn't converted: {e}.")
+                    job["done"] += 1
+                GLib.idle_add(done, made, skipped, failed)
+
+            def done(made, skipped, failed):
+                self.cv_job = None
+                finished = {i["path"] for i in made + skipped}
+                self.cv_items = [i for i in self.cv_items if i["path"] not in finished]
+                self.convert_show()
+                said = [f"Converted {free_count(len(made), 'file')} to {kind}"]
+                if top and made:
+                    said.append("They are in the Converted folder in your Music folder")
+                if skipped:
+                    said.append(f"{free_count(len(skipped), 'file')} had been converted "
+                                "already, and were left as they were")
+                if failed:
+                    said.append(f"{free_count(len(failed), 'file')} couldn't be, and "
+                                f"{'stays' if len(failed) == 1 else 'stay'} on the list")
+                if job["stop"]:
+                    said.insert(0, "Stopped converting")
+                self.say(". ".join(said) + ".")
+                if not job["stop"]:
+                    notify("Converting music is done", said[0] + ".")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def convert_progress(self):
+            job = self.cv_job
+            if not job:
+                self.say("Nothing is being converted.")
+                return
+            self.say(f"File {min(job['done'] + 1, job['total'])} of {job['total']}: {job['now']}.")
+
+        def convert_stop(self):
+            if not self.cv_job:
+                self.say("Nothing is being converted.")
+                return
+            self.cv_job["stop"] = True
+            self.say("Stopping.")
 
         # ----- Audiobooks -----
         def build_audiobooks(self):
@@ -12231,9 +13377,9 @@ def run_gui():
                 job["stopped"] = True
                 end_now(job["proc"])
                 shutil.rmtree(job["partial"], ignore_errors=True)
-            for player in {self.player, self.pandora, self.spotify} - {None}:
+            for player in {self.player, self.pandora, self.spotify, self.apple} - {None}:
                 player.stop(now=True)
-            self.player = self.pandora = self.spotify = None
+            self.player = self.pandora = self.spotify = self.apple = None
             Gtk.main_quit()
 
     tidy_temp()
