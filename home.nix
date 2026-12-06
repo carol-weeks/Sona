@@ -77,7 +77,14 @@ let
   # The sound packs. Pick one in Sona Manager's Sound category, under Sound
   # pack. Add your own by putting a sound theme folder in
   # ~/.local/share/sounds.
+  # Sona's own packs (Coffee House, Arcade, Orchestra, Woodland, Country);
+  # sound-packs/README.txt says how they were made.
+  sonaSoundPacks = pkgs.runCommand "sona-sound-packs" { } ''
+    mkdir -p $out/share/sounds
+    cp -r ${./sound-packs}/sona-* $out/share/sounds/
+  '';
   soundPacks = [
+    sonaSoundPacks                       # Sona's own five
     xp                                   # Windows XP
     pkgs.kdePackages.oxygen-sounds       # Oxygen, from KDE
     pkgs.kdePackages.ocean-sound-theme   # Ocean, from KDE

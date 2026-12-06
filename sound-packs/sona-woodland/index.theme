@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Sona Woodland
+Comment=Out in the woods: marimba, wood blocks, water drops and small birds.
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

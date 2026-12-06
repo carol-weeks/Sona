@@ -14,6 +14,11 @@ let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
   on = config.sona.services;
 
+  # Start at the text console instead of the login screen: only for
+  # someone who chose that (sona.textConsoleLogin, login-screen.nix) and
+  # doesn't log in automatically.
+  textLogin = config.sona.textConsoleLogin && !config.services.displayManager.autoLogin.enable;
+
   # The packages NixOS doesn't have, built from the recipe files next to
   # this one. Wine Access is built against the same Wine you run, below.
   wine = pkgs.wineWow64Packages.unstable;
@@ -140,9 +145,18 @@ let
       exit 1
     fi
     if ! command -v startx >/dev/null; then
-      # This computer logs in by itself. After a log out that ended here,
-      # start the login screen again, which logs in by itself.
-      echo "Starting the Sona desktop. You are logged in automatically, and this text screen closes."
+      # LightDM starts the desktop on this computer (login-screen.nix).
+      # When it is on the screen already, say where; never start it again
+      # under someone else's desktop.
+      if systemctl --quiet is-active display-manager.service; then
+        echo "The Sona login screen is already running. Press Control+Alt+F1 to go to it."
+        exit 0
+      fi
+      if [ "$(cat /etc/sona/login 2>/dev/null)" = automatic ]; then
+        echo "Starting the Sona desktop. You are logged in automatically, and this text screen closes."
+      else
+        echo "Starting the Sona login screen. It talks, and this text screen closes."
+      fi
       if systemctl --no-ask-password restart display-manager.service; then
         exit 0
       fi
@@ -243,7 +257,7 @@ let
 in
 {
   # Sona Manager (sona-tools.nix).
-  imports = [ ./sona-tools.nix ./sona-desktop.nix ./ready-built.nix ];
+  imports = [ ./sona-tools.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ];
 
   # ===== Network, time and language =====
 
@@ -313,51 +327,45 @@ in
     enable = true;
     settings.default = [ "terminator.desktop" ];
   };
-  # LightDM is the login screen. Each computer turns on auto-login for its
-  # own user, so you go straight to the desktop.
-  services.xserver.displayManager.lightdm.enable = !config.sona.consoleLogin;
-  # The login screen doesn't talk, and Linda can't read it. So Log out
-  # logs straight back in, by starting the login screen again, which logs
-  # in by itself as when the computer starts ("sona-session relogin").
-  # A log out that doesn't come back (a program asked for it) goes to the
-  # text console instead, where Fenrir reads the login: starting the
-  # console on tty1 stops the login screen, which shares that screen. It
-  # is only stopped, not turned off, so the next start logs in by itself
-  # as always, and start-sona at the console starts it again sooner.
-  # This lets the person who logs in automatically do both, without a
+  # LightDM starts the desktop. Each computer turns on automatic login for
+  # its own user, so you go straight to the desktop. Its login screen is
+  # Sona's own, which talks (login-screen.nix): with automatic login off,
+  # after a log out, and for anyone else who uses the computer.
+  services.xserver.displayManager.lightdm.enable = !textLogin;
+  # "Log out and straight back in" (sona-session relogin, after an update)
+  # with automatic login on starts LightDM again, which logs in by itself
+  # as when the computer starts, and so does start-sona at a text console.
+  # This lets the person who logs in automatically do that without a
   # password, and nobody else.
   security.polkit.extraConfig =
     let user = config.services.displayManager.autoLogin.user; in
-    lib.mkIf (!config.sona.consoleLogin && user != null) ''
+    lib.mkIf (!textLogin && user != null) ''
       polkit.addRule(function(action, subject) {
         if (action.id == "org.freedesktop.systemd1.manage-units" &&
-            ((action.lookup("unit") == "display-manager.service" &&
-              action.lookup("verb") == "restart") ||
-             // autovt@ is another name for getty@, and systemd asks
-             // with the unit's own name.
-             ((action.lookup("unit") == "autovt@tty1.service" ||
-               action.lookup("unit") == "getty@tty1.service") &&
-              action.lookup("verb") == "start")) &&
+            action.lookup("unit") == "display-manager.service" &&
+            action.lookup("verb") == "restart" &&
             subject.user == "${user}" && subject.local && subject.active) {
           return polkit.Result.YES;
         }
       });
     '';
 
-  # ===== Logging in at the text console (automatic login turned off) =====
+  # ===== Logging in at the text console =====
 
-  # LightDM's login screen doesn't talk, so when automatic login is turned
-  # off in Sona Manager (Accounts, Automatic login), the computer starts at
-  # the text console instead, where Fenrir reads the login. After logging
-  # in, "start-sona" starts the desktop.
-  services.xserver.displayManager.startx.enable = config.sona.consoleLogin;
-  # Turning automatic login off or on in a running system would take the
-  # login screen away, or bring it back, under the desktop someone is
-  # working in and end it. So Sona Manager makes that change for the next
-  # start instead of right away ("rebuild" in sona-tools/sona). If you
-  # change sona.consoleLogin by hand, use "nixos-rebuild boot" and restart.
-  # Said by Fenrir above the place to type the user name. (Also after a
-  # log out that ends at the text console; see the login screen above.)
+  # For whoever chose it (sona.textConsoleLogin, login-screen.nix), with
+  # automatic login off, the computer starts at the text console, where
+  # Fenrir reads the login. After logging in, "start-sona" starts the
+  # desktop. (Before Sona's login screen talked, this was what automatic
+  # login off meant.) The text consoles on Control+Alt+F2 to F6 are there
+  # in every case.
+  services.xserver.displayManager.startx.enable = textLogin;
+  # Changing between the login screen and the text console in a running
+  # system would take the login screen away, or bring it back, under the
+  # desktop someone is working in and end it. So Sona Manager makes that
+  # change for the next start instead of right away ("rebuild" in
+  # sona-tools/sona). If you change sona.textConsoleLogin by hand, use
+  # "nixos-rebuild boot" and restart.
+  # Said by Fenrir above the place to type the user name.
   services.getty.helpLine = ''
     Welcome to Sona. Type your user name and press Enter, then type your
     password and press Enter. The password is not read out.
@@ -460,8 +468,8 @@ in
     description = "Fenrir, the console screen reader";
     wantedBy = [ "multi-user.target" ];
     after = [ "systemd-udev-settle.service" "systemd-vconsole-setup.service" "sound.target" ]
-      ++ lib.optional config.sona.consoleLogin "user@1000.service";
-    wants = lib.optional config.sona.consoleLogin "user@1000.service";
+      ++ lib.optional textLogin "user@1000.service";
+    wants = lib.optional textLogin "user@1000.service";
     # Fenrir runs as root, and so does the speech-dispatcher it starts for
     # its voice. Root has no sound server of its own, so both use the first
     # user's (uid 1000, the account the installer makes), which is running
@@ -612,10 +620,11 @@ in
     lib.optionalAttrs (user != null) {
       ${user} = {
         extraGroups = lib.mkIf on.scanning [ "scanner" "lp" ];
-        # For speech at the text console login; see "Logging in at the text
-        # console" further up. With automatic login too: after a log out
-        # that ends at the text console, Fenrir's voice still needs this
-        # person's sound server, which would otherwise stop.
+        # For speech before anyone has logged in: the login screen's voice
+        # (login-screen.nix) and Fenrir's on the text consoles both use this
+        # person's sound server, which would otherwise only run while they
+        # are logged in. With automatic login too: after a log out, the
+        # login screen still needs it.
         linger = true;
       };
     }

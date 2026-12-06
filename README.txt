@@ -28,8 +28,9 @@ What you get
   reader, with the Windows XP look. It has no panel and no icons to
   hunt for: the menu, the Desktop, notifications and the time are each
   one key away (see "The Sona desktop" below).
-- Sound packs to choose from: Oxygen (the default), Windows XP, Ocean, Yaru
-  and freedesktop. Pick one in Sona Manager's Sound category, under Sound
+- Sound packs to choose from: Oxygen (the default), Sona's own five
+  (Coffee House, Arcade, Orchestra, Woodland and Country; see
+  sound-packs/README.txt), Windows XP, Ocean, Yaru and freedesktop. Pick one in Sona Manager's Sound category, under Sound
   pack. The log in, log out and USB plug-in sounds follow your choice. To
   add your own pack, put a sound theme folder in ~/.local/share/sounds.
 - Linda, the screen reader. Linda is NVDA made to run on Linux, with the
@@ -41,7 +42,11 @@ What you get
 - Braille display support (BRLTTY).
 - Dictation: press Alt+Shift+D, talk, and press Alt+Shift+D again. What
   you said is typed where you are. It runs on this computer; nothing you
-  say is sent anywhere.
+  say is sent anywhere. It writes down while you talk, so the text comes
+  soon after you stop, and it uses the graphics card when that is faster.
+  With a fast graphics card it fetches a more accurate speech model once
+  (about 550 MB); a file ~/.config/sona/dictate-model with the word
+  small in it keeps the small one.
 - Programs made for Sona: Sona Manager (everything about the computer,
   see below), the Sona Main Menu, Sona Media Center (radio, podcasts,
   YouTube, music, audiobooks, films and television with audio
@@ -61,7 +66,9 @@ What you get
   keyboard, the AI coding helpers Claude Code and Codex for the terminal,
   which read their replies aloud, and many command line tools (git,
   yt-dlp, sox, wormhole and more).
-- Automatic login, so Linda can start talking straight away.
+- Automatic login, so Linda can start talking straight away. If you turn
+  it off, a login screen that talks by itself asks for your password (see
+  "Logging in").
 - A welcome window the first time you log in.
 - The boot menu beeps when it appears, so you know the computer is about
   to start (on computers with a PC speaker or a sound chip that passes the
@@ -275,6 +282,53 @@ hear, the computer seems dead.
   what your headset allows: sidetone (hearing your own voice), the
   microphone noise filter, lights, voice prompts and more. In a
   terminal, the same is done by the headsetcontrol command.
+
+
+Logging in
+----------
+
+Sona logs you in by itself when the computer starts (automatic login).
+You can turn that off in Sona Manager: Accounts, Automatic login. Then,
+and whenever you log out, Sona's login screen comes up. It talks by
+itself, before any screen reader is running:
+
+- It says "Sona login". If only one person uses the computer, it says
+  "Password for" and their name straight away. If several people do, it
+  says who is in the list: choose yourself with the up and down arrows
+  and press Enter.
+- Type your password and press Enter. For each letter it only says
+  "star", never the letter. Backspace says "deleted". If Caps Lock is
+  switched on or off, it says so.
+- A wrong password: it says "Wrong password, try again", with a sound.
+- The right one: it says "Logging in", your desktop starts, and Linda
+  talks as always. Your keyring (saved passwords) is opened with the
+  password you typed.
+
+Keys on the login screen:
+
+- F1 or Alt+H: say the keys.
+- Alt+W: say again where you are.
+- Escape: back to the list of people, or to typing a user name.
+- Alt+E: someone who isn't in the list; type the user name. The letters
+  of a user name are said as you type them.
+- Alt+S: shut down. Alt+R: restart. Both ask first: Enter does it,
+  Escape goes back.
+- Tab: the buttons, which are said as you reach them. Control: stop
+  speaking.
+
+Sighted people can use it with the mouse or a touch screen too: it has a
+large field for the password and large buttons.
+
+The login screen speaks with the voice and on the sound card of the
+person the computer logged in automatically (or used to), the same way
+Fenrir does on the text consoles. Its sounds follow that person's sound
+pack, and Event sounds switched off in Sona Manager means no sounds.
+
+The text consoles are still there: Control+Alt+F2 to F6, where Fenrir
+talks. If you would rather the computer started at a text console when
+automatic login is off, as Sona did before December 2026, turn on the
+setting sona.textConsoleLogin (Sona Manager, Settings) and restart. After
+logging in there, type start-sona to start the desktop.
 
 
 The Sona Main Menu

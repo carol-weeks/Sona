@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Sona Coffee House
+Comment=4 a.m., a warm cup and a Rhodes piano: lo-fi chords and the clink of a coffee cup.
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

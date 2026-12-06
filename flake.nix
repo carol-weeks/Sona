@@ -269,6 +269,58 @@
             };
             testScript = builtins.readFile ./checks/vm-test.py;
           };
+          # Sona's talking login screen (login-screen.nix), in a virtual
+          # machine nobody sees, on a computer where automatic login was
+          # turned off the old way (sona.consoleLogin): it must say "Sona
+          # login" and ask for the password, say that a wrong password is
+          # wrong, and then log in to a desktop where the screen reader
+          # talks. What comes out of the machine's sound card is recorded
+          # into this build's result (checks/login-test.py).
+          #     nix build -L .#sona-login-test
+          sona-login-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-login-screen-talks";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            node.specialArgs = sonaArgs;
+            nodes.machine = { pkgs, ... }: {
+              imports = sonaModules {
+                dir = ./.;
+                users = [ "sona" ];
+                modules = [
+                  testPerson
+                  {
+                    # Automatic login off, as Sona Manager turned it off
+                    # before December 2026: the person is still named.
+                    services.displayManager.autoLogin.enable = lib.mkForce false;
+                    sona.consoleLogin = true;
+                    users.users.sona.password = "sona";
+                  }
+                ];
+              };
+              virtualisation.memorySize = 4096;
+              virtualisation.cores = 4;
+              virtualisation.diskSize = 8192;
+              virtualisation.qemu.options = [
+                "-audiodev none,id=nowhere"
+                "-device intel-hda"
+                "-device hda-output,audiodev=nowhere"
+              ];
+              environment.systemPackages = [
+                (pkgs.writeShellScriptBin "sona-test-as" ''
+                  uid=$(id -u sona)
+                  file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                  {
+                    echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                    echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                    echo "rm -f $file"
+                    printf '%s\n' "$1"
+                  } > "$file"
+                  ${pkgs.coreutils}/bin/chown sona "$file"
+                  exec su - sona -c ". $file"
+                '')
+              ];
+            };
+            testScript = builtins.readFile ./checks/login-test.py;
+          };
           # Sona with a finger: the same virtual machine, with a made-up
           # touchscreen (checks/touch.py), tapping, holding and swiping in
           # the windows people use most (checks/touch-test.py). Not run by
@@ -369,6 +421,10 @@
               # How notifications are turned into the words that are
               # spoken and listed (checks/notify-test.py).
               python3 ${./checks/notify-test.py} ${self}
+              # Dictation: writing down while the person talks, cut only in
+              # pauses, and the graphics card used only when it has shown
+              # it works (checks/dictate-test.py).
+              python3 ${./checks/dictate-test.py} ${self}
               # Sona Media Center's Audio Vault part, against a stand-in
               # for the website (checks/audiovault-test.py).
               python3 ${./checks/audiovault-test.py} ${self}

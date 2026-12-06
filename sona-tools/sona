@@ -266,20 +266,36 @@ class Progress:
 
 
 def login_change_waiting():
-    """True when the way of logging in (automatic, or at the text console)
-    that Sona Manager's files ask for is not the one this computer started
-    with. Changing it in a running system would take the login screen
-    away, or bring it back, under the desktop someone is working in and
-    end it. So until the computer is restarted, changes are made for the
-    next start."""
+    """True when the way of logging in (the login screen, or the text
+    console) that Sona Manager's files ask for is not the one this computer
+    started with. Changing it in a running system would take the login
+    screen away, or bring it back, under the desktop someone is working in
+    and end it. So until the computer is restarted, changes are made for
+    the next start. (Automatic login on or off is not such a change: both
+    use the login screen, the talking one, since December 2026. A computer
+    that started at the text console before that update waits for a
+    restart once, to get the talking login screen.)"""
     try:
         with open("/etc/nixos/sona-settings.json") as f:
-            wanted = json.load(f).get("sona.consoleLogin", {}).get("value") is True
+            settings = json.load(f)
+        value = lambda key: settings.get(key, {}).get("value")  # noqa: E731
+        wanted = (value("sona.textConsoleLogin") is True
+                  and value("services.displayManager.autoLogin.enable") is False)
     except (OSError, ValueError, AttributeError):
         wanted = False
     running = not os.path.exists(
         "/run/current-system/etc/systemd/system/display-manager.service")
     return wanted != running
+
+
+def login_mode():
+    """How this computer logs in: "automatic", "talking" (Sona's login
+    screen, which asks for a password out loud) or "console" (login-screen.nix)."""
+    try:
+        with open("/etc/sona/login") as f:
+            return f.read().strip()
+    except OSError:
+        return "automatic"
 
 
 def how_long(seconds):
@@ -2450,24 +2466,25 @@ def do_admin_password(ask, log):
 
 def do_autologin(name, log):
     """Automatic login as name; or with None, off: the computer then starts
-    at the text console, where Fenrir reads the login (the graphical login
-    screen doesn't talk), and start-sona starts the desktop."""
+    at Sona's talking login screen (login-screen.nix), which asks for the
+    password out loud. (sona.consoleLogin, which this used to set, is
+    taken out of the settings: it no longer does anything.)"""
     if name is None:
         done = do_set({"services.displayManager.autoLogin.enable": False,
-                       "sona.consoleLogin": True}, log)
-        if not finish_login_change(done, log, lambda s: s.get("sona.consoleLogin") is True):
-            return "Automatic login is already off. " + CONSOLE_LOGIN_HOW
+                       "sona.consoleLogin": REMOVE}, log)
+        if not finish_login_change(done, log, lambda s: (
+                s.get("services.displayManager.autoLogin.enable") is False)):
+            return "Automatic login is already off. " + LOGIN_SCREEN_HOW
         return ("Automatic login is off, from the next time the computer starts. "
                 "The new system is ready, so you can restart the computer now. "
-                + CONSOLE_LOGIN_HOW + (RESTART_SOON if login_change_waiting() else ""))
+                + LOGIN_SCREEN_HOW + (RESTART_SOON if login_change_waiting() else ""))
     if not any(n == name for n, *_ in people()):
         raise RuntimeError(f"There is nobody called {name}.")
     done = do_set({"services.displayManager.autoLogin.enable": True,
                    "services.displayManager.autoLogin.user": name,
                    "sona.consoleLogin": REMOVE}, log)
     if not finish_login_change(done, log, lambda s: (
-            s.get("sona.consoleLogin") is not True
-            and s.get("services.displayManager.autoLogin.enable") is True
+            s.get("services.displayManager.autoLogin.enable") is True
             and s.get("services.displayManager.autoLogin.user") == name)):
         return f"{name} is already logged in automatically."
     return (f"{name} is logged in automatically, from the next time the computer "
@@ -2496,9 +2513,10 @@ def finish_login_change(done, log, ready):
 
 RESTART_SOON = (" Restart the computer soon: until then, other changes made in Sona "
                 "Manager, such as new programs and updates, also wait for the restart.")
-CONSOLE_LOGIN_HOW = ("The computer will start at a text screen that Fenrir reads. Type "
-                     "your user name and press Enter, type your password and press "
-                     "Enter, then type start-sona and press Enter to start the desktop.")
+LOGIN_SCREEN_HOW = ("The computer will start at Sona's login screen, which talks by "
+                    "itself: it says Sona login and asks for your password. Type it and "
+                    "press Enter. If several people use this computer, choose yourself "
+                    "with the arrow keys and press Enter first. F1 there says the keys.")
 
 
 def zones():
@@ -5963,6 +5981,29 @@ def finish_advice():
     return kind, " ".join(words)
 
 
+NO_DESKTOP_CHANGE = "no desktop changes were made"
+
+
+def print_finish_advice():
+    """After sona update (or track, or linda-updates) on the command line:
+    what is still to do, or that logging out isn't needed either."""
+    words = finish_advice()[1]
+    if words:
+        print(words)
+    elif nothing_to_finish():
+        print("Logging out and back in isn't needed either: "
+              + NO_DESKTOP_CHANGE + ".")
+
+
+def nothing_to_finish():
+    """True when a change needs neither a restart nor logging out and back
+    in, because nothing the desktop started with was changed. False when
+    that can't be known (the desktop didn't note what it started from)."""
+    started = read(SESSION_SYSTEM).strip()
+    return bool(started and os.path.isdir(started) and not login_change_waiting()
+                and not restart_needed() and not logout_needed() and not linda_changed())
+
+
 # ---------- fingerprint ----------
 
 ENROLL_TEXT = {
@@ -7209,8 +7250,8 @@ def cli(argv):
         elif cmd in ("add", "install", "remove", "uninstall", "update", "upgrade", "undo"):
             code = as_root(argv)
             if code is not None:
-                if code == 0 and cmd in ("update", "upgrade") and finish_advice()[1]:
-                    print(finish_advice()[1])
+                if code == 0 and cmd in ("update", "upgrade"):
+                    print_finish_advice()
                 return code
             if cmd in ("add", "install"):
                 result = do_add(args, log)
@@ -7256,8 +7297,8 @@ def cli(argv):
             elif args[0] in ("direct", "with-sona"):
                 code = as_root(argv)
                 if code is not None:
-                    if code == 0 and finish_advice()[1]:
-                        print(finish_advice()[1])
+                    if code == 0:
+                        print_finish_advice()
                     return code
                 result_out(do_linda_direct(args[0] == "direct", log))
             else:
@@ -7271,8 +7312,8 @@ def cli(argv):
             else:
                 code = as_root(argv)
                 if code is not None:
-                    if code == 0 and finish_advice()[1]:
-                        print(finish_advice()[1])
+                    if code == 0:
+                        print_finish_advice()
                     return code
                 result_out(do_track(args[0], log))
         elif cmd in ("help", "-h", "--help"):
@@ -8640,6 +8681,11 @@ def run_gui(update=False, tab=None):
             self.refresh_pending()
             kind, words = ("", "") if error else finish_advice()
             if not kind:
+                if not error and not words and nothing_to_finish():
+                    result = result.replace(
+                        " No restart is needed.",
+                        " No restart, or logging out and back in, is needed: "
+                        + NO_DESKTOP_CHANGE + ".")
                 self.tell((result + " " + words).strip(), error)
                 return
             text = (result.replace(" No restart is needed.", "") + " " + words).strip()
@@ -8650,6 +8696,9 @@ def run_gui(update=False, tab=None):
             d.format_secondary_text(
                 "Save your work in other programs first. "
                 + ("Restarting closes everything." if kind == "restart" else
+                   "Logging out closes every program. Then the login screen asks for "
+                   "your password, and the desktop comes back with the new version."
+                   if login_mode() == "talking" else
                    "Logging out closes every program, then you are logged straight "
                    "back in and the desktop comes back with the new version."))
             d.add_button("_Later", Gtk.ResponseType.CANCEL)
@@ -9283,7 +9332,7 @@ def run_gui(update=False, tab=None):
                                         "Automatic login is off: everyone types their "
                                         "password when the computer starts."))
             d.format_secondary_text(
-                ("If you turn it off: " if on else "") + CONSOLE_LOGIN_HOW
+                ("If you turn it off: " if on else "") + LOGIN_SCREEN_HOW
                 + "\n\nChanging this builds a new system, which takes a few minutes. "
                 "Sona Manager says how far along it is. Don't restart the computer "
                 "until it says it's done, or it will still log in the old way.")
