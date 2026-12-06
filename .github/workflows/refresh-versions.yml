@@ -192,7 +192,9 @@ jobs:
         if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
-          nix build --no-link --print-build-logs .#sona-vm-test 2>&1 | tee talks.log | tail -n 200
+          # The desktop (checks/vm-test.py), and the login screen with
+          # automatic login off (checks/login-test.py).
+          nix build --no-link --print-build-logs .#sona-vm-test .#sona-login-test 2>&1 | tee talks.log | tail -n 200
       - name: Open the pull request, and merge it if the system built and talks
         if: steps.update.outputs.changed == 'yes' && github.ref_name == 'main'
         env:
@@ -222,7 +224,7 @@ jobs:
               { grep -E '!!!|subtest' talks.log || true; } | tail -n 40
               echo '```'
               echo
-              echo "It is tried again every day and merges by itself once the test passes. The test is checks/vm-test.py; run it on a Sona computer with: nix build -L .#sona-vm-test"
+              echo "It is tried again every day and merges by itself once the test passes. The tests are checks/vm-test.py and checks/login-test.py; run them on a Sona computer with: nix build -L .#sona-vm-test .#sona-login-test"
             else
               echo "**A whole Sona system does not build with them, so this was NOT merged.** The end of the build:"
               echo
