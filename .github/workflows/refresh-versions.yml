@@ -81,7 +81,7 @@ jobs:
       - name: Look for newer programs
         id: update
         run: |
-          nix flake update postroom station github-notifier 2>&1 | tee update.log
+          nix flake update postroom station github-notifier open-road-trucker road-ready 2>&1 | tee update.log
           if git diff --quiet flake.lock; then
             echo "changed=no" >> "$GITHUB_OUTPUT"
             echo "The programs are already the newest versions."
