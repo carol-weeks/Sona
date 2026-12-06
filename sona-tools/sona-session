@@ -10,8 +10,8 @@
     sona-session logout       log out now, without asking
     sona-session relogin      log out and straight back in, without asking
                               (after an update that needs the desktop
-                              started again; the login screen doesn't
-                              talk, so nobody is left at it)
+                              started again); with automatic login off,
+                              log out to the login screen, which talks
     sona-session restart      restart the computer now, without asking
     sona-session shutdown     shut down now, without asking
 
@@ -685,8 +685,6 @@ class Session:
                     pass
         if self.ending == "relogin":
             relogin()
-        elif self.ending == "logout" and not self.by_signal:
-            to_console()
         self.loop.quit()
 
     def end_by_signal(self):
@@ -717,15 +715,29 @@ RELOGIN_MARK = os.path.join(os.environ.get("XDG_STATE_HOME")
                             or os.path.expanduser("~/.local/state"), "sona", "relogin")
 
 
+def login_mode():
+    """How this computer logs in: "automatic", "talking" (Sona's login
+    screen, which asks for the password out loud) or "console" (the text
+    console and start-sona). login-screen.nix writes it."""
+    try:
+        with open("/etc/sona/login") as f:
+            return f.read().strip()
+    except OSError:
+        return "automatic"
+
+
 def relogin():
-    """Log back in by itself after logging out. The login screen (LightDM)
-    doesn't talk, and only logs in by itself when the computer starts, so
-    a plain log out would leave a blind person at a silent screen with no
-    way to know what to press. Started at the text console (start-sona),
-    the desktop is started again there. Started by the login screen, the
-    login screen is started again, which logs in by itself as when the
-    computer starts (a rule in sona.nix lets the person who logs in
-    automatically do that, and nobody else)."""
+    """Log back in by itself after logging out. Started at the text console
+    (start-sona), the desktop is started again there. With automatic login,
+    the login screen (LightDM) is started again, which logs in by itself
+    as when the computer starts (a rule in sona.nix lets the person who
+    logs in automatically do that, and nobody else). With automatic login
+    off there is nothing to do: the login screen comes back by itself,
+    says so, and asks for the password.
+
+    A plain log out needs nothing either: it ends at the login screen,
+    which talks (login-screen.nix). Before December 2026 it didn't, and a
+    log out went to the text console, where Fenrir talks."""
     if os.environ.get("SONA_STARTX"):
         try:
             os.makedirs(os.path.dirname(RELOGIN_MARK), exist_ok=True)
@@ -734,31 +746,14 @@ def relogin():
         except OSError as e:
             log(f"Couldn't ask start-sona to start the desktop again: {e}")
         return
+    if login_mode() != "automatic":
+        return
     try:
         subprocess.run(["systemctl", "--no-block", "--no-ask-password",
                         "restart", "display-manager.service"],
                        stdin=subprocess.DEVNULL, timeout=10, check=True)
     except (OSError, subprocess.SubprocessError) as e:
-        log(f"Couldn't start the login screen again, so going to the text console: {e}")
-        to_console()
-
-
-def to_console():
-    """After a log out that doesn't come straight back: go to the text
-    console on tty1, where Fenrir reads the login, instead of staying at
-    the login screen, which doesn't talk. Starting that console stops the
-    login screen (they share tty1); it isn't turned off, so the next start
-    of the computer logs in by itself as always, and start-sona at the
-    console starts it again sooner. Started by start-sona, the desktop
-    already ends at the console, so there is nothing to do."""
-    if os.environ.get("SONA_STARTX"):
-        return
-    try:
-        subprocess.run(["systemctl", "--no-block", "--no-ask-password",
-                        "start", "autovt@tty1.service"],
-                       stdin=subprocess.DEVNULL, timeout=10, check=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        log(f"Couldn't go to the text console, so this ends at the login screen: {e}")
+        log(f"Couldn't start the login screen again, so this ends at the login screen: {e}")
 
 
 # ---------- asking, and telling the session ----------
@@ -816,8 +811,11 @@ def quit_window(what):
         what = "shutdown"
     text = "Shut down, restart, log out or sleep?"
     busy = unsaved()
-    more = ("Log out closes every program and logs you straight back in. "
-            "Save your work in other programs first. Escape closes this window.")
+    talking = login_mode() == "talking"
+    more = (("Log out closes every program and goes to the login screen. "
+             if talking else
+             "Log out closes every program and logs you straight back in. ")
+            + "Save your work in other programs first. Escape closes this window.")
     if busy:
         more = ("Careful: " + "; ".join(f"{app}: {reason}" for app, reason in busy)
                 + ". Shutting down, restarting or logging out closes it. " + more)
@@ -842,11 +840,11 @@ def quit_window(what):
     while Gtk.events_pending():
         Gtk.main_iteration()
     if answer in numbers:
-        # Log out here logs straight back in: the login screen doesn't
-        # talk, so a plain log out would leave a blind person at a silent
-        # screen (see relogin). It starts the desktop fresh, which is what
-        # logging out is mostly for.
-        leave("relogin" if numbers[answer] == "logout" else numbers[answer])
+        # With automatic login, Log out here logs straight back in: the
+        # person may never have typed their password since installing,
+        # and logging out is mostly for starting the desktop fresh. With
+        # automatic login off it goes to the login screen (see relogin).
+        leave("relogin" if numbers[answer] == "logout" and not talking else numbers[answer])
     return 0
 
 

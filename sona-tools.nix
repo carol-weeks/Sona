@@ -361,7 +361,7 @@ let
     "services.xserver.xkb.layout" = config.services.xserver.xkb.layout;
     "services.displayManager.autoLogin.enable" = config.services.displayManager.autoLogin.enable;
     "services.displayManager.autoLogin.user" = config.services.displayManager.autoLogin.user;
-    "sona.consoleLogin" = config.sona.consoleLogin;
+    "sona.textConsoleLogin" = config.sona.textConsoleLogin;
     "security.sudo.wheelNeedsPassword" = config.security.sudo.wheelNeedsPassword;
   };
 
@@ -390,15 +390,17 @@ in
         Sona Manager rebuilds the system from here. Empty on the live ISO.
       '';
     };
+    # Sona Manager set this, until December 2026, when it turned automatic
+    # login off, because the login screen didn't talk then. Now it does
+    # (login-screen.nix), so this does nothing, and the people who turned
+    # automatic login off get the talking login screen. It stays so that
+    # settings files that still have it keep working. The text console is
+    # sona.textConsoleLogin now.
     consoleLogin = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = ''
-        Start at the text console, where Fenrir reads the login, instead of
-        the graphical login screen, which doesn't talk. After logging in,
-        "start-sona" starts the desktop. Sona Manager turns this on when
-        automatic login is turned off (Accounts, Automatic login).
-      '';
+      visible = false;
+      description = "No longer used: see sona.textConsoleLogin.";
     };
     apps = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -476,7 +478,7 @@ in
       environment.etc."xdg/autostart/sona-update-check.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-update-check.desktop";
       environment.etc."xdg/autostart/sona-keyring.desktop" = lib.mkIf
-        (config.services.displayManager.autoLogin.enable && !config.sona.consoleLogin) {
+        config.services.displayManager.autoLogin.enable {
           source = "${sona-manager}/etc/xdg/autostart/sona-keyring.desktop";
         };
       environment.etc."xdg/autostart/sona-clock.desktop".source =
