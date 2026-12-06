@@ -26,6 +26,16 @@ December 6, 2026
   and 2017 MacBook Pro, and Macs from 2018 on with Apple's T2 chip
   (their keyboard, sound and Wi-Fi need parts Linux doesn't have).
 
+- A headset that is switched on late gets the sound back by itself. If
+  the sound card you chose (a USB headset, say) was switched off or
+  unplugged when you logged in, Sona goes through the other sound cards
+  and asks which one to use. When nobody answered, the sound stayed on
+  one of those for good: switching the headset on afterwards brought no
+  speech at all, until you pressed Control+Alt+S or restarted. Now, when
+  nobody answers, the sound goes back to your headset the moment it
+  returns. If you do answer, with Enter on another sound card or with
+  Escape, that is your choice and it is kept, as before.
+
 - Claude Code Window: you can send a message while Claude is working.
   It is queued and sent by itself when Claude finishes, as in Claude
   Code in the terminal; several go one at a time, each with its own
