@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Purple Place - three accessible games in one hub: Memory Match, Dress Up Shop, Cupcake Corner.
+"""Purple Desserts - three accessible games in one hub: Memory Match, Dress Up Shop, Cupcake Corner.
 GTK3, fully keyboard playable, labelled for Orca, with sound effects."""
 import os, sys, random, math, struct, wave, shutil, subprocess
 from collections import Counter
@@ -15,7 +15,7 @@ SOUNDS = {
     "win": [(523, .12), (659, .12), (784, .12), (1047, .3)],
     "lose": [(392, .2), (330, .2), (262, .4)],
 }
-SOUND_DIR = os.path.join(GLib.get_user_cache_dir(), "purple-place")
+SOUND_DIR = os.path.join(GLib.get_user_cache_dir(), "purple-desserts")
 PLAYER = shutil.which("paplay") or shutil.which("aplay")
 
 
@@ -267,7 +267,7 @@ class Cakes(Gtk.Box):
 # ---------- hub ----------
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="Purple Place", default_width=640, default_height=560)
+        super().__init__(application=app, title="Purple Desserts", default_width=640, default_height=560)
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=10)
         self.add(root)
         bar = Gtk.Box(spacing=6)
@@ -287,7 +287,7 @@ class Window(Gtk.ApplicationWindow):
         root.pack_start(self.status, False, False, 0)
 
         menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        head = Gtk.Label(label="Welcome to Purple Place. Choose a game.", xalign=0)
+        head = Gtk.Label(label="Welcome to Purple Desserts. Choose a game.", xalign=0)
         menu.pack_start(head, False, False, 0)
         self.games = {}
         for n, cls in enumerate((Pairs, Shop, Cakes), 1):
@@ -320,7 +320,7 @@ class Window(Gtk.ApplicationWindow):
         self.game = None
         self.stack.set_visible_child_name("menu")
         self.back.hide(); self.newb.hide()
-        self.set_title("Purple Place")
+        self.set_title("Purple Desserts")
         self.say("Main menu. Press 1 for Memory Match, 2 for Dress Up Shop, 3 for Cupcake Corner, Q to quit.")
         self.first_btn.grab_focus()
 
@@ -331,7 +331,7 @@ class Window(Gtk.ApplicationWindow):
         g.new_game()
         self.stack.set_visible_child_name(g.title)
         self.back.show(); self.newb.show()
-        self.set_title("Purple Place - " + g.title)
+        self.set_title("Purple Desserts - " + g.title)
         if g.title != "Cupcake Corner":
             self.say(g.title + ". " + g.intro)
         g.first_widget().grab_focus()
@@ -354,7 +354,7 @@ class Window(Gtk.ApplicationWindow):
 
 class App(Gtk.Application):
     def __init__(self):
-        super().__init__(application_id="org.lennox.PurplePlace")
+        super().__init__(application_id="org.lennox.PurpleDesserts")
 
     def do_activate(self):
         (self.props.active_window or Window(self)).present()
