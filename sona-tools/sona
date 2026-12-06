@@ -8660,8 +8660,8 @@ def run_gui(update=False, tab=None):
             d.format_secondary_text(
                 "Save your work in other programs first. "
                 + ("Restarting closes everything." if kind == "restart" else
-                   "Logging out closes every program; you log in again and the "
-                   "desktop comes back with the new version."))
+                   "Logging out closes every program, then you are logged straight "
+                   "back in and the desktop comes back with the new version."))
             d.add_button("_Later", Gtk.ResponseType.CANCEL)
             d.add_button("_Restart now" if kind == "restart" else "Log _out now", 1)
             self.notice(d, text + " Go back to Sona Manager to answer.")
@@ -8669,7 +8669,7 @@ def run_gui(update=False, tab=None):
             d.destroy()
             if answer == 1:
                 subprocess.Popen(["systemctl", "reboot"] if kind == "restart" else
-                                 ["sona-session", "logout"])
+                                 ["sona-session", "relogin"])
 
         def check(self):
             if not self.need_installed():

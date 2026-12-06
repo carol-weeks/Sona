@@ -95,6 +95,9 @@ let
 
   sonaXinitrc = pkgs.writeShellScript "sona-xinitrc" ''
     export XDG_SESSION_TYPE=x11
+    # Tells sona-session that start-sona started it, so that "log out and
+    # straight back in" asks start-sona to start the desktop again.
+    export SONA_STARTX=1
     exec ${config.services.displayManager.sessionData.wrapper} ${config.sona.sessionStart}
   '';
   # Is a keyboard plugged in that Fenrir can use? Fenrir stops with an error
@@ -144,9 +147,18 @@ let
     fi
     log="''${XDG_STATE_HOME:-$HOME/.local/state}/sona"
     mkdir -p "$log"
-    echo "Starting the Sona desktop."
-    began=$(date +%s)
-    startx ${sonaXinitrc} -- -keeptty "vt$XDG_VTNR" -xkbdir ${sonaXkb} > "$log/start-sona.log" 2>&1
+    # sona-session leaves this behind when it logs out to be started again
+    # (after an update, from Sona Manager): then the desktop starts again
+    # here instead of leaving the person at the console.
+    again="$log/relogin"
+    while :; do
+      rm -f "$again"
+      echo "Starting the Sona desktop."
+      began=$(date +%s)
+      startx ${sonaXinitrc} -- -keeptty "vt$XDG_VTNR" -xkbdir ${sonaXkb} > "$log/start-sona.log" 2>&1
+      [ -e "$again" ] && [ $(( $(date +%s) - began )) -ge 15 ] || break
+    done
+    rm -f "$again"
     if [ $(( $(date +%s) - began )) -lt 15 ]; then
       echo "The desktop did not start. The reason is at the end of the file"
       echo "$log/start-sona.log"
@@ -285,6 +297,23 @@ in
   # LightDM is the login screen. Each computer turns on auto-login for its
   # own user, so you go straight to the desktop.
   services.xserver.displayManager.lightdm.enable = !config.sona.consoleLogin;
+  # The login screen doesn't talk, so when Sona Manager logs out to finish
+  # an update, sona-session logs straight back in by starting the login
+  # screen again, which logs in by itself as when the computer starts
+  # ("sona-session relogin"). This lets the person who logs in
+  # automatically do that, without a password, and nobody else.
+  security.polkit.extraConfig =
+    let user = config.services.displayManager.autoLogin.user; in
+    lib.mkIf (!config.sona.consoleLogin && user != null) ''
+      polkit.addRule(function(action, subject) {
+        if (action.id == "org.freedesktop.systemd1.manage-units" &&
+            action.lookup("unit") == "display-manager.service" &&
+            action.lookup("verb") == "restart" &&
+            subject.user == "${user}" && subject.local && subject.active) {
+          return polkit.Result.YES;
+        }
+      });
+    '';
 
   # ===== Logging in at the text console (automatic login turned off) =====
 

@@ -75,7 +75,7 @@ with subtest("Sona reaches the desktop by itself"):
     machine.wait_for_file("/home/sona/.Xauthority")
     machine.succeed("xauth merge /home/sona/.Xauthority")
     machine.wait_until_succeeds("pgrep -u sona -f 'bin/[.]?sona-session'", timeout=180)
-    machine.wait_until_succeeds("pgrep -u sona -x metacity || pgrep -u sona -f metacity", timeout=180)
+    machine.wait_until_succeeds("pgrep -u sona -f 'bin/[.]?metacity' || pgrep -u sona -f metacity", timeout=180)
     # Nothing of MATE is left to start.
     machine.fail("pgrep -u sona -f 'mate-session|mate-panel|mate-settings-daemon|marco|caja'")
 
@@ -436,7 +436,18 @@ with subtest("Nothing that matters failed to start"):
             "fenrir", "speech", "pipewire", "wireplumber", "display-manager",
             "home-manager", "NetworkManager", "sona")), f"{unit} failed to start."
 
+with subtest("Logging out to finish an update logs straight back in"):
+    # The login screen doesn't talk, so Sona Manager's "Log out now" (after
+    # an update) must not leave anyone at it.
+    old = machine.succeed("pgrep -u sona -f 'bin/[.]?sona-session'").split()
+    machine.succeed(person("sona-session relogin"))
+    for pid in old:
+        machine.wait_until_fails(f"kill -0 {pid}", timeout=60)
+    machine.wait_until_succeeds("pgrep -u sona -f 'bin/[.]?sona-session'", timeout=120)
+    machine.wait_until_succeeds("pgrep -u sona -f 'bin/[.]?metacity'", timeout=120)
+    machine.succeed("systemctl is-active display-manager.service")
+
 with subtest("Logging out ends the desktop"):
     machine.succeed(person("sona-session logout"))
     machine.wait_until_fails("pgrep -u sona -f 'bin/[.]?sona-session'", timeout=60)
-    machine.wait_until_fails("pgrep -u sona -x metacity", timeout=30)
+    machine.wait_until_fails("pgrep -u sona -f 'bin/[.]?metacity'", timeout=30)

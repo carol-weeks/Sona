@@ -112,7 +112,7 @@ def save_setting(key, value):
 # Entries that are not programs, at the end of the list.
 # (name, what it does, command, extra words to find it by)
 SESSION = [
-    ("Log Out", "Leave your account, so someone else can log in",
+    ("Log Out", "Close every program and log straight back in, to start the desktop fresh",
      ["sona-session", "quit", "logout"], "sign out logout leave"),
     ("Shut Down or Restart", "Turn the computer off, restart it or put it to sleep",
      ["sona-session", "quit", "shutdown"],

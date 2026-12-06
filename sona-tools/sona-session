@@ -8,6 +8,10 @@
                               logout or sleep) is the button that has the
                               focus when it opens
     sona-session logout       log out now, without asking
+    sona-session relogin      log out and straight back in, without asking
+                              (after an update that needs the desktop
+                              started again; the login screen doesn't
+                              talk, so nobody is left at it)
     sona-session restart      restart the computer now, without asking
     sona-session shutdown     shut down now, without asking
 
@@ -587,9 +591,9 @@ class Session:
     def own_call(self, _bus, _sender, _path, _iface, method, params, invocation):
         args = params.unpack()
         if method == "End":
-            if args[0] not in ("logout", "restart", "shutdown"):
+            if args[0] not in ("logout", "relogin", "restart", "shutdown"):
                 invocation.return_dbus_error("org.sona.Session.Error",
-                                             "End takes logout, restart or shutdown.")
+                                             "End takes logout, relogin, restart or shutdown.")
                 return
             GLib.idle_add(self.end, args[0])
             invocation.return_value(None)
@@ -678,6 +682,8 @@ class Session:
                     process.kill()
                 except OSError:
                     pass
+        if self.ending == "relogin":
+            relogin()
         self.loop.quit()
 
     def run(self):
@@ -691,6 +697,39 @@ class Session:
                 GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, self.end, "logout")
         GLib.idle_add(self.bring_up)
         self.loop.run()
+
+
+# ---------- logging straight back in ----------
+
+# start-sona looks for this when the desktop closes: if it is there, it
+# starts the desktop again instead of going back to the text console.
+RELOGIN_MARK = os.path.join(os.environ.get("XDG_STATE_HOME")
+                            or os.path.expanduser("~/.local/state"), "sona", "relogin")
+
+
+def relogin():
+    """Log back in by itself after logging out. The login screen (LightDM)
+    doesn't talk, and only logs in by itself when the computer starts, so
+    a plain log out would leave a blind person at a silent screen with no
+    way to know what to press. Started at the text console (start-sona),
+    the desktop is started again there. Started by the login screen, the
+    login screen is started again, which logs in by itself as when the
+    computer starts (a rule in sona.nix lets the person who logs in
+    automatically do that, and nobody else)."""
+    if os.environ.get("SONA_STARTX"):
+        try:
+            os.makedirs(os.path.dirname(RELOGIN_MARK), exist_ok=True)
+            with open(RELOGIN_MARK, "w"):
+                pass
+        except OSError as e:
+            log(f"Couldn't ask start-sona to start the desktop again: {e}")
+        return
+    try:
+        subprocess.run(["systemctl", "--no-block", "--no-ask-password",
+                        "restart", "display-manager.service"],
+                       stdin=subprocess.DEVNULL, timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"Couldn't start the login screen again, so this is a plain log out: {e}")
 
 
 # ---------- asking, and telling the session ----------
@@ -748,7 +787,8 @@ def quit_window(what):
         what = "shutdown"
     text = "Shut down, restart, log out or sleep?"
     busy = unsaved()
-    more = "Save your work in other programs first. Escape closes this window."
+    more = ("Log out closes every program and logs you straight back in. "
+            "Save your work in other programs first. Escape closes this window.")
     if busy:
         more = ("Careful: " + "; ".join(f"{app}: {reason}" for app, reason in busy)
                 + ". Shutting down, restarting or logging out closes it. " + more)
@@ -773,7 +813,11 @@ def quit_window(what):
     while Gtk.events_pending():
         Gtk.main_iteration()
     if answer in numbers:
-        leave(numbers[answer])
+        # Log out here logs straight back in: the login screen doesn't
+        # talk, so a plain log out would leave a blind person at a silent
+        # screen (see relogin). It starts the desktop fresh, which is what
+        # logging out is mostly for.
+        leave("relogin" if numbers[answer] == "logout" else numbers[answer])
     return 0
 
 
@@ -784,7 +828,7 @@ def main():
         return 0
     if args[0] == "quit":
         return quit_window(args[1] if len(args) > 1 else "shutdown")
-    if args[0] in ("logout", "restart", "shutdown", "sleep"):
+    if args[0] in ("logout", "relogin", "restart", "shutdown", "sleep"):
         leave(args[0])
         return 0
     print(__doc__)
