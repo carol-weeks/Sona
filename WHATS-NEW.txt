@@ -10,6 +10,15 @@ says.
 December 5, 2026
 ----------------
 
+- Claude Code Window: "Allow always" no longer seems to do nothing. For
+  a long command, Claude Code only offers to allow that exact command,
+  so the next one that differs a little asked again. The dialog now
+  says so plainly, and a new button, "Allow commands starting with...",
+  lets you allow every command that starts with words you choose, such
+  as "git status" or "ssh root@example.net". You can make the words
+  shorter or longer before you press OK; Cancel goes back to the
+  question.
+
 - Cloud Storage in Sona Manager: an account you add starts again. After
   an update, cloud folders could stop appearing in your Cloud folder,
   and adding an account (Dropbox, say) ended with "Couldn't show it as a
