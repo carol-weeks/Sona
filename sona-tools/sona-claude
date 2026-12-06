@@ -140,7 +140,7 @@ Alt+1, Alt+2 and Alt+3 send one of the suggested follow-ups. They are the button
 Alt+M goes to the message box, Alt+C to the conversation.
 
 When Claude needs you:
-Before Claude runs a command or changes a file it asks, in a dialog that says what it wants to do. Allow lets it, this once. Allow always lets it and stops asking about the same kind of thing; the dialog says what that covers. Deny refuses, and Claude carries on another way or asks you. Deny and say why lets you tell Claude what to do instead.
+Before Claude runs a command or changes a file it asks, in a dialog that says what it wants to do. Allow lets it, this once. Allow always lets it and stops asking about the same kind of thing; the dialog says what that covers. For a long command that is often this exact command and no other, so a slightly different one asks again. Allow commands starting with lets it and stops asking about every command that starts with the words you choose, such as "git status" or "ssh root@example.net". Deny refuses, and Claude carries on another way or asks you. Deny and say why lets you tell Claude what to do instead.
 A question from Claude comes as a dialog with the choices. A plan comes as a dialog to approve it or keep planning.
 
 The buttons:
@@ -463,6 +463,29 @@ WHERE = {"session": "for the rest of this conversation",
          "userSettings": "everywhere, from now on"}
 
 
+def rule_start(what):
+    """The start a Bash rule allows ("git status" for "git status:*" or
+    "git status *"), or None when the rule is for one exact command."""
+    for end in (":*", " *", "*"):
+        if what.endswith(end):
+            return what[:-len(end)].strip()
+    return None
+
+
+def command_start(command):
+    """A start to offer for "Allow commands starting with": the program,
+    and the next word too when it is a plain word, such as "git status"
+    or "ssh root@example.net". The person can change it."""
+    words = command.strip().split()
+    if not words:
+        return ""
+    start = [words[0]]
+    if len(words) > 1 and not words[1].startswith("-") and \
+            not any(c in words[1] for c in "|;&<>'\"`$()\\*?"):
+        start.append(words[1])
+    return " ".join(start)
+
+
 def always_words(suggestions):
     """What "Allow always" would also do, in words. Claude Code sends
     these with the request; the window hands them back as they are."""
@@ -477,7 +500,13 @@ def always_words(suggestions):
             for rule in s.get("rules") or []:
                 tool, what = rule.get("toolName", "a tool"), rule.get("ruleContent")
                 if tool == "Bash" and what:
-                    rules.append(f'commands like "{what}"')
+                    start = rule_start(what)
+                    if start is None:
+                        # Claude Code often offers only the very command
+                        # it asks about: a slightly different one asks again.
+                        rules.append(f'this exact command, and no other: "{what}"')
+                    else:
+                        rules.append(f'every command that starts with "{start}"')
                 elif what:
                     rules.append(f'{tool} for "{what}"')
                 else:
@@ -1688,6 +1717,69 @@ def window(folder):
             suggestions = [s for s in request.get("permission_suggestions") or []
                            if isinstance(s, dict)]
             always = always_words(suggestions)
+            given = request.get("input") if isinstance(request.get("input"), dict) else {}
+            command = given.get("command") if request.get("tool_name") == "Bash" else None
+            command = command if isinstance(command, str) and command.strip() else None
+            claude = self.claude
+            while True:
+                answer = self.permission_dialog(number, head, details, yes, no, other, title,
+                                                always, command)
+                if claude is not self.claude or claude is None or \
+                        answer == Gtk.ResponseType.NONE:
+                    return      # it was stopped or ended meanwhile
+                if answer != 5:
+                    break
+                rule = self.ask_command_start(command)
+                if claude is not self.claude:
+                    return
+                if rule:
+                    # Kept where Claude Code itself would have kept it.
+                    where = next((s.get("destination") for s in suggestions
+                                  if s.get("destination") in WHERE), "localSettings")
+                    claude.answer(number, {"behavior": "allow", "updatedInput": given,
+                                           "updatedPermissions": [{
+                                               "type": "addRules", "behavior": "allow",
+                                               "destination": where,
+                                               "rules": [{"toolName": "Bash",
+                                                          "ruleContent": rule + ":*"}]}]})
+                    return
+                # Cancelled: the same question again.
+            if answer == 1:
+                claude.answer(number, {"behavior": "allow", "updatedInput": given})
+            elif answer == 2:
+                claude.answer(number, {"behavior": "allow", "updatedInput": given,
+                                       "updatedPermissions": suggestions})
+            else:
+                why = ""
+                if answer == 4:
+                    why = (self.ask_text(title, "_What should Claude do instead?")
+                           or "").strip()
+                    if claude is not self.claude:
+                        return
+                claude.answer(number, {"behavior": "deny", "message":
+                                       "The user said no to this." + (
+                                           " They say: " + why if why else "")})
+
+        def ask_command_start(self, command):
+            """The start of the commands to allow from now on, or None."""
+            start = command_start(command)
+            got = self.ask_text(
+                "Allow commands starting with",
+                "_Commands that start with this run without asking:",
+                text=start,
+                note=("Claude can then run any command that starts with these words, "
+                      "whatever comes after them. For example, allowing \"ssh "
+                      "root@example.net\" lets it do anything on that computer without "
+                      "asking. Make it as long as you need: \"git status\" allows less "
+                      "than \"git\"."))
+            got = (got or "").strip()
+            for end in (":*", " *", "*"):
+                if got.endswith(end):
+                    got = got[:-len(end)].strip()
+            return got or None
+
+        def permission_dialog(self, number, head, details, yes, no, other, title, always,
+                              command):
             d = self.message_dialog(title, head)
             shown = clip(details, 700)
             if always:
@@ -1710,6 +1802,8 @@ def window(folder):
             first = d.add_button(yes, 1)
             if always:
                 d.add_button("Allow al_ways", 2)
+            if command:
+                d.add_button("Allow commands _starting with...", 5)
             d.add_button(no, 3)
             d.add_button(other, 4)
             d.set_default_response(1)
@@ -1720,28 +1814,10 @@ def window(folder):
             # it to read: the same key does the same thing every time.
             first.grab_focus()
             self.attention(d, head)
-            claude = self.claude
             answer = d.run()
             d.destroy()
             self.dialogs.pop(number, None)
-            if claude is not self.claude or claude is None or answer == Gtk.ResponseType.NONE:
-                return      # it was stopped or ended meanwhile
-            given = request.get("input") if isinstance(request.get("input"), dict) else {}
-            if answer == 1:
-                claude.answer(number, {"behavior": "allow", "updatedInput": given})
-            elif answer == 2:
-                claude.answer(number, {"behavior": "allow", "updatedInput": given,
-                                       "updatedPermissions": suggestions})
-            else:
-                why = ""
-                if answer == 4:
-                    why = (self.ask_text(title, "_What should Claude do instead?")
-                           or "").strip()
-                    if claude is not self.claude:
-                        return
-                claude.answer(number, {"behavior": "deny", "message":
-                                       "The user said no to this." + (
-                                           " They say: " + why if why else "")})
+            return answer
 
         def ask_questions(self, number, given):
             """Claude's own questions with choices (its AskUserQuestion),
@@ -2165,7 +2241,7 @@ def window(folder):
             d.run()
             d.destroy()
 
-        def ask_text(self, title, label):
+        def ask_text(self, title, label, text="", note=None):
             d = Gtk.Dialog(title=title, transient_for=self, modal=True)
             d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
             d.add_button("_OK", Gtk.ResponseType.OK)
@@ -2175,7 +2251,15 @@ def window(folder):
             entry = Gtk.Entry()
             entry.set_activates_default(True)
             entry.set_width_chars(50)
+            entry.set_text(text)
             entry.get_accessible().set_name(label.replace("_", ""))
+            if note:
+                # Read with the field: its description, and shown above it.
+                entry.get_accessible().set_description(note)
+                words = Gtk.Label(label=note, xalign=0)
+                words.set_line_wrap(True)
+                words.set_max_width_chars(60)
+                area.pack_start(words, False, False, 4)
             area.pack_start(self.labelled(label, entry), False, False, 0)
             area.pack_start(entry, False, False, 4)
             d.show_all()
