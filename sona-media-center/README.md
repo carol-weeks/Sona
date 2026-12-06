@@ -4,8 +4,7 @@ Radio, podcasts, YouTube, your music, audiobooks, films with audio description a
 Sona Media Center was called Sona Radio; the `sona-radio` command still
 starts it, and its settings are moved over the first time. Sona Media Center is
 made for blind people using a screen reader. It is laid out like Sona
-Manager, so it works well with the Linda screen reader. It also works
-with Orca.
+Manager, so it works well with the Linda screen reader.
 
 Sona Media Center isn't made by, or connected with, iHeartMedia, TuneIn,
 Pandora, YouTube or Google.
@@ -33,6 +32,12 @@ Pandora, YouTube or Google.
   with search and shuffle.
 - Audiobooks: one folder for each book in your Audiobooks folder. Each
   book carries on from where you stopped.
+- Films and Videos (Alt+J): your Videos folder. Enter plays a film's sound
+  from where you stopped, with the audio description track chosen when
+  one is marked. Control+J changes the track; the choice is kept.
+- Continue Listening (Alt+U): what you started and have not finished.
+- Bookmarks (Control+M, Control+G), the keyboard's music keys, Even Out
+  Loud and Quiet, and Sound Output (Now Playing menu).
 - Described Movies: films and television with audio description, from
   Audio Vault (audiovault.net): the sound with the description in it,
   no picture. Search by title, download a film or a season, and play

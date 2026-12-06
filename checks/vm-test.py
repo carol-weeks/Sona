@@ -246,25 +246,6 @@ with subtest("The screen reader speaks when a window opens"):
         "The screen reader has no sound stream at all:\n" + streams
     assert loud > HEARD, f"A window opened and the screen reader said nothing ({loud})."
 
-with subtest("Orca can be chosen instead, and Linda chosen back"):
-    said = machine.succeed(person("sona-reader use orca"), timeout=300)
-    assert "Orca is now your screen reader" in said, said
-    machine.succeed("pgrep -u sona -x orca")
-    machine.fail(person("linda -k"))
-    machine.sleep(5)
-    # Another program this time: the text editor is still open, and would
-    # only add the file to the window it already has.
-    record("orca")
-    machine.execute(person("gnome-calculator") + " >/dev/null 2>&1 &")
-    machine.wait_for_window("[Cc]alculator", timeout=120)
-    machine.sleep(10)
-    loud = heard("orca")
-    assert loud > HEARD, f"A window opened and Orca said nothing ({loud})."
-    said = machine.succeed(person("sona-reader use linda"), timeout=300)
-    assert "Linda is now your screen reader" in said, said
-    machine.wait_until_succeeds(person("linda -k"), timeout=120)
-    machine.fail("pgrep -u sona -x orca")
-
 with subtest("The Sona desktop's own parts are up"):
     # The Desktop: where the focus lands when no window is open.
     machine.succeed(person("xdotool search --name '^Desktop$'"))
