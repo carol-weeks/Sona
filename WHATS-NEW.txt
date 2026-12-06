@@ -10,6 +10,10 @@ says.
 December 6, 2026
 ----------------
 
+- When an update needs no restart and nothing on the desktop changed,
+  Sona now says so: "No restart, or logging out and back in, is needed:
+  no desktop changes were made." Before, it only said that no restart
+  was needed, which left you wondering about logging out.
 - Dictation (Alt+Shift+D) is much quicker. It now writes down what you
   say while you are still talking, a piece at every pause, so when you
   press Alt+Shift+D the second time, only the last few words are left to
