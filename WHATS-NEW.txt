@@ -10,6 +10,22 @@ says.
 December 6, 2026
 ----------------
 
+- The network installer works on Intel Macs. Most Macs from about 2008
+  to 2015 have a Broadcom Wi-Fi card that only Broadcom's own driver
+  runs, and many have no network socket, so there was no way to get
+  online to install. The driver is now on the network-install image. It
+  is used only on computers with one of those cards; everywhere else
+  nothing changes. The installed Sona keeps the driver, so Wi-Fi works
+  from the first start. To start a Mac from the USB stick, hold the
+  Option key at the startup chime, then choose "EFI Boot".
+  Good to know: Broadcom's driver is old and has known security holes
+  (someone nearby could attack the computer over Wi-Fi), but it is the
+  only driver for these cards. A USB Wi-Fi adapter is the safer choice.
+  Macs from 2015 to 2017 with the newer Broadcom cards use the free
+  driver, as before. Not working yet: the built-in speakers of the 2016
+  and 2017 MacBook Pro, and Macs from 2018 on with Apple's T2 chip
+  (their keyboard, sound and Wi-Fi need parts Linux doesn't have).
+
 - A headset that is switched on late gets the sound back by itself. If
   the sound card you chose (a USB headset, say) was switched off or
   unplugged when you logged in, Sona goes through the other sound cards

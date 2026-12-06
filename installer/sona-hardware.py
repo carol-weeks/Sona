@@ -193,10 +193,14 @@ def sona_hardware(sysfs="/sys"):
 
 
 # Broadcom Wi-Fi cards that only work with Broadcom's own "wl" driver
-# (broadcom-sta), found in many Macs from about 2010 to 2017.
-BROADCOM_WL = {0x4311, 0x4312, 0x4313, 0x4315, 0x4328, 0x4329, 0x432A, 0x432B,
-               0x432C, 0x432D, 0x4353, 0x4357, 0x4358, 0x4359, 0x4360, 0x4365,
-               0x43A0, 0x43B1, 0x4727}
+# (broadcom-sta), found in most Intel Macs from about 2008 to 2015, and in
+# some other laptops. These are every card that driver's own list names.
+# (The 4331 can also run on the free b43 driver, but only with firmware
+# that may not be passed on, so it is counted here.) Newer Macs' cards
+# (BCM4350, BCM43602) are not here: the free brcmfmac driver runs them.
+BROADCOM_WL = {0x0576, 0x4311, 0x4312, 0x4313, 0x4315, 0x4328, 0x4329, 0x432A,
+               0x432B, 0x432C, 0x432D, 0x4331, 0x4353, 0x4357, 0x4358, 0x4359,
+               0x4360, 0x4365, 0x43A0, 0x43B1, 0x4727}
 BROADCOM = "0x14e4"
 
 
@@ -218,6 +222,26 @@ def network_cards(sysfs="/sys"):
             found.append((read(os.path.join(d, "vendor")),
                           int(read(os.path.join(d, "device")) or "0", 16), name))
     return found
+
+
+def wl_cards(sysfs="/sys"):
+    """The Broadcom Wi-Fi cards here that need the wl driver."""
+    return [c for c in network_cards(sysfs) if c[0] == BROADCOM and c[1] in BROADCOM_WL]
+
+
+def hardware_json(sysfs="/sys"):
+    """What an installer puts into the new computer's
+    /etc/nixos/sona-hardware.json (sona-extra.nix reads it), so that what
+    made this computer work while installing is there from the first start.
+
+    Broadcom's wl driver: only when it is the driver running the Wi-Fi
+    right now, which it is on the network installer (netinst.nix loads it
+    for these cards). Without it the new computer would start with no
+    Wi-Fi, and so with no way to fetch the driver."""
+    config = {}
+    if wl_cards(sysfs) and module_loaded("wl", sysfs):
+        config["broadcom-wl"] = True
+    return config
 
 
 def failed_firmware():
@@ -258,7 +282,7 @@ def findings(sysfs="/sys", have_command=None):
             out.append({"id": "nvidia", "title": "NVIDIA graphics found, but NVIDIA's "
                         "driver isn't set up, so the card is barely used.",
                         "fix": fix + ".", "config": {"nvidia": config}})
-    wl = [c for c in network_cards(sysfs) if c[0] == BROADCOM and c[1] in BROADCOM_WL]
+    wl = wl_cards(sysfs)
     if wl and not module_loaded("wl", sysfs):
         out.append({"id": "broadcom-wl", "title": "Broadcom Wi-Fi found that needs "
                     "Broadcom's own driver, so Wi-Fi may not work.",
@@ -291,5 +315,11 @@ if __name__ == "__main__":
     import sys
     if sys.argv[1:] == ["--findings"]:
         print(json.dumps(findings()))
+    elif sys.argv[1:] == ["--json"]:
+        print(json.dumps(hardware_json()))
+    elif sys.argv[1:] == ["--wl-cards"]:
+        # One PCI address a line; netinst.nix's sona-broadcom-wifi reads it.
+        for card in wl_cards():
+            print(card[2])
     else:
         print(sona_hardware() or "(nothing to add for this computer)")
