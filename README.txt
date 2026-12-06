@@ -65,7 +65,7 @@ What you get
   (accessible online games, under Games in the menu), two audio games by
   Josh (Open Road Trucker and Road Ready, also under Games), three
   programs by Carol (LifePulse Atlas, a life simulation game, and
-  Purple Place, three games for all ages, both under Games; Story Shelf,
+  Purple Desserts, three games for all ages, both under Games; Story Shelf,
   to write, read aloud and publish stories, poems and novels, under
   Office; see carol/README.txt), VLC, Wine with Wine
   Access (so Windows programs talk with Linda), Steam, VMware

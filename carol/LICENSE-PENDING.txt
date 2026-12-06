@@ -1,7 +1,7 @@
 License: not yet given
 ======================
 
-Carol wrote LifePulse Atlas, Story Shelf and Purple Place and asked for
+Carol wrote LifePulse Atlas, Story Shelf and Purple Desserts and asked for
 them to be part of Sona. Her files came without a license.
 
 Before these programs are released in Sona, Carol needs to say under
