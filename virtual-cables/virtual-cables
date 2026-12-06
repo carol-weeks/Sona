@@ -389,8 +389,8 @@ def run_gui():
             # On a touchscreen, a finger held on a line is the right click.
             self.holds = []
             for lb, menu in ((self.listbox, self.popup_row_menu),
-                             (self.apps, lambda _e: self.move_app_menu()),
-                             (self.devlist, lambda _e: self.device_menu())):
+                             (self.apps, self.move_app_menu),
+                             (self.devlist, self.device_menu)):
                 hold = Gtk.GestureLongPress.new(lb)
                 hold.set_touch_only(True)
                 hold.connect("pressed", self.on_held, lb, menu)
@@ -994,7 +994,7 @@ def run_gui():
                 self.say(f"{gone} is gone.")
             self.sync_slider("dev")
 
-        def device_menu(self):
+        def device_menu(self, event=None):
             row = self.devlist.get_selected_row()
             src = getattr(row, "source", None) if row else None
             d = getattr(self, "dev_info", {}).get(src)
@@ -1015,6 +1015,10 @@ def run_gui():
                 menu.append(mi)
             menu.attach_to_widget(self.devlist, None)
             menu.show_all()
+            if event is not None:
+                # A finger held on the line: the menu opens under it.
+                menu.popup_at_pointer(event)
+                return
             menu.popup_at_widget(row, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
             menu.select_first(False)
 
@@ -1069,7 +1073,7 @@ def run_gui():
                 return True
             return False
 
-        def move_app_menu(self):
+        def move_app_menu(self, event=None):
             row = self.apps.get_selected_row()
             key = getattr(row, "stream_key", None) if row else None
             st = getattr(self, "stream_info", {}).get(key)
@@ -1090,6 +1094,10 @@ def run_gui():
                 menu.append(mi)
             menu.attach_to_widget(self.apps, None)
             menu.show_all()
+            if event is not None:
+                # A finger held on the line: the menu opens under it.
+                menu.popup_at_pointer(event)
+                return
             menu.popup_at_widget(row, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
             menu.select_first(False)
 
