@@ -1,0 +1,2513 @@
+#!/usr/bin/env python3
+"""Sona Jukebox: a shared listening room for the computers in your home.
+
+One computer hosts a room. The others join it. Every computer in the room
+plays the same music, podcast or radio station at the same moment, from
+one shared queue. Anyone in the room can add to the queue, skip, pause,
+or play a sound from the sound board (applause, an air horn, a drum
+roll...) on every computer at once.
+
+    sona-jukebox                    the window
+    sona-jukebox FILE-OR-ADDRESS... add to the room's queue
+    sona-jukebox --next FILE...     add to the queue, to play next
+    sona-jukebox --react NAME       play a sound board sound everywhere
+                                    (a number, 1 to 10, or its name)
+    sona-jukebox --skip             skip to the next track
+    sona-jukebox --pause            pause or resume, for everyone
+    sona-jukebox --say-playing      say what's playing
+    sona-jukebox --help             this text
+
+The commands work while the window is open, so they can be put on
+keyboard shortcuts (in MATE's Keyboard Shortcuts) that work in any
+program.
+
+Rooms use port 47830 (finding and joining a room) and 47831 (fetching
+songs and sounds) on your home network. Nothing listens on them until
+you host a room, and joining needs the room's code.
+
+Settings are kept in ~/.config/sona-jukebox/settings.json. Your own
+sound board sounds go in ~/.config/sona-jukebox/sounds on the computer
+that hosts the room.
+
+Sona Jukebox is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License, version 3 or (at your
+option) any later version. See the LICENSE file.
+"""
+
+import array
+import json
+import math
+import mimetypes
+import os
+import random
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+import wave
+
+NAME = "Sona Jukebox"
+VERSION = "1.0"
+AGENT = f"SonaJukebox/{VERSION}"
+CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                          "sona-jukebox")
+PREFS = os.path.join(CONFIG_DIR, "settings.json")
+MY_SOUNDS = os.path.join(CONFIG_DIR, "sounds")
+CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                         "sona-jukebox")
+# Joining a room, and finding rooms, use PORT. Songs and sounds are
+# fetched from HTTP_PORT. Answers to "is there a room?" come back to
+# REPLY_PORT. Sona's firewall lets all three in (sona.nix).
+PORT = int(os.environ.get("SONA_JUKEBOX_PORT") or 47830)
+HTTP_PORT = PORT + 1
+REPLY_PORT = PORT + 2
+# The window listens here for the sona-jukebox commands.
+CONTROL = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(),
+                       f"sona-jukebox-{os.getuid()}.sock")
+ASK = b"SONA-JUKEBOX?"
+AUDIO = {".mp3", ".ogg", ".oga", ".opus", ".flac", ".wav", ".m4a", ".m4b", ".aac",
+         ".wma", ".mka", ".webm", ".mp4", ".aiff", ".aif"}
+# How far behind the room a computer may get before it jumps to catch up,
+# in seconds. A computer ahead of the room waits once it is 0.04 ahead:
+# more than about a tenth of a second sounds like an echo between rooms.
+TOLERANCE = 0.12
+# Roughly how long mpv takes to start a song from another computer.
+LOAD_LEAD = 0.4
+
+
+def load_json(path, default):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return data if isinstance(data, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+def web_only(url):
+    """Only http and https addresses are opened from the web: an address
+    from a feed or a directory must not open a file on this computer."""
+    if not str(url).lower().startswith(("http://", "https://")):
+        raise ValueError(f"not a web address: {str(url)[:60]}")
+    return url
+
+
+def fetch(url, timeout=20):
+    req = urllib.request.Request(web_only(url), headers={"User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def get_json(url):
+    return json.loads(fetch(url))
+
+
+def how_long(secs):
+    secs = int(max(0, secs or 0))
+    h, m, s = secs // 3600, secs % 3600 // 60, secs % 60
+    if h:
+        return f"{h} hour{'s' * (h != 1)} {m} minute{'s' * (m != 1)}"
+    if m:
+        return f"{m} minute{'s' * (m != 1)} {s} second{'s' * (s != 1)}"
+    return f"{s} second{'s' * (s != 1)}"
+
+
+def split_addr(addr):
+    """ "office" or "192.168.1.20:47830" as (host, port)."""
+    addr = addr.strip()
+    if addr.count(":") == 1:
+        host, port = addr.split(":")
+        if port.isdigit():
+            return host, int(port)
+    return addr, PORT
+
+
+def clean_name(text, longest=40):
+    text = re.sub(r"[\x00-\x1f]", " ", str(text or "")).strip()
+    return text[:longest]
+
+
+def file_title(path):
+    """A song's name from its tags ("Title, by Artist"), or its file name."""
+    try:
+        import mutagen
+        f = mutagen.File(path, easy=True)
+        if f is not None and f.tags:
+            title = (f.tags.get("title") or [""])[0].strip()
+            artist = (f.tags.get("artist") or [""])[0].strip()
+            if title:
+                return f"{title}, by {artist}" if artist else title
+    except Exception:  # noqa: BLE001  (a file mutagen can't read keeps its name)
+        pass
+    return os.path.splitext(os.path.basename(path))[0].replace("_", " ")
+
+
+def audio_files(top):
+    out = []
+    for folder, dirs, files in os.walk(top):
+        dirs.sort()
+        for f in sorted(files, key=str.lower):
+            if os.path.splitext(f)[1].lower() in AUDIO:
+                out.append(os.path.join(folder, f))
+    return out
+
+
+def looks_live(url):
+    """A web address with no song file at the end is taken to be a live
+    station; the Add Web Address window lets you say otherwise."""
+    path = urllib.parse.urlparse(url).path.lower()
+    ext = os.path.splitext(path)[1]
+    return ext not in AUDIO
+
+
+# ---------- the sound board's own sounds ----------
+#
+# Every built-in sound is made here, from sine waves and noise, so none of
+# them belong to anyone else. They are made once, when Sona is built.
+
+RATE = 22050
+BUILT_IN = [
+    ("applause", "Applause"),
+    ("air-horn", "Air horn"),
+    ("rimshot", "Rimshot"),
+    ("drum-roll", "Drum roll"),
+    ("ta-da", "Ta-da"),
+    ("sad-trombone", "Sad trombone"),
+    ("ding", "Ding"),
+    ("cheer", "Cheer"),
+    ("boo", "Boo"),
+    ("whoosh", "Whoosh"),
+]
+
+
+def _blank(secs):
+    return [0.0] * int(secs * RATE)
+
+
+def _mix(out, at, samples, gain=1.0):
+    start = int(at * RATE)
+    for i, s in enumerate(samples):
+        j = start + i
+        if j >= len(out):
+            break
+        out[j] += s * gain
+
+
+def _noise_hit(r, secs, decay, highpass=True):
+    """A short burst of noise that dies away: a clap or a drum skin."""
+    n = int(secs * RATE)
+    out, prev = [], 0.0
+    for i in range(n):
+        x = r.uniform(-1, 1)
+        y = x - prev if highpass else x
+        prev = x
+        out.append(y * math.exp(-i / (decay * RATE)))
+    return out
+
+
+def _tone(freq_at, secs, shape="sine", amp_at=None):
+    """A note whose pitch (and loudness) can change as it plays."""
+    n = int(secs * RATE)
+    out, phase = [], 0.0
+    for i in range(n):
+        t = i / RATE
+        phase = (phase + freq_at(t) / RATE) % 1.0
+        if shape == "saw":
+            v = 2 * phase - 1
+        elif shape == "square":
+            v = 1.0 if phase < 0.5 else -1.0
+        else:
+            v = math.sin(2 * math.pi * phase)
+        out.append(v * (amp_at(t) if amp_at else 1.0))
+    return out
+
+
+def _lowpass(samples, a):
+    out, y = [], 0.0
+    for x in samples:
+        y += a * (x - y)
+        out.append(y)
+    return out
+
+
+def _envelope(secs, attack, release):
+    def amp(t):
+        if t < attack:
+            return t / attack
+        if t > secs - release:
+            return max(0.0, (secs - t) / release)
+        return 1.0
+    return amp
+
+
+def sound_applause(r):
+    out = _blank(2.8)
+    for _ in range(320):
+        at = r.betavariate(1.4, 2.4) * 2.5
+        _mix(out, at, _noise_hit(r, 0.03, 0.006), r.uniform(0.2, 1.0))
+    fade = _envelope(2.8, 0.05, 0.9)
+    return [s * fade(i / RATE) for i, s in enumerate(out)]
+
+
+def sound_air_horn(r):
+    out = _blank(1.5)
+    for at, secs in ((0.0, 0.32), (0.42, 1.0)):
+        env = _envelope(secs, 0.02, 0.08)
+        for f in (440, 554.4, 659.3):
+            _mix(out, at, _tone(lambda t, f=f: f * (1 + 0.004 * math.sin(2 * math.pi * 5 * t)),
+                                secs, "saw", env), 0.33)
+    return [math.tanh(2.2 * s) for s in out]
+
+
+def _tom(start, end, secs):
+    return _tone(lambda t: end + (start - end) * math.exp(-t * 18), secs,
+                 amp_at=lambda t: math.exp(-t * 14))
+
+
+def _cymbal(r, secs):
+    return [s * 0.5 for s in _noise_hit(r, secs, secs / 4)]
+
+
+def sound_rimshot(r):
+    out = _blank(1.6)
+    _mix(out, 0.0, _tom(260, 150, 0.25))
+    _mix(out, 0.0, _noise_hit(r, 0.1, 0.03), 0.4)
+    _mix(out, 0.2, _tom(200, 110, 0.25))
+    _mix(out, 0.2, _noise_hit(r, 0.1, 0.03), 0.4)
+    _mix(out, 0.45, _noise_hit(r, 0.12, 0.04), 0.6)
+    _mix(out, 0.45, _cymbal(r, 1.1))
+    return out
+
+
+def sound_drum_roll(r):
+    out = _blank(3.4)
+    t, hits = 0.0, 0
+    while t < 2.3:
+        loud = 0.25 + 0.75 * (t / 2.3) ** 1.5
+        _mix(out, t, _noise_hit(r, 0.06, 0.018), loud * r.uniform(0.8, 1.0))
+        _mix(out, t, _tom(220, 190, 0.06), loud * 0.3)
+        t += 0.032 + r.uniform(-0.004, 0.004)
+        hits += 1
+    _mix(out, 2.35, _tom(130, 70, 0.4), 1.2)
+    _mix(out, 2.35, _cymbal(r, 1.0), 1.4)
+    return out
+
+
+def _brass(freqs, secs, wobble=0.0):
+    env = _envelope(secs, 0.03, min(0.3, secs / 3))
+    out = _blank(secs)
+    for f in freqs:
+        _mix(out, 0, _tone(lambda t, f=f: f * (1 + wobble * math.sin(2 * math.pi * 6 * t)),
+                           secs, "saw", env), 1 / len(freqs))
+    return _lowpass(out, 0.18)
+
+
+def sound_ta_da(r):
+    out = _blank(1.6)
+    _mix(out, 0.0, _brass((523.3, 659.3), 0.14))
+    _mix(out, 0.2, _brass((523.3, 659.3, 784.0, 1046.5), 1.3, 0.006))
+    return out
+
+
+def sound_sad_trombone(r):
+    out = _blank(3.0)
+    at = 0.0
+    for f, secs, wob in ((233.1, 0.42, 0.0), (220.0, 0.42, 0.0), (207.7, 0.42, 0.0),
+                         (196.0, 1.6, 0.03)):
+        _mix(out, at, _brass((f, f * 1.003), secs, wob))
+        at += secs + 0.05
+    return out
+
+
+def sound_ding(r):
+    out = _blank(2.2)
+    for ratio, amp, decay in ((1, 1.0, 1.6), (2.76, 0.5, 0.8), (5.4, 0.25, 0.4),
+                              (8.93, 0.12, 0.25)):
+        _mix(out, 0, _tone(lambda t, ratio=ratio: 880 * ratio, 2.2,
+                           amp_at=lambda t, d=decay: math.exp(-t / d)), amp)
+    return out
+
+
+def _crowd(r, secs, base, rise, voices, vowel):
+    out = _blank(secs)
+    for _ in range(voices):
+        f0 = base * r.uniform(0.8, 1.25)
+        start = r.uniform(0, 0.25)
+        length = secs - start - r.uniform(0, 0.3)
+        rate = r.uniform(4, 7)
+        env = _envelope(length, 0.25, 0.6)
+
+        def pitch(t, f0=f0, rate=rate):
+            return f0 * (1 + rise * min(1.0, t / 0.6)) * (1 + 0.02 * math.sin(2 * math.pi * rate * t))
+        voice = _tone(pitch, length, "saw", env)
+        _mix(out, start, _lowpass(voice, vowel), 1 / voices)
+    return out
+
+
+def sound_cheer(r):
+    out = _crowd(r, 2.6, 330, 0.6, 9, 0.35)
+    hiss = _lowpass([r.uniform(-1, 1) for _ in range(int(2.6 * RATE))], 0.25)
+    env = _envelope(2.6, 0.2, 0.8)
+    _mix(out, 0, [s * env(i / RATE) for i, s in enumerate(hiss)], 0.12)
+    return out
+
+
+def sound_boo(r):
+    return _crowd(r, 2.4, 130, -0.12, 9, 0.06)
+
+
+def sound_whoosh(r):
+    n = int(1.1 * RATE)
+    out, y = [], 0.0
+    for i in range(n):
+        t = i / n
+        a = 0.02 + 0.5 * math.sin(math.pi * t) ** 2
+        y += a * (r.uniform(-1, 1) - y)
+        out.append(y * math.sin(math.pi * t))
+    return out
+
+
+def write_wav(path, samples):
+    peak = max(1e-9, max(abs(s) for s in samples))
+    scale = 0.7 * 32767 / peak
+    data = array.array("h", (int(s * scale) for s in samples))
+    if sys.byteorder == "big":
+        data.byteswap()
+    tmp = path + ".new"
+    with wave.open(tmp, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(data.tobytes())
+    os.replace(tmp, path)
+
+
+def make_sounds(folder):
+    os.makedirs(folder, exist_ok=True)
+    for key, _title in BUILT_IN:
+        path = os.path.join(folder, key + ".wav")
+        if not os.path.exists(path):
+            make = globals()["sound_" + key.replace("-", "_")]
+            write_wav(path, make(random.Random(key)))
+
+
+def built_in_folder():
+    folder = os.environ.get("SONA_JUKEBOX_SOUNDS")
+    if folder and all(os.path.exists(os.path.join(folder, k + ".wav")) for k, _ in BUILT_IN):
+        return folder
+    # Run from a copy of the code, not from Sona: make them the first time.
+    folder = os.path.join(CACHE_DIR, "sounds")
+    make_sounds(folder)
+    return folder
+
+
+def all_sounds():
+    """[(key, title, path)]: the built-in sounds, then your own."""
+    folder = built_in_folder()
+    out = [(k, t, os.path.join(folder, k + ".wav")) for k, t in BUILT_IN]
+    try:
+        mine = sorted(os.listdir(MY_SOUNDS), key=str.lower)
+    except OSError:
+        mine = []
+    for n, f in enumerate(f for f in mine if os.path.splitext(f)[1].lower() in AUDIO):
+        title = os.path.splitext(f)[0].replace("_", " ").replace("-", " ").strip()
+        out.append((f"mine-{n}", title.capitalize() or "Sound", os.path.join(MY_SOUNDS, f)))
+    return out
+
+
+# ---------- the room, on the computer that hosts it ----------
+
+class Room:
+    """The shared queue and what is playing, kept by the host. Every
+    computer (the host's own window too) connects to it over the network
+    and is told what to play and when. Times are the host's
+    time.monotonic()."""
+
+    def __init__(self, name, code, host_name):
+        self.name = clean_name(name) or "Jukebox"
+        self.code = str(code)
+        self.host_name = host_name
+        self.lock = threading.RLock()
+        self.clients = {}          # socket: {"name", "in", "wlock", "react_at", "failed"}
+        self.queue = []
+        self.current = None
+        self.started = 0.0         # when the current track was at 0 seconds
+        self.paused = False
+        self.pos = 0.0             # where a paused track is
+        self.media = {}            # token: a file this room shares
+        self.next_id = 1
+        self.folder = tempfile.mkdtemp(prefix="sona-jukebox-room-")
+        found = all_sounds()
+        self.sounds = {k: (t, p) for k, t, p in found}
+        self.order = [k for k, _t, _p in found]
+        self.listener = self.httpd = self.finder = None
+        self.closing = False
+
+    # -- starting and stopping --
+
+    def start(self):
+        from http.server import ThreadingHTTPServer
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            listener.bind(("", PORT))
+            listener.listen(16)
+            httpd = ThreadingHTTPServer(("", HTTP_PORT), make_handler(self))
+        except OSError:
+            listener.close()
+            raise
+        httpd.daemon_threads = True
+        self.listener, self.httpd = listener, httpd
+        threading.Thread(target=self.accept_loop, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            finder = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            finder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            finder.bind(("", PORT))
+            self.finder = finder
+            threading.Thread(target=self.finder_loop, daemon=True).start()
+        except OSError:
+            # The room still works; it just can't be found by looking.
+            self.finder = None
+
+    def stop(self):
+        with self.lock:
+            self.closing = True
+            self.broadcast({"type": "closed"})
+            for c in list(self.clients):
+                self.drop(c)
+        for s in (self.listener, self.finder):
+            if s is not None:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+        if self.httpd is not None:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def finder_loop(self):
+        while not self.closing:
+            try:
+                data, (addr, _port) = self.finder.recvfrom(256)
+            except OSError:
+                return
+            if data.strip() == ASK:
+                answer = json.dumps({"room": self.name, "host": self.host_name,
+                                     "port": PORT, "people": len(self.clients)}).encode()
+                try:
+                    self.finder.sendto(answer, (addr, REPLY_PORT))
+                except OSError:
+                    pass
+
+    def accept_loop(self):
+        while not self.closing:
+            try:
+                c, _addr = self.listener.accept()
+            except OSError:
+                return
+            c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            c.settimeout(10)
+            with self.lock:
+                self.clients[c] = {"name": "?", "in": False, "wlock": threading.Lock(),
+                                   "react_at": 0.0, "failed": set()}
+            threading.Thread(target=self.read_loop, args=(c,), daemon=True).start()
+
+    def read_loop(self, c):
+        buf = b""
+        while not self.closing:
+            try:
+                chunk = c.recv(65536)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            if len(buf) > 1_000_000:
+                break
+            *lines, buf = buf.split(b"\n")
+            for line in lines:
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(msg, dict):
+                    with self.lock:
+                        if c in self.clients:
+                            self.handle(c, msg)
+        with self.lock:
+            info = self.clients.get(c)
+            self.drop(c)
+            if info and info["in"] and not self.closing:
+                self.notice(f"{info['name']} left.", "leave")
+                self.check_failed()
+                self.broadcast_state()
+
+    def drop(self, c):
+        self.clients.pop(c, None)
+        try:
+            c.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            c.close()
+        except OSError:
+            pass
+
+    # -- talking to the computers in the room --
+
+    def send(self, c, msg):
+        info = self.clients.get(c)
+        if info is None:
+            return
+        data = (json.dumps(msg) + "\n").encode()
+        with info["wlock"]:
+            try:
+                c.sendall(data)
+            except OSError:
+                pass
+
+    def broadcast(self, msg):
+        for c, info in list(self.clients.items()):
+            if info["in"]:
+                self.send(c, msg)
+
+    def notice(self, text, kind="info"):
+        self.broadcast({"type": "notice", "text": text, "kind": kind})
+
+    def people(self):
+        return [i["name"] for i in self.clients.values() if i["in"]]
+
+    def broadcast_state(self):
+        self.broadcast({"type": "state", "room": self.name, "queue": self.queue,
+                        "current": self.current, "started": self.started,
+                        "paused": self.paused, "pos": self.pos, "people": self.people(),
+                        "host": self.host_name})
+
+    # -- the queue --
+
+    def play_next(self, who=None, why=None):
+        self.current = self.queue.pop(0) if self.queue else None
+        # Two seconds' notice, so every computer can start it together.
+        self.started = time.monotonic() + 2.0
+        self.paused = False
+        self.pos = 0.0
+        for info in self.clients.values():
+            info["failed"].clear()
+        if why:
+            self.notice(why, "skip")
+        if self.current:
+            self.notice(f"Now playing {self.current['title']}, queued by "
+                        f"{self.current['by']}.", "play")
+        else:
+            self.notice("The queue is empty.", "play")
+        self.broadcast_state()
+
+    def find(self, item_id):
+        for n, item in enumerate(self.queue):
+            if item["id"] == item_id:
+                return n
+        return None
+
+    def share_file(self, path):
+        token = secrets.token_urlsafe(12)
+        self.media[token] = path
+        return f"/media/{token}/{urllib.parse.quote(os.path.basename(path))}"
+
+    def check_failed(self):
+        """When no computer in the room could play a track, go on to the next."""
+        if self.current is None:
+            return
+        listeners = [i for i in self.clients.values() if i["in"]]
+        if listeners and all(self.current["id"] in i["failed"] for i in listeners):
+            self.play_next(why=f"No computer could play {self.current['title']}, so it was skipped.")
+
+    def handle(self, c, msg):
+        info = self.clients[c]
+        kind = msg.get("type")
+        now = time.monotonic()
+        if not info["in"]:
+            if kind != "hello":
+                return
+            if str(msg.get("code", "")).strip() != self.code:
+                self.send(c, {"type": "denied", "reason": "The room code was wrong."})
+                threading.Timer(0.5, lambda: self.drop(c)).start()
+                return
+            name = clean_name(msg.get("name")) or "A computer"
+            taken = set(self.people())
+            base, n = name, 2
+            while name in taken:
+                name, n = f"{base} {n}", n + 1
+            info.update(name=name)
+            info["in"] = True
+            self.send(c, {"type": "welcome", "room": self.name, "host": self.host_name,
+                          "you": name, "http": HTTP_PORT,
+                          "sounds": [{"key": k, "title": self.sounds[k][0]} for k in self.order]})
+            self.notice(f"{name} joined.", "join")
+            self.broadcast_state()
+            return
+        who = info["name"]
+        if kind == "ping":
+            self.send(c, {"type": "pong", "t": msg.get("t"), "host": time.monotonic()})
+        elif kind == "add":
+            item = msg.get("item") if isinstance(msg.get("item"), dict) else {}
+            url = str(item.get("url") or "")
+            if not (url.lower().startswith(("http://", "https://"))
+                    or (url.startswith("/media/") and url.split("/")[2] in self.media)):
+                return
+            new = {"id": self.next_id, "url": url, "by": who,
+                   "title": clean_name(item.get("title"), 200) or "Untitled",
+                   "live": bool(item.get("live"))}
+            self.next_id += 1
+            if msg.get("next"):
+                self.queue.insert(0, new)
+            else:
+                self.queue.append(new)
+            if self.current is None:
+                self.play_next()
+                return
+            where = "to play next" if msg.get("next") else f"at number {len(self.queue)}"
+            self.notice(f"{who} queued {new['title']}, {where}.", "queue")
+            self.broadcast_state()
+        elif kind == "skip":
+            if self.current is not None or self.queue:
+                self.play_next(why=f"{who} skipped {self.current['title'] if self.current else 'ahead'}.")
+        elif kind == "ended":
+            if self.current is not None and msg.get("id") == self.current["id"]:
+                self.play_next()
+        elif kind == "failed":
+            if self.current is not None and msg.get("id") == self.current["id"]:
+                info["failed"].add(self.current["id"])
+                self.notice(f"{who} couldn't play {self.current['title']}.", "problem")
+                self.check_failed()
+        elif kind == "pause":
+            if self.current is None:
+                return
+            if self.paused:
+                self.paused = False
+                self.started = now + 0.8 - self.pos
+                self.notice(f"{who} resumed.", "pause")
+            else:
+                self.pos = max(0.0, now - self.started)
+                self.paused = True
+                self.notice(f"{who} paused.", "pause")
+            self.broadcast_state()
+        elif kind == "seek":
+            if self.current is None or self.current["live"]:
+                return
+            try:
+                by = float(msg.get("by"))
+            except (TypeError, ValueError):
+                return
+            here = self.pos if self.paused else now - self.started
+            self.pos = max(0.0, here + by)
+            self.started = now + 0.5 - self.pos
+            self.broadcast_state()
+        elif kind == "remove":
+            n = self.find(msg.get("id"))
+            if n is not None:
+                gone = self.queue.pop(n)
+                self.notice(f"{who} took {gone['title']} out of the queue.", "queue")
+                self.broadcast_state()
+        elif kind == "move":
+            n = self.find(msg.get("id"))
+            if n is None:
+                return
+            to = 0 if msg.get("to") == "next" else n + (1 if msg.get("by") == 1 else -1)
+            if 0 <= to < len(self.queue) and to != n:
+                self.queue.insert(to, self.queue.pop(n))
+                if to == 0:
+                    self.notice(f"{who} moved {self.queue[0]['title']} to play next.", "queue")
+                self.broadcast_state()
+        elif kind == "react":
+            key = msg.get("key")
+            if key in self.sounds and now - info["react_at"] > 0.4:
+                info["react_at"] = now
+                self.broadcast({"type": "react", "key": key, "title": self.sounds[key][0],
+                                "path": f"/sounds/{key}", "from": who})
+
+
+def make_handler(room):
+    from http.server import BaseHTTPRequestHandler
+
+    class Handler(BaseHTTPRequestHandler):
+        """Songs and sounds for the computers in the room, and songs sent
+        to it from them. mpv asks for parts of a file when it skips
+        ahead, so Range is understood."""
+        server_version = AGENT
+
+        def log_message(self, *args):
+            pass
+
+        def do_HEAD(self):
+            self.do_GET(head=True)
+
+        def do_GET(self, head=False):
+            parts = urllib.parse.urlparse(self.path).path.split("/")
+            path = None
+            if len(parts) >= 3 and parts[1] == "media":
+                path = room.media.get(parts[2])
+            elif len(parts) == 3 and parts[1] == "sounds" and parts[2] in room.sounds:
+                path = room.sounds[parts[2]][1]
+            if not path or not os.path.isfile(path):
+                self.send_error(404)
+                return
+            self.send_file(path, head)
+
+        def send_file(self, path, head):
+            size = os.path.getsize(path)
+            start, end = 0, size - 1
+            m = re.match(r"bytes=(\d*)-(\d*)$", self.headers.get("Range") or "")
+            if m and (m.group(1) or m.group(2)):
+                if m.group(1):
+                    start = int(m.group(1))
+                    if m.group(2):
+                        end = min(int(m.group(2)), size - 1)
+                else:
+                    start = max(0, size - int(m.group(2)))
+                if start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.end_headers()
+                    return
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", mimetypes.guess_type(path)[0]
+                             or "application/octet-stream")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            if head:
+                return
+            try:
+                with open(path, "rb") as f:
+                    f.seek(start)
+                    left = end - start + 1
+                    while left > 0:
+                        chunk = f.read(min(65536, left))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def do_PUT(self):
+            url = urllib.parse.urlparse(self.path)
+            q = urllib.parse.parse_qs(url.query)
+            if url.path != "/upload" or (q.get("code") or [""])[0] != room.code:
+                self.send_error(403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or -1)
+            except ValueError:
+                length = -1
+            if not 0 < length <= 4 << 30:
+                self.send_error(411)
+                return
+            name = re.sub(r"[/\\\x00-\x1f]", "_", (q.get("name") or ["song"])[0])[:120] or "song"
+            token = secrets.token_urlsafe(12)
+            folder = os.path.join(room.folder, token)
+            os.makedirs(folder)
+            path = os.path.join(folder, name)
+            try:
+                with open(path, "wb") as f:
+                    left = length
+                    while left > 0:
+                        chunk = self.rfile.read(min(65536, left))
+                        if not chunk:
+                            raise OSError("the song stopped arriving")
+                        f.write(chunk)
+                        left -= len(chunk)
+            except OSError:
+                shutil.rmtree(folder, ignore_errors=True)
+                self.send_error(400)
+                return
+            room.media[token] = path
+            body = json.dumps({"path": f"/media/{token}/{urllib.parse.quote(name)}"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Handler
+
+
+# ---------- joining a room ----------
+
+def find_rooms(wait=1.5):
+    """Rooms on the home network: [(address, {"room", "host", "people"})]."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("", REPLY_PORT))
+    except OSError:
+        s.bind(("", 0))
+    found = {}
+    try:
+        for where in ("255.255.255.255", "127.0.0.1"):
+            try:
+                s.sendto(ASK, (where, PORT))
+            except OSError:
+                pass
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            s.settimeout(max(0.05, end - time.monotonic()))
+            try:
+                data, (addr, _port) = s.recvfrom(1024)
+                info = json.loads(data)
+            except (socket.timeout, ValueError):
+                continue
+            except OSError:
+                break
+            if isinstance(info, dict) and "room" in info:
+                found[addr] = info
+    finally:
+        s.close()
+    # The same room heard on 127.0.0.1 and on the network is listed once.
+    if "127.0.0.1" in found and any(a != "127.0.0.1" and i == found["127.0.0.1"]
+                                    for a, i in found.items()):
+        found.pop("127.0.0.1")
+    return sorted(found.items(), key=lambda x: x[1]["room"].lower())
+
+
+class Link:
+    """This computer's connection to a room. Messages arrive through post
+    (which runs them in the window's thread) as on_msg(link, msg), and
+    on_closed(link, problem) once it ends."""
+
+    def __init__(self, addr, code, name, post, on_msg, on_closed):
+        self.addr = addr
+        self.host, self.port = split_addr(addr)
+        self.code, self.name = code, name
+        self.post, self.on_msg, self.on_closed = post, on_msg, on_closed
+        self.sock = None
+        self.wlock = threading.Lock()
+        self.closed = False
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        try:
+            s = socket.create_connection((self.host, self.port), timeout=6)
+        except OSError as e:
+            self.post(self.on_closed, self, f"Couldn't reach {self.addr}: "
+                      f"{e.strerror or e}.")
+            return
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        s.settimeout(None)
+        self.sock = s
+        if self.closed:
+            s.close()
+            return
+        self.send({"type": "hello", "name": self.name, "code": self.code, "version": VERSION})
+        buf = b""
+        try:
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                *lines, buf = buf.split(b"\n")
+                for line in lines:
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(msg, dict):
+                        self.post(self.on_msg, self, msg)
+        except OSError:
+            pass
+        self.post(self.on_closed, self, None)
+
+    def send(self, msg):
+        if self.sock is None:
+            return
+        with self.wlock:
+            try:
+                self.sock.sendall((json.dumps(msg) + "\n").encode())
+            except OSError:
+                pass
+
+    def close(self):
+        self.closed = True
+        if self.sock is not None:
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def upload(host, http_port, code, path):
+    """Send a song to the room's host; the address it can be played from."""
+    q = urllib.parse.urlencode({"code": code, "name": os.path.basename(path)})
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        req = urllib.request.Request(f"http://{host}:{http_port}/upload?{q}", data=f,
+                                     method="PUT", headers={"Content-Length": str(size),
+                                                            "User-Agent": AGENT})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)["path"]
+
+
+# ---------- radio stations and podcasts ----------
+
+def radio_search(words):
+    q = urllib.parse.urlencode({"name": words, "limit": 60, "hidebroken": "true",
+                                "order": "clickcount", "reverse": "true"})
+    out = []
+    for s in get_json(f"https://all.api.radio-browser.info/json/stations/search?{q}"):
+        url = s.get("url_resolved") or s.get("url")
+        if not url:
+            continue
+        about = ", ".join(x for x in (s.get("country"), (s.get("tags") or "").replace(",", ", ")[:80])
+                          if x)
+        out.append({"title": (s.get("name") or "Unnamed station").strip(), "url": url,
+                    "about": about, "live": True})
+    return out
+
+
+def podcast_search(words):
+    q = urllib.parse.quote(words)
+    data = get_json(f"https://itunes.apple.com/search?media=podcast&entity=podcast&limit=50&term={q}")
+    return [{"title": r.get("collectionName") or "Untitled podcast", "feed": r["feedUrl"],
+             "about": r.get("artistName") or ""}
+            for r in data.get("results", []) if r.get("feedUrl")]
+
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def _child_text(el, *names):
+    for c in el:
+        if _local(c.tag) in names and (c.text or "").strip():
+            return c.text.strip()
+    return ""
+
+
+def podcast_episodes(feed):
+    """A podcast's episodes, newest first: (podcast title, [{"title", "url", "about"}])."""
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    root = ET.fromstring(fetch(feed, 30))
+    channel = next((c for c in root.iter() if _local(c.tag) in ("channel", "feed")), root)
+    title = _child_text(channel, "title") or "Untitled podcast"
+    out = []
+    for item in channel.iter():
+        if _local(item.tag) not in ("item", "entry"):
+            continue
+        url = ""
+        for c in item:
+            if _local(c.tag) == "enclosure" and c.get("url"):
+                url = c.get("url")
+                break
+            if _local(c.tag) == "link" and c.get("rel") == "enclosure" and c.get("href"):
+                url = c.get("href")
+                break
+        if not url.lower().startswith(("http://", "https://")):
+            continue
+        when, date = 0.0, ""
+        raw = _child_text(item, "pubdate", "published", "updated")
+        try:
+            when = parsedate_to_datetime(raw).timestamp() if raw else 0.0
+            date = time.strftime("%B %-d, %Y", time.localtime(when)) if when else ""
+        except (TypeError, ValueError, IndexError, OverflowError):
+            pass
+        out.append({"title": f"{_child_text(item, 'title') or 'Untitled episode'} ({title})",
+                    "url": url, "about": date, "when": when, "live": False})
+    out.sort(key=lambda e: e["when"], reverse=True)
+    return title, out
+
+
+# ---------- mpv, playing on this computer ----------
+
+try:
+    import ctypes
+    _PRCTL = ctypes.CDLL(None, use_errno=True).prctl
+except (ImportError, OSError, AttributeError):
+    _PRCTL = None
+
+
+def die_with_us(parent=os.getpid()):
+    """The kernel ends mpv when Sona Jukebox ends, even if it crashes."""
+    if _PRCTL is not None:
+        _PRCTL(1, signal.SIGTERM)   # PR_SET_PDEATHSIG
+    if os.getppid() != parent:
+        os._exit(0)
+
+
+class Player:
+    """One mpv, kept running while Sona Jukebox is open and told what to
+    play through its control socket. on_event(name, data) is called in the
+    window's thread: ("ended", None) when a track plays to its end,
+    ("failed", None) when it can't be played, ("loaded", None),
+    ("title", text) when a station says the song, ("paused", bool)."""
+
+    def __init__(self, glib, on_event, volume):
+        self.glib = glib
+        self.on_event = on_event
+        self.folder = tempfile.mkdtemp(prefix="sona-jukebox-")
+        self.path = os.path.join(self.folder, "mpv.sock")
+        self.sock = None
+        self.buf = b""
+        self.paused = True
+        self.duration = 0.0
+        self.waiting = {}          # request id: what to do with the answer
+        self.next_request = 100
+        self.pending = []          # commands sent before mpv was ready
+        parent = os.getpid()
+        extra = os.environ.get("SONA_JUKEBOX_MPV_OPTIONS", "").split()
+        self.proc = subprocess.Popen(
+            ["mpv", "--idle=yes", "--no-video", "--no-terminal", "--really-quiet",
+             "--force-window=no", f"--input-ipc-server={self.path}", f"--volume={int(volume)}",
+             f"--user-agent={AGENT}", "--title=Sona Jukebox", *extra],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, preexec_fn=lambda: die_with_us(parent))
+        self.tries = 0
+        glib.timeout_add(100, self.connect)
+
+    def connect(self):
+        if self.proc.poll() is not None:
+            return False
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.connect(self.path)
+        except OSError:
+            self.tries += 1
+            return self.tries < 100
+        s.setblocking(False)
+        self.sock = s
+        self.glib.io_add_watch(s.fileno(), self.glib.PRIORITY_DEFAULT,
+                               self.glib.IOCondition.IN | self.glib.IOCondition.HUP, self.readable)
+        for n, prop in enumerate(("pause", "duration", "metadata"), 1):
+            self.send("observe_property", n, prop)
+        for command in self.pending:
+            self.send(*command)
+        self.pending = []
+        return False
+
+    def send(self, *command, then=None):
+        if self.sock is None:
+            if then is None:
+                self.pending.append(command)
+            return
+        msg = {"command": list(command)}
+        if then is not None:
+            self.next_request += 1
+            msg["request_id"] = self.next_request
+            self.waiting[self.next_request] = then
+        try:
+            self.sock.send((json.dumps(msg) + "\n").encode())
+        except OSError:
+            pass
+
+    def readable(self, fd, cond):
+        try:
+            chunk = self.sock.recv(65536)
+        except BlockingIOError:
+            return True
+        except OSError:
+            chunk = b""
+        if not chunk:
+            return False
+        self.buf += chunk
+        *lines, self.buf = self.buf.split(b"\n")
+        for line in lines:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            then = self.waiting.pop(msg.get("request_id"), None)
+            if then is not None:
+                then(msg.get("data") if msg.get("error") == "success" else None)
+                continue
+            event = msg.get("event")
+            if event == "end-file":
+                if msg.get("reason") == "eof":
+                    self.on_event("ended", None)
+                elif msg.get("reason") == "error":
+                    self.on_event("failed", None)
+            elif event == "file-loaded":
+                self.on_event("loaded", None)
+            elif event == "property-change":
+                name, data = msg.get("name"), msg.get("data")
+                if name == "pause" and isinstance(data, bool):
+                    self.paused = data
+                    self.on_event("paused", data)
+                elif name == "duration":
+                    self.duration = float(data) if isinstance(data, (int, float)) else 0.0
+                elif name == "metadata" and isinstance(data, dict):
+                    lower = {k.lower(): v for k, v in data.items()}
+                    title = str(lower.get("icy-title") or "").strip()
+                    if title:
+                        self.on_event("title", title)
+        return True
+
+    def load(self, url, start, paused):
+        self.duration = 0.0
+        self.send("set_property", "pause", bool(paused))
+        self.send("set_property", "start", "none" if start is None else f"{max(0.0, start):.2f}")
+        self.send("loadfile", url, "replace")
+
+    def stop(self):
+        self.send("stop")
+
+    def set_pause(self, paused):
+        self.send("set_property", "pause", bool(paused))
+
+    def seek(self, secs):
+        self.send("seek", max(0.0, secs), "absolute+exact")
+
+    def position(self, then):
+        self.send("get_property", "time-pos", then=then)
+
+    def volume(self, value):
+        self.send("set_property", "volume", value)
+
+    def quit(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def play_sound(url, volume):
+    """A sound board sound: its own short-lived mpv, so it plays over the music."""
+    extra = os.environ.get("SONA_JUKEBOX_MPV_OPTIONS", "").split()
+    try:
+        subprocess.Popen(["mpv", "--no-video", "--no-terminal", "--really-quiet",
+                          "--force-window=no", f"--volume={int(volume)}",
+                          f"--user-agent={AGENT}", *extra, "--", url],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+# ---------- commands from sona-jukebox to the open window ----------
+
+def tell_window(msg):
+    """Send a command to the open window. False if it isn't open."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(CONTROL)
+        s.sendall((json.dumps(msg) + "\n").encode())
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def listen_for_commands(post, on_command):
+    try:
+        os.unlink(CONTROL)
+    except OSError:
+        pass
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.bind(CONTROL)
+    os.chmod(CONTROL, 0o600)
+    s.listen(4)
+
+    def loop():
+        while True:
+            try:
+                c, _ = s.accept()
+            except OSError:
+                return
+            with c:
+                c.settimeout(3)
+                buf = b""
+                try:
+                    while not buf.endswith(b"\n"):
+                        chunk = c.recv(65536)
+                        if not chunk:
+                            break
+                        buf += chunk
+                    msg = json.loads(buf)
+                except (OSError, ValueError):
+                    continue
+                if isinstance(msg, dict):
+                    post(on_command, msg)
+    threading.Thread(target=loop, daemon=True).start()
+    return s
+
+
+HELP = """Sona Jukebox keyboard help
+
+Sona Jukebox is a listening room for the computers in your home. One
+computer hosts the room; the others join it with the room's code. Every
+computer plays the same thing at the same moment.
+
+The room
+  Control+H: host a room on this computer
+  Control+Shift+J: join a room
+  Room menu, Leave the Room: leave it (if you host it, it closes)
+
+Adding to the queue (anyone in the room can)
+  Control+O: add songs or other sound files, at the end of the queue
+  Control+Shift+O: add songs, to play next
+  Control+D: add a whole folder
+  Control+L: add a web address (a station, a podcast episode, a file)
+  Control+R: find a radio station
+  Control+E: find a podcast episode
+
+Playing, for everyone in the room
+  Control+P: pause or resume
+  Control+J: skip to the next track
+  Control+Right bracket: 15 seconds ahead
+  Control+Left bracket: 15 seconds back
+
+On this computer only
+  Control+Up arrow and Control+Down arrow: louder and quieter
+  Control+I: say what's playing
+  Control+U: say who's listening
+
+Sound board (plays on every computer in the room)
+  Control+1 to Control+9, and Control+0: the first ten sounds
+  On the sound board list, Enter plays the sound you are on.
+
+The lists
+  Tab and Shift+Tab move between the queue, the sound board, the
+  people listening and the history.
+  On the queue: Enter (or Control+N) moves a track to play next,
+  Alt+Up and Alt+Down move it, Delete takes it out.
+
+From anywhere (while Sona Jukebox is open)
+  These commands can go on keyboard shortcuts in MATE's Keyboard
+  Shortcuts, so they work in any program:
+  sona-jukebox --react 1      (or --react applause)
+  sona-jukebox --skip
+  sona-jukebox --pause
+  sona-jukebox --say-playing
+  sona-jukebox SONG.mp3       (adds it to the queue; --next to play next)
+
+F1: this help. F10: the menus. Control+Q: quit.
+
+Your own sounds: put sound files in ~/.config/sona-jukebox/sounds on
+the computer that hosts the room. They come after the built-in ones.
+"""
+
+
+# ---------- the window ----------
+
+def run_gui(startup):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib
+
+    def post(func, *args):
+        GLib.idle_add(lambda: func(*args) and False, priority=GLib.PRIORITY_DEFAULT)
+
+    def cycle_focus(win, stops, event):
+        """Tab and Shift+Tab move between the stops; a list is one stop."""
+        back = (Gdk.keyval_name(event.keyval) == "ISO_Left_Tab"
+                or bool(event.state & Gdk.ModifierType.SHIFT_MASK))
+        stops = [w for w in stops if w.get_visible() and w.get_sensitive() and w.get_mapped()
+                 and not (isinstance(w, Gtk.ListBox) and w.get_row_at_index(0) is None)]
+        if not stops:
+            return False
+        focus, here = win.get_focus(), None
+        while focus is not None and here is None:
+            if focus in stops:
+                here = stops.index(focus)
+            focus = focus.get_parent()
+        if here is None:
+            here = len(stops) - 1 if not back else 0
+        stop = stops[(here + (-1 if back else 1)) % len(stops)]
+        if isinstance(stop, Gtk.ListBox):
+            row = stop.get_selected_row() or stop.get_row_at_index(0)
+            (row or stop).grab_focus()
+        else:
+            stop.grab_focus()
+        return True
+
+    def labelled_list(box, text):
+        label = Gtk.Label.new_with_mnemonic(text)
+        label.set_xalign(0)
+        lst = Gtk.ListBox()
+        lst.set_selection_mode(Gtk.SelectionMode.BROWSE)
+        label.set_mnemonic_widget(lst)
+        lst.get_accessible().set_name(text.replace("_", ""))
+        sc = Gtk.ScrolledWindow()
+        sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sc.add(lst)
+        box.pack_start(label, False, False, 0)
+        box.pack_start(sc, True, True, 0)
+        return lst
+
+    def fill(lst, items, text_of, empty):
+        """Put items in a list, keeping the place of the one you were on."""
+        sel = lst.get_selected_row()
+        had_focus = lst.get_toplevel().get_focus() in (sel, lst) if sel else False
+        old = getattr(sel, "key", None) if sel else None
+        old_index = sel.get_index() if sel else 0
+        for row in lst.get_children():
+            lst.remove(row)
+        rows = []
+        for item in items:
+            row = Gtk.ListBoxRow()
+            row.item = item
+            row.key = item.get("id", item.get("key")) if isinstance(item, dict) else item
+            label = Gtk.Label(label=text_of(item), xalign=0)
+            label.set_line_wrap(True)
+            row.add(label)
+            lst.add(row)
+            rows.append(row)
+        if not rows:
+            row = Gtk.ListBoxRow()
+            row.item = None
+            row.key = None
+            row.add(Gtk.Label(label=empty, xalign=0))
+            lst.add(row)
+            rows.append(row)
+        lst.show_all()
+        pick = next((r for r in rows if old is not None and r.key == old), None)
+        pick = pick or rows[min(old_index, len(rows) - 1)]
+        lst.select_row(pick)
+        if had_focus:
+            pick.grab_focus()
+
+    class Window(Gtk.Window):
+        def __init__(self):
+            super().__init__(title=NAME)
+            self.set_default_size(760, 620)
+            self.prefs = load_json(PREFS, {})
+            self.room = None           # Room, while this computer hosts one
+            self.link = None           # Link, while in a room (or joining one)
+            self.joined = False
+            self.leaving = False
+            self.http_port = HTTP_PORT
+            self.sounds = []
+            self.state = {}
+            self.offsets = []          # (round trip, clock difference) from pings
+            self.offset = None         # the host's clock minus ours
+            self.loaded = None         # the id of the track mpv has
+            self.loaded_ready = False
+            self.loaded_live = False
+            self.was_paused = False
+            self.last_seek = 0.0
+            self.unpause_at = None
+            self.station_song = None
+            self.retry_source = None
+            self.pending = list(startup)   # commands from before joining a room
+            self.my_name_in_room = None
+            self.player = Player(GLib, self.player_event, self.prefs.get("volume", 80))
+
+            accel = Gtk.AccelGroup()
+            self.add_accel_group(accel)
+            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            vbox.set_border_width(6)
+            self.add(vbox)
+            menubar = Gtk.MenuBar()
+            vbox.pack_start(menubar, False, False, 0)
+
+            self.say_others = Gtk.CheckMenuItem.new_with_mnemonic("_Say What Others Do")
+            self.say_others.set_active(self.prefs.get("say_others", True))
+            self.say_others.connect("toggled", self.on_check, "say_others")
+            self.say_reacts = Gtk.CheckMenuItem.new_with_mnemonic("Say Who Sent Each _Sound")
+            self.say_reacts.set_active(self.prefs.get("say_reacts", False))
+            self.say_reacts.connect("toggled", self.on_check, "say_reacts")
+            self.say_songs = Gtk.CheckMenuItem.new_with_mnemonic("Say Each New Song on a _Station")
+            self.say_songs.set_active(self.prefs.get("say_songs", True))
+            self.say_songs.connect("toggled", self.on_check, "say_songs")
+
+            menubar.append(self.make_menu("_Room", accel, [
+                ("_Host a Room...", self.host_dialog, "<Control>h"),
+                ("_Join a Room...", self.join_dialog, "<Control><Shift>j"),
+                ("_Leave the Room", self.leave, None),
+                (None, None, None),
+                ("_Quit", self.destroy, "<Control>q"),
+            ]))
+            menubar.append(self.make_menu("_Queue", accel, [
+                ("Add _Songs...", lambda: self.add_files_dialog(False), "<Control>o"),
+                ("Add Songs to Play _Next...", lambda: self.add_files_dialog(True),
+                 "<Control><Shift>o"),
+                ("Add a _Folder...", self.add_folder_dialog, "<Control>d"),
+                ("Add a _Web Address...", self.add_url_dialog, "<Control>l"),
+                ("Find a _Radio Station...", self.radio_dialog, "<Control>r"),
+                ("Find a _Podcast Episode...", self.podcast_dialog, "<Control>e"),
+                (None, None, None),
+                ("Play Selected _Next", self.selected_next, "<Control>n"),
+                ("_Take Selected Out", self.selected_remove, None),
+            ]))
+            menubar.append(self.make_menu("_Play", accel, [
+                ("_Pause or Resume for Everyone", self.pause, "<Control>p"),
+                ("_Skip to the Next Track", self.skip, "<Control>j"),
+                ("15 Seconds _Ahead", lambda: self.seek(15), "<Control>bracketright"),
+                ("15 Seconds _Back", lambda: self.seek(-15), "<Control>bracketleft"),
+                (None, None, None),
+                ("_Louder Here", lambda: self.volume(5), "<Control>Up"),
+                ("_Quieter Here", lambda: self.volume(-5), "<Control>Down"),
+                (None, None, None),
+                ("Say _What's Playing", self.say_playing, "<Control>i"),
+                ("Say Who's Listenin_g", self.say_people, "<Control>u"),
+                (None, None, None),
+                (self.say_others, None, None),
+                (self.say_reacts, None, None),
+                (self.say_songs, None, None),
+            ]))
+            self.board_menu = Gtk.Menu()
+            self.board_menu.set_accel_group(accel)
+            self.accel = accel
+            board = Gtk.MenuItem.new_with_mnemonic("_Sound Board")
+            board.set_submenu(self.board_menu)
+            menubar.append(board)
+            menubar.append(self.make_menu("_Help", accel, [
+                ("_Keyboard Help", lambda: self.text_dialog("Sona Jukebox keyboard help", HELP), "F1"),
+                ("_About Sona Jukebox", self.about, None),
+            ]))
+
+            self.status = Gtk.Label(xalign=0)
+            self.status.set_line_wrap(True)
+            self.status.set_selectable(False)
+            vbox.pack_start(self.status, False, False, 0)
+            self.now_label = Gtk.Label(xalign=0)
+            self.now_label.set_line_wrap(True)
+            vbox.pack_start(self.now_label, False, False, 0)
+
+            panes = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, homogeneous=True)
+            vbox.pack_start(panes, True, True, 0)
+            left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            panes.pack_start(left, True, True, 0)
+            panes.pack_start(right, True, True, 0)
+            self.queue_list = labelled_list(left, "_Up next")
+            self.board_list = labelled_list(right, "Sound _board")
+            self.people_list = labelled_list(right, "Listeni_ng")
+
+            hl = Gtk.Label.new_with_mnemonic("Histor_y")
+            hl.set_xalign(0)
+            self.history = Gtk.TextView()
+            self.history.set_editable(False)
+            self.history.set_cursor_visible(True)
+            self.history.set_wrap_mode(Gtk.WrapMode.WORD)
+            self.history.get_accessible().set_name("History")
+            hl.set_mnemonic_widget(self.history)
+            hs = Gtk.ScrolledWindow()
+            hs.set_size_request(-1, 140)
+            hs.add(self.history)
+            vbox.pack_start(hl, False, False, 0)
+            vbox.pack_start(hs, False, True, 0)
+            self.stops = [self.queue_list, self.board_list, self.people_list, self.history]
+
+            self.queue_list.connect("key-press-event", self.on_queue_key)
+            self.queue_list.connect("row-activated", lambda *_: self.selected_next())
+            self.board_list.connect("row-activated", self.on_board_row)
+            self.connect("key-press-event", self.on_key)
+            self.connect("destroy", self.on_destroy)
+
+            try:
+                self.control = listen_for_commands(post, self.on_command)
+            except OSError:
+                # The window works; only the sona-jukebox commands won't.
+                self.control = None
+            GLib.timeout_add(2000, self.tick)
+            GLib.timeout_add_seconds(10, self.ping)
+            self.show_lists()
+            self.show_status()
+            GLib.idle_add(self.on_start)
+
+        # -- building --
+
+        def make_menu(self, label, accel, items):
+            top = Gtk.MenuItem.new_with_mnemonic(label)
+            menu = Gtk.Menu()
+            menu.set_accel_group(accel)
+            for text, func, key in items:
+                if text is None:
+                    menu.append(Gtk.SeparatorMenuItem())
+                    continue
+                item = text if isinstance(text, Gtk.MenuItem) else Gtk.MenuItem.new_with_mnemonic(text)
+                if func is not None:
+                    item.connect("activate", lambda _w, f=func: f())
+                if key:
+                    k, mods = Gtk.accelerator_parse(key)
+                    item.add_accelerator("activate", accel, k, mods, Gtk.AccelFlags.VISIBLE)
+                menu.append(item)
+            top.set_submenu(menu)
+            return top
+
+        def build_board_menu(self):
+            for child in self.board_menu.get_children():
+                self.board_menu.remove(child)
+            for n, s in enumerate(self.sounds):
+                item = Gtk.MenuItem(label=s["title"])
+                item.connect("activate", lambda _w, k=s["key"]: self.react(k))
+                if n < 10:
+                    item.add_accelerator("activate", self.accel, ord(str((n + 1) % 10)),
+                                         Gdk.ModifierType.CONTROL_MASK, Gtk.AccelFlags.VISIBLE)
+                self.board_menu.append(item)
+            if not self.sounds:
+                item = Gtk.MenuItem(label="Join or host a room first")
+                item.set_sensitive(False)
+                self.board_menu.append(item)
+            self.board_menu.show_all()
+
+        # -- speaking and the history --
+
+        def say(self, text, speak=True):
+            buf = self.history.get_buffer()
+            stamp = time.strftime("%-I:%M %p")
+            buf.insert(buf.get_end_iter(), f"{stamp}  {text}\n")
+            if buf.get_line_count() > 500:
+                buf.delete(buf.get_start_iter(), buf.get_iter_at_line(100))
+            if speak:
+                try:
+                    subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError:
+                    pass
+
+        def on_check(self, item, key):
+            self.prefs[key] = item.get_active()
+            save_json(PREFS, self.prefs)
+
+        def show_status(self):
+            if self.joined:
+                host = self.state.get("host") or self.link.addr
+                n = len(self.state.get("people") or [])
+                text = (f"In the room {self.state.get('room') or ''}, hosted by "
+                        f"{'this computer' if self.room else host}. "
+                        f"{n} computer{'s' * (n != 1)} listening.")
+                if self.room:
+                    text += f" The room code is {self.room.code}."
+            elif self.link is not None:
+                text = f"Joining the room on {self.link.addr}..."
+            elif self.retry_source is not None:
+                text = "Waiting for the room to open. It is tried again every 20 seconds."
+            else:
+                text = "Not in a room. Control+H hosts one; Control+Shift+J joins one."
+            self.status.set_text(text)
+            cur = self.state.get("current") if self.joined else None
+            if cur:
+                paused = " (paused)" if self.state.get("paused") else ""
+                song = f" Now: {self.station_song}." if cur.get("live") and self.station_song else ""
+                self.now_label.set_text(f"Playing{paused}: {cur['title']}, queued by {cur['by']}.{song}")
+            else:
+                self.now_label.set_text("Nothing is playing.")
+
+        def show_lists(self):
+            queue = self.state.get("queue", []) if self.joined else []
+            fill(self.queue_list, queue,
+                 lambda i: f"{i['title']}, queued by {i['by']}",
+                 "Nothing is queued. Control+O adds songs." if self.joined
+                 else "Join or host a room to see its queue.")
+            fill(self.board_list, list(enumerate(self.sounds)),
+                 lambda x: f"{x[1]['title']}, Control+{(x[0] + 1) % 10}" if x[0] < 10 else x[1]["title"],
+                 "Join or host a room to use the sound board.")
+            people = self.state.get("people", []) if self.joined else []
+            fill(self.people_list, people,
+                 lambda p: f"{p} (this computer)" if self.link and p == self.my_name_in_room else p,
+                 "No one yet.")
+
+        # -- the room --
+
+        def my_name(self):
+            return clean_name(self.prefs.get("my_name")) or socket.gethostname()
+
+        def on_start(self):
+            auto = self.prefs.get("auto")
+            if auto == "host" and self.prefs.get("room_code"):
+                self.host(self.prefs.get("room_name") or f"{self.my_name()}'s room",
+                          self.prefs["room_code"], quiet=True)
+            elif auto == "join" and self.prefs.get("join_addr"):
+                self.join(self.prefs["join_addr"], self.prefs.get("join_code", ""))
+            elif self.pending:
+                self.say("Join or host a room first; then what you asked for is added.")
+            return False
+
+        def host(self, name, code, quiet=False):
+            self.leave(quiet=True)
+            self.say("Starting the room...", speak=not quiet)
+            try:
+                room = Room(name, code, self.my_name())
+                room.start()
+            except OSError as e:
+                self.say(f"The room couldn't start: {e.strerror or e}. Another program, or "
+                         "another Sona Jukebox, may be hosting a room on this computer.")
+                return
+            self.room = room
+            self.join("127.0.0.1", code)
+
+        def join(self, addr, code):
+            if self.retry_source is not None:
+                GLib.source_remove(self.retry_source)
+                self.retry_source = None
+            if self.link is not None:
+                old, self.link = self.link, None
+                old.close()
+            self.joined = False
+            self.leaving = False
+            self.offsets, self.offset = [], None
+            self.link = Link(addr, code, self.my_name(), post, self.on_msg, self.on_closed)
+            self.show_status()
+
+        def leave(self, quiet=False):
+            if self.retry_source is not None:
+                GLib.source_remove(self.retry_source)
+                self.retry_source = None
+            was = self.joined or self.room is not None
+            self.leaving = True
+            if self.link is not None:
+                old, self.link = self.link, None
+                old.close()
+            if self.room is not None:
+                room, self.room = self.room, None
+                room.stop()
+            self.joined = False
+            self.state = {}
+            self.sounds = []
+            self.loaded = None
+            self.player.stop()
+            self.build_board_menu()
+            self.show_lists()
+            self.show_status()
+            if was and not quiet:
+                self.say("You left the room.")
+
+        def on_closed(self, link, problem):
+            if link is not self.link:
+                return
+            was_in = self.joined
+            self.link = None
+            self.joined = False
+            self.loaded = None
+            self.player.stop()
+            self.state = {}
+            if self.room is not None and not self.leaving:
+                room, self.room = self.room, None
+                room.stop()
+            if not self.leaving:
+                if problem:
+                    self.say(problem, speak=not self.retry_wanted())
+                elif was_in:
+                    self.say("The room closed, or this computer lost touch with it.")
+                if self.retry_wanted():
+                    self.retry_source = GLib.timeout_add_seconds(20, self.retry)
+            self.build_board_menu()
+            self.show_lists()
+            self.show_status()
+
+        def retry_wanted(self):
+            return self.prefs.get("auto") == "join" and bool(self.prefs.get("join_addr"))
+
+        def retry(self):
+            self.retry_source = None
+            if self.link is None and self.retry_wanted():
+                self.join(self.prefs["join_addr"], self.prefs.get("join_code", ""))
+            return False
+
+        def on_msg(self, link, msg):
+            if link is not self.link:
+                return
+            kind = msg.get("type")
+            if kind == "welcome":
+                self.joined = True
+                self.my_name_in_room = msg.get("you")
+                self.http_port = int(msg.get("http") or HTTP_PORT)
+                self.sounds = [s for s in msg.get("sounds", []) if isinstance(s, dict)]
+                self.build_board_menu()
+                who = "this computer" if self.room else msg.get("host")
+                code = f" Its code is {self.room.code}." if self.room else ""
+                self.say(f"You're in the room {msg.get('room')}, hosted by {who}.{code}")
+                # A few quick clock checks to begin with; then every 10 seconds.
+                for i in range(5):
+                    GLib.timeout_add(150 * i + 1, lambda: self.ping() and False)
+                for command in self.pending:
+                    self.on_command(command)
+                self.pending = []
+            elif kind == "denied":
+                self.say(f"The room said no: {msg.get('reason')}")
+                self.leaving = True
+            elif kind == "closed":
+                if not self.room:
+                    self.say("The host closed the room.")
+            elif kind == "pong":
+                self.on_pong(msg)
+            elif kind == "state":
+                self.on_state(msg)
+            elif kind == "notice":
+                text = str(msg.get("text") or "")
+                mine = text.startswith(f"{self.my_name_in_room} ")
+                speak = self.say_others.get_active() or mine or msg.get("kind") == "play"
+                self.say(text, speak=speak)
+            elif kind == "react":
+                self.on_react(msg)
+
+        def resolve(self, url):
+            if url.startswith("/"):
+                return f"http://{self.link.host}:{self.http_port}{url}"
+            return url
+
+        # -- keeping in time with the room --
+
+        def ping(self):
+            if self.link is not None and self.joined:
+                self.link.send({"type": "ping", "t": time.monotonic()})
+            return True
+
+        def on_pong(self, msg):
+            try:
+                t0, host = float(msg["t"]), float(msg["host"])
+            except (KeyError, TypeError, ValueError):
+                return
+            t1 = time.monotonic()
+            self.offsets = (self.offsets + [(t1 - t0, host - (t0 + t1) / 2)])[-12:]
+            first = self.offset is None
+            self.offset = min(self.offsets)[1]
+            if first:
+                self.sync()
+
+        def target(self):
+            """Where the room is in the current track, by the host's clock."""
+            if self.state.get("paused"):
+                return float(self.state.get("pos") or 0)
+            return time.monotonic() + self.offset - float(self.state.get("started") or 0)
+
+        def on_state(self, msg):
+            old = self.state.get("current")
+            self.state = msg
+            cur = msg.get("current")
+            if not cur or not old or cur.get("id") != old.get("id"):
+                self.station_song = None
+            self.show_lists()
+            self.show_status()
+            self.sync()
+
+        def cancel_unpause(self):
+            if self.unpause_at is not None:
+                GLib.source_remove(self.unpause_at)
+                self.unpause_at = None
+
+        def unpause_in(self, secs):
+            self.cancel_unpause()
+
+            def go():
+                self.unpause_at = None
+                self.player.set_pause(False)
+                return False
+            self.unpause_at = GLib.timeout_add(max(1, int(secs * 1000)), go)
+
+        def sync(self):
+            """Make this computer play what the room plays, where it plays it."""
+            if not self.joined or self.offset is None:
+                return
+            cur = self.state.get("current")
+            paused = bool(self.state.get("paused"))
+            if not cur:
+                if self.loaded is not None:
+                    self.loaded = None
+                    self.cancel_unpause()
+                    self.player.stop()
+                return
+            if cur["id"] != self.loaded:
+                self.loaded, self.loaded_ready = cur["id"], False
+                self.loaded_live = bool(cur.get("live"))
+                self.was_paused = paused
+                self.cancel_unpause()
+                url = self.resolve(cur["url"])
+                if self.loaded_live:
+                    self.player.load(url, None, paused)
+                    return
+                t = self.target()
+                if paused:
+                    self.player.load(url, t, True)
+                elif t < -0.2:
+                    self.player.load(url, 0, True)
+                    self.unpause_in(-t)
+                else:
+                    self.player.load(url, t + LOAD_LEAD, False)
+                self.last_seek = time.monotonic()
+                return
+            if self.loaded_live:
+                if self.was_paused and not paused:
+                    # Back to the live broadcast, not where it was paused.
+                    self.player.load(self.resolve(cur["url"]), None, False)
+                else:
+                    self.player.set_pause(paused)
+                self.was_paused = paused
+                return
+            self.was_paused = paused
+            if not self.loaded_ready:
+                return
+            wanted = cur["id"]
+            self.player.position(lambda pos: self.correct(wanted, pos))
+
+        def correct(self, wanted, pos):
+            if wanted != self.loaded or not isinstance(pos, (int, float)) or not self.joined:
+                return
+            paused = bool(self.state.get("paused"))
+            t = self.target()
+            if paused:
+                self.cancel_unpause()
+                self.player.set_pause(True)
+                if abs(pos - t) > TOLERANCE:
+                    self.player.seek(t)
+                return
+            if self.player.paused:
+                if self.unpause_at is not None:
+                    return
+                if 0.05 < pos - t < 3:
+                    self.unpause_in(pos - t)
+                else:
+                    self.player.seek(t + 0.1)
+                    self.unpause_in(0.1)
+                return
+            if self.player.duration and t > self.player.duration:
+                return
+            ahead = pos - t
+            if time.monotonic() - self.last_seek < 1.5:
+                return
+            if 0.04 < ahead < 3:
+                # Ahead of the room: wait for it. A short pause lines up
+                # far better than jumping, which takes an unknown time.
+                self.last_seek = time.monotonic()
+                self.player.set_pause(True)
+                self.unpause_in(ahead)
+            elif abs(ahead) > TOLERANCE:
+                # Behind (or far ahead): jump to just past where the room
+                # is; the next check waits for the room to catch up.
+                self.last_seek = time.monotonic()
+                self.player.seek(t + 0.3)
+                self.glib_recheck()
+
+        def glib_recheck(self):
+            GLib.timeout_add(1600, lambda: self.sync() and False)
+
+        def tick(self):
+            self.sync()
+            return True
+
+        def player_event(self, name, data):
+            cur = self.state.get("current") if self.joined else None
+            if name == "loaded":
+                self.loaded_ready = True
+                self.sync()
+            elif name == "ended":
+                if cur and cur["id"] == self.loaded and self.link:
+                    self.link.send({"type": "ended", "id": cur["id"]})
+            elif name == "failed":
+                if cur and cur["id"] == self.loaded and self.link:
+                    self.link.send({"type": "failed", "id": cur["id"]})
+            elif name == "title":
+                if cur and cur.get("live") and data != self.station_song:
+                    self.station_song = data
+                    self.show_status()
+                    if self.say_songs.get_active():
+                        self.say(data)
+
+        # -- doing things in the room --
+
+        def in_room(self):
+            if self.joined and self.link is not None:
+                return True
+            self.say("Join or host a room first.")
+            return False
+
+        def pause(self):
+            if self.in_room():
+                if self.state.get("current"):
+                    self.link.send({"type": "pause"})
+                else:
+                    self.say("Nothing is playing.")
+
+        def skip(self):
+            if self.in_room():
+                self.link.send({"type": "skip"})
+
+        def seek(self, by):
+            if not self.in_room():
+                return
+            cur = self.state.get("current")
+            if not cur:
+                self.say("Nothing is playing.")
+            elif cur.get("live"):
+                self.say("A live station can't be moved through.")
+            else:
+                self.link.send({"type": "seek", "by": by})
+                self.say(f"{abs(by)} seconds {'ahead' if by > 0 else 'back'}.")
+
+        def volume(self, step):
+            v = max(0, min(130, int(self.prefs.get("volume", 80)) + step))
+            self.prefs["volume"] = v
+            save_json(PREFS, self.prefs)
+            self.player.volume(v)
+            self.say(f"Volume {v}.", speak=True)
+
+        def react(self, key):
+            if self.in_room():
+                self.link.send({"type": "react", "key": key})
+
+        def on_react(self, msg):
+            key = msg.get("key")
+            if not isinstance(key, str) or not re.match(r"^[\w-]+$", key):
+                return
+            play_sound(self.resolve(f"/sounds/{key}"), self.prefs.get("volume", 80))
+            self.say(f"{msg.get('from')}: {msg.get('title')}", speak=self.say_reacts.get_active())
+
+        def on_board_row(self, lst, row):
+            if row.item is not None:
+                self.react(row.item[1]["key"])
+
+        def say_playing(self):
+            if not self.in_room():
+                return
+            cur = self.state.get("current")
+            if not cur:
+                self.say("Nothing is playing.")
+                return
+            text = f"{cur['title']}, queued by {cur['by']}."
+            if cur.get("live"):
+                text += f" Live. Now: {self.station_song}." if self.station_song else " Live."
+            elif self.offset is not None:
+                text += f" {how_long(self.target())}"
+                if self.player.duration:
+                    text += f" of {how_long(self.player.duration)}"
+                text += "."
+            if self.state.get("paused"):
+                text += " Paused."
+            n = len(self.state.get("queue") or [])
+            text += f" {n} more in the queue." if n else " Nothing after it."
+            self.say(text)
+
+        def say_people(self):
+            if self.in_room():
+                people = self.state.get("people") or []
+                self.say(f"{len(people)} listening: {', '.join(people)}.")
+
+        def selected_item(self):
+            row = self.queue_list.get_selected_row()
+            return row.item if row is not None else None
+
+        def selected_next(self):
+            item = self.selected_item()
+            if item and self.in_room():
+                self.link.send({"type": "move", "id": item["id"], "to": "next"})
+
+        def selected_remove(self):
+            item = self.selected_item()
+            if item and self.in_room():
+                self.link.send({"type": "remove", "id": item["id"]})
+
+        def on_queue_key(self, lst, event):
+            key = Gdk.keyval_name(event.keyval)
+            alt = event.state & Gdk.ModifierType.MOD1_MASK
+            item = self.selected_item()
+            if key == "Delete":
+                self.selected_remove()
+                return True
+            if alt and key in ("Up", "Down") and item and self.in_room():
+                self.link.send({"type": "move", "id": item["id"], "by": 1 if key == "Down" else -1})
+                return True
+            return False
+
+        def on_key(self, win, event):
+            if Gdk.keyval_name(event.keyval) in ("Tab", "ISO_Left_Tab") \
+                    and not event.state & Gdk.ModifierType.CONTROL_MASK:
+                return cycle_focus(self, self.stops, event)
+            return False
+
+        # -- adding to the queue --
+
+        def queue_item(self, item, play_next=False):
+            self.link.send({"type": "add", "item": item, "next": play_next})
+
+        def add_paths(self, paths, play_next=False):
+            if not self.in_room():
+                return
+            files = []
+            for p in paths:
+                if os.path.isdir(p):
+                    files += audio_files(p)
+                elif os.path.isfile(p):
+                    files.append(p)
+            if not files:
+                self.say("There were no sound files there.")
+                return
+            # To play next, in order: the last goes in first.
+            if play_next:
+                files.reverse()
+            if self.room is not None:
+                for f in files:
+                    self.queue_item({"url": self.room.share_file(f), "title": file_title(f)}, play_next)
+                return
+            link = self.link
+            self.say(f"Sending {len(files)} file{'s' * (len(files) != 1)} to the room...")
+
+            def send_all():
+                for f in files:
+                    try:
+                        path = upload(link.host, self.http_port, link.code, f)
+                    except (OSError, ValueError, KeyError) as e:
+                        post(self.say, f"{os.path.basename(f)} couldn't be sent: "
+                                       f"{getattr(e, 'reason', None) or e}.")
+                        continue
+                    post(lambda p=path, f=f: link is self.link
+                         and self.queue_item({"url": p, "title": file_title(f)}, play_next))
+            threading.Thread(target=send_all, daemon=True).start()
+
+        def add_files_dialog(self, play_next):
+            if not self.in_room():
+                return
+            d = Gtk.FileChooserDialog(title="Add songs to play next" if play_next else "Add songs",
+                                      transient_for=self, action=Gtk.FileChooserAction.OPEN)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Add", Gtk.ResponseType.OK)
+            d.set_select_multiple(True)
+            music = os.path.expanduser("~/Music")
+            d.set_current_folder(self.prefs.get("last_folder") or
+                                 (music if os.path.isdir(music) else os.path.expanduser("~")))
+            f = Gtk.FileFilter()
+            f.set_name("Sound files")
+            for ext in sorted(AUDIO):
+                f.add_pattern("*" + ext)
+                f.add_pattern("*" + ext.upper())
+            d.add_filter(f)
+            if d.run() == Gtk.ResponseType.OK:
+                paths = d.get_filenames()
+                if d.get_current_folder():
+                    self.prefs["last_folder"] = d.get_current_folder()
+                    save_json(PREFS, self.prefs)
+                d.destroy()
+                self.add_paths(paths, play_next)
+            else:
+                d.destroy()
+
+        def add_folder_dialog(self):
+            if not self.in_room():
+                return
+            d = Gtk.FileChooserDialog(title="Add a folder", transient_for=self,
+                                      action=Gtk.FileChooserAction.SELECT_FOLDER)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Add", Gtk.ResponseType.OK)
+            music = os.path.expanduser("~/Music")
+            d.set_current_folder(music if os.path.isdir(music) else os.path.expanduser("~"))
+            if d.run() == Gtk.ResponseType.OK:
+                path = d.get_filename()
+                d.destroy()
+                self.add_paths([path])
+            else:
+                d.destroy()
+
+        def form(self, title, fields, checks=()):
+            """A small window of labelled text boxes and check boxes. Their
+            values, or None if cancelled."""
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "OK", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            grid = Gtk.Grid(row_spacing=6, column_spacing=8)
+            grid.set_border_width(8)
+            d.get_content_area().pack_start(grid, True, True, 0)
+            entries, boxes = [], []
+            for n, (label, value) in enumerate(fields):
+                lab = Gtk.Label.new_with_mnemonic(label)
+                lab.set_xalign(0)
+                e = Gtk.Entry()
+                e.set_text(value or "")
+                e.set_activates_default(True)
+                e.set_hexpand(True)
+                lab.set_mnemonic_widget(e)
+                grid.attach(lab, 0, n, 1, 1)
+                grid.attach(e, 1, n, 1, 1)
+                entries.append(e)
+            for n, (label, value) in enumerate(checks, len(fields)):
+                c = Gtk.CheckButton.new_with_mnemonic(label)
+                c.set_active(bool(value))
+                grid.attach(c, 0, n, 2, 1)
+                boxes.append(c)
+            d.show_all()
+            ok = d.run() == Gtk.ResponseType.OK
+            out = ([e.get_text().strip() for e in entries], [c.get_active() for c in boxes])
+            d.destroy()
+            return out if ok else None
+
+        def host_dialog(self):
+            p = self.prefs
+            code = p.get("room_code") or f"{random.randint(0, 9999):04d}"
+            got = self.form("Host a room", [
+                ("Room _name:", p.get("room_name") or f"{self.my_name()}'s room"),
+                ("Room _code (others type this to join):", code),
+                ("_This computer's name in the room:", self.my_name()),
+            ], [("_Host this room each time Sona Jukebox starts", p.get("auto") == "host")])
+            if got is None:
+                return
+            (name, code, me), (auto,) = got
+            if not code:
+                self.say("The room needs a code.")
+                return
+            p.update(room_name=name, room_code=code, my_name=me)
+            if auto:
+                p["auto"] = "host"
+            elif p.get("auto") == "host":
+                p.pop("auto")
+            save_json(PREFS, p)
+            self.host(name, code)
+
+        def join_dialog(self):
+            d = Gtk.Dialog(title="Join a room", transient_for=self, modal=True)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Join", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            box = d.get_content_area()
+            box.set_spacing(6)
+            box.set_border_width(8)
+            found_label = Gtk.Label.new_with_mnemonic("_Rooms found on your network:")
+            found_label.set_xalign(0)
+            found = Gtk.ListBox()
+            found.get_accessible().set_name("Rooms found on your network")
+            found_label.set_mnemonic_widget(found)
+            row = Gtk.ListBoxRow()
+            row.addr = None
+            row.add(Gtk.Label(label="Looking for rooms...", xalign=0))
+            found.add(row)
+            sc = Gtk.ScrolledWindow()
+            sc.set_size_request(420, 140)
+            sc.add(found)
+            again = Gtk.Button.new_with_mnemonic("_Look again")
+            grid = Gtk.Grid(row_spacing=6, column_spacing=8)
+            fields = [("Room _address (a computer's name or IP address):",
+                       self.prefs.get("join_addr", "")),
+                      ("Room c_ode:", self.prefs.get("join_code", "")),
+                      ("_This computer's name in the room:", self.my_name())]
+            entries = []
+            for n, (label, value) in enumerate(fields):
+                lab = Gtk.Label.new_with_mnemonic(label)
+                lab.set_xalign(0)
+                e = Gtk.Entry()
+                e.set_text(value)
+                e.set_activates_default(True)
+                e.set_hexpand(True)
+                lab.set_mnemonic_widget(e)
+                grid.attach(lab, 0, n, 1, 1)
+                grid.attach(e, 1, n, 1, 1)
+                entries.append(e)
+            auto = Gtk.CheckButton.new_with_mnemonic("_Join this room each time Sona Jukebox starts")
+            auto.set_active(self.prefs.get("auto") == "join")
+            for w in (found_label, sc, again, grid, auto):
+                box.pack_start(w, w is sc, True, 0)
+
+            def show_found(rooms):
+                if not found.get_mapped():
+                    return
+                for r in found.get_children():
+                    found.remove(r)
+                for addr, info in rooms:
+                    r = Gtk.ListBoxRow()
+                    r.addr = addr
+                    n = info.get("people", 0)
+                    r.add(Gtk.Label(label=f"{info.get('room')}, on {info.get('host')} ({addr}), "
+                                    f"{n} listening", xalign=0))
+                    found.add(r)
+                if not rooms:
+                    r = Gtk.ListBoxRow()
+                    r.addr = None
+                    r.add(Gtk.Label(label="No rooms found. Type the host computer's address below.",
+                                    xalign=0))
+                    found.add(r)
+                found.show_all()
+                found.select_row(found.get_row_at_index(0))
+                self.say(f"{len(rooms)} room{'s' * (len(rooms) != 1)} found.")
+
+            def look(*_):
+                threading.Thread(target=lambda: post(show_found, find_rooms()), daemon=True).start()
+
+            def picked(lst, r):
+                if r is not None and r.addr:
+                    entries[0].set_text(r.addr)
+            found.connect("row-selected", picked)
+            found.connect("row-activated", lambda lst, r: r.addr and entries[1].grab_focus())
+            again.connect("clicked", look)
+            d.show_all()
+            look()
+            ok = d.run() == Gtk.ResponseType.OK
+            addr, code, me = (e.get_text().strip() for e in entries)
+            want_auto = auto.get_active()
+            d.destroy()
+            if not ok:
+                return
+            if not addr:
+                self.say("Type the address of the computer hosting the room.")
+                return
+            self.prefs.update(join_addr=addr, join_code=code, my_name=me)
+            if want_auto:
+                self.prefs["auto"] = "join"
+            elif self.prefs.get("auto") == "join":
+                self.prefs.pop("auto")
+            save_json(PREFS, self.prefs)
+            if self.room is not None:
+                self.leave(quiet=True)
+            self.join(addr, code)
+
+        def add_url_dialog(self):
+            if not self.in_room():
+                return
+            got = self.form("Add a web address", [("Web _address:", ""), ("_Name (if you like):", "")],
+                            [("It's a _live station (it never ends)", False),
+                             ("Play it _next", False)])
+            if got is None:
+                return
+            (url, title), (live, play_next) = got
+            try:
+                web_only(url)
+            except ValueError:
+                self.say("That isn't a web address. It must start with http or https.")
+                return
+            title = title or urllib.parse.unquote(url.rstrip("/").rsplit("/", 1)[-1]) or url
+            self.queue_item({"url": url, "title": title, "live": live or looks_live(url)}, play_next)
+
+        def picker(self, title, prompt, search, open_item):
+            """A window to search for something and pick from what's found.
+            search(words) runs away from the window and gives items
+            {"title", "about"}; open_item(item, dialog) is called for the one
+            picked, and returns items to show next or None to close."""
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.add_button("Close", Gtk.ResponseType.CLOSE)
+            d.set_default_size(560, 460)
+            box = d.get_content_area()
+            box.set_spacing(6)
+            box.set_border_width(8)
+            lab = Gtk.Label.new_with_mnemonic(prompt)
+            lab.set_xalign(0)
+            entry = Gtk.Entry()
+            lab.set_mnemonic_widget(entry)
+            nxt = Gtk.CheckButton.new_with_mnemonic("Play it _next")
+            rl = Gtk.Label.new_with_mnemonic("_Found (Enter adds it to the queue):")
+            rl.set_xalign(0)
+            results = Gtk.ListBox()
+            results.get_accessible().set_name("Found")
+            rl.set_mnemonic_widget(results)
+            sc = Gtk.ScrolledWindow()
+            sc.add(results)
+            for w in (lab, entry, nxt, rl, sc):
+                box.pack_start(w, w is sc, True, 0)
+            d.play_next = nxt
+
+            def show(items, said=None):
+                if not results.get_mapped():
+                    return
+                for r in results.get_children():
+                    results.remove(r)
+                for item in items:
+                    r = Gtk.ListBoxRow()
+                    r.item = item
+                    text = item["title"] + (f", {item['about']}" if item.get("about") else "")
+                    r.add(Gtk.Label(label=text, xalign=0))
+                    results.add(r)
+                results.show_all()
+                self.say(said or f"{len(items)} found.", speak=True)
+                if items:
+                    results.select_row(results.get_row_at_index(0))
+                    results.get_row_at_index(0).grab_focus()
+
+            def run(func, arg):
+                def work():
+                    try:
+                        items = func(arg)
+                    except Exception as e:  # noqa: BLE001  (any network or feed problem)
+                        post(self.say, f"That didn't work: {getattr(e, 'reason', None) or e}.")
+                        return
+                    if items is not None:
+                        post(show, items)
+                threading.Thread(target=work, daemon=True).start()
+
+            def searched(_e):
+                words = entry.get_text().strip()
+                if words:
+                    self.say("Looking...")
+                    run(search, words)
+
+            def activated(_lst, r):
+                more = open_item(r.item, d)
+                if more is None:
+                    d.response(Gtk.ResponseType.CLOSE)
+                else:
+                    self.say("Opening...")
+                    run(lambda _x: more(), None)
+            entry.connect("activate", searched)
+            results.connect("row-activated", activated)
+            d.show_all()
+            d.run()
+            d.destroy()
+
+        def radio_dialog(self):
+            if not self.in_room():
+                return
+
+            def picked(item, d):
+                self.queue_item({"url": item["url"], "title": item["title"], "live": True},
+                         d.play_next.get_active())
+                return None
+            self.picker("Find a radio station", "_Station name (then Enter):", radio_search, picked)
+
+        def podcast_dialog(self):
+            if not self.in_room():
+                return
+
+            def search(words):
+                if words.lower().startswith(("http://", "https://")):
+                    return podcast_episodes(words)[1]
+                return podcast_search(words)
+
+            def picked(item, d):
+                if "feed" in item:
+                    return lambda: podcast_episodes(item["feed"])[1]
+                self.queue_item({"url": item["url"], "title": item["title"], "live": False},
+                         d.play_next.get_active())
+                return None
+            self.picker("Find a podcast episode",
+                        "_Podcast name, or its feed address (then Enter):", search, picked)
+
+        # -- commands from sona-jukebox --
+
+        def on_command(self, msg):
+            cmd = msg.get("cmd")
+            if cmd == "show":
+                self.present()
+                return
+            if not (self.joined and self.link):
+                if cmd == "add":
+                    self.pending.append(msg)
+                    self.say("Join or host a room first; then it will be added.")
+                else:
+                    self.say("Sona Jukebox isn't in a room.")
+                return
+            if cmd == "add":
+                paths = [p for p in msg.get("items", []) if isinstance(p, str)]
+                urls = [p for p in paths if p.lower().startswith(("http://", "https://"))]
+                for u in (reversed(urls) if msg.get("next") else urls):
+                    self.queue_item({"url": u, "title": u.rstrip("/").rsplit("/", 1)[-1] or u,
+                              "live": looks_live(u)}, bool(msg.get("next")))
+                files = [p for p in paths if p not in urls]
+                if files:
+                    self.add_paths(files, bool(msg.get("next")))
+            elif cmd == "react":
+                which = str(msg.get("which") or "").strip().lower()
+                for n, s in enumerate(self.sounds):
+                    if which in (str(n + 1), s["key"], s["title"].lower()):
+                        self.react(s["key"])
+                        return
+                self.say(f"The sound board has no {which}.")
+            elif cmd == "skip":
+                self.skip()
+            elif cmd == "pause":
+                self.pause()
+            elif cmd == "say-playing":
+                self.say_playing()
+
+        # -- the rest --
+
+        def about(self):
+            self.text_dialog("About Sona Jukebox",
+                             f"Sona Jukebox {VERSION}\nA shared listening room for the computers "
+                             "in your home. Every computer in the room plays the same thing at "
+                             "the same moment.\nIt plays with mpv. Radio stations are found "
+                             "with radio-browser.info, and podcasts with Apple Podcasts.\n"
+                             "The sound board's sounds are made by Sona Jukebox itself.\n"
+                             "https://github.com/chasecichorz/Sona/tree/main/sona-jukebox")
+
+        def text_dialog(self, title, text):
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.add_button("Close", Gtk.ResponseType.CLOSE)
+            d.set_default_size(560, 460)
+            tv = Gtk.TextView()
+            tv.set_editable(False)
+            tv.set_cursor_visible(True)
+            tv.set_wrap_mode(Gtk.WrapMode.WORD)
+            tv.get_buffer().set_text(text)
+            tv.get_buffer().place_cursor(tv.get_buffer().get_start_iter())
+            tv.get_accessible().set_name(title)
+            sc = Gtk.ScrolledWindow()
+            sc.add(tv)
+            d.get_content_area().pack_start(sc, True, True, 0)
+            d.show_all()
+            tv.grab_focus()
+            d.run()
+            d.destroy()
+
+        def on_destroy(self, *args):
+            self.leaving = True
+            if self.link is not None:
+                self.link.close()
+            if self.room is not None:
+                self.room.stop()
+            self.player.quit()
+            if self.control is not None:
+                try:
+                    self.control.close()
+                    os.unlink(CONTROL)
+                except OSError:
+                    pass
+            Gtk.main_quit()
+
+    win = Window()
+    win.show_all()
+    win.queue_list.get_row_at_index(0).grab_focus()
+    # Asked to stop (at log out, say): close the window properly, so the
+    # room is closed and mpv's folder is removed.
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, lambda *_: win.destroy() or False)
+    Gtk.main()
+
+
+def main(args):
+    if args and args[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    if args and args[0] == "--keys":
+        print(HELP)
+        return 0
+    if args and args[0] == "--make-sounds":
+        make_sounds(args[1])
+        return 0
+    command = None
+    if args and args[0] in ("--skip", "--pause", "--say-playing"):
+        command = {"cmd": args[0][2:]}
+    elif args and args[0] == "--react":
+        if len(args) < 2:
+            print("Which sound? For example: sona-jukebox --react 1", file=sys.stderr)
+            return 2
+        command = {"cmd": "react", "which": " ".join(args[1:])}
+    elif args:
+        play_next = args[0] == "--next"
+        items = args[1:] if play_next else args
+        items = [i if i.lower().startswith(("http://", "https://")) else os.path.abspath(i)
+                 for i in items]
+        command = {"cmd": "add", "items": items, "next": play_next}
+    if tell_window(command or {"cmd": "show"}):
+        return 0
+    if command and command["cmd"] != "add":
+        print("Sona Jukebox isn't open.", file=sys.stderr)
+        return 1
+    run_gui([command] if command else [])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
