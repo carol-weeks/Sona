@@ -22,6 +22,7 @@
 #   - Settings a person chose while Sona ran inside MATE are carried over.
 #   - A USB stick is made ready when plugged in, said aloud, and removed
 #     safely from the Desktop.
+#   - The Claude Code Window opens, and the screen reader reads it.
 #   - Logging out ends the desktop.
 #   - Fenrir, the screen reader for the text consoles, is running.
 #   - Sona Manager's commands work, and its window opens.
@@ -334,6 +335,30 @@ with subtest("The screen reader reads the Sona desktop's own windows"):
     for name in ("desktop", "desktop-down", "run-window", "leave-window", "leave-window-tab",
                  "files", "files-down", "alt-tab", "alt-f4", "notification", "screen-reader"):
         machine.copy_from_machine(f"/tmp/{name}.wav")
+
+with subtest("The Claude Code Window opens and the screen reader reads it"):
+    # Nobody is signed in to Claude here, so the window says so, in the
+    # conversation and aloud. The recording is kept with the others.
+    machine.sleep(2)
+    record("claude-window")
+    machine.execute(person("sona-claude") + " >/dev/null 2>&1 &")
+    machine.wait_for_window("Claude Code Window", timeout=120)
+    machine.sleep(14)
+    loud = heard("claude-window")
+    assert loud > HEARD, f"The Claude Code Window opened and nothing was said ({loud})."
+    machine.copy_from_machine("/tmp/claude-window.wav")
+    # F1 is its help; Escape closes that, and Alt+F4 the window.
+    machine.sleep(1)
+    record("claude-window-help")
+    machine.succeed(person("xdotool key F1"))
+    machine.sleep(8)
+    loud = heard("claude-window-help")
+    assert loud > HEARD, f"F1 in the Claude Code Window said nothing ({loud})."
+    machine.copy_from_machine("/tmp/claude-window-help.wav")
+    machine.succeed(person("xdotool key Escape"))
+    machine.sleep(1)
+    machine.succeed(person("xdotool key alt+F4"))
+    machine.sleep(2)
 
 with subtest("A USB stick is made ready when plugged in, said aloud, and removed safely"):
     import tempfile
