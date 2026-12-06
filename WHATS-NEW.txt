@@ -10,6 +10,31 @@ says.
 December 6, 2026
 ----------------
 
+- Dictation (Alt+Shift+D) is much quicker. It now writes down what you
+  say while you are still talking, a piece at every pause, so when you
+  press Alt+Shift+D the second time, only the last few words are left to
+  do. The text is then typed about three times faster than before. On a
+  long paragraph the wait after you stop goes from about eight seconds
+  to about two on a fast computer, and it helps old computers even more.
+  The keys, sounds and messages are the same as before, and the text is
+  still typed all at once, at the end. Where the pieces meet, sentences
+  keep their punctuation and capitals, as if it had all been written
+  down in one go.
+- Two dictations in a row are no longer typed stuck together
+  ("microphone.Can we"): when you dictate again into the same window
+  within five minutes, a space goes between them.
+- Dictation uses your computer's graphics card when it is faster than
+  the processor: NVIDIA, AMD and Intel alike. This is tried once, by
+  itself, the first time you dictate, and again only after a graphics
+  driver update. If the card is slower, or ever fails, dictation quietly
+  goes on without it. With a fast graphics card, dictation also
+  downloads a more accurate speech model once, in the background (about
+  550 MB), and uses it once it is there. To keep the small model, put
+  the word small in a file called dictate-model in the folder
+  .config/sona in your home folder.
+- Each dictation used to leave a small program waiting for ten minutes
+  after it was over. It now ends at once.
+
 - Five new sound packs made for Sona: Coffee House (a warm electric
   piano and a spoon on a cup), Arcade (8-bit game sounds), Orchestra
   (strings, horns and timpani), Woodland (marimba, wood, water drops and
