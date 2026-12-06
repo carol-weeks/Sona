@@ -10,6 +10,23 @@ says.
 December 6, 2026
 ----------------
 
+- Sona Media Center has three new places to find free sound, with no
+  account needed.
+  - LibriVox (Alt+X): free audiobooks read by volunteers. Search for a
+    title or an author, and Enter downloads the book into your
+    Audiobooks folder, where the Audiobooks category plays it and
+    remembers where you stopped.
+  - World Radio (Alt+W): radio stations from all over the world. Search
+    by name, or browse by country or by kind of station. Control+D keeps
+    a station in Favorites.
+  - Internet Archive (Alt+R): old time radio, concerts and other
+    recordings. Press Enter in the empty search box for Old Time Radio,
+    the Live Music Archive, and Audio Books and Poetry. Enter on a
+    recording lists its sound files; Download saves it in the Internet
+    Archive folder in your Music folder.
+  "How far is the download" says the progress, and "Stop downloading"
+  cancels.
+
 - Orca is no longer part of Sona. Sona is made for Linda: its desktop,
   its programs and its keys are all built around Linda, and Orca no
   longer works well with them. The Screen reader choice is gone from

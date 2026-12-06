@@ -32,6 +32,14 @@ Pandora, YouTube or Google.
   with search and shuffle.
 - Audiobooks: one folder for each book in your Audiobooks folder. Each
   book carries on from where you stopped.
+- LibriVox (Alt+X): free audiobooks. Search a title or author; Enter
+  downloads the book into Audiobooks.
+- World Radio (Alt+W): stations from radio-browser.info, by name, country
+  or kind; Control+D adds to Favorites.
+- Internet Archive (Alt+R): old time radio, concerts and more; Enter opens a
+  recording and plays its files in order; Download saves it in Music,
+  Internet Archive. For testing, SONA_LIBRIVOX_URL, SONA_RADIOBROWSER_URL
+  and SONA_ARCHIVE_URL point each service elsewhere.
 - Films and Videos (Alt+J): your Videos folder. Enter plays a film's sound
   from where you stopped, with the audio description track chosen when
   one is marked. Control+J changes the track; the choice is kept.
