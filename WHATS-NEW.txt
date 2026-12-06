@@ -10,6 +10,13 @@ says.
 December 6, 2026
 ----------------
 
+- Orca is no longer part of Sona. Sona is made for Linda: its desktop,
+  its programs and its keys are all built around Linda, and Orca no
+  longer works well with them. The Screen reader choice is gone from
+  Sona Manager's Speech category.
+  If you had chosen Orca, Linda starts in its place from your next log
+  in. Control+Alt+N starts Linda at any time.
+
 - The network installer finds Wi-Fi networks. On real computers it
   said "No Wi-Fi networks found" every time, whatever the Wi-Fi card:
   the installer image had the program that does Wi-Fi switched off. It

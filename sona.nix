@@ -1,7 +1,7 @@
 # sona.nix: Sona, the part every Sona computer shares.
 #
 # This is the accessible desktop itself: the Sona desktop (sona-desktop.nix),
-# the screen readers (Linda, Orca for those who choose it, and Fenrir on
+# the screen readers (Linda, and Fenrir on
 # the text consoles), sound, and the programs. Chase's own computers use it through
 # configuration.nix, and the Sona live ISO uses it through iso.nix.
 #
@@ -384,9 +384,8 @@ in
   services.gnome.at-spi2-core.enable = true;
 
   # Start the screen reader every time you log in. This makes a startup
-  # entry for it, which sona-session starts before the others. sona-reader (reader.nix) starts Linda, unless
-  # the person logging in chose another screen reader, and falls back to
-  # Linda if that one doesn't come up.
+  # entry for it, which sona-session starts before the others.
+  # sona-reader (reader.nix) starts Linda.
   environment.etc."xdg/autostart/linda.desktop".text = ''
     [Desktop Entry]
     Type=Application
@@ -396,9 +395,8 @@ in
     NoDisplay=true
   '';
 
-  # Linda is the screen reader everyone starts with. Orca is installed
-  # too, for people who choose it in Sona Manager's Speech category; it
-  # never starts by itself (home.nix), only through sona-reader.
+  # Linda is Sona's screen reader. (Orca was offered too, until
+  # December 2026: Sona's own parts are made for Linda.)
 
   # speech-dispatcher, the speech service other programs talk through:
   # Fenrir on the text consoles, RS Games, TeamTalk's announcements, spd-say.
@@ -708,7 +706,6 @@ in
     # Dictation: Alt+Shift+D, talk, Alt+Shift+D again (dictate.nix).
     sona-dictate
     sona-reader
-    pkgs.orca
     # Sona Assist: ask a trusted helper to connect and fix this computer,
     # even when the screen reader isn't talking (assist.nix).
     sona-assist
