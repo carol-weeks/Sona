@@ -12,7 +12,7 @@
 # account, disk, then nixos-install.
 #
 # It works on Intel Macs too (hold Option at the chime to start from it):
-# Broadcom's Wi-Fi driver is on it, see "Broadcom Wi-Fi" below.
+# Broadcom's Wi-Fi driver is on it (broadcom-wifi.nix).
 #
 # It needs only the speech it talks through, not the whole Sona desktop, so
 # the pieces it shares with sona.nix (Speech Dispatcher with the three
@@ -74,6 +74,8 @@ in
     # Sona's own parts come ready-built, so installing downloads Linda and
     # the voices instead of building them on the new computer.
     ./ready-built.nix
+    # Broadcom's Wi-Fi driver, for Intel Macs.
+    ./broadcom-wifi.nix
   ];
 
   networking.hostName = "sona-netinst";
@@ -206,63 +208,18 @@ in
 
   # ===== Network: NetworkManager, so the installer's Wi-Fi step works =====
   #
-  # NetworkManager runs its own wpa_supplicant for Wi-Fi, so the separate
-  # one must be off to avoid two of them fighting over the card.
-  networking.wireless.enable = lib.mkForce false;
+  # NetworkManager does Wi-Fi through a helper program (wpa_supplicant),
+  # which NixOS switches on together with NetworkManager
+  # (networking.wireless.enable, steered by NetworkManager alone).
+  #
+  # That helper used to be forced off here, from the days when it was a
+  # second program that fought NetworkManager over the card. With it off,
+  # NetworkManager still saw the Wi-Fi card but could never look for
+  # networks: on every computer the installer said "No Wi-Fi networks
+  # found". Found on the first two real laptops it was tried on (an ASUS
+  # and a Lenovo Yoga, with different cards), December 6, 2026. Do not
+  # switch it off again.
   networking.networkmanager.enable = true;
-
-  # ===== Broadcom Wi-Fi, for Intel Macs =====
-  #
-  # Most Intel Macs from about 2008 to 2015 have a Broadcom Wi-Fi card
-  # that only Broadcom's own "wl" driver runs, and many of them have no
-  # network socket: without the driver on this image there would be no
-  # way to install at all. So the driver is on the image.
-  #
-  # It is not free software and it is old, with known security holes
-  # (NixOS marks it insecure), so it is allowed by name here, and nothing
-  # else that is unfree or insecure is.
-  nixpkgs.config.allowUnfreePredicate = pkg: lib.hasPrefix "broadcom-sta" (lib.getName pkg);
-  nixpkgs.config.allowInsecurePredicate = pkg: lib.hasPrefix "broadcom-sta" (lib.getName pkg);
-  boot.extraModulePackages = [ config.boot.kernelPackages.broadcom_sta ];
-  # The driver says it fits every Wi-Fi card there is, from any maker, so
-  # left to itself it would load on every computer. It is kept from
-  # loading, and sona-broadcom-wifi loads it only where a card needs it.
-  boot.blacklistedKernelModules = [ "wl" ];
-  # Before NetworkManager looks for Wi-Fi: on a computer with one of those
-  # cards (sona-hardware.py knows which), the free drivers that took the
-  # card and can't run it let go of it, and wl takes it. Every other
-  # computer is left alone, the newer Macs too, whose Broadcom cards
-  # (BCM4350, BCM43602) the free brcmfmac driver runs.
-  systemd.services.sona-broadcom-wifi = {
-    description = "Broadcom's Wi-Fi driver, on the computers that need it";
-    wantedBy = [ "multi-user.target" ];
-    wants = [ "systemd-udev-settle.service" ];
-    after = [ "systemd-udev-settle.service" ];
-    before = [ "NetworkManager.service" ];
-    path = [ pkgs.kmod pkgs.python3 ];
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-    };
-    script = ''
-      cards="$(python3 -I ${installer}/share/sona-netinstall/sona-hardware.py --wl-cards)"
-      [ -n "$cards" ] || exit 0
-      # The free drivers, where nothing else needs them (ssb also runs
-      # some old network sockets; then it stays).
-      for module in b43 b43legacy brcmsmac bcma ssb; do
-        modprobe -r "$module" 2>/dev/null || true
-      done
-      # A card one of them still holds is let go.
-      for card in $cards; do
-        if [ -e "/sys/bus/pci/devices/$card/driver" ]; then
-          echo "$card" > "/sys/bus/pci/devices/$card/driver/unbind" || true
-        fi
-      done
-      # (A module kept from loading automatically can still be loaded
-      # by name, which is this.)
-      modprobe wl
-    '';
-  };
 
   # ===== What the installer needs on the live image =====
   environment.systemPackages = [
