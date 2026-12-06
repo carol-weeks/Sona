@@ -10,6 +10,15 @@ says.
 December 6, 2026
 ----------------
 
+- Claude Code Window: you can send a message while Claude is working.
+  It is queued and sent by itself as soon as Claude finishes, as in
+  Claude Code in the terminal. Several queued messages go together.
+  Each message you send is now said back to you, "Message sent" or
+  "Message queued" with what it says, so you know which happened.
+  Escape stops Claude and puts a queued message back in the message
+  box, so nothing is sent that you didn't mean. F2 says how many are
+  queued. Before, a message written while Claude worked wasn't sent.
+
 - Claude Code Window: links open with Enter. When you come to a link
   in the conversation, such as a GitHub page Claude names, press Enter
   on that line and it opens in your web browser. If the line has

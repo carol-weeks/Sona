@@ -23,6 +23,9 @@ Claude Code itself, so one started here can be continued in the terminal
 
 The keys (F1 in the window reads them):
     Enter               send the message. Shift+Enter starts a new line.
+                        While Claude works, the message is queued and sent
+                        when it finishes ("Message queued", then "Message
+                        sent", each said with the message).
     Alt+Up, Alt+Down    in the message box: messages you sent before.
                         Plain Up and Down do the same while the box is
                         empty or still shows one of them unchanged.
@@ -125,7 +128,7 @@ HELP = """Claude Code Window
 Type what you want in the message box and press Enter. Claude's reply appears in the conversation and is read aloud when it is finished.
 
 In the message box:
-Enter sends the message.
+Enter sends the message, and "Message sent" is said with what it says. While Claude is working, Enter queues the message instead: "Message queued" is said with it, and it is sent by itself as soon as Claude finishes. Several queued messages go together as one. Escape stops Claude, and puts queued messages back in the message box, so nothing is sent that you didn't mean.
 Shift+Enter starts a new line.
 Alt+Up Arrow and Alt+Down Arrow go back and forward through the messages you sent before, and read each one. Plain Up Arrow and Down Arrow do the same while the box is empty, or still shows an earlier message unchanged.
 
@@ -981,6 +984,7 @@ def window(folder):
             self.status_text = ""
             self.session = None        # the conversation's number, for Resume
             self.busy = False          # Claude is working on a message
+            self.queued = []           # messages sent while Claude works, sent after
             self.stopping = False      # Stop was pressed for this message
             self.started = 0.0
             self.doing = ""            # the last thing Claude did, for F2
@@ -1453,8 +1457,9 @@ def window(folder):
             self.busy = self.stopping = False
             self.stream = None
             self.clear_suggestions()
+            self.unqueue()
 
-        def send(self, text=None):
+        def send(self, text=None, from_queue=False):
             if text is None:
                 text = self.box_text().strip()
             if not text:
@@ -1462,7 +1467,16 @@ def window(folder):
                 self.box.grab_focus()
                 return
             if self.busy:
-                self.announce("Claude is still working. Escape stops it.")
+                # Like Claude Code in the terminal: a message written while
+                # Claude works waits, and is sent when it has finished.
+                self.queued.append(text)
+                self.remember(text)
+                self.hist_at = None
+                self.draft = ""
+                if text == self.box_text().strip():
+                    self.fill_box("")
+                self.set_status(self.working_words())
+                self.say_sent("Message queued: ", text)
                 return
             if self.loading:
                 self.announce("One moment. The earlier conversation is being fetched.")
@@ -1474,12 +1488,17 @@ def window(folder):
                     return
             if not self.claude.say(text):
                 self.note("The message could not be handed to Claude Code. Try again.")
+                if from_queue:
+                    self.queued.insert(0, text)
+                    self.unqueue()
                 return
-            self.remember(text)
-            self.hist_at = None
-            self.draft = ""
-            if text == self.box_text().strip():
-                self.fill_box("")
+            if not from_queue:
+                self.remember(text)
+                self.hist_at = None
+                self.draft = ""
+                if text == self.box_text().strip():
+                    self.fill_box("")
+            self.say_sent("Message sent: ", text)
             self.clear_suggestions()
             self.entry("You: " + text + "\n")
             self.last_prompt = text
@@ -1489,7 +1508,44 @@ def window(folder):
             self.unread = None
             self.started = time.monotonic()
             self.doing = ""
-            self.set_status("Claude is working. Escape stops it.")
+            self.set_status(self.working_words())
+
+        def working_words(self):
+            n = len(self.queued)
+            waiting = ("" if not n else " 1 message is queued." if n == 1
+                       else f" {n} messages are queued.")
+            return "Claude is working." + waiting + " Escape stops it."
+
+        def say_sent(self, head, text):
+            """Says that a message went, or waits, and what it says, so it
+            is plain which of the two happened. Not with Read aloud on
+            Nothing."""
+            if self.speaking() == "off":
+                return
+            words = head + clip(for_speech(text) or text, 2000)
+            # As an alert to Linda: a reply being read is cut in on and
+            # then carries on, instead of being cut off.
+            if not to_reader(words, "alert"):
+                self.announce(words)
+
+        def send_queued(self):
+            """Claude has finished: the messages that waited go now, together
+            as one, as in Claude Code."""
+            if self.queued and not self.busy and not self.closed:
+                text, self.queued = "\n\n".join(self.queued), []
+                self.send(text, from_queue=True)
+            return False
+
+        def unqueue(self):
+            """The messages that waited are not sent after all (Claude was
+            stopped, or could not finish): they go back in the message box,
+            before anything typed there since, to send again or change."""
+            if not self.queued:
+                return
+            text, self.queued = "\n\n".join(self.queued), []
+            now = self.box_text().strip()
+            self.fill_box(text + ("\n\n" + now if now else ""))
+            self.announce("Your queued message was not sent. It is back in the message box.")
 
         def stop(self):
             if not self.busy or self.claude is None:
@@ -1629,6 +1685,7 @@ def window(folder):
             self.set_status("Ready.")
             if was_stopping:
                 self.note("Stopped.")
+                self.unqueue()
                 return
             if m.get("is_error") or self.problem:
                 words = self.problem or (m.get("result") if isinstance(m.get("result"), str)
@@ -1639,6 +1696,12 @@ def window(folder):
                     self.not_signed_in()
                 else:
                     self.note("Claude Code could not finish: " + plain(words))
+                self.unqueue()
+                return
+            if self.queued:
+                # A message waited for this: it goes now, and follow-ups
+                # for a reply that is already answered would be no use.
+                GLib.idle_add(self.send_queued)
                 return
             if not self.spoke and self.speaking() != "off":
                 # The work ended without a reply to read aloud: say so,
@@ -1721,6 +1784,7 @@ def window(folder):
             if self.stream is not None:
                 self.finish_reply(self.stream[1], True)
             self.set_status("Claude Code is not running. Your next message starts it again.")
+            self.unqueue()
             if claude.closing:
                 return
             said = " ".join(claude.errors)[-600:]
@@ -2440,8 +2504,11 @@ def window(folder):
                 seconds = int(time.monotonic() - self.started)
                 long = (f"{seconds} seconds" if seconds < 120
                         else f"{seconds // 60} minutes")
+                n = len(self.queued)
                 self.announce(f"Claude is working, for {long} now."
-                              + (f" Last, Claude {self.doing}." if self.doing else ""))
+                              + (f" Last, Claude {self.doing}." if self.doing else "")
+                              + ("" if not n else " 1 message is queued." if n == 1
+                                 else f" {n} messages are queued."))
             else:
                 self.announce(f"{self.status_text} Model: {self.model_name()}. Permission "
                               f"mode: {self.mode_name()}. Folder: {short_path(self.folder)}.")
