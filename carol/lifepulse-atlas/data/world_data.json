@@ -1,0 +1,333 @@
+{
+  "preset_cities": {
+    "Dothan, AL, USA": {
+      "currency": "$",
+      "driving_age": 16,
+      "cost_of_living": 0.9,
+      "transit_quality": "Low (Car Recommended)",
+      "carriers": [
+        {
+          "name": "Verizon Wireless",
+          "plan": "Unlimited Plus",
+          "monthly_cost": 80,
+          "signal": 5
+        },
+        {
+          "name": "AT&T Mobility",
+          "plan": "Unlimited Starter",
+          "monthly_cost": 65,
+          "signal": 4
+        },
+        {
+          "name": "T-Mobile",
+          "plan": "Essentials",
+          "monthly_cost": 60,
+          "signal": 4
+        },
+        {
+          "name": "Google Fi",
+          "plan": "Simply Unlimited",
+          "monthly_cost": 50,
+          "signal": 4
+        }
+      ],
+      "banks": [
+        {
+          "name": "Regions Bank",
+          "min_credit": 550,
+          "apr": 6.5
+        },
+        {
+          "name": "Army Aviation Center FCU",
+          "min_credit": 580,
+          "apr": 4.9
+        },
+        {
+          "name": "Wells Fargo",
+          "min_credit": 600,
+          "apr": 7.2
+        }
+      ],
+      "mall": "Wiregrass Commons Mall",
+      "dealership": "Solomon Chevrolet & Pre-Owned Auto",
+      "schools": [
+        "Dothan High School",
+        "Wallace Community College",
+        "Troy University Dothan"
+      ]
+    },
+    "Dallas, TX, USA": {
+      "currency": "$",
+      "driving_age": 16,
+      "cost_of_living": 1.15,
+      "transit_quality": "Moderate (DART Rail & Bus)",
+      "carriers": [
+        {
+          "name": "AT&T Mobility",
+          "plan": "Unlimited Extra",
+          "monthly_cost": 75,
+          "signal": 5
+        },
+        {
+          "name": "Verizon Wireless",
+          "plan": "Unlimited Welcome",
+          "monthly_cost": 65,
+          "signal": 5
+        },
+        {
+          "name": "T-Mobile",
+          "plan": "Go5G",
+          "monthly_cost": 75,
+          "signal": 5
+        }
+      ],
+      "banks": [
+        {
+          "name": "Bank of America",
+          "min_credit": 580,
+          "apr": 6.8
+        },
+        {
+          "name": "Chase Bank",
+          "min_credit": 600,
+          "apr": 6.4
+        },
+        {
+          "name": "Texas Trust Credit Union",
+          "min_credit": 560,
+          "apr": 5.1
+        }
+      ],
+      "mall": "NorthPark Center",
+      "dealership": "Classic Chevrolet & Metro Auto Lot",
+      "schools": [
+        "Hillcrest High School",
+        "Dallas College",
+        "UT Dallas"
+      ]
+    },
+    "London, United Kingdom": {
+      "currency": "\u00a3",
+      "driving_age": 17,
+      "cost_of_living": 1.45,
+      "transit_quality": "High (Underground & Bus Network)",
+      "carriers": [
+        {
+          "name": "EE Mobile",
+          "plan": "All Rounder 5G",
+          "monthly_cost": 38,
+          "signal": 5
+        },
+        {
+          "name": "Vodafone UK",
+          "plan": "Unlimited Max",
+          "monthly_cost": 32,
+          "signal": 4
+        },
+        {
+          "name": "O2 UK",
+          "plan": "Plus Plan",
+          "monthly_cost": 30,
+          "signal": 4
+        }
+      ],
+      "banks": [
+        {
+          "name": "Barclays",
+          "min_credit": 560,
+          "apr": 5.9
+        },
+        {
+          "name": "Lloyds Bank",
+          "min_credit": 550,
+          "apr": 6.2
+        },
+        {
+          "name": "Monzo Digital Bank",
+          "min_credit": 500,
+          "apr": 7.0
+        }
+      ],
+      "mall": "Westfield London",
+      "dealership": "London City Motors",
+      "schools": [
+        "Camden Secondary Academy",
+        "City of Westminster College",
+        "University College London"
+      ]
+    },
+    "Tokyo, Japan": {
+      "currency": "\u00a5",
+      "driving_age": 18,
+      "cost_of_living": 1.25,
+      "transit_quality": "Very High (JR & Metro Rail)",
+      "carriers": [
+        {
+          "name": "NTT Docomo",
+          "plan": "Eximo 5G",
+          "monthly_cost": 70,
+          "signal": 5
+        },
+        {
+          "name": "SoftBank",
+          "plan": "Merihari Unlimited",
+          "monthly_cost": 65,
+          "signal": 5
+        },
+        {
+          "name": "au by KDDI",
+          "plan": "Unlimited MAX",
+          "monthly_cost": 65,
+          "signal": 5
+        }
+      ],
+      "banks": [
+        {
+          "name": "MUFG Bank",
+          "min_credit": 580,
+          "apr": 2.8
+        },
+        {
+          "name": "Sumitomo Mitsui Banking",
+          "min_credit": 580,
+          "apr": 3.0
+        }
+      ],
+      "mall": "Shibuya Scramble Square",
+      "dealership": "Tokyo Bay Auto Center",
+      "schools": [
+        "Shibuya High School",
+        "Tokyo Technical Institute",
+        "University of Tokyo"
+      ]
+    }
+  },
+  "jobs": [
+    {
+      "id": "paper_route",
+      "title": "Neighborhood Paper & Yard Helper",
+      "employer_type": "Local Neighborhood",
+      "hourly_pay": 10,
+      "shift_hours": 2,
+      "min_age": 10,
+      "requires_license": false,
+      "education_required": "None"
+    },
+    {
+      "id": "mall_retail",
+      "title": "Mall Retail Associate",
+      "employer_type": "Shopping Mall",
+      "hourly_pay": 14,
+      "shift_hours": 5,
+      "min_age": 16,
+      "requires_license": false,
+      "education_required": "None"
+    },
+    {
+      "id": "delivery_driver",
+      "title": "Local Courier & Delivery Driver",
+      "employer_type": "City Logistics Hub",
+      "hourly_pay": 19,
+      "shift_hours": 6,
+      "min_age": 16,
+      "requires_license": true,
+      "education_required": "None"
+    },
+    {
+      "id": "it_support",
+      "title": "Junior Linux & IT Systems Technician",
+      "employer_type": "Regional Tech Center",
+      "hourly_pay": 28,
+      "shift_hours": 8,
+      "min_age": 18,
+      "requires_license": false,
+      "education_required": "High School / Trade"
+    },
+    {
+      "id": "nurse",
+      "title": "Registered Clinic Nurse",
+      "employer_type": "City General Hospital",
+      "hourly_pay": 38,
+      "shift_hours": 8,
+      "min_age": 21,
+      "requires_license": true,
+      "education_required": "College Degree"
+    },
+    {
+      "id": "software_eng",
+      "title": "Systems & Accessibility Software Engineer",
+      "employer_type": "Enterprise Software Corp",
+      "hourly_pay": 48,
+      "shift_hours": 8,
+      "min_age": 21,
+      "requires_license": false,
+      "education_required": "College Degree"
+    }
+  ],
+  "vehicles": [
+    {
+      "name": "Used Compact Sedan (120k miles)",
+      "price": 4500,
+      "monthly_insurance": 95
+    },
+    {
+      "name": "Certified Pre-Owned SUV",
+      "price": 14500,
+      "monthly_insurance": 135
+    },
+    {
+      "name": "New Family Crossover",
+      "price": 26000,
+      "monthly_insurance": 165
+    }
+  ],
+  "dmv_questions": [
+    {
+      "question": "At a four-way stop, two vehicles arrive at the exact same time. Who has the right of way?",
+      "options": [
+        "The vehicle on the right",
+        "The vehicle on the left",
+        "Whoever flashes their headlights first"
+      ],
+      "answer_index": 0
+    },
+    {
+      "question": "What does a solid yellow line on your side of the center road line mean?",
+      "options": [
+        "Passing is permitted when clear",
+        "Do not pass other vehicles",
+        "Bus and bicycle lane only"
+      ],
+      "answer_index": 1
+    },
+    {
+      "question": "When parking uphill on a street with a curb, which way should you turn your front wheels?",
+      "options": [
+        "Toward the curb",
+        "Away from the curb",
+        "Keep them straight ahead"
+      ],
+      "answer_index": 1
+    }
+  ],
+  "road_test_scenarios": [
+    {
+      "prompt": "Examiner: 'Merge onto the avenue while a delivery truck approaches in the right lane.' What do you do?",
+      "options": [
+        "Check mirrors and blind spot, match traffic speed, and merge safely behind the truck",
+        "Cut sharply in front of the truck without signaling",
+        "Stop completely at the end of the merge ramp"
+      ],
+      "answer_index": 0
+    },
+    {
+      "prompt": "Examiner: 'A pedestrian steps toward a marked crosswalk ahead.' What is your action?",
+      "options": [
+        "Honk to warn them and maintain speed",
+        "Slow down smoothly and come to a full stop before the crosswalk line",
+        "Swerve into the oncoming lane to pass them"
+      ],
+      "answer_index": 1
+    }
+  ]
+}

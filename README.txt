@@ -63,7 +63,11 @@ What you get
 - More programs: Brave (web browser), Evolution (email, contacts and
   calendar), Thunderbird (email), Spotify, TeamTalk 5, RS Games
   (accessible online games, under Games in the menu), two audio games by
-  Josh (Open Road Trucker and Road Ready, also under Games), VLC, Wine with Wine
+  Josh (Open Road Trucker and Road Ready, also under Games), three
+  programs by Carol (LifePulse Atlas, a life simulation game, and
+  Purple Place, three games for all ages, both under Games; Story Shelf,
+  to write, read aloud and publish stories, poems and novels, under
+  Office; see carol/README.txt), VLC, Wine with Wine
   Access (so Windows programs talk with Linda), Steam, VMware
   Workstation, Syncthing, the Terminator terminal, the Onboard on-screen
   keyboard, the AI coding helpers Claude Code and Codex for the terminal,
