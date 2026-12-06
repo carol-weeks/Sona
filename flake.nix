@@ -335,6 +335,17 @@
               # Spotify, against stand-ins for go-librespot and for Spotify's
               # Web API (checks/spotify-test.py).
               python3 ${./checks/spotify-test.py} ${self}
+              # SiriusXM with your own subscription, and the go-between mpv
+              # plays it through, against a stand-in for SiriusXM's web
+              # player gateway (checks/siriusxm-test.py; the part that plays
+              # a locked stream right through needs ffmpeg and skips itself
+              # here).
+              python3 ${./checks/siriusxm-test.py} ${self}
+              # Bandcamp purchases in FLAC, against a stand-in for
+              # bandcamp.com and for the web browser (checks/bandcamp-test.py).
+              python3 ${./checks/bandcamp-test.py} ${self}
+              # Play an Address: only web addresses (checks/play-address-test.py).
+              python3 ${./checks/play-address-test.py} ${self}
               touch $out
             '';
           # The installer's hardware detection, tried on made-up computers:
