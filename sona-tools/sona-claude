@@ -28,6 +28,8 @@ The keys (F1 in the window reads them):
                         empty or still shows one of them unchanged.
                         In the conversation: the message before or after,
                         read aloud.
+    Enter               in the conversation: open the link on that line
+                        in the web browser (with several, choose one)
     F6                  between the message box and the conversation
     Escape              stop Claude while it works
     F2                  say what Claude is doing now
@@ -130,6 +132,7 @@ Alt+Up Arrow and Alt+Down Arrow go back and forward through the messages you sen
 In the conversation:
 The arrow keys read it like any text. It cannot be changed.
 Alt+Up Arrow and Alt+Down Arrow go to the message before or after, and read it aloud.
+Enter opens a link in your web browser, such as a GitHub page Claude names. Put the cursor on the line with the link and press Enter. If the cursor is on a link, that one opens. If the line has several links and the cursor is on none of them, a list asks which. Links are underlined.
 
 Anywhere in the window:
 F6 goes between the message box and the conversation. After a new reply it puts you at the start of that reply.
@@ -357,6 +360,34 @@ def for_speech(text):
 
 
 # ---------- what Claude does, in words ----------
+
+# A web address in the conversation: one that starts with http://, https://
+# or www. It ends at a space, or at a sign that can't be part of it.
+LINK = re.compile(r"(?:https?://|www\.)[^\s<>\"'`]+", re.IGNORECASE)
+
+
+def links_in(text):
+    """The web addresses in a text, as (start, end, address). A full stop,
+    comma or the like right after an address is the sentence's, not the
+    address's, and so is a closing bracket that has no opening one in it."""
+    found = []
+    for m in LINK.finditer(text):
+        url = m.group(0)
+        while url:
+            if url[-1] in ".,;:!?":
+                url = url[:-1]
+            elif url[-1] in ")]}" and url.count(url[-1]) > url.count("([{"[")]}".index(url[-1])]):
+                url = url[:-1]
+            else:
+                break
+        if len(url) > len("www."):
+            found.append((m.start(), m.start() + len(url), url))
+    return found
+
+
+def full_link(url):
+    return url if "://" in url else "https://" + url
+
 
 def clip(text, limit):
     text = str(text)
@@ -905,7 +936,7 @@ def window(folder):
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
     gi.require_version("Pango", "1.0")
-    from gi.repository import Gtk, Gdk, GLib, GObject, Pango
+    from gi.repository import Gtk, Gdk, Gio, GLib, GObject, Pango
 
     GLib.set_prgname("sona-claude")
     GLib.set_application_name(TITLE)
@@ -1011,9 +1042,12 @@ def window(folder):
             self.out.set_left_margin(6)
             self.out.set_right_margin(6)
             self.buf = self.out.get_buffer()
+            # Links are underlined, so they can be seen; Enter opens them.
+            self.link_tag = self.buf.create_tag("link", underline=Pango.Underline.SINGLE)
             self.out.get_accessible().set_name("Conversation")
             self.out.get_accessible().set_description(
-                "Read only. Alt+Up and Alt+Down go from message to message.")
+                "Read only. Alt+Up and Alt+Down go from message to message. "
+                "Enter opens the link on the line.")
             self.out.connect("key-press-event", self.on_out_key)
             self.out.connect("focus-in-event", self.on_out_focus)
             top.pack_start(self.labelled("_Conversation", self.out), False, False, 0)
@@ -1168,7 +1202,11 @@ def window(folder):
             keep = at.get_offset() if at.is_end() else None
             adj = self.out_scroll.get_vadjustment()
             at_bottom = adj.get_value() + adj.get_page_size() >= adj.get_upper() - 40
+            begin = buf.get_end_iter().get_offset()
             buf.insert(buf.get_end_iter(), text)
+            for start, end, _url in links_in(text):
+                buf.apply_tag(self.link_tag, buf.get_iter_at_offset(begin + start),
+                              buf.get_iter_at_offset(begin + end))
             if keep is not None:
                 buf.place_cursor(buf.get_iter_at_offset(keep))
             # For someone watching: follow the newest text, unless they
@@ -1228,7 +1266,51 @@ def window(folder):
                     and name in ("Up", "Down", "KP_Up", "KP_Down")):
                 self.move_entry(-1 if name.endswith("Up") else 1)
                 return True
+            if not mods(event) and name in ("Return", "KP_Enter", "ISO_Enter"):
+                self.open_link_here()
+                return True
             return False
+
+        def open_link_here(self):
+            """Enter in the conversation: open the link on the cursor's line.
+            The one the cursor is on, the only one there, or, with several,
+            the one chosen from a list."""
+            here = self.buf.get_iter_at_mark(self.buf.get_insert())
+            start = here.copy()
+            start.set_line_offset(0)
+            end = here.copy()
+            if not end.ends_line():
+                end.forward_to_line_end()
+            text = self.buf.get_text(start, end, False)
+            at = here.get_line_offset()
+            links = links_in(text)
+            if not links:
+                self.announce("There is no link on this line.")
+                return
+            url = next((u for s, e, u in links if s <= at <= e), None)
+            if url is None and len(links) == 1:
+                url = links[0][2]
+            if url is None:
+                urls = list(dict.fromkeys(u for _s, _e, u in links))
+                url = self.choose("Open which link?", [(u, u) for u in urls], ok="_Open")
+                if url is None:
+                    return
+            self.open_link(full_link(url))
+
+        def open_link(self, url):
+            self.announce("Opening " + re.sub(r"^https?://(www\.)?", "", url).rstrip("/"))
+            try:
+                Gio.AppInfo.launch_default_for_uri(url, None)
+                return
+            except GLib.Error:
+                pass
+            try:
+                subprocess.Popen(["xdg-open", url], start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+            except OSError:
+                self.tell("The link could not be opened: no web browser was found. "
+                          "Copy it from the conversation instead.")
 
         def on_out_focus(self, widget, event):
             # Coming to the conversation after a new reply: start at that
