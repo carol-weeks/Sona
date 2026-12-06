@@ -753,6 +753,21 @@ def hardware_extras():
     return out(["python3", "-I", finder]).strip("\n") if not DRY_RUN else ""
 
 
+def hardware_json():
+    """What goes into the new computer's sona-hardware.json, as text, or
+    "" for nothing: so far, Broadcom's Wi-Fi driver, when it is what this
+    computer's Wi-Fi is running on now (many Intel Macs). Sona Manager's
+    Hardware category keeps the same file afterwards."""
+    finder = os.path.join(SHARE, "sona-hardware.py")
+    if DRY_RUN or not os.path.exists(finder):
+        return ""
+    found = out(["python3", "-I", finder, "--json"]).strip()
+    try:
+        return found if json.loads(found) else ""
+    except ValueError:
+        return ""
+
+
 def write_config(mnt, host, tz, keymap, full, user, pwhash):
     nixdir = os.path.join(mnt, "etc/nixos")
     extras = hardware_extras()
@@ -813,6 +828,9 @@ def write_config(mnt, host, tz, keymap, full, user, pwhash):
         return
     _write_root(os.path.join(nixdir, "configuration.nix"), config)
     _write_root(os.path.join(nixdir, "flake.nix"), flake)
+    extra = hardware_json()
+    if extra:
+        _write_root(os.path.join(nixdir, "sona-hardware.json"), extra + "\n")
 
 
 def _write_root(path, text):
