@@ -24,10 +24,15 @@ What you chose, and the outputs seen so far, are kept in
 
 A choice moves everything that is playing (Linda too) to that output, turns
 it up if it was low, and unmutes it.
+
+When nobody answers the chooser, the sound stays where it was. If the output
+you chose before is away just then (a USB headset that is switched off), it
+is still the one the sound goes back to by itself when it returns.
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -45,6 +50,8 @@ LATE = 0.5
 # can hear that one learns that Escape keeps it.
 INTRO = "Choose a sound card. Escape leaves the sound as it was."
 INTRO_LONGEST = 8     # seconds the first output waits for that to be said
+# Where the sound system keeps the output it is set to use (see configured).
+CONFIGURED = "default.configured.audio.sink"
 
 
 def pactl(*args):
@@ -128,6 +135,38 @@ def current():
     return pactl("get-default-sink").strip()
 
 
+def configured():
+    """The output the sound system is set to use, by name: the one it goes
+    back to when that output returns after being away (a USB headset that
+    was switched off). "" when none is set or it can't be found out.
+    current() is the output in use, which is another one meanwhile."""
+    try:
+        text = subprocess.run(["pw-metadata"], capture_output=True, text=True,
+                              errors="replace", timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    for line in text.splitlines():
+        found = re.search(r"id:0 key:'" + re.escape(CONFIGURED) + r"' value:'(.*)' type:", line)
+        if found:
+            try:
+                name = json.loads(found.group(1)).get("name")
+            except (ValueError, AttributeError):
+                name = None
+            return name if isinstance(name, str) else ""
+    return ""
+
+
+def set_configured(name):
+    """Make an output the one the sound system is set to use, though it is
+    away: nothing changes now, and the sound goes to it when it returns.
+    (pactl can only do this for an output that is here.)"""
+    try:
+        subprocess.run(["pw-metadata", "0", CONFIGURED, json.dumps({"name": name}),
+                        "Spa:String:JSON"], capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def move_everything(name):
     """Move what is already playing to this output."""
     for line in pactl("list", "short", "sink-inputs").splitlines():
@@ -148,6 +187,24 @@ def use(name):
     if volume < 50:
         pactl("set-sink-volume", name, "70%")
     move_everything(name)
+
+
+def leave_as_it_was(before, away):
+    """Nobody chose: the sound goes back to the output it was on.
+
+    Going through the outputs made each of them in turn the one the sound
+    system is set to use, and the last of them would stay that. "away" is
+    the output it was set to use before, when that one was not there to be
+    offered (a USB headset that is switched off). Without this, the headset
+    would stay silent when it is switched on later, and with it the screen
+    reader. If it came back while the chooser was open, the sound goes to
+    it now."""
+    if away and away in {o["name"] for o in outputs()}:
+        use(away)
+        return
+    use(before)
+    if away:
+        set_configured(away)
 
 
 def chime(name):
@@ -250,6 +307,11 @@ def pick(once):
         speak(text)
         return 0 if found else 1
     before = current()
+    # The output the sound system was set to use, if it is away now (the
+    # chooser is often open for that very reason): see leave_as_it_was.
+    away = configured() or load_state().get("chosen") or ""
+    if not isinstance(away, str) or away in {o["name"] for o in found}:
+        away = ""
 
     import gi
     gi.require_version("Gtk", "3.0")
@@ -287,7 +349,7 @@ def pick(once):
             state["round"] += 1
             if state["round"] >= ROUNDS:
                 # Nobody answered: leave the sound where it was.
-                use(before)
+                leave_as_it_was(before, away)
                 finish()
                 return False
         out = found[state["at"]]
@@ -354,7 +416,7 @@ def pick(once):
         return False
 
     win.connect("key-press-event", on_key)
-    win.connect("delete-event", lambda *a: (use(before), finish()) and False)
+    win.connect("delete-event", lambda *a: (leave_as_it_was(before, away), finish()) and False)
     win.connect("map-event", lambda *a: GLib.timeout_add(300, grab) and False)
     win.show_all()
     win.present()
