@@ -82,11 +82,16 @@ Pandora, YouTube, Google or Apple.
   browser, and Sona Media Center takes that sign in (its "identity"
   cookie only) from the browser.
 - Apple Music: search Apple Music's catalogue for songs, albums and
-  artists, with no account. Enter plays a song's 30-second preview, or
-  opens an album or an artist. Copy link (Control+C in the list) copies
-  the Apple Music address; Open in Apple Music opens it in your web
-  browser, where you sign in to hear all of it. Nothing from Apple Music
-  is downloaded. For testing, SONA_ITUNES_URL points the search elsewhere.
+  artists. Enter plays a song, and the songs after it follow, in Apple's
+  own web player, in a Firefox window of Sona Media Center's own; the
+  Now Playing keys (pause, next, previous, skip, volume, what's playing)
+  work as for everything else. Sign in to Apple Music once, with your own
+  subscription, to hear whole songs; without it Apple plays 30 seconds.
+  Play preview plays the 30 seconds with mpv, without Apple's player.
+  Copy link (Control+C in the list) copies the Apple Music address.
+  Nothing from Apple Music is downloaded or saved. For testing,
+  SONA_ITUNES_URL points the search elsewhere, and SONA_APPLE_WEB_URL
+  the web player.
 - Convert Music: change your own music files (FLAC, MP3, M4A, WAV and so
   on) to MP3, M4A (AAC), FLAC, Opus, Ogg Vorbis or WAV, at the quality you
   choose, next to each file or in the Converted folder in your Music
@@ -238,7 +243,14 @@ by profullstack (MIT); no code of theirs is copied.
 
 Apple Music is searched with Apple's public search (the iTunes Search
 API, itunes.apple.com/search and /lookup), in the store of the country
-in LANG. Previews play with mpv. Convert Music uses ffprobe to look at a
+in LANG. Previews play with mpv. Whole songs are copy protected, so they
+play in Apple's own web player (music.apple.com), in Firefox, which
+plays protected media with Widevine. Sona Media Center starts Firefox
+with a profile of its own (`~/.config/sona-media-center/apple-music-firefox`,
+readable only by you, where your Apple Music sign in is kept) and its
+remote control (WebDriver BiDi) on 127.0.0.1, and asks the page's
+MusicKit player to play, pause, skip and so on, and what is playing. The
+window closes when Sona Media Center does. Firefox must be installed. Convert Music uses ffprobe to look at a
 file and ffmpeg to convert it, writing a hidden part file that is only
 renamed once it is whole.
 
