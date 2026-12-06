@@ -10,6 +10,43 @@ says.
 December 6, 2026
 ----------------
 
+- Sona Media Center has more:
+  - Films and Videos (Alt+J): the films in your Videos folder. Enter
+    plays a film's sound from where you stopped. If a sound track is
+    marked as audio description, Sona chooses it and says so. Control+J
+    tries the next sound track, and your choice is kept for that film.
+  - Continue Listening (Alt+U): everything you started and have not
+    finished (books, described films, podcast episodes), the latest
+    first. Enter carries on.
+  - Bookmarks: Control+M marks a place in a book, film or episode, and
+    Control+G lists your bookmarks to go back to one.
+  - The keyboard's own Play, Pause, Next and Previous keys now work in
+    Sona Media Center, from any program.
+  - In the Now Playing menu: Even Out Loud and Quiet brings quiet speech
+    up and loud bangs down, good for films. Sound Output chooses where
+    Sona Media Center plays, apart from your screen reader.
+  - In Described Movies: Newly Added lists what Audio Vault got most
+    lately, and "Download, and play when it is here" starts a film by
+    itself once it has arrived.
+
+- Sona Media Center has a Described Movies category (Alt+V): films and
+  television with audio description, from Audio Vault (audiovault.net).
+  What you get is the sound with the description mixed in, no picture.
+  - Type a title in Search Audio Vault and press Enter. Films and
+    television programmes are listed; Enter on a programme opens its
+    seasons, and Backspace goes back.
+  - Enter on a film or a season downloads it into the Described Movies
+    folder in your home folder. You are told when it starts and when
+    it is done, and "How far is the download" says where it has got to.
+  - With the search box empty, the list is what you have downloaded.
+    Enter carries on from where you stopped, as with an audiobook.
+    Delete removes one from this computer.
+  - Downloading needs a free Audio Vault account of your own. Make one
+    at audiovault.net, then sign in once at the top of the category.
+    Your password is kept on this computer only, in a file that only
+    you can read; Sign out of Audio Vault forgets it.
+  - Nothing changes unless you open the category.
+
 - The network installer finds Wi-Fi networks. On real computers it
   said "No Wi-Fi networks found" every time, whatever the Wi-Fi card:
   the installer image had the program that does Wi-Fi switched off. It

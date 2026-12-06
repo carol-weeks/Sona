@@ -1,6 +1,6 @@
 # Sona Media Center
 
-Radio, podcasts, YouTube, your music, audiobooks and CDs in one window.
+Radio, podcasts, YouTube, your music, audiobooks, films with audio description and CDs in one window.
 Sona Media Center was called Sona Radio; the `sona-radio` command still
 starts it, and its settings are moved over the first time. Sona Media Center is
 made for blind people using a screen reader. It is laid out like Sona
@@ -33,6 +33,17 @@ Pandora, YouTube or Google.
   with search and shuffle.
 - Audiobooks: one folder for each book in your Audiobooks folder. Each
   book carries on from where you stopped.
+- Films and Videos (Alt+J): your Videos folder. Enter plays a film's sound
+  from where you stopped, with the audio description track chosen when
+  one is marked. Control+J changes the track; the choice is kept.
+- Continue Listening (Alt+U): what you started and have not finished.
+- Bookmarks (Control+M, Control+G), the keyboard's music keys, Even Out
+  Loud and Quiet, and Sound Output (Now Playing menu).
+- Described Movies: films and television with audio description, from
+  Audio Vault (audiovault.net): the sound with the description in it,
+  no picture. Search by title, download a film or a season, and play
+  it from where you stopped. Downloading needs a free Audio Vault
+  account of your own.
 - CDs: play audio CDs, with the album, artist and track names from
   MusicBrainz, the free music database. Rip them to FLAC, MP3, Ogg
   Vorbis or Opus, named and tagged, into your Music folder.
@@ -76,7 +87,8 @@ The window has a list of categories on the left and a page for each.
 - Control+Page Down and Control+Page Up: next and previous category.
 - Alt+F Favorites, Alt+I iHeartRadio, Alt+T TuneIn search, Alt+B Browse
   TuneIn, Alt+P Pandora, Alt+O Podcasts, Alt+E Episodes, Alt+S Podcast
-  Search, Alt+Y YouTube, Alt+M Music Library, Alt+A Audiobooks, Alt+C CD, Alt+L Log.
+  Search, Alt+Y YouTube, Alt+M Music Library, Alt+A Audiobooks, Alt+V Described
+  Movies, Alt+C CD, Alt+L Log.
 - Enter on a station: play it. Control+D: add it to Favorites.
 - Browse TuneIn: Enter opens a folder, Backspace goes back up.
 - Favorites: Delete removes a station. Alt+Up and Alt+Down move it.
@@ -110,6 +122,12 @@ Everything Sona Media Center says is also written in the Log category.
   videos in the `YouTube` folder in your Videos folder. A playlist gets
   a folder of its own.
 - Where you stopped in each audiobook: `~/.config/sona-media-center/audiobooks.json`
+  (described films keep their place there too)
+- Described films and seasons: the `Described Movies` folder in your home
+  folder. A film is one file; a season is a folder.
+- The Audio Vault sign in: `~/.config/sona-media-center/audiovault.json`
+  (your email address and password) and `audiovault-cookies.txt`, both
+  readable only by you. Sign out of Audio Vault deletes them.
 - What the Music Library found (so it starts quickly):
   `~/.cache/sona-media-center/library.json`
 - Pandora sign in: `~/.config/sona-media-center/pianobar/config`. Only you can

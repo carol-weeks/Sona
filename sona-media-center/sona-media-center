@@ -80,16 +80,17 @@ END = "@@sona-media-center-end@@"
 HELP = """Sona Media Center keyboard help
 
 Radio (iHeartRadio, TuneIn, Pandora), podcasts, YouTube, your music,
-audiobooks and CDs, in one window.
+audiobooks, films with audio description and CDs, in one window.
 
 The window has a list of categories on the left and a page for each.
 Tab and Shift+Tab move around the page you are on.
 Control+Page Down and Control+Page Up: the next and previous category.
 Alt and a category's underlined letter goes straight to it:
   Alt+F Favorites, Alt+I iHeartRadio, Alt+T TuneIn search,
-  Alt+B Browse TuneIn, Alt+P Pandora, Alt+O Podcasts,
+  Alt+U Continue Listening, Alt+B Browse TuneIn, Alt+P Pandora, Alt+O Podcasts,
   Alt+E Episodes, Alt+S Podcast Search, Alt+Y YouTube,
-  Alt+M Music Library, Alt+A Audiobooks, Alt+C CD, Alt+L Log.
+  Alt+M Music Library, Alt+A Audiobooks, Alt+V Described Movies,
+  Alt+J Films and Videos, Alt+C CD, Alt+L Log.
 F10: the menus.
 
 In a list of stations:
@@ -107,6 +108,18 @@ While something plays, from anywhere in the window:
   Control+N: the next song (Pandora), or the next track or part.
   Control+B: back a track or part.
   Control+T: the sleep timer.
+  Control+M: set a bookmark at this place (books, described films and
+  podcast episodes). Control+G: the bookmarks, to go to one.
+  The keyboard's own Play, Pause, Next and Previous keys work too, from
+  any program.
+  In the Now Playing menu: Even Out Loud and Quiet brings quiet speech
+  up and loud noise down (good for films), and Sound Output chooses
+  where Sona Media Center plays, apart from the screen reader.
+
+Continue Listening:
+  Everything you started and have not finished: books, described films
+  and podcast episodes, the latest first. Enter carries on from where
+  you stopped. Delete forgets where you stopped in one.
   Control+L likes the song, and Control+K dislikes it (Pandora only).
 
 YouTube:
@@ -137,6 +150,28 @@ Audiobooks:
   home folder (or a book in one file straight in it). Enter carries on
   from where you stopped. Start from the beginning does what it says.
 
+Described Movies:
+  Films and television with audio description, from Audio Vault
+  (audiovault.net): the sound with the description in it, no picture.
+  Type a title in Search Audio Vault and press Enter. Enter on a film
+  or a season downloads it into the Described Movies folder in your
+  home folder; Enter on a television programme opens its seasons, and
+  Backspace goes back. Downloading needs a free Audio Vault account:
+  sign in once at the top of the page. You are told when a download
+  starts and when it is done; How far is the download says where it
+  has got to. Download, and play when it is here starts it by itself
+  once it has arrived. Newly added lists what Audio Vault got most
+  lately. With the search box empty, the list is what you have
+  downloaded. Enter carries on from where you stopped, as with a book,
+  and Delete removes it from this computer.
+
+Films and Videos:
+  Alt+J opens your Videos folder. Enter opens a folder or plays a film's
+  sound from where you stopped. Backspace goes back one folder.
+  A film's row says its length and whether a track is marked as audio
+  description. That track plays first. Control+J or Next sound track
+  changes the sound while the film plays. Your choice stays with that file.
+
 CD:
   Put an audio CD in the drive and go to the CD category. The track
   names come from MusicBrainz, the free music database; Type the names
@@ -159,7 +194,8 @@ Sleep timer:
 Players:
   mpv plays most things. VLC plays CDs, and is tried by itself when mpv
   can't play something. To use VLC for everything, tick Play
-  Everything with VLC in the Media menu.
+  Everything with VLC in the Media menu. Films and Videos uses mpv
+  to choose and change sound tracks.
 
 Podcasts:
   Podcast Search looks in Apple Podcasts, gpodder.net and fyyd, or one
@@ -735,18 +771,20 @@ def scan_library():
     return songs
 
 
-def list_audiobooks():
+def list_audiobooks(top=None):
     """Each folder in ~/Audiobooks is one book, its files in order; a file
-    on its own there is a book too."""
+    on its own there is a book too. (With top, another folder is read the
+    same way: the Described Movies folder.)"""
+    top = top or AUDIOBOOK_DIR
     books = []
     try:
-        names = sorted(os.listdir(AUDIOBOOK_DIR), key=natural)
+        names = sorted(os.listdir(top), key=natural)
     except OSError:
         return books
     for name in names:
         if name.startswith("."):
             continue
-        path = os.path.join(AUDIOBOOK_DIR, name)
+        path = os.path.join(top, name)
         if os.path.isdir(path):
             files = sorted(audio_files(path), key=lambda p: natural(os.path.relpath(p, path)))
             title = name
@@ -761,6 +799,494 @@ def list_audiobooks():
     for b in books:
         b["lengths"] = [tags.get(f, {}).get("length", 0) for f in b["files"]]
     return books
+
+
+# ---------- bookmarks, sound outputs, and the keyboard's music keys ----------
+
+BOOKMARKS = os.path.join(CONFIG_DIR, "bookmarks.json")
+# What "Even Out Loud and Quiet" gives mpv: its filter that brings quiet
+# speech up and loud bangs down, set gently so the sound doesn't pump.
+LEVEL_FILTER = "dynaudnorm=g=11:p=0.85:m=12"
+
+
+def sound_outputs():
+    """[(name, what it is called)] for each sound output there is now
+    (speakers, a headset, a monitor): what the sound system itself lists."""
+    try:
+        out = subprocess.run(["pactl", "-f", "json", "list", "sinks"], capture_output=True,
+                             text=True, timeout=5).stdout
+        found = [(s["name"], s.get("description") or s["name"])
+                 for s in json.loads(out) if isinstance(s, dict) and s.get("name")]
+    except (OSError, ValueError, subprocess.TimeoutExpired, TypeError, KeyError):
+        found = []
+    return found
+
+
+# The keyboard's music keys (Play, Pause, Next, Previous) reach a program
+# through a standard called MPRIS: the program offers these calls on the
+# session's message bus, and the desktop's keys (playerctl, in Sona's
+# keys) call them. Sona Media Center did not offer them, so the keys
+# worked VLC and Spotify but not this program.
+MPRIS_NAME = "org.mpris.MediaPlayer2.sona_media_center"
+MPRIS_PATH = "/org/mpris/MediaPlayer2"
+MPRIS_XML = """
+<node>
+  <interface name="org.mpris.MediaPlayer2">
+    <method name="Raise"/>
+    <method name="Quit"/>
+    <property name="CanQuit" type="b" access="read"/>
+    <property name="CanRaise" type="b" access="read"/>
+    <property name="HasTrackList" type="b" access="read"/>
+    <property name="Identity" type="s" access="read"/>
+    <property name="DesktopEntry" type="s" access="read"/>
+    <property name="SupportedUriSchemes" type="as" access="read"/>
+    <property name="SupportedMimeTypes" type="as" access="read"/>
+  </interface>
+  <interface name="org.mpris.MediaPlayer2.Player">
+    <method name="Next"/>
+    <method name="Previous"/>
+    <method name="Pause"/>
+    <method name="PlayPause"/>
+    <method name="Stop"/>
+    <method name="Play"/>
+    <method name="Seek"><arg type="x" direction="in"/></method>
+    <method name="SetPosition"><arg type="o" direction="in"/><arg type="x" direction="in"/></method>
+    <method name="OpenUri"><arg type="s" direction="in"/></method>
+    <signal name="Seeked"><arg type="x"/></signal>
+    <property name="PlaybackStatus" type="s" access="read"/>
+    <property name="Rate" type="d" access="read"/>
+    <property name="Metadata" type="a{sv}" access="read"/>
+    <property name="Volume" type="d" access="read"/>
+    <property name="Position" type="x" access="read"/>
+    <property name="MinimumRate" type="d" access="read"/>
+    <property name="MaximumRate" type="d" access="read"/>
+    <property name="CanGoNext" type="b" access="read"/>
+    <property name="CanGoPrevious" type="b" access="read"/>
+    <property name="CanPlay" type="b" access="read"/>
+    <property name="CanPause" type="b" access="read"/>
+    <property name="CanSeek" type="b" access="read"/>
+    <property name="CanControl" type="b" access="read"/>
+  </interface>
+</node>
+"""
+
+
+# ---------- Audio Vault: films and television with audio description ----------
+#
+# Audio Vault (audiovault.net) keeps the sound of films and television
+# programmes with the audio description mixed in. There is no picture,
+# which is just what a blind person wants to play. It is run by volunteers
+# for blind people; downloading needs a free account of your own there.
+#
+# How the site works (the same as Kevin's StreamerBot found, whose Audio
+# Vault part this follows): searching is /movies?search=WORDS and
+# /shows?search=WORDS, plain pages with a table of number, name and a
+# link to /download/NUMBER, and needs no sign in. A television programme
+# is not one line: each season is a line of its own. Signing in is a form
+# at /login with a hidden "_token". A download asked for while signed out
+# is sent to /login. What comes down is one sound file, or a zip of them.
+
+DESCRIBED_DIR = os.path.expanduser("~/Described Movies")
+AUDIOVAULT = "https://audiovault.net"
+AUDIOVAULT_ACCOUNT = os.path.join(CONFIG_DIR, "audiovault.json")
+AUDIOVAULT_COOKIES = os.path.join(CONFIG_DIR, "audiovault-cookies.txt")
+# Nothing bigger than this is taken: a whole season can be some gigabytes,
+# but not this many.
+AUDIOVAULT_MOST = 12 * 1024 ** 3
+AV_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/130.0 Safari/537.36")
+# "Family Guy - Season 01 (1999)" and "Doctor Who - Season 3 (2007) [TTS]".
+AV_SEASON = re.compile(r"^(?P<show>.+?)\s+-\s+Season\s+(?P<number>\d+)\b(?P<rest>.*)$", re.I)
+# "Family Guy S09E09 Road to the North Pole Pt 2": one episode by itself.
+AV_EPISODE = re.compile(r"^(?P<show>.+?)\s+S(?P<season>\d+)\s*E(?P<episode>\d+)\b(?P<rest>.*)$",
+                        re.I)
+AV_TAG = re.compile(r"\[([^\]]+)\]")
+AV_LINK = re.compile(r"/download/(\d+)/?$")
+
+
+class AudioVaultError(Exception):
+    """Something Audio Vault could not do, in words to say as they are."""
+
+
+class AudioVaultSignIn(AudioVaultError):
+    """It wants a sign in, or would not take the one it was given."""
+
+
+class AudioVaultStopped(Exception):
+    """The download was stopped by the person."""
+
+
+def av_listing(page):
+    """[(number, name)] of what can be downloaded on one of Audio Vault's
+    list pages."""
+    from html.parser import HTMLParser
+
+    class Table(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.rows, self.cells, self.links, self.text = [], None, [], None
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "tr":
+                self.cells, self.links = [], []
+            elif tag in ("td", "th") and self.cells is not None:
+                self.text = []
+            elif tag == "a" and self.cells is not None:
+                href = dict(attrs).get("href")
+                if href:
+                    self.links.append(href)
+
+        def handle_endtag(self, tag):
+            if tag in ("td", "th") and self.text is not None and self.cells is not None:
+                self.cells.append(" ".join("".join(self.text).split()))
+                self.text = None
+            elif tag == "tr" and self.cells is not None:
+                self.rows.append((self.cells, self.links))
+                self.cells = None
+
+        def handle_data(self, data):
+            if self.text is not None:
+                self.text.append(data)
+
+    table = Table()
+    table.feed(page)
+    found = []
+    for cells, links in table.rows:
+        number = None
+        for link in links:
+            m = AV_LINK.search(urllib.parse.urlparse(link).path)
+            if m:
+                number = int(m.group(1))
+                break
+        if number is None or len(cells) < 2 or not cells[1].strip():
+            continue
+        found.append((number, cells[1].strip()))
+    return found
+
+
+def av_spoken(name):
+    """A name as it should be heard: what stands in square brackets comes
+    out of them (brackets are read aloud or dropped, depending on the
+    screen reader's punctuation setting), and "TTS" is said in words."""
+    tags = [t.strip() for t in AV_TAG.findall(name)]
+    base = " ".join(AV_TAG.sub(" ", name).split())
+    words = ["described by a computer voice" if t.upper() == "TTS" else t for t in tags if t]
+    return ", ".join([base] + words) if words else base
+
+
+def av_group(movies, shows):
+    """The lines of a search: each film, and each television programme
+    once, with its seasons inside it."""
+    items = [{"name": av_spoken(name), "kind": "movie", "id": number, "about": "film"}
+             for number, name in movies]
+    by_show = {}
+    for number, name in shows:
+        m = AV_SEASON.match(name)
+        if m:
+            show = " ".join(m.group("show").split())
+            order = int(m.group("number"))
+            label = f"Season {order}"
+            rest = av_spoken(m.group("rest")).strip(" ,")
+            if rest:
+                label += " " + rest
+        elif AV_EPISODE.match(name):
+            m = AV_EPISODE.match(name)
+            show = " ".join(m.group("show").split())
+            order = int(m.group("season"))
+            label = f"Season {order}, episode {int(m.group('episode'))}"
+            rest = av_spoken(m.group("rest")).strip(" ,-")
+            if rest:
+                label += ": " + rest
+        else:
+            # Listed with no season at all: a programme with one line.
+            show, order, label = name, 1, av_spoken(name)
+        key = show.lower()
+        if key not in by_show:
+            by_show[key] = {"name": av_spoken(show), "kind": "show", "seasons": []}
+            items.append(by_show[key])
+        by_show[key]["seasons"].append({
+            "name": label, "kind": "season", "id": number, "order": (order, number),
+            # What its folder is called once it is downloaded.
+            "title": f"{av_spoken(show)}, {label}"})
+    for show in by_show.values():
+        show["seasons"].sort(key=lambda s: s["order"])
+        n = len(show["seasons"])
+        show["about"] = f"television, {n} season{'s' * (n != 1)} or episode{'s' * (n != 1)}"
+    return items
+
+
+def av_account():
+    """(email address, password) saved for Audio Vault, or None."""
+    data = load_json(AUDIOVAULT_ACCOUNT, {})
+    if isinstance(data, dict) and data.get("email") and data.get("password"):
+        return str(data["email"]), str(data["password"])
+    return None
+
+
+def av_private(path):
+    """Make a file that only you can read, empty, ready to be written."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+    os.chmod(path, 0o600)
+
+
+def av_save_account(email, password):
+    """Keep the Audio Vault sign in, readable only by you (as the Pandora
+    one is kept)."""
+    av_private(AUDIOVAULT_ACCOUNT + ".new")
+    with open(AUDIOVAULT_ACCOUNT + ".new", "w") as f:
+        json.dump({"email": email, "password": password}, f)
+        f.write("\n")
+    os.replace(AUDIOVAULT_ACCOUNT + ".new", AUDIOVAULT_ACCOUNT)
+
+
+def av_forget():
+    for path in (AUDIOVAULT_ACCOUNT, AUDIOVAULT_COOKIES):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+class AudioVault:
+    """Talks to audiovault.net: search, sign in, download. The sign in is
+    remembered between runs (its cookies, in a file only you can read)."""
+
+    def __init__(self):
+        import http.cookiejar
+        # (Another address can be given for testing.)
+        self.base = (os.environ.get("SONA_AUDIOVAULT_URL") or AUDIOVAULT).rstrip("/")
+        self.jar = http.cookiejar.LWPCookieJar(AUDIOVAULT_COOKIES)
+        try:
+            self.jar.load(ignore_discard=True, ignore_expires=True)
+        except (OSError, http.cookiejar.LoadError):
+            pass
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.jar))
+
+    def open(self, path, data=None, timeout=30, missing=None):
+        body = urllib.parse.urlencode(data).encode() if data is not None else None
+        req = urllib.request.Request(self.base + path, data=body,
+                                     headers={"User-Agent": AV_AGENT})
+        try:
+            return self.opener.open(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and missing:
+                raise AudioVaultError(missing) from e
+            raise AudioVaultError(f"Audio Vault answered with an error, number {e.code}. "
+                                  "Try again later.") from e
+        except (urllib.error.URLError, OSError) as e:
+            raise AudioVaultError("Audio Vault could not be reached. Check the internet "
+                                  "connection and try again.") from e
+
+    def keep(self):
+        try:
+            if not os.path.exists(AUDIOVAULT_COOKIES):
+                av_private(AUDIOVAULT_COOKIES)
+            self.jar.save(ignore_discard=True, ignore_expires=True)
+            os.chmod(AUDIOVAULT_COOKIES, 0o600)
+        except OSError:
+            pass    # then it signs in again next time
+
+    @staticmethod
+    def at_sign_in(reply):
+        return urllib.parse.urlparse(reply.geturl()).path.rstrip("/").endswith("/login")
+
+    def sign_in(self, email, password):
+        with self.open("/login") as reply:
+            page = reply.read(2_000_000).decode("utf-8", "replace")
+        token = re.search(r'name="_token"\s+value="([^"]+)"', page)
+        if not token:
+            raise AudioVaultError("Audio Vault's sign-in page did not load. Try again later.")
+        with self.open("/login", {"_token": token.group(1), "email": email,
+                                  "password": password, "remember": "on"}) as reply:
+            if self.at_sign_in(reply):
+                raise AudioVaultSignIn("Audio Vault did not accept that email address "
+                                       "and password.")
+        self.keep()
+
+    def search(self, words):
+        found = {}
+        for listing in ("movies", "shows"):
+            query = urllib.parse.urlencode({"search": words})
+            with self.open(f"/{listing}?{query}") as reply:
+                found[listing] = av_listing(reply.read(20_000_000).decode("utf-8", "replace"))
+        return av_group(found["movies"], found["shows"])
+
+    def newest(self):
+        """What was added to Audio Vault most lately, newest first: its
+        front page lists them."""
+        with self.open("/") as reply:
+            entries = av_listing(reply.read(20_000_000).decode("utf-8", "replace"))
+        shows = [e for e in entries if AV_SEASON.match(e[1]) or AV_EPISODE.match(e[1])]
+        return av_group([e for e in entries if e not in shows], shows)
+
+    def download(self, number, folder, progress, should_stop):
+        """Fetch one film or season into folder, under a hidden name.
+        Returns (where it is, the name Audio Vault gave it). progress(done,
+        total) is called as it comes; total is 0 when Audio Vault doesn't
+        say. should_stop() true ends it."""
+        missing = "Audio Vault no longer has that one."
+        reply = self.open(f"/download/{number}", timeout=120, missing=missing)
+        if self.at_sign_in(reply):
+            reply.close()
+            account = av_account()
+            if not account:
+                raise AudioVaultSignIn("Sign in to Audio Vault first.")
+            self.sign_in(*account)
+            reply = self.open(f"/download/{number}", timeout=120, missing=missing)
+            if self.at_sign_in(reply):
+                reply.close()
+                raise AudioVaultSignIn("Audio Vault did not accept the sign in. "
+                                       "Sign out and sign in again.")
+        with reply:
+            kind = (reply.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if kind.startswith("text/html"):
+                raise AudioVaultError("Audio Vault sent a web page where the sound should "
+                                      "be. Try again later.")
+            try:
+                total = int(reply.headers.get("Content-Length") or 0)
+            except ValueError:
+                total = 0
+            if total > AUDIOVAULT_MOST:
+                raise AudioVaultError("That download is bigger than Sona Media Center "
+                                      "takes (12 gigabytes).")
+            # Twice its size is asked for: a zip is unpacked beside itself.
+            if total and shutil.disk_usage(folder).free < total * 2 + 200 * 1024 ** 2:
+                raise AudioVaultError("There is not enough room on the disk for it.")
+            name = av_file_name(reply, kind, number)
+            part = os.path.join(folder, f".downloading-{number}")
+            done = 0
+            try:
+                with open(part, "wb") as out:
+                    while True:
+                        if should_stop():
+                            raise AudioVaultStopped()
+                        chunk = reply.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        done += len(chunk)
+                        if done > AUDIOVAULT_MOST:
+                            raise AudioVaultError("That download is bigger than Sona Media "
+                                                  "Center takes (12 gigabytes).")
+                        out.write(chunk)
+                        progress(done, total)
+                if total and done < total:
+                    raise AudioVaultError("The download broke off part way. Try again.")
+            except OSError as e:
+                av_remove(part)
+                raise AudioVaultError("The download broke off: "
+                                      f"{e.strerror or e}. Try again.") from e
+            except BaseException:
+                av_remove(part)
+                raise
+        return part, name
+
+
+def av_remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+AV_KINDS = {"application/zip": ".zip", "application/x-zip-compressed": ".zip",
+            "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/mp4": ".m4a",
+            "audio/x-m4a": ".m4a", "audio/aac": ".aac", "audio/ogg": ".ogg",
+            "audio/flac": ".flac", "audio/wav": ".wav", "audio/x-wav": ".wav"}
+
+
+def av_file_name(reply, kind, number):
+    """The name Audio Vault gives the file it sends, made safe; its ending
+    says whether it is sound or a zip."""
+    said = reply.headers.get("Content-Disposition") or ""
+    m = re.search(r"filename\*\s*=\s*[^']*''([^;]+)", said, re.I)
+    name = urllib.parse.unquote(m.group(1)) if m else ""
+    if not name:
+        m = re.search(r'filename\s*=\s*"?([^";]+)"?', said, re.I)
+        name = m.group(1).strip() if m else ""
+    if not name:
+        name = os.path.basename(urllib.parse.unquote(urllib.parse.urlparse(reply.geturl()).path))
+    name = safe_name(os.path.basename(name.replace("\\", "/")) or f"audiovault-{number}")
+    if not os.path.splitext(name)[1]:
+        name += AV_KINDS.get(kind, "")
+    return name
+
+
+def av_free_path(path):
+    stem, ending = os.path.splitext(path)
+    n = 2
+    while os.path.lexists(path):
+        path = f"{stem} {n}{ending}"
+        n += 1
+    return path
+
+
+def av_keep(part, name, title, folder):
+    """Put a finished download in the Described Movies folder under its
+    title: one sound file as it is, a zip unpacked into a folder of its
+    own. Returns where it is now. A zip comes from the internet, so it is
+    looked through whole before anything is written: nothing in it may
+    point outside its folder, only its sound files are taken, and it may
+    not unpack to more than the disk has room for."""
+    import zipfile
+    try:
+        if zipfile.is_zipfile(part):
+            with zipfile.ZipFile(part) as archive:
+                members, total = [], 0
+                for info in archive.infolist():
+                    if info.is_dir():
+                        continue
+                    inner = info.filename.replace("\\", "/")
+                    if (inner.startswith("/") or re.match(r"^[A-Za-z]:", inner)
+                            or ".." in inner.split("/")):
+                        raise AudioVaultError("Audio Vault sent a zip file that is not "
+                                              "safe to open.")
+                    if os.path.splitext(inner)[1].lower() not in AUDIO_TYPES:
+                        continue
+                    total += info.file_size
+                    members.append(info)
+                if not members:
+                    raise AudioVaultError("Audio Vault sent a zip file with no sound in it.")
+                if total > AUDIOVAULT_MOST or total > shutil.disk_usage(folder).free:
+                    raise AudioVaultError("There is not enough room on the disk to "
+                                          "unpack it.")
+                dest = av_free_path(os.path.join(folder, safe_name(title)))
+                os.makedirs(dest)
+                try:
+                    for info in sorted(members, key=lambda i: natural(i.filename)):
+                        base = safe_name(os.path.basename(info.filename.replace("\\", "/")))
+                        target = av_free_path(os.path.join(dest, base))
+                        with archive.open(info) as source, open(target, "wb") as out:
+                            written = 0
+                            while True:
+                                chunk = source.read(1024 * 1024)
+                                if not chunk:
+                                    break
+                                written += len(chunk)
+                                # (A zip can lie about how big a file in it is.)
+                                if written > info.file_size + 1024 * 1024:
+                                    raise AudioVaultError("Audio Vault sent a zip file "
+                                                          "that is not safe to open.")
+                                out.write(chunk)
+                except BaseException:
+                    shutil.rmtree(dest, ignore_errors=True)
+                    raise
+            return dest
+        ending = os.path.splitext(name)[1].lower()
+        if ending in AUDIO_TYPES:
+            dest = av_free_path(os.path.join(folder, safe_name(title) + ending))
+            os.replace(part, dest)
+            return dest
+        raise AudioVaultError("Audio Vault sent something that is neither sound nor a "
+                              "zip file.")
+    except zipfile.BadZipFile as e:
+        raise AudioVaultError("Audio Vault sent a zip file that can't be opened.") from e
+    except OSError as e:
+        raise AudioVaultError(f"It could not be put in the Described Movies folder: "
+                              f"{e.strerror or e}.") from e
+    finally:
+        av_remove(part)
 
 
 def cd_device():
@@ -1113,6 +1639,303 @@ except (ImportError, OSError, AttributeError):
     _PRCTL = None
 
 
+# ---------- Films and Videos: the video files a person already has ----------
+#
+# The Videos folder is listed as it is, one folder at a time. What plays
+# is a film's sound: mpv is told which of the file's sound tracks to play,
+# and the one with audio description is chosen by itself.
+#
+# How a description track is marked in real files. ffprobe shows all of
+# these; mpv's own list of tracks leaves out an MP4's handler name.
+#   - A flag. Matroska (.mkv) has a "visual impaired" flag for a track, an
+#     MP4 can give a track the kind "description", and a recording from
+#     television (.ts) can call a track "visual impaired commentary".
+#     ffprobe gives all three as the disposition "visual_impaired".
+#   - Only a name. Many files have no flag, and say it in the track's
+#     title: "Audio Description", "English AD", "Descriptive Audio",
+#     "DVS", "Audiodeskription". An MP4 often keeps that name in
+#     "handler_name".
+#   - The language. British television gives the description track the
+#     language "nar" (narration), French television "qad".
+# Some television recordings carry the describer's voice alone, for the
+# receiver to mix with the film's sound; ffprobe marks those "dependent".
+# Alone they would be a voice with no film, so they are left out here.
+
+VIDEO_TYPES = {".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".mpg", ".mpeg", ".ts",
+               ".m2ts", ".mts", ".wmv", ".flv", ".ogv", ".vob", ".divx", ".3gp", ".asf"}
+# How long each video is and what sound tracks it has, kept so a folder is
+# only probed again when a file changes.
+VIDEO_CACHE = os.path.join(CACHE_DIR, "videos.json")
+# Raised when what is kept about a file changes, so that every file is
+# asked about again.
+VIDEO_KNOWS = 2
+VIDEO_CACHE_LOCK = threading.Lock()
+# A separate mpv reply from those that report where playback has reached.
+VIDEO_TRACK_REQUEST = 9
+# The sound track someone chose for a file with Next sound track.
+VIDEO_CHOICES = os.path.join(CONFIG_DIR, "videos.json")
+# The codes files give a track's language (two letters, or three, and some
+# languages have two spellings of the three), with the name to say.
+VIDEO_LANGUAGES = {
+    "English": "en eng", "French": "fr fre fra", "German": "de ger deu",
+    "Spanish": "es spa", "Italian": "it ita", "Portuguese": "pt por",
+    "Dutch": "nl dut nld", "Swedish": "sv swe", "Norwegian": "no nor nb nob nn nno",
+    "Danish": "da dan", "Finnish": "fi fin", "Icelandic": "is ice isl",
+    "Polish": "pl pol", "Czech": "cs cze ces", "Slovak": "sk slo slk",
+    "Hungarian": "hu hun", "Romanian": "ro rum ron", "Bulgarian": "bg bul",
+    "Croatian": "hr hrv", "Serbian": "sr srp", "Slovenian": "sl slv",
+    "Greek": "el gre ell", "Turkish": "tr tur", "Russian": "ru rus",
+    "Ukrainian": "uk ukr", "Estonian": "et est", "Latvian": "lv lav",
+    "Lithuanian": "lt lit", "Welsh": "cy wel cym", "Irish": "ga gle",
+    "Scottish Gaelic": "gd gla", "Catalan": "ca cat", "Basque": "eu baq eus",
+    "Galician": "gl glg", "Arabic": "ar ara", "Hebrew": "he heb",
+    "Persian": "fa per fas", "Hindi": "hi hin", "Urdu": "ur urd", "Bengali": "bn ben",
+    "Tamil": "ta tam", "Telugu": "te tel", "Punjabi": "pa pan",
+    "Chinese": "zh chi zho", "Mandarin": "cmn", "Cantonese": "yue",
+    "Japanese": "ja jpn", "Korean": "ko kor", "Thai": "th tha", "Vietnamese": "vi vie",
+    "Indonesian": "id ind", "Malay": "ms may msa", "Filipino": "tl tgl fil",
+    "Afrikaans": "af afr", "Swahili": "sw swa", "Latin": "la lat",
+}
+VIDEO_LANGUAGE_OF = {code: name for name, codes in VIDEO_LANGUAGES.items()
+                     for code in codes.split()}
+# Codes that are not a language to say: none given, several, no speech,
+# "the original language", and the two that mean audio description.
+VIDEO_NO_LANGUAGE = {"", "und", "unk", "mis", "mul", "zxx", "qaa", "nar", "qad"}
+# A track's name that means audio description, in English and in the
+# languages films most often come in: "Audio Description", "Descriptive
+# Audio", "Described Video", "Audiodeskription", "Audiodescripción",
+# "DVS", "for the visually impaired", "Hörfilm", "Syntolkning".
+VIDEO_DESCRIBED = re.compile(
+    r"\b(?:audio[\s._-]*)?des(?:cription|criptive|cribed|kription|cripción)\b"
+    r"|\bdvs\b|visual(ly)?[\s._-]*impair"
+    r"|vision[\s._-]*impair|for the blind\b|sehbehindert|malvoyant|h[öo]rfilm|syns?tolk"
+    r"|kuvailutulk", re.I)
+# "AD" as a separate word: "English AD", "[AD]", "AD 5.1". Not the
+# letters inside a word.
+VIDEO_AD = re.compile(r"(?<![^\W_])AD(?![^\W_])", re.I)
+VIDEO_COMMENTARY = re.compile(r"comment|kommentar", re.I)
+# What an MP4 has for a handler name when nobody gave the track a name:
+# the name of the program that wrote the file.
+VIDEO_HANDLER = re.compile(r"handler|core media|gpac|l-smash|mainconcept|bento4|iso ?media"
+                           r"|lavf|libav", re.I)
+
+
+def video_dir():
+    return user_dir("VIDEOS", "~/Videos")
+
+
+def video_language(code):
+    """The name of a language from its code in a file ("eng", "fr",
+    "en-US") or in LANG ("en_US.UTF-8"). "" when the file doesn't say; a
+    code not in the list is given back as it is."""
+    code = re.split(r"[-_.@]", str(code or "").strip().lower())[0]
+    if code in VIDEO_NO_LANGUAGE:
+        return ""
+    return VIDEO_LANGUAGE_OF.get(code, code)
+
+
+def video_tracks(streams):
+    """The sound tracks to choose from, out of what ffprobe says of a
+    file's streams: [{"number", "language", "name", "sound", "described",
+    "flagged", "commentary", "first"}]. number counts sound tracks from 1.
+    index is ffprobe's stream index, used to find this track in mpv."""
+    tracks, number = [], 0
+    for index, s in enumerate(streams):
+        if not isinstance(s, dict) or s.get("codec_type") != "audio":
+            continue
+        number += 1
+        flags = s.get("disposition") if isinstance(s.get("disposition"), dict) else {}
+        flags = {key for key, value in flags.items() if value in (1, "1")}
+        tags = s.get("tags") if isinstance(s.get("tags"), dict) else {}
+        tags = {str(k).lower(): str(v).strip() for k, v in tags.items()}
+        if "dependent" in flags:
+            continue    # the describer's voice alone: see above
+        name = tags.get("title") or tags.get("name") or ""
+        handler = tags.get("handler_name") or ""
+        code = tags.get("language", "").lower()
+        flagged = bool(flags & {"visual_impaired", "descriptions"})
+        named = any(VIDEO_DESCRIBED.search(text) or VIDEO_AD.search(text)
+                    for text in (name, handler))
+        if not name and not VIDEO_HANDLER.search(handler):
+            name = handler
+        tracks.append({
+            "number": number, "index": s.get("index", index),
+            "language": video_language(code), "name": name,
+            "sound": {1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"}.get(s.get("channels"), ""),
+            "described": flagged or named or code in ("nar", "qad"), "flagged": flagged,
+            "commentary": bool("comment" in flags or VIDEO_COMMENTARY.search(name)),
+            "first": "default" in flags})
+    return tracks
+
+
+def video_probe(path):
+    """What ffprobe says of a video file: {"length": in seconds, "tracks":
+    its sound tracks}. Raises
+    FileNotFoundError when ffprobe isn't installed, and another OSError
+    when the file can't be read as a video."""
+    try:
+        done = subprocess.run(
+            ["ffprobe", "-v", "error", "-print_format", "json", "-show_entries",
+             "format=duration:stream=index,codec_type,channels:stream_tags:stream_disposition",
+             "-protocol_whitelist", "file", "-i", path],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired as e:
+        raise OSError("ffprobe took too long over it") from e
+    try:
+        data = json.loads(done.stdout) if done.returncode == 0 else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("streams"), list):
+        raise OSError("ffprobe couldn't read it")
+    form = data.get("format") if isinstance(data.get("format"), dict) else {}
+    streams = [s for s in data["streams"] if isinstance(s, dict)]
+    return {"length": seconds(str(form.get("duration") or "")), "tracks": video_tracks(streams)}
+
+
+def video_pick(tracks, language=None):
+    """The number of the sound track with audio description, or None when
+    the file has none. With several: the one in the person's own language
+    (language, or what LANG says), a flagged one before one that only has
+    the name, the first."""
+    if language is None:
+        language = (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES")
+                    or os.environ.get("LANG") or "")
+    own = video_language(language)
+    described = [t for t in tracks if t["described"]]
+    described.sort(key=lambda t: (not (own and t["language"] == own), not t["flagged"],
+                                  t["number"]))
+    return described[0]["number"] if described else None
+
+
+def video_first(tracks):
+    """The number of the sound track to play when none is described: the
+    one the file calls its first choice, and a commentary only when there
+    is nothing else."""
+    for want in (lambda t: t["first"] and not t["commentary"],
+                 lambda t: not t["commentary"], lambda t: True):
+        for t in tracks:
+            if want(t):
+                return t["number"]
+    return None
+
+
+def video_label(track):
+    """A sound track in words: "English, audio description", "French,
+    Director's commentary", "English, 5.1"."""
+    if track["described"]:
+        more = "audio description"
+    elif track["name"] and track["name"].lower() != track["language"].lower():
+        more = track["name"]
+    else:
+        more = track["sound"]
+    return ", ".join(x for x in (track["language"], more) if x)
+
+
+def video_says(tracks, number):
+    """Say which track plays even when a film has only one unnamed track."""
+    for place, track in enumerate(tracks, 1):
+        if track["number"] == number:
+            label = video_label(track)
+            return f"Sound track {place} of {len(tracks)}" + (f", {label}." if label else ".")
+    return ""
+
+
+def video_about(video, state):
+    bits = [how_long(video["length"]) if video.get("length") else "length unknown"]
+    if video.get("error"):
+        bits.append(video["error"])
+    elif not video["tracks"]:
+        bits.append("no playable sound track")
+    elif any(t["described"] for t in video["tracks"]):
+        bits.append("with audio description")
+    else:
+        bits.append("no track marked as audio description")
+    if state.get("finished"):
+        bits.append("finished")
+    elif state.get("pos"):
+        bits.append(f"stopped {how_long(state['pos'])} in")
+    return ", ".join(bits)
+
+
+def video_list(folder, cancelled=None):
+    """Read one level, so a slow disk needn't be searched to open a folder."""
+    with os.scandir(folder) as entries:
+        visible = sorted((e for e in entries if not e.name.startswith(".")),
+                         key=lambda e: natural(e.name))
+    folders, videos = [], []
+    cache = load_json(VIDEO_CACHE, {})
+    changes = {}
+    for entry in visible:
+        if cancelled is not None and cancelled.is_set():
+            return [], []
+        try:
+            if entry.is_dir():
+                folders.append({"name": entry.name, "path": entry.path, "kind": "folder",
+                                "about": "folder"})
+                continue
+            stem, extension = os.path.splitext(entry.name)
+            if extension.lower() not in VIDEO_TYPES or not entry.is_file():
+                continue
+            st = entry.stat()
+            stamp = [st.st_mtime_ns, st.st_size, VIDEO_KNOWS]
+        except OSError:
+            continue    # it disappeared while the folder was open
+        cached = cache.get(entry.path)
+        if (isinstance(cached, list) and len(cached) == 2 and cached[0] == stamp
+                and isinstance(cached[1], dict) and isinstance(cached[1].get("tracks"), list)):
+            info = cached[1]
+        else:
+            try:
+                info = video_probe(entry.path)
+                changes[entry.path] = [stamp, info]
+            except FileNotFoundError:
+                info = {"error": "install ffprobe to read the sound tracks"}
+            except OSError:
+                info = {"error": "couldn't read the sound tracks. Check that the file opens"}
+        videos.append(dict(info, name=stem, path=entry.path))
+    # Two folders may finish loading in either order after a quick Backspace.
+    # Merge just this scan's changes into the newest copy of the cache.
+    here = {v["path"] for v in videos}
+    gone = [path for path in cache if os.path.dirname(path) == folder and path not in here]
+    if changes or gone:
+        with VIDEO_CACHE_LOCK:
+            latest = load_json(VIDEO_CACHE, {})
+            for path in gone:
+                if latest.get(path) == cache[path]:
+                    latest.pop(path, None)
+            latest.update(changes)
+            try:
+                save_json(VIDEO_CACHE, latest)
+            except OSError:
+                pass    # the files can be read again next time
+    return folders, videos
+
+
+def video_available(tracks, playing_tracks):
+    """ffprobe counts all streams. mpv has its own IDs for sound tracks.
+    Match the file's stream indices, including when mpv skips a track."""
+    ids = {t["ff-index"]: t["id"] for t in playing_tracks
+           if t.get("type") == "audio" and not t.get("external") and not t.get("dependent")
+           and isinstance(t.get("ff-index"), int) and isinstance(t.get("id"), int)}
+    return [dict(t, aid=ids[t["index"]]) for t in tracks if t["index"] in ids]
+
+
+def video_choice(path):
+    """The sound track chosen for this file with Next sound track, or
+    None."""
+    chosen = load_json(VIDEO_CHOICES, {}).get("tracks")
+    number = chosen.get(path) if isinstance(chosen, dict) else None
+    return number if isinstance(number, int) else None
+
+
+def video_remember(path, number):
+    data = load_json(VIDEO_CHOICES, {})
+    if not isinstance(data.get("tracks"), dict):
+        data["tracks"] = {}
+    data["tracks"][path] = number
+    save_json(VIDEO_CHOICES, data)
+
+
 def die_with_us(parent=os.getpid()):
     """Run in each player just before it starts: the kernel ends the player
     when Sona Media Center ends, even if it crashes or is killed, so music
@@ -1191,7 +2014,7 @@ class Mpv:
             ["mpv", "--no-video", "--no-terminal", "--idle=no", "--really-quiet",
              f"--input-ipc-server={self.path}", f"--title={title}",
              f"--user-agent={AGENT}", f"--volume={int(volume)}", f"--start={int(start or 0)}",
-             f"--speed={self.rate:g}", *MPV_EXTRA, "--", url],
+             f"--speed={self.rate:g}", *extra, *MPV_EXTRA, "--", url],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True,
             preexec_fn=lambda: die_with_us(self.parent))
@@ -1202,10 +2025,13 @@ class Mpv:
     def connect(self):
         if self.proc.poll() is not None or self.stopping:
             return False
+        s = None
         try:
             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             s.connect(self.path)
         except OSError:
+            if s is not None:
+                s.close()
             self.tries += 1
             return self.tries < 100  # ten seconds
         s.setblocking(False)
@@ -1220,6 +2046,7 @@ class Mpv:
         self.send("observe_property", 5, "speed")
         self.send("observe_property", 6, "duration")
         self.send("observe_property", 7, "file-size")
+        self.on_event(self, "connected", None)
         # Where it is, asked every two seconds: watching it would send a
         # message many times a second.
         self.glib.timeout_add(2000, self.ask_position)
@@ -1235,13 +2062,15 @@ class Mpv:
             pass
         return True
 
-    def send(self, *command):
+    def send(self, *command, request_id=0):
         if self.sock is None:
-            return
+            return False
+        message = json.dumps({"command": list(command), "request_id": request_id}) + "\n"
         try:
-            self.sock.send((json.dumps({"command": list(command)}) + "\n").encode())
+            self.sock.sendall(message.encode())
+            return True
         except OSError:
-            pass
+            return False
 
     def readable(self, fd, cond):
         try:
@@ -1262,6 +2091,8 @@ class Mpv:
                 continue
             if msg.get("event") == "property-change":
                 self.changed(msg.get("name"), msg.get("data"))
+            elif msg.get("request_id") == VIDEO_TRACK_REQUEST:
+                self.on_event(self, "track-set", msg.get("error"))
             elif msg.get("request_id") == 7 and isinstance(msg.get("data"), (int, float)):
                 self.position = float(msg["data"])
             elif msg.get("request_id") == 8 and isinstance(msg.get("data"), (int, float)):
@@ -1292,6 +2123,8 @@ class Mpv:
             self.on_event(self, "speed", round(data, 2))
         elif name == "duration" and isinstance(data, (int, float)):
             self.duration = float(data)
+        elif name == "track-list" and data:
+            self.on_event(self, "tracks", data)
         elif name == "file-size" and isinstance(data, (int, float)):
             self.size = float(data)
 
@@ -1835,7 +2668,7 @@ def nm(text):
 def run_gui():
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk, Gdk, GLib
+    from gi.repository import GLib, Gdk, Gio, Gtk
 
     def plain(event):
         return not event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK)
@@ -1928,6 +2761,9 @@ def run_gui():
             self.say_songs_item = Gtk.CheckMenuItem.new_with_mnemonic("_Say Each New Song")
             self.say_songs_item.set_active(self.prefs.get("say_songs", True))
             self.say_songs_item.connect("toggled", self.on_say_songs)
+            self.level_item = Gtk.CheckMenuItem.new_with_mnemonic("_Even Out Loud and Quiet")
+            self.level_item.set_active(bool(self.prefs.get("level")))
+            self.level_item.connect("toggled", self.on_level)
             menubar.append(self.make_menu("_Now Playing", accel, [
                 ("_Pause or Resume", self.pause, "<Control>p"),
                 ("_Stop", self.stop, "<Control>s"),
@@ -1941,8 +2777,13 @@ def run_gui():
                 ("Slo_wer (Podcasts)", lambda: self.speed(-0.1), "<Control><Shift>Down"),
                 (None, None, None),
                 ("_Next Track or Song", self.next_song, "<Control>n"),
+                ("Next Sound Track (Films and Videos)", self.video_next_track, "<Control>j"),
                 ("Pre_vious Track", self.previous_song, "<Control>b"),
                 ("Sleep _Timer...", self.sleep_timer, "<Control>t"),
+                ("Book_mark This Place", self.bookmark_add, "<Control>m"),
+                ("_Go to a Bookmark...", self.bookmark_list, "<Control>g"),
+                (self.level_item, None, None),
+                ("Sound _Output...", self.choose_output, None),
                 ("_Like This Song (Pandora)", self.like, "<Control>l"),
                 ("Dis_like This Song (Pandora)", self.dislike, "<Control>k"),
                 ("_Tired of This Song (Pandora)", self.tired, None),
@@ -1966,6 +2807,7 @@ def run_gui():
             vbox.pack_start(hbox, True, True, 0)
 
             self.build_favorites()
+            self.build_continue()
             self.build_iheart()
             self.build_tunein()
             self.build_browse()
@@ -1976,6 +2818,8 @@ def run_gui():
             self.build_youtube()
             self.build_library()
             self.build_audiobooks()
+            self.build_described()
+            self.build_videos()
             self.build_cd()
             self.build_log()
 
@@ -2002,6 +2846,8 @@ def run_gui():
 
             self.connect("key-press-event", self.on_window_key)
             self.connect("destroy", self.on_destroy)
+            self.music_keys_start()
+            self.use_output()
             self.refresh_favorites()
             # Filled now, like Favorites: the page itself only does its
             # work once you have stayed on it for a moment.
@@ -2370,7 +3216,8 @@ def run_gui():
                     "pandora": self.pd_list, "podcasts": self.pc_list,
                     "episodes": self.ep_list, "podsearch": self.ps_list,
                     "youtube": self.yt_list, "music": self.lib_list, "audiobooks": self.ab_list,
-                    "cd": self.cd_list}.get(self.current_id())
+                    "described": self.dm_list, "continue": self.cl_list,
+                    "videos": self.vid_list, "cd": self.cd_list}.get(self.current_id())
 
         def selected_item(self):
             lb = self.page_list()
@@ -2503,7 +3350,8 @@ def run_gui():
             if self.current_id() in ("podcasts", "episodes", "podsearch"):
                 self.say("Podcasts aren't kept in Favorites. Subscribe to them instead.")
                 return
-            if self.current_id() in ("music", "audiobooks", "cd", "youtube"):
+            if self.current_id() in ("music", "audiobooks", "described", "continue", "videos",
+                                     "cd", "youtube"):
                 self.say("Favorites are for radio stations.")
                 return
             item = self.selected_item()
@@ -2585,6 +3433,14 @@ def run_gui():
             if page == "audiobooks":
                 self.book_play()
                 return
+            if page == "videos":
+                return self.videos_enter()
+            if page == "described":
+                self.described_enter()
+                return
+            if page == "continue":
+                self.continue_play()
+                return
             if page == "cd":
                 self.cd_play()
                 return
@@ -2653,21 +3509,28 @@ def run_gui():
             use_vlc = vlc or self.prefs.get("use_vlc") or not shutil.which("mpv")
             if use_vlc and not shutil.which("vlc"):
                 use_vlc = False
-            # Only mpv can ask yt-dlp for a YouTube video's sound.
-            youtube = (playing or {}).get("service") == "youtube"
-            if youtube:
+            # YouTube needs yt-dlp. Local films use mpv's sound track controls.
+            service = (playing or {}).get("service")
+            mpv_only = service in ("youtube", "video")
+            if mpv_only:
                 use_vlc = False
             kind = Vlc if use_vlc else Mpv
             self.playing = playing
             self.now = None
             self.asked = None
-            self.player = kind(GLib, source, title, self.on_mpv, start=start,
+            self.is_paused = False
+            if not use_vlc:
+                extra = tuple(extra) + self.player_extras()
+            on_event = self.video_event if service == "video" else self.on_mpv
+            self.player = kind(GLib, source, title, on_event, start=start,
                                volume=self.prefs.get("volume", 80), extra=extra,
                                speed=self.rate)
-            self.player.retry = None if use_vlc or youtube else (
+            self.player.retry = None if use_vlc or mpv_only else (
                 source, title, playing, start, extra)
 
         def on_mpv(self, player, kind, data):
+            if kind == "paused" and player is self.player:
+                self.is_paused = bool(data)     # for the keyboard's music keys
             if kind == "finished":
                 if player is self.player:
                     self.finished(self.playing)
@@ -2694,7 +3557,7 @@ def run_gui():
                     # It had begun, and stopped part way: an episode or a
                     # book carries on from here next time.
                     self.keep_position()
-                    if service in ("podcast", "audiobook"):
+                    if service in ("podcast", "audiobook", "described"):
                         data += " Play it again to carry on from where it stopped."
                 if data:
                     self.say(data)
@@ -3773,7 +4636,8 @@ def run_gui():
             self.stop(quiet=True)
             self.start_player(source, ep["title"],
                               {"name": ep["title"], "service": "podcast", "feed": feed,
-                               "id": ep["id"], "podcast": self.shown_title}, start=start)
+                               "id": ep["id"], "podcast": self.shown_title,
+                               "url": ep["url"]}, start=start)
             if start:
                 self.say(f"Playing {ep['title']}, from {how_long(start)}.")
             else:
@@ -3788,13 +4652,18 @@ def run_gui():
                 return True
             pos = int(self.player.position)
             if p.get("service") == "podcast" and pos > 5 and not done:
-                self.episode_state(p["feed"], p["id"], pos=pos, played=False)
-            elif p.get("service") == "audiobook":
-                books = load_json(AUDIOBOOK_STATE, {})
+                # (Its name and address are kept with its place: Continue
+                # Listening lists it without fetching the podcast again.)
+                self.episode_state(p["feed"], p["id"], pos=pos, played=False,
+                                   title=p.get("name"), podcast=p.get("podcast"),
+                                   url=p.get("url"), when=int(time.time()))
+            elif p.get("service") in ("audiobook", "described", "video"):
+                if p["service"] == "video" and "track" not in p:
+                    return True    # a film that couldn't start keeps its old place
+                # A described film or a video keeps its place the way a book
+                # does, in the same file.
                 at = p["file"] + 1 if done else p["file"]
-                books[p["book"]] = {"file": at, "pos": 0 if done else pos,
-                                    "when": time.time()}
-                save_json(AUDIOBOOK_STATE, books)
+                self.save_book_place(p, {"file": at, "pos": 0 if done else pos})
             return True
 
         def episode_notes(self):
@@ -3928,8 +4797,8 @@ def run_gui():
 
         # ----- the queue: albums, CDs and books play one file after another -----
         def queue_word(self):
-            return {"audiobook": "part", "cd": "track", "music": "song",
-                    "youtube": "video"}.get(
+            return {"audiobook": "part", "described": "part", "cd": "track", "music": "song",
+                    "youtube": "video", "video": "video"}.get(
                 (self.playing or {}).get("service"), "track")
 
         def play_queue(self, items, index=0, start=0):
@@ -3964,12 +4833,10 @@ def run_gui():
                 self.say(f"Finished {done['name']}.")
                 self.refresh_episode_list()
                 return
-            if done and done.get("service") == "audiobook":
-                books = load_json(AUDIOBOOK_STATE, {})
+            if done and done.get("service") in ("audiobook", "described", "video"):
                 last = self.qpos + 1 >= len(self.queue)
-                books[done["book"]] = {"file": 0 if last else done["file"] + 1, "pos": 0,
-                                       "when": time.time(), "finished": last}
-                save_json(AUDIOBOOK_STATE, books)
+                self.save_book_place(done, {"file": 0 if last else done["file"] + 1,
+                                            "pos": 0, "finished": last})
             if self.queue and self.qpos + 1 < len(self.queue):
                 self.play_queue_at(self.qpos + 1)
                 return
@@ -3977,13 +4844,517 @@ def run_gui():
             self.playing = None
             self.queue = []
             self.status.set_text("Nothing is playing.")
-            ends = {"audiobook": "The end of the book.", "cd": "The end of the CD.",
+            ends = {"audiobook": "The end of the book.", "described": "The end.",
+                    "cd": "The end of the CD.", "video": f"Finished {(done or {}).get('name', '')}.",
                     "music": "That's the end of the list.",
                     "youtube": "That's the end of the list."
                     if several else f"Finished {(done or {}).get('name', '')}."}
             self.say(ends.get((done or {}).get("service"), "Finished."))
             if done and done.get("service") == "audiobook":
                 self.refresh_books()
+            if done and done.get("service") == "described" and not self.dm_trail:
+                self.refresh_described()
+
+        # ----- the keyboard's music keys (MPRIS) -----
+        def music_keys_start(self):
+            """Offer Play, Pause, Next and Previous to the desktop (see
+            MPRIS_XML), and keep it told of what is playing."""
+            self.mpris_bus = None
+            self.mpris_said = None
+            self.is_paused = False
+            try:
+                node = Gio.DBusNodeInfo.new_for_xml(MPRIS_XML)
+            except GLib.Error:
+                return
+
+            def on_bus(bus, _name):
+                self.mpris_bus = bus
+                for interface in node.interfaces:
+                    try:
+                        bus.register_object(MPRIS_PATH, interface, self.music_key_call,
+                                            self.music_key_get, None)
+                    except GLib.Error:
+                        pass
+
+            Gio.bus_own_name(Gio.BusType.SESSION, MPRIS_NAME, Gio.BusNameOwnerFlags.NONE,
+                             on_bus, None, None)
+            GLib.timeout_add(1000, self.music_keys_tell)
+
+        def music_status(self):
+            if self.player is None:
+                return "Stopped"
+            # (VLC's and Pandora's players keep this themselves; mpv says
+            # it, and on_mpv notes it.)
+            paused = getattr(self.player, "paused", self.is_paused)
+            return "Paused" if paused else "Playing"
+
+        def music_title(self):
+            p = self.playing or {}
+            title = p.get("name") or ""
+            if self.now:
+                title = f"{title}: {self.now}" if title else str(self.now)
+            return title
+
+        def music_key_get(self, _bus, _sender, _path, interface, prop):
+            if interface == "org.mpris.MediaPlayer2":
+                return {"CanQuit": GLib.Variant("b", True),
+                        "CanRaise": GLib.Variant("b", True),
+                        "HasTrackList": GLib.Variant("b", False),
+                        "Identity": GLib.Variant("s", NAME),
+                        "DesktopEntry": GLib.Variant("s", "sona-media-center"),
+                        "SupportedUriSchemes": GLib.Variant("as", []),
+                        "SupportedMimeTypes": GLib.Variant("as", [])}.get(prop)
+            playing = self.player is not None
+            several = len(self.queue) > 1 or isinstance(self.player, Pianobar)
+            seekable = playing and isinstance(self.player, (Mpv, Vlc)) \
+                and (self.playing or {}).get("service") not in SERVICES
+            values = {
+                "PlaybackStatus": GLib.Variant("s", self.music_status()),
+                "Rate": GLib.Variant("d", float(self.rate or 1.0)),
+                "MinimumRate": GLib.Variant("d", 1.0),
+                "MaximumRate": GLib.Variant("d", 1.0),
+                "Volume": GLib.Variant("d", float(self.prefs.get("volume", 80)) / 100.0),
+                "Position": GLib.Variant("x", int(float(getattr(self.player, "position", 0)
+                                                        or 0) * 1_000_000)),
+                "Metadata": GLib.Variant("a{sv}", {
+                    "mpris:trackid": GLib.Variant("o", MPRIS_PATH + "/Track/now"),
+                    "xesam:title": GLib.Variant("s", self.music_title())}
+                    if playing else {}),
+                "CanGoNext": GLib.Variant("b", playing and several),
+                "CanGoPrevious": GLib.Variant("b", playing and len(self.queue) > 1),
+                "CanPlay": GLib.Variant("b", playing),
+                "CanPause": GLib.Variant("b", playing),
+                "CanSeek": GLib.Variant("b", bool(seekable)),
+                "CanControl": GLib.Variant("b", True),
+            }
+            return values.get(prop)
+
+        def music_key_call(self, _bus, _sender, _path, _interface, method, params, invocation):
+            def later(call, *args):
+                # Done from the window's own loop, after this call is answered.
+                GLib.idle_add(lambda: call(*args) and False)
+
+            if method == "PlayPause":
+                if self.player is not None:
+                    later(self.pause)
+            elif method == "Pause":
+                if self.player is not None and not self.is_paused:
+                    later(self.pause)
+            elif method == "Play":
+                if self.player is not None and self.is_paused:
+                    later(self.pause)
+            elif method == "Stop":
+                if self.player is not None:
+                    later(self.stop)
+            elif method == "Next":
+                if self.player is not None:
+                    later(self.next_song)
+            elif method == "Previous":
+                if self.player is not None:
+                    later(self.previous_song)
+            elif method == "Seek":
+                secs = params.unpack()[0] / 1_000_000
+                if self.player is not None and isinstance(self.player, (Mpv, Vlc)) \
+                        and (self.playing or {}).get("service") not in SERVICES:
+                    later(self.player.seek, secs)
+            elif method == "Raise":
+                later(self.present)
+            elif method == "Quit":
+                later(self.destroy)
+            invocation.return_value(None)
+
+        def music_keys_tell(self):
+            """Once a second: if what is playing changed, say so on the bus,
+            so that the desktop sends the keys to the program that plays."""
+            now = (self.music_status(), self.music_title())
+            if now != self.mpris_said and self.mpris_bus is not None:
+                self.mpris_said = now
+                changed = {"PlaybackStatus": GLib.Variant("s", now[0]),
+                           "Metadata": self.music_key_get(None, None, None, "", "Metadata")}
+                try:
+                    self.mpris_bus.emit_signal(
+                        None, MPRIS_PATH, "org.freedesktop.DBus.Properties",
+                        "PropertiesChanged",
+                        GLib.Variant("(sa{sv}as)", ("org.mpris.MediaPlayer2.Player",
+                                                    changed, [])))
+                except GLib.Error:
+                    pass
+            return True
+
+        # ----- even out loud and quiet; where the sound goes -----
+        def player_extras(self):
+            """What every mpv is started with for the two settings below."""
+            extra = []
+            if self.prefs.get("level"):
+                extra.append(f"--af={LEVEL_FILTER}")
+            output = self.prefs.get("output")
+            if output and any(name == output for name, _ in sound_outputs()):
+                extra.append(f"--audio-device=pulse/{output}")
+            return tuple(extra)
+
+        def on_level(self, item):
+            on = item.get_active()
+            self.prefs["level"] = on
+            save_json(PREFS, self.prefs)
+            if isinstance(self.player, Mpv):
+                self.player.send("af", "set" if on else "clr", LEVEL_FILTER if on else "")
+            self.say("Loud and quiet parts are evened out." if on else
+                     "The sound is played as it is.")
+
+        def choose_output(self):
+            outputs = sound_outputs()
+            if not outputs:
+                self.say("The sound outputs couldn't be listed.")
+                return
+            now = self.prefs.get("output")
+            d = Gtk.Dialog(title="Sound output", transient_for=self, modal=True)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "OK", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            box = d.get_content_area()
+            box.set_spacing(6)
+            box.set_border_width(8)
+            lab = Gtk.Label(xalign=0, label="Where Sona Media Center plays. The screen "
+                            "reader and other programs stay where they are.")
+            lab.set_line_wrap(True)
+            box.pack_start(lab, False, False, 0)
+            first = Gtk.RadioButton.new_with_label(None, "The computer's usual output")
+            box.pack_start(first, False, False, 0)
+            buttons = [(None, first)]
+            for name, text in outputs:
+                b = Gtk.RadioButton.new_with_label_from_widget(first, text)
+                box.pack_start(b, False, False, 0)
+                buttons.append((name, b))
+                if name == now:
+                    b.set_active(True)
+            d.show_all()
+            for _name, b in buttons:
+                if b.get_active():
+                    b.grab_focus()
+            ok = d.run() == Gtk.ResponseType.OK
+            chosen = next((name for name, b in buttons if b.get_active()), None)
+            d.destroy()
+            if not ok or chosen == now:
+                return
+            self.prefs["output"] = chosen
+            save_json(PREFS, self.prefs)
+            self.use_output()
+            if isinstance(self.player, Mpv):
+                self.player.send("set_property", "audio-device",
+                                 f"pulse/{chosen}" if chosen else "auto")
+                where = "now"
+            else:
+                where = "from the next thing you play"
+            text = dict(outputs).get(chosen, "the computer's usual output")
+            self.say(f"Sona Media Center plays through {text}, {where}.")
+
+        def use_output(self):
+            """Tell the players that aren't mpv (VLC, Pandora's) where to
+            play: they read it from their surroundings when they start."""
+            output = self.prefs.get("output")
+            if output and any(name == output for name, _ in sound_outputs()):
+                os.environ["PULSE_SINK"] = output
+            else:
+                os.environ.pop("PULSE_SINK", None)
+
+        # ----- bookmarks in books, described films and podcast episodes -----
+        def bookmark_key(self, p):
+            """What a bookmark is kept under for what is playing, or None
+            for things that have no place to come back to (radio, songs)."""
+            if not p or not isinstance(self.player, (Mpv, Vlc)):
+                return None
+            if p.get("service") in ("audiobook", "described"):
+                return p["book"]
+            if p.get("service") == "podcast":
+                return self.podcast_key(p["feed"], p["id"])
+            return None
+
+        def bookmark_add(self):
+            p = self.playing
+            key = self.bookmark_key(p)
+            if key is None:
+                self.say("Bookmarks are for books, described films and podcast episodes. "
+                         "Play one, then press Control+M at the place to mark.")
+                return
+            pos = int(self.player.position)
+            part = p.get("file", 0)
+            marks = load_json(BOOKMARKS, {})
+            if not isinstance(marks, dict):
+                marks = {}
+            mine = [m for m in marks.get(key, []) if isinstance(m, dict)]
+            name = f"Bookmark {len(mine) + 1}"
+            mine.append({"file": part, "pos": pos, "name": name, "title": p.get("name", ""),
+                         "when": time.time()})
+            mine.sort(key=lambda m: (m.get("file", 0), m.get("pos", 0)))
+            marks[key] = mine
+            save_json(BOOKMARKS, marks)
+            where = how_long(pos) + " in"
+            if len(self.queue) > 1:
+                where = f"part {part + 1}, {where}"
+            self.say(f"{name} set, {where}. Control+G lists the bookmarks.")
+
+        def bookmark_list(self):
+            """The bookmarks of what is playing, or else of the book or
+            film selected in its list: go to one, rename it, remove it."""
+            key = self.bookmark_key(self.playing)
+            title = (self.playing or {}).get("name", "")
+            book = None
+            if key is None:
+                item = self.selected_item() if self.current_id() in (
+                    "audiobooks", "described") else None
+                book = (item or {}).get("book")
+                if book is None:
+                    self.say("Play a book, a described film or a podcast episode first, "
+                             "or select a book or a film in its list.")
+                    return
+                key, title = book["path"], book["title"]
+            marks = load_json(BOOKMARKS, {})
+            mine = [m for m in (marks.get(key) or []) if isinstance(m, dict)] \
+                if isinstance(marks, dict) else []
+            if not mine:
+                self.say(f"No bookmarks in {title} yet. Control+M sets one while it plays.")
+                return
+            d = Gtk.Dialog(title=f"Bookmarks in {title}", transient_for=self, modal=True)
+            d.set_default_size(460, 320)
+            box = d.get_content_area()
+            box.set_spacing(6)
+            box.set_border_width(8)
+            lb = Gtk.ListBox()
+            lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            lb.get_accessible().set_name("Bookmarks")
+            box.pack_start(self.scrolled(lb), True, True, 0)
+
+            def words(m):
+                where = how_long(m.get("pos", 0)) + " in"
+                several = any(x.get("file", 0) for x in mine)
+                return f"{m.get('name', 'Bookmark')}, " + (
+                    f"part {m.get('file', 0) + 1}, " if several else "") + where
+
+            def fill(keep=0):
+                for child in lb.get_children():
+                    lb.remove(child)
+                for m in mine:
+                    row = Gtk.ListBoxRow()
+                    row.mark = m
+                    lab = Gtk.Label(label=words(m), xalign=0)
+                    lab.set_margin_start(6)
+                    row.add(lab)
+                    row.get_accessible().set_name(words(m))
+                    lb.add(row)
+                lb.show_all()
+                row = lb.get_row_at_index(max(0, min(keep, len(mine) - 1)))
+                if row:
+                    lb.select_row(row)
+                    row.grab_focus()
+
+            def selected():
+                row = lb.get_selected_row()
+                return (row.get_index(), row.mark) if row else (0, None)
+
+            def keep():
+                data = load_json(BOOKMARKS, {})
+                if not isinstance(data, dict):
+                    data = {}
+                if mine:
+                    data[key] = mine
+                else:
+                    data.pop(key, None)
+                save_json(BOOKMARKS, data)
+
+            def rename(*_):
+                index, m = selected()
+                if m is None:
+                    return
+                new = self.ask_text("Rename the bookmark", "New name:")
+                if new:
+                    m["name"] = new
+                    keep()
+                    fill(index)
+                    self.speak(f"Renamed to {new}.")
+
+            def remove(*_):
+                index, m = selected()
+                if m is None:
+                    return
+                mine.remove(m)
+                keep()
+                if not mine:
+                    self.say("The last bookmark is removed.")
+                    d.response(Gtk.ResponseType.CANCEL)
+                    return
+                fill(index)
+                self.speak(f"Removed. {len(mine)} left.")
+
+            go = d.add_button("_Go there", Gtk.ResponseType.OK)
+            b = Gtk.Button.new_with_mnemonic("_Rename")
+            b.connect("clicked", rename)
+            d.get_action_area().pack_start(b, False, False, 0)
+            b = Gtk.Button.new_with_mnemonic("Re_move")
+            b.connect("clicked", remove)
+            d.get_action_area().pack_start(b, False, False, 0)
+            d.add_button("_Close", Gtk.ResponseType.CANCEL)
+            d.set_default_response(Gtk.ResponseType.OK)
+            lb.connect("row-activated", lambda *_: go.clicked())
+
+            def on_key(_w, event):
+                if Gdk.keyval_name(event.keyval) in ("Delete", "KP_Delete"):
+                    remove()
+                    return True
+                return False
+            lb.connect("key-press-event", on_key)
+            fill()
+            d.show_all()
+            ok = d.run() == Gtk.ResponseType.OK
+            _index, m = selected()
+            d.destroy()
+            if ok and m is not None:
+                self.bookmark_go(key, m, book)
+
+        def bookmark_go(self, key, m, book):
+            """Play from a bookmark: in what is playing already, or by
+            starting the book or film it belongs to."""
+            part, pos = int(m.get("file", 0)), int(m.get("pos", 0))
+            p = self.playing
+            if self.bookmark_key(p) == key:
+                if p.get("service") == "podcast" or part == p.get("file", 0):
+                    self.player.seek(pos - self.player.position)
+                    self.say(f"{m.get('name', 'Bookmark')}: {how_long(pos)} in.")
+                elif 0 <= part < len(self.queue):
+                    self.keep_position()
+                    self.play_queue_at(part, pos)
+                return
+            if book is not None and 0 <= part < len(book["files"]):
+                service = "described" if book["path"].startswith(DESCRIBED_DIR + os.sep) \
+                    else "audiobook"
+                self.play_queue(self.book_items(book, service), part, pos)
+
+        def book_items(self, b, service):
+            """A book or a described film as a list to play, part by part."""
+            return [{"source": f, "title": b["title"],
+                     "playing": {"service": service, "book": b["path"], "file": i,
+                                 "name": b["title"], "about": ""}}
+                    for i, f in enumerate(b["files"])]
+
+        # ----- Continue Listening: everything you have not finished -----
+        def build_continue(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Everything you started and have not finished: books, "
+                      "described films and podcast episodes, the latest first. Enter "
+                      "carries on from where you stopped. Delete forgets where you "
+                      "stopped in one; the book, film or episode itself stays.")
+            self.cl_list = self.make_list("Continue listening",
+                                          "Looking for what you have not finished.",
+                                          self.on_continue_key)
+            page.pack_start(self.titled("Continue listening", self.cl_list), True, True, 0)
+            btns = self.buttons(page, [("Carry on", self.continue_play),
+                                       ("Forget where I stopped", self.continue_forget),
+                                       ("Look again", lambda: self.refresh_continue(True))])
+            self.add_tab(page, "Contin_ue Listening", [self.cl_list] + btns, "continue")
+            page.on_show = lambda: self.refresh_continue(False)
+
+        def refresh_continue(self, speak=False):
+            def work():
+                items = []
+                try:
+                    state = load_json(AUDIOBOOK_STATE, {})
+                    books = {}
+                    for top, service in ((AUDIOBOOK_DIR, "audiobook"),
+                                         (DESCRIBED_DIR, "described")):
+                        for b in list_audiobooks(top):
+                            books[b["path"]] = (b, service)
+                    for path, st in (state.items() if isinstance(state, dict) else ()):
+                        if not isinstance(st, dict) or st.get("finished") \
+                                or not (st.get("file") or st.get("pos")) or path not in books:
+                            continue
+                        b, service = books[path]
+                        heard = sum(b["lengths"][:st.get("file", 0)]) + st.get("pos", 0)
+                        total = sum(b["lengths"])
+                        about = ("book" if service == "audiobook" else "described film") \
+                            + f", stopped {how_long(heard)} in"
+                        if total > heard:
+                            about += f", {how_long(total - heard)} left"
+                        items.append({"name": b["title"], "about": about, "kind": service,
+                                      "book": b, "when": st.get("when", 0)})
+                    for key, st in load_podcasts()["episodes"].items():
+                        if not isinstance(st, dict) or st.get("played") or not st.get("pos") \
+                                or not st.get("title"):
+                            continue
+                        source = st["file"] if st.get("file") and os.path.exists(st["file"]) \
+                            else st.get("url")
+                        if not source:
+                            continue
+                        feed, _, ep_id = key.partition("|")
+                        items.append({"name": st["title"], "kind": "podcast",
+                                      "about": f"episode of {st.get('podcast') or 'a podcast'}"
+                                               f", stopped {how_long(st['pos'])} in",
+                                      "feed": feed, "id": ep_id, "source": source,
+                                      "podcast": st.get("podcast") or "",
+                                      "pos": st["pos"], "when": st.get("when", 0)})
+                except Exception:  # noqa: BLE001  (a damaged file must not empty the page for good)
+                    pass
+                items.sort(key=lambda i: i.get("when") or 0, reverse=True)
+                GLib.idle_add(done, items)
+
+            def done(items):
+                row = self.cl_list.get_selected_row()
+                keep = row.get_index() if row else 0
+                self.fill(self.cl_list, items, "Nothing is waiting to be finished. A book, "
+                          "a described film or a podcast episode you stop part way shows "
+                          "up here.")
+                if 0 < keep < len(items):
+                    self.cl_list.select_row(self.cl_list.get_row_at_index(keep))
+                if speak:
+                    n = len(items)
+                    self.say(f"{n} thing{'s' * (n != 1)} to carry on with.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def continue_play(self):
+            item = self.selected_on(self.cl_list)
+            if item is None:
+                self.say("Select something first.")
+                return
+            if item["kind"] == "podcast":
+                start = max(0, item["pos"] - 3)
+                self.stop(quiet=True)
+                self.start_player(item["source"], item["name"],
+                                  {"name": item["name"], "service": "podcast",
+                                   "feed": item["feed"], "id": item["id"],
+                                   "podcast": item["podcast"], "url": item["source"]},
+                                  start=start)
+                self.say(f"Playing {item['name']}, from {how_long(start)}.")
+                self.status.set_text(f"{item['podcast']}: {item['name']}")
+                return
+            b = item["book"]
+            st = load_json(AUDIOBOOK_STATE, {}).get(b["path"], {})
+            index = min(st.get("file", 0), len(b["files"]) - 1)
+            self.play_queue(self.book_items(b, item["kind"]), index,
+                            max(0, st.get("pos", 0) - 3))
+
+        def continue_forget(self):
+            item = self.selected_on(self.cl_list)
+            if item is None:
+                self.say("Select something first.")
+                return
+            if not self.confirm(f"Forget where you stopped in {item['name']}? It is not "
+                                "deleted; it only starts from the beginning next time.",
+                                "Forget"):
+                return
+            if item["kind"] == "podcast":
+                self.episode_state(item["feed"], item["id"], pos=0)
+            else:
+                state = load_json(AUDIOBOOK_STATE, {})
+                if state.pop(item["book"]["path"], None) is not None:
+                    save_json(AUDIOBOOK_STATE, state)
+            self.cl_list.want_focus = True
+            self.refresh_continue()
+            self.say(f"Forgotten. {item['name']} starts from the beginning next time.")
+
+        def on_continue_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) in ("Delete", "KP_Delete") and plain(event):
+                self.continue_forget()
+                return True
+            return False
 
         # ----- the sleep timer -----
         def sleep_timer(self):
@@ -4353,6 +5724,739 @@ def run_gui():
                      for i, f in enumerate(b["files"])]
             self.play_queue(items, index, start)
 
+        # ----- Described Movies: Audio Vault -----
+        def build_described(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.dm_note = self.note(page, "")
+            # Signing in: shown when no account is saved.
+            self.dm_signin = Gtk.Grid(column_spacing=6, row_spacing=4)
+            lab = Gtk.Label(label="Email address:", xalign=0)
+            self.dm_user = Gtk.Entry()
+            self.dm_user.get_accessible().set_name("Audio Vault email address")
+            lab.set_mnemonic_widget(self.dm_user)
+            self.dm_signin.attach(lab, 0, 0, 1, 1)
+            self.dm_signin.attach(self.dm_user, 1, 0, 1, 1)
+            lab = Gtk.Label(label="Password:", xalign=0)
+            self.dm_pass = Gtk.Entry()
+            self.dm_pass.set_visibility(False)
+            self.dm_pass.get_accessible().set_name("Audio Vault password")
+            self.dm_pass.connect("activate", lambda w: self.described_sign_in())
+            lab.set_mnemonic_widget(self.dm_pass)
+            self.dm_signin.attach(lab, 0, 1, 1, 1)
+            self.dm_signin.attach(self.dm_pass, 1, 1, 1, 1)
+            self.dm_user.set_hexpand(True)
+            page.pack_start(self.dm_signin, False, False, 0)
+            self.dm_signin_btn = Gtk.Button.new_with_label("Sign in to Audio Vault")
+            self.dm_signin_btn.connect("clicked", lambda w: self.described_sign_in())
+            page.pack_start(self.dm_signin_btn, False, False, 0)
+            self.dm_find = self.search_box(page, "Search Audio Vault:", "Search Audio Vault",
+                                           self.described_search)
+            self.dm_list = self.make_list("Described movies",
+                                          "Looking at the Described Movies folder.",
+                                          self.on_described_key)
+            self.dm_frame = self.titled("Your described movies", self.dm_list)
+            page.pack_start(self.dm_frame, True, True, 0)
+            btns = self.buttons(page, [
+                ("Play or download", self.described_enter),
+                ("Download, and play when it is here", self.described_download_play),
+                ("Newly added", self.described_newest),
+                ("Start from the beginning", lambda: self.described_play(True)),
+                ("How far is the download", self.described_progress),
+                ("Stop downloading", self.described_stop),
+                ("Back", self.described_back),
+                ("Remove from this computer", self.described_remove)])
+            self.dm_out = Gtk.Button.new_with_label("Sign out of Audio Vault")
+            self.dm_out.connect("clicked", lambda w: self.described_sign_out())
+            page.pack_start(self.dm_out, False, False, 0)
+            self.add_tab(page, "Described Mo_vies",
+                         [self.dm_user, self.dm_pass, self.dm_signin_btn, self.dm_find,
+                          self.dm_list] + btns + [self.dm_out], "described")
+            page.search_widget = self.dm_find
+            page.on_show = self.described_shown
+            # What is showing in the list: nothing here means your own
+            # described movies; a search and a programme's seasons are put
+            # on top, and Backspace takes them off again.
+            self.dm_trail = []
+            self.dm_jobs = []
+            self.dm_titles = []
+            self.dm_wanted = None
+            self.dm_play_when_here = None
+            page.show_all()
+            self.described_layout()
+
+        def described_layout(self):
+            """Show the sign in, or the sign out button, as fits."""
+            account = av_account()
+            for w in (self.dm_signin, self.dm_signin_btn):
+                w.set_visible(account is None)
+            self.dm_out.set_visible(account is not None)
+            about = ("Films and television with audio description, from Audio Vault "
+                     "(audiovault.net): the sound with the description in it, no picture. "
+                     "Type a title in Search Audio Vault and press Enter. Enter on a film "
+                     "or a season downloads it to the Described Movies folder in your "
+                     "home folder; Enter on a television programme opens its seasons. "
+                     "Newly added lists what Audio Vault got most lately. "
+                     "With the search box empty, the list is what you have downloaded: "
+                     "Enter carries on from where you stopped. Backspace goes back.")
+            if account is None:
+                about += (" Downloading needs a free Audio Vault account. Make one at "
+                          "audiovault.net if you don't have one, then type its email "
+                          "address and password here and press Sign in. The password is "
+                          "kept on this computer, in a file only you can read.")
+            else:
+                about += f" Signed in as {account[0]}."
+            self.dm_note.set_text(about)
+
+        def described_shown(self):
+            self.described_layout()
+            if not self.dm_trail:
+                self.refresh_described()
+
+        def refresh_described(self, speak=False, select=None):
+            """Fill the list with what is in the Described Movies folder.
+            select is the path of the one to land on (just downloaded)."""
+            def work():
+                try:
+                    titles = list_audiobooks(DESCRIBED_DIR)
+                except Exception:  # noqa: BLE001
+                    titles = []
+                GLib.idle_add(done, titles)
+
+            def done(titles):
+                self.dm_titles = titles
+                if self.dm_play_when_here:
+                    # Asked for with "Download, and play when it is here".
+                    wanted, self.dm_play_when_here = self.dm_play_when_here, None
+                    b = next((t for t in titles if t["path"] == wanted), None)
+                    if b is not None:
+                        self.play_queue(self.book_items(b, "described"), 0, 0)
+                if self.dm_trail:
+                    return False    # a search is showing; this is for later
+                state = load_json(AUDIOBOOK_STATE, {})
+                items = []
+                for b in titles:
+                    st = state.get(b["path"], {})
+                    total = sum(b["lengths"])
+                    bits = [f"{len(b['files'])} parts" if len(b["files"]) > 1 else "",
+                            total and how_long(total)]
+                    if st.get("finished"):
+                        bits.append("finished")
+                    elif st.get("file") or st.get("pos"):
+                        done_secs = sum(b["lengths"][:st.get("file", 0)]) + st.get("pos", 0)
+                        bits.append(f"stopped {how_long(done_secs)} in")
+                    items.append({"name": b["title"], "kind": "local", "book": b,
+                                  "about": ", ".join(x for x in bits if x)})
+                row = self.dm_list.get_selected_row()
+                keep = row.get_index() if row else 0
+                if select:
+                    keep = next((i for i, it in enumerate(items)
+                                 if it["book"]["path"] == select), keep)
+                self.dm_frame.set_label("Your described movies")
+                self.fill(self.dm_list, items, "Nothing downloaded yet. Type a title in "
+                          "Search Audio Vault and press Enter.")
+                if 0 < keep < len(items):
+                    self.dm_list.select_row(self.dm_list.get_row_at_index(keep))
+                if speak:
+                    self.say(f"Your described movies: {len(items)}.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def described_show(self):
+            """Show the top of the trail: a search's results or a
+            programme's seasons."""
+            title, items, keep = self.dm_trail[-1]
+            self.dm_frame.set_label(title)
+            self.fill(self.dm_list, items, "Nothing found. Try other words.")
+            if 0 < keep < len(items):
+                self.dm_list.select_row(self.dm_list.get_row_at_index(keep))
+
+        def described_search(self):
+            words = self.dm_find.get_text().strip()
+            if not words:
+                # An empty search box is the way back to your own list.
+                self.dm_trail = []
+                self.dm_list.want_focus = True
+                self.refresh_described(speak=True)
+                return
+            self.say(f"Searching Audio Vault for {words}.")
+            self.dm_trail = []
+            self.dm_frame.set_label("Audio Vault")
+            self.fill(self.dm_list, [], "Searching.")
+            self.dm_wanted = words
+
+            def work():
+                try:
+                    found, error = AudioVault().search(words), None
+                except AudioVaultError as e:
+                    found, error = [], str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    found, error = [], plain_error(e)
+                GLib.idle_add(done, found, error)
+
+            def done(found, error):
+                if self.dm_wanted != words:
+                    return False    # another search was started meanwhile
+                if error is not None:
+                    self.fill(self.dm_list, [], "Couldn't search.")
+                    self.say(error)
+                    return False
+                self.dm_trail = [(f"Audio Vault: {words}", found, 0)]
+                self.dm_list.want_focus = bool(found)
+                self.described_show()
+                if found:
+                    films = sum(1 for i in found if i["kind"] == "movie")
+                    shows = len(found) - films
+                    self.say(f"{films} film{'s' * (films != 1)} and {shows} television "
+                             f"programme{'s' * (shows != 1)} found.")
+                else:
+                    self.say(f"Audio Vault has nothing for {words}. Try other words.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def described_enter(self):
+            item = self.selected_on(self.dm_list)
+            if item is None:
+                self.say("Select something first.")
+                return
+            if item["kind"] == "local":
+                self.described_play()
+            elif item["kind"] == "show":
+                row = self.dm_list.get_selected_row()
+                title, items, _ = self.dm_trail[-1]
+                self.dm_trail[-1] = (title, items, row.get_index() if row else 0)
+                self.dm_trail.append((item["name"], item["seasons"], 0))
+                self.dm_list.want_focus = True
+                self.described_show()
+                n = len(item["seasons"])
+                self.say(f"{item['name']}: {n} season{'s' * (n != 1)} or episode"
+                         f"{'s' * (n != 1)}. Enter downloads one. Backspace goes back.")
+            else:
+                self.described_download(item)
+
+        def described_play(self, from_start=False):
+            item = self.selected_on(self.dm_list)
+            if item is None or item.get("kind") != "local":
+                self.say("Select one of your described movies first. They are listed "
+                         "when the search box is empty.")
+                return
+            b = item["book"]
+            st = load_json(AUDIOBOOK_STATE, {}).get(b["path"], {})
+            if st.get("finished"):
+                st = {}
+            if from_start:
+                if (st.get("file") or st.get("pos")) and not self.confirm(
+                        f"Start {b['title']} from the beginning? Where you stopped "
+                        "will be forgotten.", "Start from the beginning"):
+                    return
+                st = {}
+            index = min(st.get("file", 0), len(b["files"]) - 1)
+            start = max(0, st.get("pos", 0) - 3)
+            self.play_queue(self.book_items(b, "described"), index, start)
+
+        def described_download_play(self):
+            item = self.selected_on(self.dm_list)
+            if item is None or item.get("kind") not in ("movie", "season"):
+                self.say("Select a film or a season in a search first.")
+                return
+            self.described_download(item, play=True)
+
+        def described_newest(self):
+            self.say("Asking Audio Vault what is new.")
+            self.dm_trail = []
+            self.dm_frame.set_label("Audio Vault")
+            self.fill(self.dm_list, [], "Asking.")
+            self.dm_wanted = "\0newest"
+
+            def work():
+                try:
+                    found, error = AudioVault().newest(), None
+                except AudioVaultError as e:
+                    found, error = [], str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    found, error = [], plain_error(e)
+                GLib.idle_add(done, found, error)
+
+            def done(found, error):
+                if self.dm_wanted != "\0newest":
+                    return False
+                if error is not None:
+                    self.fill(self.dm_list, [], "Couldn't ask.")
+                    self.say(error)
+                    return False
+                self.dm_trail = [("Audio Vault: newly added", found, 0)]
+                self.dm_list.want_focus = bool(found)
+                self.described_show()
+                self.say(f"{len(found)} newly added, the newest first." if found else
+                         "Audio Vault's list of what is new is empty just now.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def described_download(self, item, play=False):
+            title = item.get("title") or item["name"]
+            if av_account() is None:
+                self.say("Downloading needs your Audio Vault account. Type its email "
+                         "address and password at the top of this page and press Sign in.")
+                self.dm_user.grab_focus()
+                return
+            if any(j["id"] == item["id"] and not j["finished"] for j in self.dm_jobs):
+                self.say(f"{title} is downloading already.")
+                return
+            have = next((b for b in self.dm_titles if b["title"] == safe_name(title)), None)
+            if have and not self.confirm(
+                    f"{title} is already in your described movies. Download it again?",
+                    "Download it again"):
+                return
+            try:
+                os.makedirs(DESCRIBED_DIR, exist_ok=True)
+            except OSError as e:
+                self.say(f"Couldn't make the Described Movies folder: {e}")
+                return
+            job = {"id": item["id"], "name": title, "done": 0, "total": 0,
+                   "stopped": False, "finished": False}
+            self.dm_jobs.append(job)
+            self.say(f"Downloading {title}. You can carry on meanwhile. You are told "
+                     "when it is done.")
+
+            def progress(done, total):
+                job["done"], job["total"] = done, total
+
+            def work():
+                where, error = None, None
+                try:
+                    part, name = AudioVault().download(item["id"], DESCRIBED_DIR, progress,
+                                                       lambda: job["stopped"])
+                    where = av_keep(part, name, title, DESCRIBED_DIR)
+                except AudioVaultStopped:
+                    error = ""
+                except AudioVaultError as e:
+                    error = str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    error = plain_error(e)
+                GLib.idle_add(done, where, error)
+
+            def done(where, error):
+                job["finished"] = True
+                if job in self.dm_jobs:
+                    self.dm_jobs.remove(job)
+                if where:
+                    if play:
+                        self.dm_play_when_here = where
+                        self.say(f"Downloaded {title}. Playing it now.")
+                    else:
+                        self.say(f"Downloaded {title}. It is in your described movies"
+                                 + ("." if not self.dm_trail else
+                                    ": empty the search box and press Enter to go to them."))
+                    self.refresh_described(select=where)
+                elif error == "":
+                    self.say(f"Stopped downloading {title}.")
+                else:
+                    self.say(f"Couldn't download {title}: {error}")
+                    if "sign in" in error.lower() or "accept" in error.lower():
+                        self.described_layout()
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def described_progress(self):
+            jobs = [j for j in self.dm_jobs if not j["finished"]]
+            if not jobs:
+                self.say("Nothing is downloading from Audio Vault.")
+                return
+            said = []
+            for j in jobs:
+                mb = j["done"] // (1024 * 1024)
+                if j["total"]:
+                    said.append(f"{j['name']}: {j['done'] * 100 // j['total']} percent, "
+                                f"{mb} of {j['total'] // (1024 * 1024)} megabytes")
+                else:
+                    said.append(f"{j['name']}: {mb} megabytes so far")
+            self.say(". ".join(said) + ".")
+
+        def described_stop(self):
+            jobs = [j for j in self.dm_jobs if not j["finished"] and not j["stopped"]]
+            if not jobs:
+                self.say("Nothing is downloading from Audio Vault.")
+                return
+            for job in jobs:
+                job["stopped"] = True
+
+        def described_back(self):
+            if not self.dm_trail:
+                self.say("This is your own list already.")
+                return
+            self.dm_trail.pop()
+            self.dm_list.want_focus = True
+            if self.dm_trail:
+                self.described_show()
+                self.say(self.dm_trail[-1][0] + ".")
+            else:
+                # Back at your own list: the search box says so too.
+                self.dm_find.set_text("")
+                self.refresh_described(speak=True)
+
+        def described_remove(self):
+            item = self.selected_on(self.dm_list)
+            if item is None or item.get("kind") != "local":
+                self.say("Select one of your described movies first. They are listed "
+                         "when the search box is empty.")
+                return
+            b = item["book"]
+            if (self.playing or {}).get("book") == b["path"]:
+                self.say("It is playing. Stop it first, with Control+S.")
+                return
+            if not self.confirm(f"Remove {b['title']} from this computer? It is deleted "
+                                "from the Described Movies folder. You can download it "
+                                "again.", "Remove"):
+                return
+            try:
+                if os.path.isdir(b["path"]):
+                    shutil.rmtree(b["path"])
+                else:
+                    os.remove(b["path"])
+            except OSError as e:
+                self.say(f"Couldn't remove {b['title']}: {e.strerror or e}")
+                return
+            state = load_json(AUDIOBOOK_STATE, {})
+            if state.pop(b["path"], None) is not None:
+                save_json(AUDIOBOOK_STATE, state)
+            self.dm_list.want_focus = True
+            self.refresh_described()
+            self.say(f"Removed {b['title']}.")
+
+        def on_described_key(self, widget, event):
+            key = Gdk.keyval_name(event.keyval)
+            if key == "BackSpace" and plain(event):
+                self.described_back()
+                return True
+            if key in ("Delete", "KP_Delete") and plain(event):
+                self.described_remove()
+                return True
+            return False
+
+        def described_sign_in(self):
+            user = self.dm_user.get_text().strip()
+            password = self.dm_pass.get_text()
+            if not user or not password:
+                self.say("Type both your email address and your password.")
+                return
+            self.say("Signing in to Audio Vault.")
+            self.dm_signin_btn.set_sensitive(False)
+
+            def work():
+                try:
+                    AudioVault().sign_in(user, password)
+                    av_save_account(user, password)
+                    error = None
+                except AudioVaultError as e:
+                    error = str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    error = plain_error(e)
+                GLib.idle_add(done, error)
+
+            def done(error):
+                self.dm_signin_btn.set_sensitive(True)
+                if error:
+                    self.say(error)
+                    return False
+                self.dm_pass.set_text("")
+                self.described_layout()
+                self.dm_find.grab_focus()
+                self.say("Signed in to Audio Vault. Type a title to search for.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def described_sign_out(self):
+            av_forget()
+            self.described_layout()
+            self.dm_find.grab_focus()
+            self.say("Signed out of Audio Vault. What you downloaded stays.")
+
+        # ----- Films and Videos: the Videos folder -----
+        def save_book_place(self, playing, place):
+            # Books and films share one list of places. Stop must still
+            # work if the disk fills up. Say that once while it is full.
+            books = load_json(AUDIOBOOK_STATE, {})
+            books[playing["book"]] = dict(place, when=time.time())
+            try:
+                save_json(AUDIOBOOK_STATE, books)
+                playing.pop("place_error", None)
+            except OSError:
+                if not playing.get("place_error"):
+                    self.say(f"Couldn't save your place in {playing['name']}. Check that "
+                             "your settings folder is writable and has space.")
+                playing["place_error"] = True
+
+        def build_videos(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Enter opens a folder or plays a film's sound from where you "
+                      "stopped. Backspace goes back. A marked audio description track plays "
+                      "first. Control+J changes the sound track and remembers your choice.")
+            self.vid_list = self.make_list("Videos", "Looking at the Videos folder.",
+                                           self.on_videos_key)
+            self.vid_frame = self.titled("Videos", self.vid_list)
+            page.pack_start(self.vid_frame, True, True, 0)
+            btns = self.buttons(page, [
+                ("Open or play", self.videos_enter),
+                ("Next sound track", self.video_next_track),
+                ("Start from the beginning", lambda: self.video_play(from_start=True))])
+            btns += self.buttons(page, [
+                ("Back", self.videos_back),
+                ("Look for new videos", self.videos_refresh)])
+            self.add_tab(page, "Films and Videos (_J)", [self.vid_list] + btns, "videos")
+            self.vid_trail = []
+            self.vid_wanted = None
+            self.videos_fill([], "Looking at the Videos folder.")
+            page.on_show = self.videos_refresh
+
+        def videos_fill(self, items, empty):
+            # Even when focus is on the categories or a button, Tab must be
+            # able to reach the row that explains an empty folder.
+            self.fill(self.vid_list, items or [{"name": empty}], empty)
+            if not items:
+                self.vid_list.get_row_at_index(0).item = None
+
+        def videos_refresh(self, land=None):
+            folder = self.vid_trail[-1] if self.vid_trail else video_dir()
+            inside = bool(self.vid_trail)
+            title = os.path.basename(folder) or folder
+            self.vid_frame.set_label(title)
+            self.vid_list.get_accessible().set_name(title)
+            if self.vid_wanted is not None:
+                self.vid_wanted.set()
+            self.vid_wanted = wanted = threading.Event()
+            self.say(f"Looking in {title} for videos.")
+
+            def work():
+                try:
+                    folders, videos = video_list(folder, wanted)
+                    error = None
+                except FileNotFoundError:
+                    folders, videos = [], []
+                    error = (f"The folder {folder} is missing. Backspace goes back."
+                             if inside else f"Put films in {folder}, then choose "
+                             "Look for new videos.")
+                except OSError:
+                    folders, videos = [], []
+                    error = (f"Couldn't read {folder}. Check that the folder is available "
+                             "and that you can open it.")
+                GLib.idle_add(done, folders, videos, error)
+
+            def done(folders, videos, error):
+                if self.vid_wanted is not wanted:
+                    return False    # a later request owns the list now
+                self.vid_wanted = None
+                state = load_json(AUDIOBOOK_STATE, {})
+                items = folders + [
+                    {"kind": "video", "name": v["name"], "path": v["path"], "video": v,
+                     "about": video_about(v, state.get(v["path"], {}))} for v in videos]
+                empty = error or (f"No videos in {title}. Backspace goes back."
+                                  if self.vid_trail else f"No videos yet. Put films in "
+                                  f"{folder}, then choose Look for new videos.")
+                # The person may have moved to a different row while we looked.
+                row = self.vid_list.get_selected_row()
+                keep = land or (row.item["path"] if row and row.item else None)
+                self.videos_fill(items, empty)
+                for n, item in enumerate(items):
+                    if item["path"] == keep:
+                        self.vid_list.select_row(self.vid_list.get_row_at_index(n))
+                        break
+                count = " and ".join(f"{n} {word}{'s' * (n != 1)}" for n, word in
+                                     ((len(folders), "folder"), (len(videos), "video")) if n)
+                self.say(f"{title} has {count}." if items else empty,
+                         speak=self.current_id() == "videos")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def videos_go(self, land=None):
+            # Clear the old rows before returning to the keyboard. Enter
+            # pressed twice must never open a row from the previous folder.
+            self.vid_list.want_focus = True
+            self.videos_fill([], "Opening the folder.")
+            self.videos_refresh(land=land)
+
+        def videos_enter(self):
+            item = self.selected_on(self.vid_list)
+            if item is None:
+                self.say("Select a folder or a video first.")
+            elif item["kind"] == "folder":
+                if os.path.realpath(item["path"]) in {
+                        os.path.realpath(p) for p in [video_dir(), *self.vid_trail]}:
+                    self.say("That folder links back to one you already opened.")
+                    return
+                self.vid_trail.append(item["path"])
+                self.videos_go()
+            else:
+                self.video_play()
+
+        def videos_back(self):
+            if not self.vid_trail:
+                self.say("This is the Videos folder itself.")
+                return
+            # Back in the folder above, on the folder just left.
+            self.videos_go(land=self.vid_trail.pop())
+
+        def on_videos_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) == "BackSpace" and plain(event):
+                self.videos_back()
+                return True
+            return False
+
+        def video_play(self, from_start=False):
+            item = self.selected_on(self.vid_list)
+            if item is None or item["kind"] != "video":
+                self.say("Select a video first." if item is None else
+                         "That is a folder. Enter opens it. Then select a video.")
+                return
+            v = item["video"]
+            path, name = v["path"], v["name"]
+            if not os.path.isfile(path):
+                self.say(f"{name} is no longer here. Choose Look for new videos.")
+                return
+            if v.get("error"):
+                self.say(f"{name}: {v['error']}. Then choose Look for new videos.")
+                return
+            if not v["tracks"]:
+                self.say(f"{name} has no sound track that can play on its own.")
+                return
+            if not shutil.which("mpv"):
+                self.say("Install mpv to play the sound from this film.")
+                return
+            # If this same film is still playing, use its latest place,
+            # including a skip since the last automatic save.
+            self.keep_position()
+            st = load_json(AUDIOBOOK_STATE, {}).get(path, {})
+            pos = 0 if st.get("finished") else st.get("pos", 0)
+            if from_start and pos and not self.confirm(
+                    f"Start {name} from the beginning? Where you stopped will be forgotten.",
+                    "Start from the beginning"):
+                return
+            # A film is a book of one part for saving a place. Start paused
+            # so the first sound is on the chosen track. Using the same
+            # demuxer as ffprobe gives each stream the same index in both.
+            playing = {"service": "video", "book": path, "file": 0, "name": name,
+                       "tracks": v["tracks"]}
+            try:
+                self.play_queue([{"source": path, "title": name, "playing": playing,
+                                  "extra": ("--pause", "--demuxer=lavf", "--audio-display=no",
+                                            "--force-window=no",
+                                            "--demuxer-lavf-o=protocol_whitelist=file")}],
+                                start=0 if from_start else max(0, pos - 3))
+            except OSError:
+                self.playing = None
+                self.queue = []
+                self.status.set_text("Nothing is playing.")
+                self.say(f"Couldn't start mpv for {name}. Check that mpv can open this file.")
+                return
+            GLib.timeout_add_seconds(30, self.video_start_timeout, self.player)
+
+        def video_start_timeout(self, player):
+            if player is self.player and "track" not in self.playing:
+                self.stop(quiet=True)
+                self.say("The film didn't start. Check that the file opens, then try again.")
+            return False
+
+        def video_event(self, player, kind, data):
+            p = self.playing
+            if player is not self.player:
+                if kind in ("finished", "ended"):
+                    self.video_row(player.url)
+                return
+            if kind == "connected":
+                player.send("observe_property", 8, "track-list")
+            elif kind == "tracks":
+                if "available" in p:
+                    return
+                tracks = p["available"] = video_available(p["tracks"], data)
+                if not tracks:
+                    self.stop(quiet=True)
+                    self.say("Couldn't match a playable sound track to this film. "
+                             "Choose Look for new videos and try again.")
+                    return
+                number = video_choice(p["book"])
+                chosen = next((t for t in tracks if t["number"] == number), None)
+                if chosen is None:
+                    number = video_pick(tracks) or video_first(tracks)
+                    chosen = next(t for t in tracks if t["number"] == number)
+                self.video_set_track(chosen)
+            elif kind == "track-set":
+                chosen = p.pop("pending", None)
+                if chosen is None:
+                    return
+                starting = "track" not in p
+                if data != "success":
+                    if starting:
+                        self.stop(quiet=True)
+                    self.say("Couldn't select that sound track. Choose Look for new videos "
+                             "and try again.")
+                    return
+                number = chosen["number"]
+                message = video_says(p["available"], number)
+                if starting:
+                    if not player.send("set_property", "pause", False):
+                        self.stop(quiet=True)
+                        self.say("Couldn't start the film's sound. Try playing it again.")
+                        return
+                else:
+                    try:
+                        video_remember(p["book"], number)
+                    except OSError:
+                        message += " Couldn't save this choice. Check your settings folder."
+                p["track"] = number
+                p["about"] = video_label(chosen)
+                self.say(message)
+                self.status.set_text(f"{p['name']}. {message}")
+            else:
+                if kind == "ended" and data:
+                    data = (f"{p['name']} stopped early. Play it again to carry on."
+                            if player.duration else f"Couldn't play {p['name']}. Check "
+                            "that the file opens, then choose Look for new videos.")
+                self.on_mpv(player, kind, data)
+                if kind in ("finished", "ended"):
+                    self.video_row(player.url)
+
+        def video_set_track(self, track):
+            # Announce and remember the choice only after mpv accepts it.
+            self.playing["pending"] = track
+            if not self.player.send("set_property", "aid", track["aid"],
+                                    request_id=VIDEO_TRACK_REQUEST):
+                self.video_event(self.player, "track-set", "disconnected")
+
+        def video_row(self, path):
+            """Put where a video stopped in its row of the list. The row is
+            changed as it stands, not made anew, so the focus stays where
+            it is."""
+            state = load_json(AUDIOBOOK_STATE, {}).get(path, {})
+            for row in self.vid_list.get_children():
+                item = getattr(row, "item", None)
+                if item and item["kind"] == "video" and item["path"] == path:
+                    item["about"] = video_about(item["video"], state)
+                    text = item["name"] + (", " + item["about"] if item["about"] else "")
+                    row.get_child().set_text(text)
+                    row.get_accessible().set_name(text)
+
+        def video_next_track(self):
+            """Control+J: the playing video's next sound track, and after
+            the last the first again. The choice is kept for that file."""
+            p = self.playing
+            if not p or p.get("service") != "video" or not isinstance(self.player, Mpv):
+                self.say("Changing the sound track is for films and videos, and none is "
+                         "playing.")
+                return
+            if "track" not in p or p.get("pending"):
+                self.say("The sound track is still being selected. Try again in a moment.")
+                return
+            tracks = p["available"]
+            if len(tracks) == 1:
+                self.say("This film has only one sound track. " + video_says(tracks, p["track"]))
+                return
+            here = next(i for i, t in enumerate(tracks) if t["number"] == p["track"])
+            self.video_set_track(tracks[(here + 1) % len(tracks)])
+
         # ----- CD -----
         def build_cd(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -4391,7 +6495,7 @@ def run_gui():
         def on_use_vlc(self, item):
             self.prefs["use_vlc"] = item.get_active()
             save_json(PREFS, self.prefs)
-            self.say("Everything will play with VLC." if item.get_active()
+            self.say("VLC will play everything except YouTube and local videos." if item.get_active()
                      else "mpv plays, and VLC is used when mpv can't, and for CDs.")
 
         def cd_load(self, speak):
