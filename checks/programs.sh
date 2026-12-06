@@ -52,9 +52,9 @@ while IFS= read -r -d '' file; do
 done < <(find . -type f \
   -not -path './.git/*' -not -path './result*' -not -name '*.pyc' \
   -not -name LICENSE -not -name '*.lock' -not -path './checks/vm-test.py' \
-  -print0 | sort -z)
-# (checks/vm-test.py is left out: it is the script of a test in a virtual
-# machine, and the names it uses without making them, "machine" and
+  -not -path './checks/touch-test.py' -print0 | sort -z)
+# (checks/vm-test.py and checks/touch-test.py are left out: each is the
+# script of a test in a virtual machine, and the names it uses without making them, "machine" and
 # "subtest", are handed to it by the test. The test's own tools read it
 # before they run it.)
 
