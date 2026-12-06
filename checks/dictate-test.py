@@ -281,6 +281,40 @@ check("probe: an answer is kept until something changes", os.path.getmtime(c), b
 
 os.environ.pop("FAKE_MODE")
 
+# ----- Joining pieces cut at pauses: punctuation and capitals -----
+for before, after, want in [
+    ("I went to the store", "and bought milk.", "I went to the store and bought milk."),
+    ("I went home", "Because it rained.", "I went home because it rained."),
+    ("I bought apples,", "And pears.", "I bought apples, and pears."),
+    ("the server.", "and then it worked.", "the server and then it worked."),
+    ("the old Asus.", "And the Lenovo Yoga.", "the old Asus and the Lenovo Yoga."),
+    ("works on 12 laptops so far.", "Including the old one.",
+     "works on 12 laptops so far, including the old one."),
+    ("I stayed home.", "Because it rained.", "I stayed home because it rained."),
+    ("However...", "The Mac still has problems.", "However, the Mac still has problems."),
+    ("the old Asus...", "Kevin has one.", "the old Asus. Kevin has one."),
+    ("Can you come?", "yes I can.", "Can you come? Yes I can."),
+    ("Thanks a lot.", "But it was late.", "Thanks a lot. But it was late."),
+    ("Thanks a lot.", "Kevin agrees.", "Thanks a lot. Kevin agrees."),
+    ("I went home", "Kevin was there.", "I went home Kevin was there."),
+    ("He said", "I would come.", "He said I would come."),
+    ("I met Mr.", "smith today.", "I met Mr. smith today."),
+    ("I met Dr.", "And then left.", "I met Dr. And then left."),
+    ("at 10.30.", "Then home.", "at 10.30. Then home."),
+    ("I went to the store", "to the store and bought milk.", "I went to the store and bought milk."),
+    ("very very", "very good.", "very very very good."),
+    ("Hello there.  ", "  \"Quoted\" words.", 'Hello there. "Quoted" words.'),
+    ("", "First piece.", "First piece."),
+    ("Last piece.", "", "Last piece."),
+]:
+    check(f"join {before!r} + {after!r}", m.join(before, after), want)
+w = m.Writer(None)
+w.text = ["Can you send me the report", "By Friday?", "i need it for the meeting at 10:30.",
+          "And Kevin wants to read it first."]
+check("pieces joined into one text",
+      w.joined(), "Can you send me the report by Friday? I need it for the meeting at 10:30 "
+      "and Kevin wants to read it first.")
+
 # ----- Clean-up of Whisper's notes -----
 check("clean", m.clean(" [BLANK_AUDIO] Hello (wind blowing)  there\n"), "Hello there")
 

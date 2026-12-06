@@ -128,6 +128,91 @@ def run_whisper(binary, model, wav, threads, prompt="", timeout=None,
     return p.returncode == 0, out, err, took
 
 
+# ----- Joining the pieces ---------------------------------------------
+
+# Words that do not start with a capital letter in the middle of a
+# sentence. Only these are ever made small at a join, so names (Kevin,
+# Tuesday, Asus) keep their capital whatever happens. "I" is not here.
+SMALL_WORDS = set("""
+a an the and but or nor so yet for of to in on at by with from into onto
+about as than then that which who whom whose what when where while if
+because since until unless though although after before also too it its
+is are was were be been being has have had do does did will would can
+could shall should may might must not no this these those there here
+we you he she they me him her us them my your his our their one some
+any all each every more most just only even still very really maybe
+including like please thanks thank
+""".split())
+
+# Words ending in a full stop that is not the end of a sentence.
+ABBREVIATIONS = re.compile(
+    r"(?:\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|vs|etc|approx|no|e\.g|i\.e|a\.m|p\.m)\.|\b[A-Z]\.)$")
+
+
+# Words that hardly ever begin a real sentence. After a full stop at a
+# join they mean the pause came in the middle of the sentence: the stop
+# becomes what goes before such a word.
+GOES_ON = {"and": "", "or": "", "nor": "", "including": ",", "which": ",",
+           "because": "", "than": ""}
+
+
+def join(before, after):
+    """Joins the text written down so far and the next piece, which was
+    cut at a pause. Whisper sometimes ends a piece as if the sentence had
+    ended, or starts one as if a new sentence began; only the two sides of
+    the join are looked at, and only small, safe changes are made."""
+    before, after = before.rstrip(), after.strip()
+    if not before:
+        return after
+    if not after:
+        return before
+    # Whisper now and then repeats the end of its prompt: three or more
+    # words the same on both sides are written only once.
+    b_words, a_words = before.split(), after.split()
+    for k in range(min(len(b_words), len(a_words), 8), 2, -1):
+        norm = [re.sub(r"\W", "", w).lower() for w in b_words[-k:]]
+        if norm == [re.sub(r"\W", "", w).lower() for w in a_words[:k]]:
+            after = " ".join(a_words[k:])
+            if not after:
+                return before
+            break
+    m = re.match(r"([\"'(]*)([A-Za-z][\w']*)(.*)", after, re.S)
+    first = m.group(2) if m else ""
+    small = first.lower() in SMALL_WORDS and first != "I"
+
+    def lower_first(text):
+        return m.group(1) + first[0].lower() + first[1:] + m.group(3)
+
+    def upper_first(text):
+        return m.group(1) + first[0].upper() + first[1:] + m.group(3)
+
+    if before.endswith("...") or before.endswith("\u2026"):
+        # Whisper's sign for a sentence that was cut off: it goes on.
+        before = before.rstrip(".\u2026").rstrip()
+        if first and (first[0].islower() or small):
+            before += ","
+            after = lower_first(after)
+        else:
+            before += "."
+    elif before.endswith("."):
+        # A full stop, but the next piece goes on in small letters: the
+        # sentence was not over.
+        if first and first[0].islower() and not ABBREVIATIONS.search(before):
+            before = before[:-1]
+        elif first.lower() in GOES_ON and not ABBREVIATIONS.search(before) \
+                and not before.endswith(".."):
+            before = before[:-1] + GOES_ON[first.lower()]
+            after = lower_first(after)
+    elif before.endswith(("?", "!")):
+        if first and first[0].islower():
+            after = upper_first(after)
+    elif first and first[0].isupper() and small:
+        # No full stop before it (a comma, or nothing): the sentence goes
+        # on, so "And", "The", "But" ... are not capitalized.
+        after = lower_first(after)
+    return before + " " + after
+
+
 # ----- What the graphics card can do -------------------------------------
 
 def read_first(path):
@@ -440,6 +525,12 @@ class Writer:
         self.text = []
         self.took = []      # how long the parts so far took
 
+    def joined(self):
+        text = ""
+        for t in self.text:
+            text = join(text, t)
+        return text
+
     def give_up(self, finish):
         """When the person stops while a part is being written down: give
         it up (and do it together with the rest) unless it is more than
@@ -471,7 +562,7 @@ class Writer:
         wav = os.path.join(a.run, "part.wav")
         with open(wav, "wb") as f:
             f.write(wav_bytes(samples))
-        prompt = " ".join(self.text)[-600:]
+        prompt = self.joined()[-600:]
         binary, model, on_card = self.models()
         seconds = len(samples) / RATE
         began = time.monotonic()
@@ -580,7 +671,7 @@ def listen(a):
     out = os.path.join(a.run, "text")
     tmp = out + ".part"
     with open(tmp, "w") as f:
-        f.write(" ".join(w.text))
+        f.write(w.joined())
     os.replace(tmp, out)
     return 0
 

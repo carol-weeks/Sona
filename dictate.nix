@@ -237,9 +237,9 @@ writeShellApplication {
         text=$("$cpu_whisper" -m "$model" -f "$run/speech.wav" -nt -np -t "$(nproc)" 2>/dev/null) || text=""
       fi
       text=$(printf '%s' "$text" \
-        | tr '\n' ' ' \
+        | tr '\n\r\t' '   ' \
         | sed -e 's/\[[^]]*\]//g' -e 's/([^)]*)//g' \
-              -e 's/  */ /g' -e 's/^ //' -e 's/ $//') || text=""
+              -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//') || text=""
       rm -f "$run/speech.wav" "$run/text" "$run/finish" "$run/worker"
       if [ -z "$text" ]; then
         say error
@@ -255,7 +255,30 @@ writeShellApplication {
       pace=6
       plain() { local LC_ALL=C; [[ "$1" != *[![:print:]]* ]]; }
       plain "$text" && pace=2
-      xdotool type --clearmodifiers --delay "$pace" -- "$text"
+      # Two dictations in a row: "...microphone.Can we" lacked the space
+      # between them. What is already in the text box can't be known for
+      # every program, so the rule is: if the last dictation was typed
+      # into this same window less than five minutes ago, and this one
+      # starts with a letter, a digit or an opening quote or bracket, it
+      # starts with a space. Not into a different window or after a
+      # while, so a new, empty box doesn't get a space at the start. (If
+      # Enter was pressed between the two, the new line starts with a
+      # space; that is the price of the rule.)
+      # The window that has the keyboard (getwindowfocus, which works
+      # with any window manager or none).
+      win=$(xdotool getwindowfocus 2>/dev/null || true)
+      now_s=$(date +%s)
+      last_win="" last_s=""
+      [ -f "$run/last-typed" ] && read -r last_win last_s < "$run/last-typed" || true
+      lead=""
+      if [ -n "$win" ] && [ "$win" = "''${last_win:-}" ] && [[ "''${last_s:-}" =~ ^[0-9]+$ ]] \
+          && [ $((now_s - last_s)) -lt 300 ]; then
+        case "''${text:0:1}" in
+          [[:alnum:]]|\"|\'|\() lead=" " ;;
+        esac
+      fi
+      xdotool type --clearmodifiers --delay "$pace" -- "$lead$text"
+      echo "$win $(date +%s)" > "$run/last-typed"
       say typed
       # The work is done: let go of the lock, so the next dictation can
       # start during the read-back.

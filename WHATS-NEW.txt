@@ -17,7 +17,12 @@ December 6, 2026
   long paragraph the wait after you stop goes from about eight seconds
   to about two on a fast computer, and it helps old computers even more.
   The keys, sounds and messages are the same as before, and the text is
-  still typed all at once, at the end.
+  still typed all at once, at the end. Where the pieces meet, sentences
+  keep their punctuation and capitals, as if it had all been written
+  down in one go.
+- Two dictations in a row are no longer typed stuck together
+  ("microphone.Can we"): when you dictate again into the same window
+  within five minutes, a space goes between them.
 - Dictation uses your computer's graphics card when it is faster than
   the processor: NVIDIA, AMD and Intel alike. This is tried once, by
   itself, the first time you dictate, and again only after a graphics
