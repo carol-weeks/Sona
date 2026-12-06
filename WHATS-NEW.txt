@@ -10,6 +10,13 @@ says.
 December 5, 2026
 ----------------
 
+- Cloud Storage in Sona Manager: an account you add starts again. After
+  an update, cloud folders could stop appearing in your Cloud folder,
+  and adding an account (Dropbox, say) ended with "Couldn't show it as a
+  folder" right after you signed in. Accounts you already have are
+  fixed by this update and show up again at your next login; nothing
+  needs to be added again.
+
 - New program: the Claude Code Window. It is Claude Code, the AI helper
   from the terminal, in a window made for screen readers. It is in the
   menu under Programming as "Claude Code Window", or type sona-claude.
