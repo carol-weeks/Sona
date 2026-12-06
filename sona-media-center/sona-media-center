@@ -4106,7 +4106,7 @@ def run_gui():
                     self.pandora_play(row.get_index())
                 return
             page = self.current_id()
-            if page in self.free_pages:
+            if page in ("worldradio", "librivox", "archive"):
                 return self.free_enter(page)
             if page == "podcasts":
                 self.podcast_open()
