@@ -80,7 +80,7 @@ END = "@@sona-media-center-end@@"
 HELP = """Sona Media Center keyboard help
 
 Radio (iHeartRadio, TuneIn, Pandora), podcasts, YouTube, your music,
-audiobooks and CDs, in one window.
+audiobooks, films with audio description and CDs, in one window.
 
 The window has a list of categories on the left and a page for each.
 Tab and Shift+Tab move around the page you are on.
@@ -89,7 +89,8 @@ Alt and a category's underlined letter goes straight to it:
   Alt+F Favorites, Alt+I iHeartRadio, Alt+T TuneIn search,
   Alt+B Browse TuneIn, Alt+P Pandora, Alt+O Podcasts,
   Alt+E Episodes, Alt+S Podcast Search, Alt+Y YouTube,
-  Alt+M Music Library, Alt+A Audiobooks, Alt+C CD, Alt+L Log.
+  Alt+M Music Library, Alt+A Audiobooks, Alt+V Described Movies,
+  Alt+C CD, Alt+L Log.
 F10: the menus.
 
 In a list of stations:
@@ -136,6 +137,19 @@ Audiobooks:
   Put each book in its own folder inside the Audiobooks folder in your
   home folder (or a book in one file straight in it). Enter carries on
   from where you stopped. Start from the beginning does what it says.
+
+Described Movies:
+  Films and television with audio description, from Audio Vault
+  (audiovault.net): the sound with the description in it, no picture.
+  Type a title in Search Audio Vault and press Enter. Enter on a film
+  or a season downloads it into the Described Movies folder in your
+  home folder; Enter on a television programme opens its seasons, and
+  Backspace goes back. Downloading needs a free Audio Vault account:
+  sign in once at the top of the page. You are told when a download
+  starts and when it is done; How far is the download says where it
+  has got to. With the search box empty, the list is what you have
+  downloaded. Enter carries on from where you stopped, as with a book,
+  and Delete removes it from this computer.
 
 CD:
   Put an audio CD in the drive and go to the CD category. The track
@@ -735,18 +749,20 @@ def scan_library():
     return songs
 
 
-def list_audiobooks():
+def list_audiobooks(top=None):
     """Each folder in ~/Audiobooks is one book, its files in order; a file
-    on its own there is a book too."""
+    on its own there is a book too. (With top, another folder is read the
+    same way: the Described Movies folder.)"""
+    top = top or AUDIOBOOK_DIR
     books = []
     try:
-        names = sorted(os.listdir(AUDIOBOOK_DIR), key=natural)
+        names = sorted(os.listdir(top), key=natural)
     except OSError:
         return books
     for name in names:
         if name.startswith("."):
             continue
-        path = os.path.join(AUDIOBOOK_DIR, name)
+        path = os.path.join(top, name)
         if os.path.isdir(path):
             files = sorted(audio_files(path), key=lambda p: natural(os.path.relpath(p, path)))
             title = name
@@ -761,6 +777,416 @@ def list_audiobooks():
     for b in books:
         b["lengths"] = [tags.get(f, {}).get("length", 0) for f in b["files"]]
     return books
+
+
+# ---------- Audio Vault: films and television with audio description ----------
+#
+# Audio Vault (audiovault.net) keeps the sound of films and television
+# programmes with the audio description mixed in. There is no picture,
+# which is just what a blind person wants to play. It is run by volunteers
+# for blind people; downloading needs a free account of your own there.
+#
+# How the site works (the same as Kevin's StreamerBot found, whose Audio
+# Vault part this follows): searching is /movies?search=WORDS and
+# /shows?search=WORDS, plain pages with a table of number, name and a
+# link to /download/NUMBER, and needs no sign in. A television programme
+# is not one line: each season is a line of its own. Signing in is a form
+# at /login with a hidden "_token". A download asked for while signed out
+# is sent to /login. What comes down is one sound file, or a zip of them.
+
+DESCRIBED_DIR = os.path.expanduser("~/Described Movies")
+AUDIOVAULT = "https://audiovault.net"
+AUDIOVAULT_ACCOUNT = os.path.join(CONFIG_DIR, "audiovault.json")
+AUDIOVAULT_COOKIES = os.path.join(CONFIG_DIR, "audiovault-cookies.txt")
+# Nothing bigger than this is taken: a whole season can be some gigabytes,
+# but not this many.
+AUDIOVAULT_MOST = 12 * 1024 ** 3
+AV_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/130.0 Safari/537.36")
+# "Family Guy - Season 01 (1999)" and "Doctor Who - Season 3 (2007) [TTS]".
+AV_SEASON = re.compile(r"^(?P<show>.+?)\s+-\s+Season\s+(?P<number>\d+)\b(?P<rest>.*)$", re.I)
+# "Family Guy S09E09 Road to the North Pole Pt 2": one episode by itself.
+AV_EPISODE = re.compile(r"^(?P<show>.+?)\s+S(?P<season>\d+)\s*E(?P<episode>\d+)\b(?P<rest>.*)$",
+                        re.I)
+AV_TAG = re.compile(r"\[([^\]]+)\]")
+AV_LINK = re.compile(r"/download/(\d+)/?$")
+
+
+class AudioVaultError(Exception):
+    """Something Audio Vault could not do, in words to say as they are."""
+
+
+class AudioVaultSignIn(AudioVaultError):
+    """It wants a sign in, or would not take the one it was given."""
+
+
+class AudioVaultStopped(Exception):
+    """The download was stopped by the person."""
+
+
+def av_listing(page):
+    """[(number, name)] of what can be downloaded on one of Audio Vault's
+    list pages."""
+    from html.parser import HTMLParser
+
+    class Table(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.rows, self.cells, self.links, self.text = [], None, [], None
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "tr":
+                self.cells, self.links = [], []
+            elif tag in ("td", "th") and self.cells is not None:
+                self.text = []
+            elif tag == "a" and self.cells is not None:
+                href = dict(attrs).get("href")
+                if href:
+                    self.links.append(href)
+
+        def handle_endtag(self, tag):
+            if tag in ("td", "th") and self.text is not None and self.cells is not None:
+                self.cells.append(" ".join("".join(self.text).split()))
+                self.text = None
+            elif tag == "tr" and self.cells is not None:
+                self.rows.append((self.cells, self.links))
+                self.cells = None
+
+        def handle_data(self, data):
+            if self.text is not None:
+                self.text.append(data)
+
+    table = Table()
+    table.feed(page)
+    found = []
+    for cells, links in table.rows:
+        number = None
+        for link in links:
+            m = AV_LINK.search(urllib.parse.urlparse(link).path)
+            if m:
+                number = int(m.group(1))
+                break
+        if number is None or len(cells) < 2 or not cells[1].strip():
+            continue
+        found.append((number, cells[1].strip()))
+    return found
+
+
+def av_spoken(name):
+    """A name as it should be heard: what stands in square brackets comes
+    out of them (brackets are read aloud or dropped, depending on the
+    screen reader's punctuation setting), and "TTS" is said in words."""
+    tags = [t.strip() for t in AV_TAG.findall(name)]
+    base = " ".join(AV_TAG.sub(" ", name).split())
+    words = ["described by a computer voice" if t.upper() == "TTS" else t for t in tags if t]
+    return ", ".join([base] + words) if words else base
+
+
+def av_group(movies, shows):
+    """The lines of a search: each film, and each television programme
+    once, with its seasons inside it."""
+    items = [{"name": av_spoken(name), "kind": "movie", "id": number, "about": "film"}
+             for number, name in movies]
+    by_show = {}
+    for number, name in shows:
+        m = AV_SEASON.match(name)
+        if m:
+            show = " ".join(m.group("show").split())
+            order = int(m.group("number"))
+            label = f"Season {order}"
+            rest = av_spoken(m.group("rest")).strip(" ,")
+            if rest:
+                label += " " + rest
+        elif AV_EPISODE.match(name):
+            m = AV_EPISODE.match(name)
+            show = " ".join(m.group("show").split())
+            order = int(m.group("season"))
+            label = f"Season {order}, episode {int(m.group('episode'))}"
+            rest = av_spoken(m.group("rest")).strip(" ,-")
+            if rest:
+                label += ": " + rest
+        else:
+            # Listed with no season at all: a programme with one line.
+            show, order, label = name, 1, av_spoken(name)
+        key = show.lower()
+        if key not in by_show:
+            by_show[key] = {"name": av_spoken(show), "kind": "show", "seasons": []}
+            items.append(by_show[key])
+        by_show[key]["seasons"].append({
+            "name": label, "kind": "season", "id": number, "order": (order, number),
+            # What its folder is called once it is downloaded.
+            "title": f"{av_spoken(show)}, {label}"})
+    for show in by_show.values():
+        show["seasons"].sort(key=lambda s: s["order"])
+        n = len(show["seasons"])
+        show["about"] = f"television, {n} season{'s' * (n != 1)} or episode{'s' * (n != 1)}"
+    return items
+
+
+def av_account():
+    """(email address, password) saved for Audio Vault, or None."""
+    data = load_json(AUDIOVAULT_ACCOUNT, {})
+    if isinstance(data, dict) and data.get("email") and data.get("password"):
+        return str(data["email"]), str(data["password"])
+    return None
+
+
+def av_private(path):
+    """Make a file that only you can read, empty, ready to be written."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+    os.chmod(path, 0o600)
+
+
+def av_save_account(email, password):
+    """Keep the Audio Vault sign in, readable only by you (as the Pandora
+    one is kept)."""
+    av_private(AUDIOVAULT_ACCOUNT + ".new")
+    with open(AUDIOVAULT_ACCOUNT + ".new", "w") as f:
+        json.dump({"email": email, "password": password}, f)
+        f.write("\n")
+    os.replace(AUDIOVAULT_ACCOUNT + ".new", AUDIOVAULT_ACCOUNT)
+
+
+def av_forget():
+    for path in (AUDIOVAULT_ACCOUNT, AUDIOVAULT_COOKIES):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+class AudioVault:
+    """Talks to audiovault.net: search, sign in, download. The sign in is
+    remembered between runs (its cookies, in a file only you can read)."""
+
+    def __init__(self):
+        import http.cookiejar
+        # (Another address can be given for testing.)
+        self.base = (os.environ.get("SONA_AUDIOVAULT_URL") or AUDIOVAULT).rstrip("/")
+        self.jar = http.cookiejar.LWPCookieJar(AUDIOVAULT_COOKIES)
+        try:
+            self.jar.load(ignore_discard=True, ignore_expires=True)
+        except (OSError, http.cookiejar.LoadError):
+            pass
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.jar))
+
+    def open(self, path, data=None, timeout=30, missing=None):
+        body = urllib.parse.urlencode(data).encode() if data is not None else None
+        req = urllib.request.Request(self.base + path, data=body,
+                                     headers={"User-Agent": AV_AGENT})
+        try:
+            return self.opener.open(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and missing:
+                raise AudioVaultError(missing) from e
+            raise AudioVaultError(f"Audio Vault answered with an error, number {e.code}. "
+                                  "Try again later.") from e
+        except (urllib.error.URLError, OSError) as e:
+            raise AudioVaultError("Audio Vault could not be reached. Check the internet "
+                                  "connection and try again.") from e
+
+    def keep(self):
+        try:
+            if not os.path.exists(AUDIOVAULT_COOKIES):
+                av_private(AUDIOVAULT_COOKIES)
+            self.jar.save(ignore_discard=True, ignore_expires=True)
+            os.chmod(AUDIOVAULT_COOKIES, 0o600)
+        except OSError:
+            pass    # then it signs in again next time
+
+    @staticmethod
+    def at_sign_in(reply):
+        return urllib.parse.urlparse(reply.geturl()).path.rstrip("/").endswith("/login")
+
+    def sign_in(self, email, password):
+        with self.open("/login") as reply:
+            page = reply.read(2_000_000).decode("utf-8", "replace")
+        token = re.search(r'name="_token"\s+value="([^"]+)"', page)
+        if not token:
+            raise AudioVaultError("Audio Vault's sign-in page did not load. Try again later.")
+        with self.open("/login", {"_token": token.group(1), "email": email,
+                                  "password": password, "remember": "on"}) as reply:
+            if self.at_sign_in(reply):
+                raise AudioVaultSignIn("Audio Vault did not accept that email address "
+                                       "and password.")
+        self.keep()
+
+    def search(self, words):
+        found = {}
+        for listing in ("movies", "shows"):
+            query = urllib.parse.urlencode({"search": words})
+            with self.open(f"/{listing}?{query}") as reply:
+                found[listing] = av_listing(reply.read(20_000_000).decode("utf-8", "replace"))
+        return av_group(found["movies"], found["shows"])
+
+    def download(self, number, folder, progress, should_stop):
+        """Fetch one film or season into folder, under a hidden name.
+        Returns (where it is, the name Audio Vault gave it). progress(done,
+        total) is called as it comes; total is 0 when Audio Vault doesn't
+        say. should_stop() true ends it."""
+        missing = "Audio Vault no longer has that one."
+        reply = self.open(f"/download/{number}", timeout=120, missing=missing)
+        if self.at_sign_in(reply):
+            reply.close()
+            account = av_account()
+            if not account:
+                raise AudioVaultSignIn("Sign in to Audio Vault first.")
+            self.sign_in(*account)
+            reply = self.open(f"/download/{number}", timeout=120, missing=missing)
+            if self.at_sign_in(reply):
+                reply.close()
+                raise AudioVaultSignIn("Audio Vault did not accept the sign in. "
+                                       "Sign out and sign in again.")
+        with reply:
+            kind = (reply.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if kind.startswith("text/html"):
+                raise AudioVaultError("Audio Vault sent a web page where the sound should "
+                                      "be. Try again later.")
+            try:
+                total = int(reply.headers.get("Content-Length") or 0)
+            except ValueError:
+                total = 0
+            if total > AUDIOVAULT_MOST:
+                raise AudioVaultError("That download is bigger than Sona Media Center "
+                                      "takes (12 gigabytes).")
+            # Twice its size is asked for: a zip is unpacked beside itself.
+            if total and shutil.disk_usage(folder).free < total * 2 + 200 * 1024 ** 2:
+                raise AudioVaultError("There is not enough room on the disk for it.")
+            name = av_file_name(reply, kind, number)
+            part = os.path.join(folder, f".downloading-{number}")
+            done = 0
+            try:
+                with open(part, "wb") as out:
+                    while True:
+                        if should_stop():
+                            raise AudioVaultStopped()
+                        chunk = reply.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        done += len(chunk)
+                        if done > AUDIOVAULT_MOST:
+                            raise AudioVaultError("That download is bigger than Sona Media "
+                                                  "Center takes (12 gigabytes).")
+                        out.write(chunk)
+                        progress(done, total)
+                if total and done < total:
+                    raise AudioVaultError("The download broke off part way. Try again.")
+            except OSError as e:
+                av_remove(part)
+                raise AudioVaultError("The download broke off: "
+                                      f"{e.strerror or e}. Try again.") from e
+            except BaseException:
+                av_remove(part)
+                raise
+        return part, name
+
+
+def av_remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+AV_KINDS = {"application/zip": ".zip", "application/x-zip-compressed": ".zip",
+            "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/mp4": ".m4a",
+            "audio/x-m4a": ".m4a", "audio/aac": ".aac", "audio/ogg": ".ogg",
+            "audio/flac": ".flac", "audio/wav": ".wav", "audio/x-wav": ".wav"}
+
+
+def av_file_name(reply, kind, number):
+    """The name Audio Vault gives the file it sends, made safe; its ending
+    says whether it is sound or a zip."""
+    said = reply.headers.get("Content-Disposition") or ""
+    m = re.search(r"filename\*\s*=\s*[^']*''([^;]+)", said, re.I)
+    name = urllib.parse.unquote(m.group(1)) if m else ""
+    if not name:
+        m = re.search(r'filename\s*=\s*"?([^";]+)"?', said, re.I)
+        name = m.group(1).strip() if m else ""
+    if not name:
+        name = os.path.basename(urllib.parse.unquote(urllib.parse.urlparse(reply.geturl()).path))
+    name = safe_name(os.path.basename(name.replace("\\", "/")) or f"audiovault-{number}")
+    if not os.path.splitext(name)[1]:
+        name += AV_KINDS.get(kind, "")
+    return name
+
+
+def av_free_path(path):
+    stem, ending = os.path.splitext(path)
+    n = 2
+    while os.path.lexists(path):
+        path = f"{stem} {n}{ending}"
+        n += 1
+    return path
+
+
+def av_keep(part, name, title, folder):
+    """Put a finished download in the Described Movies folder under its
+    title: one sound file as it is, a zip unpacked into a folder of its
+    own. Returns where it is now. A zip comes from the internet, so it is
+    looked through whole before anything is written: nothing in it may
+    point outside its folder, only its sound files are taken, and it may
+    not unpack to more than the disk has room for."""
+    import zipfile
+    try:
+        if zipfile.is_zipfile(part):
+            with zipfile.ZipFile(part) as archive:
+                members, total = [], 0
+                for info in archive.infolist():
+                    if info.is_dir():
+                        continue
+                    inner = info.filename.replace("\\", "/")
+                    if (inner.startswith("/") or re.match(r"^[A-Za-z]:", inner)
+                            or ".." in inner.split("/")):
+                        raise AudioVaultError("Audio Vault sent a zip file that is not "
+                                              "safe to open.")
+                    if os.path.splitext(inner)[1].lower() not in AUDIO_TYPES:
+                        continue
+                    total += info.file_size
+                    members.append(info)
+                if not members:
+                    raise AudioVaultError("Audio Vault sent a zip file with no sound in it.")
+                if total > AUDIOVAULT_MOST or total > shutil.disk_usage(folder).free:
+                    raise AudioVaultError("There is not enough room on the disk to "
+                                          "unpack it.")
+                dest = av_free_path(os.path.join(folder, safe_name(title)))
+                os.makedirs(dest)
+                try:
+                    for info in sorted(members, key=lambda i: natural(i.filename)):
+                        base = safe_name(os.path.basename(info.filename.replace("\\", "/")))
+                        target = av_free_path(os.path.join(dest, base))
+                        with archive.open(info) as source, open(target, "wb") as out:
+                            written = 0
+                            while True:
+                                chunk = source.read(1024 * 1024)
+                                if not chunk:
+                                    break
+                                written += len(chunk)
+                                # (A zip can lie about how big a file in it is.)
+                                if written > info.file_size + 1024 * 1024:
+                                    raise AudioVaultError("Audio Vault sent a zip file "
+                                                          "that is not safe to open.")
+                                out.write(chunk)
+                except BaseException:
+                    shutil.rmtree(dest, ignore_errors=True)
+                    raise
+            return dest
+        ending = os.path.splitext(name)[1].lower()
+        if ending in AUDIO_TYPES:
+            dest = av_free_path(os.path.join(folder, safe_name(title) + ending))
+            os.replace(part, dest)
+            return dest
+        raise AudioVaultError("Audio Vault sent something that is neither sound nor a "
+                              "zip file.")
+    except zipfile.BadZipFile as e:
+        raise AudioVaultError("Audio Vault sent a zip file that can't be opened.") from e
+    except OSError as e:
+        raise AudioVaultError(f"It could not be put in the Described Movies folder: "
+                              f"{e.strerror or e}.") from e
+    finally:
+        av_remove(part)
 
 
 def cd_device():
@@ -1976,6 +2402,7 @@ def run_gui():
             self.build_youtube()
             self.build_library()
             self.build_audiobooks()
+            self.build_described()
             self.build_cd()
             self.build_log()
 
@@ -2370,7 +2797,7 @@ def run_gui():
                     "pandora": self.pd_list, "podcasts": self.pc_list,
                     "episodes": self.ep_list, "podsearch": self.ps_list,
                     "youtube": self.yt_list, "music": self.lib_list, "audiobooks": self.ab_list,
-                    "cd": self.cd_list}.get(self.current_id())
+                    "described": self.dm_list, "cd": self.cd_list}.get(self.current_id())
 
         def selected_item(self):
             lb = self.page_list()
@@ -2503,7 +2930,7 @@ def run_gui():
             if self.current_id() in ("podcasts", "episodes", "podsearch"):
                 self.say("Podcasts aren't kept in Favorites. Subscribe to them instead.")
                 return
-            if self.current_id() in ("music", "audiobooks", "cd", "youtube"):
+            if self.current_id() in ("music", "audiobooks", "described", "cd", "youtube"):
                 self.say("Favorites are for radio stations.")
                 return
             item = self.selected_item()
@@ -2584,6 +3011,9 @@ def run_gui():
                 return
             if page == "audiobooks":
                 self.book_play()
+                return
+            if page == "described":
+                self.described_enter()
                 return
             if page == "cd":
                 self.cd_play()
@@ -2694,7 +3124,7 @@ def run_gui():
                     # It had begun, and stopped part way: an episode or a
                     # book carries on from here next time.
                     self.keep_position()
-                    if service in ("podcast", "audiobook"):
+                    if service in ("podcast", "audiobook", "described"):
                         data += " Play it again to carry on from where it stopped."
                 if data:
                     self.say(data)
@@ -3789,7 +4219,9 @@ def run_gui():
             pos = int(self.player.position)
             if p.get("service") == "podcast" and pos > 5 and not done:
                 self.episode_state(p["feed"], p["id"], pos=pos, played=False)
-            elif p.get("service") == "audiobook":
+            elif p.get("service") in ("audiobook", "described"):
+                # (A described film keeps its place the way a book does,
+                # and in the same file.)
                 books = load_json(AUDIOBOOK_STATE, {})
                 at = p["file"] + 1 if done else p["file"]
                 books[p["book"]] = {"file": at, "pos": 0 if done else pos,
@@ -3928,7 +4360,7 @@ def run_gui():
 
         # ----- the queue: albums, CDs and books play one file after another -----
         def queue_word(self):
-            return {"audiobook": "part", "cd": "track", "music": "song",
+            return {"audiobook": "part", "described": "part", "cd": "track", "music": "song",
                     "youtube": "video"}.get(
                 (self.playing or {}).get("service"), "track")
 
@@ -3964,7 +4396,7 @@ def run_gui():
                 self.say(f"Finished {done['name']}.")
                 self.refresh_episode_list()
                 return
-            if done and done.get("service") == "audiobook":
+            if done and done.get("service") in ("audiobook", "described"):
                 books = load_json(AUDIOBOOK_STATE, {})
                 last = self.qpos + 1 >= len(self.queue)
                 books[done["book"]] = {"file": 0 if last else done["file"] + 1, "pos": 0,
@@ -3977,13 +4409,16 @@ def run_gui():
             self.playing = None
             self.queue = []
             self.status.set_text("Nothing is playing.")
-            ends = {"audiobook": "The end of the book.", "cd": "The end of the CD.",
+            ends = {"audiobook": "The end of the book.", "described": "The end.",
+                    "cd": "The end of the CD.",
                     "music": "That's the end of the list.",
                     "youtube": "That's the end of the list."
                     if several else f"Finished {(done or {}).get('name', '')}."}
             self.say(ends.get((done or {}).get("service"), "Finished."))
             if done and done.get("service") == "audiobook":
                 self.refresh_books()
+            if done and done.get("service") == "described" and not self.dm_trail:
+                self.refresh_described()
 
         # ----- the sleep timer -----
         def sleep_timer(self):
@@ -4352,6 +4787,408 @@ def run_gui():
                                   "name": b["title"], "about": ""}}
                      for i, f in enumerate(b["files"])]
             self.play_queue(items, index, start)
+
+        # ----- Described Movies: Audio Vault -----
+        def build_described(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.dm_note = self.note(page, "")
+            # Signing in: shown when no account is saved.
+            self.dm_signin = Gtk.Grid(column_spacing=6, row_spacing=4)
+            lab = Gtk.Label(label="Email address:", xalign=0)
+            self.dm_user = Gtk.Entry()
+            self.dm_user.get_accessible().set_name("Audio Vault email address")
+            lab.set_mnemonic_widget(self.dm_user)
+            self.dm_signin.attach(lab, 0, 0, 1, 1)
+            self.dm_signin.attach(self.dm_user, 1, 0, 1, 1)
+            lab = Gtk.Label(label="Password:", xalign=0)
+            self.dm_pass = Gtk.Entry()
+            self.dm_pass.set_visibility(False)
+            self.dm_pass.get_accessible().set_name("Audio Vault password")
+            self.dm_pass.connect("activate", lambda w: self.described_sign_in())
+            lab.set_mnemonic_widget(self.dm_pass)
+            self.dm_signin.attach(lab, 0, 1, 1, 1)
+            self.dm_signin.attach(self.dm_pass, 1, 1, 1, 1)
+            self.dm_user.set_hexpand(True)
+            page.pack_start(self.dm_signin, False, False, 0)
+            self.dm_signin_btn = Gtk.Button.new_with_label("Sign in to Audio Vault")
+            self.dm_signin_btn.connect("clicked", lambda w: self.described_sign_in())
+            page.pack_start(self.dm_signin_btn, False, False, 0)
+            self.dm_find = self.search_box(page, "Search Audio Vault:", "Search Audio Vault",
+                                           self.described_search)
+            self.dm_list = self.make_list("Described movies",
+                                          "Looking at the Described Movies folder.",
+                                          self.on_described_key)
+            self.dm_frame = self.titled("Your described movies", self.dm_list)
+            page.pack_start(self.dm_frame, True, True, 0)
+            btns = self.buttons(page, [
+                ("Play or download", self.described_enter),
+                ("Start from the beginning", lambda: self.described_play(True)),
+                ("How far is the download", self.described_progress),
+                ("Stop downloading", self.described_stop),
+                ("Back", self.described_back),
+                ("Remove from this computer", self.described_remove)])
+            self.dm_out = Gtk.Button.new_with_label("Sign out of Audio Vault")
+            self.dm_out.connect("clicked", lambda w: self.described_sign_out())
+            page.pack_start(self.dm_out, False, False, 0)
+            self.add_tab(page, "Described Mo_vies",
+                         [self.dm_user, self.dm_pass, self.dm_signin_btn, self.dm_find,
+                          self.dm_list] + btns + [self.dm_out], "described")
+            page.search_widget = self.dm_find
+            page.on_show = self.described_shown
+            # What is showing in the list: nothing here means your own
+            # described movies; a search and a programme's seasons are put
+            # on top, and Backspace takes them off again.
+            self.dm_trail = []
+            self.dm_jobs = []
+            self.dm_titles = []
+            self.dm_wanted = None
+            page.show_all()
+            self.described_layout()
+
+        def described_layout(self):
+            """Show the sign in, or the sign out button, as fits."""
+            account = av_account()
+            for w in (self.dm_signin, self.dm_signin_btn):
+                w.set_visible(account is None)
+            self.dm_out.set_visible(account is not None)
+            about = ("Films and television with audio description, from Audio Vault "
+                     "(audiovault.net): the sound with the description in it, no picture. "
+                     "Type a title in Search Audio Vault and press Enter. Enter on a film "
+                     "or a season downloads it to the Described Movies folder in your "
+                     "home folder; Enter on a television programme opens its seasons. "
+                     "With the search box empty, the list is what you have downloaded: "
+                     "Enter carries on from where you stopped. Backspace goes back.")
+            if account is None:
+                about += (" Downloading needs a free Audio Vault account. Make one at "
+                          "audiovault.net if you don't have one, then type its email "
+                          "address and password here and press Sign in. The password is "
+                          "kept on this computer, in a file only you can read.")
+            else:
+                about += f" Signed in as {account[0]}."
+            self.dm_note.set_text(about)
+
+        def described_shown(self):
+            self.described_layout()
+            if not self.dm_trail:
+                self.refresh_described()
+
+        def refresh_described(self, speak=False, select=None):
+            """Fill the list with what is in the Described Movies folder.
+            select is the path of the one to land on (just downloaded)."""
+            def work():
+                try:
+                    titles = list_audiobooks(DESCRIBED_DIR)
+                except Exception:  # noqa: BLE001
+                    titles = []
+                GLib.idle_add(done, titles)
+
+            def done(titles):
+                self.dm_titles = titles
+                if self.dm_trail:
+                    return False    # a search is showing; this is for later
+                state = load_json(AUDIOBOOK_STATE, {})
+                items = []
+                for b in titles:
+                    st = state.get(b["path"], {})
+                    total = sum(b["lengths"])
+                    bits = [f"{len(b['files'])} parts" if len(b["files"]) > 1 else "",
+                            total and how_long(total)]
+                    if st.get("finished"):
+                        bits.append("finished")
+                    elif st.get("file") or st.get("pos"):
+                        done_secs = sum(b["lengths"][:st.get("file", 0)]) + st.get("pos", 0)
+                        bits.append(f"stopped {how_long(done_secs)} in")
+                    items.append({"name": b["title"], "kind": "local", "book": b,
+                                  "about": ", ".join(x for x in bits if x)})
+                row = self.dm_list.get_selected_row()
+                keep = row.get_index() if row else 0
+                if select:
+                    keep = next((i for i, it in enumerate(items)
+                                 if it["book"]["path"] == select), keep)
+                self.dm_frame.set_label("Your described movies")
+                self.fill(self.dm_list, items, "Nothing downloaded yet. Type a title in "
+                          "Search Audio Vault and press Enter.")
+                if 0 < keep < len(items):
+                    self.dm_list.select_row(self.dm_list.get_row_at_index(keep))
+                if speak:
+                    self.say(f"Your described movies: {len(items)}.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def described_show(self):
+            """Show the top of the trail: a search's results or a
+            programme's seasons."""
+            title, items, keep = self.dm_trail[-1]
+            self.dm_frame.set_label(title)
+            self.fill(self.dm_list, items, "Nothing found. Try other words.")
+            if 0 < keep < len(items):
+                self.dm_list.select_row(self.dm_list.get_row_at_index(keep))
+
+        def described_search(self):
+            words = self.dm_find.get_text().strip()
+            if not words:
+                # An empty search box is the way back to your own list.
+                self.dm_trail = []
+                self.dm_list.want_focus = True
+                self.refresh_described(speak=True)
+                return
+            self.say(f"Searching Audio Vault for {words}.")
+            self.dm_trail = []
+            self.dm_frame.set_label("Audio Vault")
+            self.fill(self.dm_list, [], "Searching.")
+            self.dm_wanted = words
+
+            def work():
+                try:
+                    found, error = AudioVault().search(words), None
+                except AudioVaultError as e:
+                    found, error = [], str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    found, error = [], plain_error(e)
+                GLib.idle_add(done, found, error)
+
+            def done(found, error):
+                if self.dm_wanted != words:
+                    return False    # another search was started meanwhile
+                if error is not None:
+                    self.fill(self.dm_list, [], "Couldn't search.")
+                    self.say(error)
+                    return False
+                self.dm_trail = [(f"Audio Vault: {words}", found, 0)]
+                self.dm_list.want_focus = bool(found)
+                self.described_show()
+                if found:
+                    films = sum(1 for i in found if i["kind"] == "movie")
+                    shows = len(found) - films
+                    self.say(f"{films} film{'s' * (films != 1)} and {shows} television "
+                             f"programme{'s' * (shows != 1)} found.")
+                else:
+                    self.say(f"Audio Vault has nothing for {words}. Try other words.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def described_enter(self):
+            item = self.selected_on(self.dm_list)
+            if item is None:
+                self.say("Select something first.")
+                return
+            if item["kind"] == "local":
+                self.described_play()
+            elif item["kind"] == "show":
+                row = self.dm_list.get_selected_row()
+                title, items, _ = self.dm_trail[-1]
+                self.dm_trail[-1] = (title, items, row.get_index() if row else 0)
+                self.dm_trail.append((item["name"], item["seasons"], 0))
+                self.dm_list.want_focus = True
+                self.described_show()
+                n = len(item["seasons"])
+                self.say(f"{item['name']}: {n} season{'s' * (n != 1)} or episode"
+                         f"{'s' * (n != 1)}. Enter downloads one. Backspace goes back.")
+            else:
+                self.described_download(item)
+
+        def described_play(self, from_start=False):
+            item = self.selected_on(self.dm_list)
+            if item is None or item.get("kind") != "local":
+                self.say("Select one of your described movies first. They are listed "
+                         "when the search box is empty.")
+                return
+            b = item["book"]
+            st = load_json(AUDIOBOOK_STATE, {}).get(b["path"], {})
+            if st.get("finished"):
+                st = {}
+            if from_start:
+                if (st.get("file") or st.get("pos")) and not self.confirm(
+                        f"Start {b['title']} from the beginning? Where you stopped "
+                        "will be forgotten.", "Start from the beginning"):
+                    return
+                st = {}
+            index = min(st.get("file", 0), len(b["files"]) - 1)
+            start = max(0, st.get("pos", 0) - 3)
+            items = [{"source": f, "title": b["title"],
+                      "playing": {"service": "described", "book": b["path"], "file": i,
+                                  "name": b["title"], "about": ""}}
+                     for i, f in enumerate(b["files"])]
+            self.play_queue(items, index, start)
+
+        def described_download(self, item):
+            title = item.get("title") or item["name"]
+            if av_account() is None:
+                self.say("Downloading needs your Audio Vault account. Type its email "
+                         "address and password at the top of this page and press Sign in.")
+                self.dm_user.grab_focus()
+                return
+            if any(j["id"] == item["id"] and not j["finished"] for j in self.dm_jobs):
+                self.say(f"{title} is downloading already.")
+                return
+            have = next((b for b in self.dm_titles if b["title"] == safe_name(title)), None)
+            if have and not self.confirm(
+                    f"{title} is already in your described movies. Download it again?",
+                    "Download it again"):
+                return
+            try:
+                os.makedirs(DESCRIBED_DIR, exist_ok=True)
+            except OSError as e:
+                self.say(f"Couldn't make the Described Movies folder: {e}")
+                return
+            job = {"id": item["id"], "name": title, "done": 0, "total": 0,
+                   "stopped": False, "finished": False}
+            self.dm_jobs.append(job)
+            self.say(f"Downloading {title}. You can carry on meanwhile. You are told "
+                     "when it is done.")
+
+            def progress(done, total):
+                job["done"], job["total"] = done, total
+
+            def work():
+                where, error = None, None
+                try:
+                    part, name = AudioVault().download(item["id"], DESCRIBED_DIR, progress,
+                                                       lambda: job["stopped"])
+                    where = av_keep(part, name, title, DESCRIBED_DIR)
+                except AudioVaultStopped:
+                    error = ""
+                except AudioVaultError as e:
+                    error = str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    error = plain_error(e)
+                GLib.idle_add(done, where, error)
+
+            def done(where, error):
+                job["finished"] = True
+                if job in self.dm_jobs:
+                    self.dm_jobs.remove(job)
+                if where:
+                    self.say(f"Downloaded {title}. It is in your described movies"
+                             + ("." if not self.dm_trail else
+                                ": empty the search box and press Enter to go to them."))
+                    self.refresh_described(select=where)
+                elif error == "":
+                    self.say(f"Stopped downloading {title}.")
+                else:
+                    self.say(f"Couldn't download {title}: {error}")
+                    if "sign in" in error.lower() or "accept" in error.lower():
+                        self.described_layout()
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def described_progress(self):
+            jobs = [j for j in self.dm_jobs if not j["finished"]]
+            if not jobs:
+                self.say("Nothing is downloading from Audio Vault.")
+                return
+            said = []
+            for j in jobs:
+                mb = j["done"] // (1024 * 1024)
+                if j["total"]:
+                    said.append(f"{j['name']}: {j['done'] * 100 // j['total']} percent, "
+                                f"{mb} of {j['total'] // (1024 * 1024)} megabytes")
+                else:
+                    said.append(f"{j['name']}: {mb} megabytes so far")
+            self.say(". ".join(said) + ".")
+
+        def described_stop(self):
+            jobs = [j for j in self.dm_jobs if not j["finished"] and not j["stopped"]]
+            if not jobs:
+                self.say("Nothing is downloading from Audio Vault.")
+                return
+            for job in jobs:
+                job["stopped"] = True
+
+        def described_back(self):
+            if not self.dm_trail:
+                self.say("This is your own list already.")
+                return
+            self.dm_trail.pop()
+            self.dm_list.want_focus = True
+            if self.dm_trail:
+                self.described_show()
+                self.say(self.dm_trail[-1][0] + ".")
+            else:
+                # Back at your own list: the search box says so too.
+                self.dm_find.set_text("")
+                self.refresh_described(speak=True)
+
+        def described_remove(self):
+            item = self.selected_on(self.dm_list)
+            if item is None or item.get("kind") != "local":
+                self.say("Select one of your described movies first. They are listed "
+                         "when the search box is empty.")
+                return
+            b = item["book"]
+            if (self.playing or {}).get("book") == b["path"]:
+                self.say("It is playing. Stop it first, with Control+S.")
+                return
+            if not self.confirm(f"Remove {b['title']} from this computer? It is deleted "
+                                "from the Described Movies folder. You can download it "
+                                "again.", "Remove"):
+                return
+            try:
+                if os.path.isdir(b["path"]):
+                    shutil.rmtree(b["path"])
+                else:
+                    os.remove(b["path"])
+            except OSError as e:
+                self.say(f"Couldn't remove {b['title']}: {e.strerror or e}")
+                return
+            state = load_json(AUDIOBOOK_STATE, {})
+            if state.pop(b["path"], None) is not None:
+                save_json(AUDIOBOOK_STATE, state)
+            self.dm_list.want_focus = True
+            self.refresh_described()
+            self.say(f"Removed {b['title']}.")
+
+        def on_described_key(self, widget, event):
+            key = Gdk.keyval_name(event.keyval)
+            if key == "BackSpace" and plain(event):
+                self.described_back()
+                return True
+            if key in ("Delete", "KP_Delete") and plain(event):
+                self.described_remove()
+                return True
+            return False
+
+        def described_sign_in(self):
+            user = self.dm_user.get_text().strip()
+            password = self.dm_pass.get_text()
+            if not user or not password:
+                self.say("Type both your email address and your password.")
+                return
+            self.say("Signing in to Audio Vault.")
+            self.dm_signin_btn.set_sensitive(False)
+
+            def work():
+                try:
+                    AudioVault().sign_in(user, password)
+                    av_save_account(user, password)
+                    error = None
+                except AudioVaultError as e:
+                    error = str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    error = plain_error(e)
+                GLib.idle_add(done, error)
+
+            def done(error):
+                self.dm_signin_btn.set_sensitive(True)
+                if error:
+                    self.say(error)
+                    return False
+                self.dm_pass.set_text("")
+                self.described_layout()
+                self.dm_find.grab_focus()
+                self.say("Signed in to Audio Vault. Type a title to search for.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def described_sign_out(self):
+            av_forget()
+            self.described_layout()
+            self.dm_find.grab_focus()
+            self.say("Signed out of Audio Vault. What you downloaded stays.")
 
         # ----- CD -----
         def build_cd(self):
