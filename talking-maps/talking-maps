@@ -1700,7 +1700,10 @@ def run():
             # The settings menu (Alt or F10), for the mouse or a finger.
             # It never takes the keyboard, so Tab goes on as before.
             menu_button = Gtk.Button(label="Menu", can_focus=False)
-            menu_button.connect("clicked", lambda b: self.open_menu(Gtk.get_current_event()))
+            # (Opened just after the click is over: opened from a tap
+            # itself, the end of the tap closed it again at once.)
+            menu_button.connect("clicked", lambda b: GLib.idle_add(
+                lambda: self.open_menu() and False))
             top.pack_start(menu_button, False, False, 0)
             outer.pack_start(top, False, False, 0)
 
