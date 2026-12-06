@@ -294,6 +294,9 @@
             (lib.imap0 (i: p: { name = "${toString i}-${lib.getName p}"; path = p; })
               system.config.sona.readyBuilt);
           sona-jukebox = pkgs.callPackage ./sona-jukebox/package.nix { };
+          # Sona Studio, the music program: a first proof, not yet part of
+          # the installed system (sona-studio/README.md).
+          sona-studio = pkgs.callPackage ./sona-studio/package.nix { };
           # Linda and OpenEVV, so GitHub can check new versions build.
           linda = linda.packages.x86_64-linux.default;
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
