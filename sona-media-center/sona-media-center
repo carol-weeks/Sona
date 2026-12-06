@@ -321,13 +321,18 @@ Bandcamp (Alt+K):
 
 Apple Music:
   Search Apple Music for songs, albums or artists (choose which in
-  Search for). No account is needed. Enter on a song plays its 30-second
-  preview, and the songs after it follow; Enter on an album or an artist
-  opens it; Backspace goes back. Copy link, or Control+C in the list,
-  copies the song's, album's or artist's Apple Music address. Open in
-  Apple Music opens it in your web browser, where you sign in to hear all
-  of it. Control+Shift+C while a preview plays copies its Apple Music
-  address too. Nothing from Apple Music is downloaded.
+  Search for). Enter on a song plays it, and the songs after it follow;
+  Enter on an album or an artist opens it; Backspace goes back. Songs
+  play in Apple's own web player, in a Firefox window of Sona Media
+  Center's own, which opens the first time; Control+P, Control+N,
+  Control+B, Alt+Right and Left, Control+Up and Down and Control+I work
+  as for everything else. Press Sign in to Apple Music once, and sign in
+  with your Apple ID in the window that opens, to hear whole songs;
+  without it Apple plays 30 seconds of each. Show the Apple Music window
+  brings that window forward. Play preview plays the 30 seconds straight
+  away, without Apple's player. Copy link, or Control+C in the list,
+  copies the Apple Music address; Control+Shift+C copies the song
+  playing. Nothing from Apple Music is downloaded or saved.
 
 Convert Music:
   Change your own music files to another kind: MP3, M4A, FLAC, Opus, Ogg
@@ -5886,7 +5891,7 @@ def apple_item(x, in_album=False):
                  "explicit" if x.get("trackExplicitness") == "explicit" else ""]
         preview = str(x.get("previewUrl") or "")
         return {"kind": "song", "name": ", ".join([title] + [a for a in about if a]),
-                "title": title, "artist": artist,
+                "title": title, "artist": artist, "id": str(x.get("trackId") or ""),
                 "link": apple_link(x.get("trackViewUrl")),
                 "preview": preview if preview.startswith("https://") else "",
                 "disc": number(x.get("discNumber")), "track": number(x.get("trackNumber"))}
@@ -5935,6 +5940,354 @@ def apple_artist(ident):
     found = [i for i in map(apple_item, apple_get("lookup", id=ident, entity="album", limit=200))
              if i and i["kind"] == "album"]
     return sorted(found, key=lambda i: i["date"], reverse=True)
+
+
+# ----- Apple Music, played by Apple's own web player -----
+#
+# Full songs from Apple Music are copy protected, so they can't be played
+# by mpv. Apple's web player (music.apple.com) plays them, in a web browser
+# that can play protected media: Firefox, with Widevine. Sona Media Center
+# opens music.apple.com in a Firefox window of its own (its own profile,
+# in APPLE_PROFILE, so your everyday Firefox isn't touched), where you sign
+# in to Apple Music once. It then tells Apple's player, through Firefox's
+# remote control (WebDriver BiDi, on 127.0.0.1 only), which songs to play,
+# and to pause, skip, seek and change the volume, and asks it what is
+# playing. Nothing is downloaded or saved. Without a sign in, Apple's
+# player plays only the previews.
+
+APPLE_PROFILE = os.path.join(CONFIG_DIR, "apple-music-firefox")
+APPLE_START = (os.environ.get("SONA_APPLE_WEB_URL") or "https://music.apple.com").rstrip("/")
+# Firefox's settings in that profile: protected media (Widevine) on,
+# playing without a click allowed, and the keyboard's music keys left to
+# Sona Media Center; no first-run pages.
+APPLE_FIREFOX_PREFS = {
+    "media.eme.enabled": True,
+    "media.gmp-widevinecdm.enabled": True,
+    "media.gmp-widevinecdm.visible": True,
+    "media.autoplay.default": 0,
+    "media.hardwaremediakeys.enabled": False,
+    "browser.shell.checkDefaultBrowser": False,
+    "browser.aboutwelcome.enabled": False,
+    "browser.startup.homepage_override.mstone": "ignore",
+    "datareporting.policy.dataSubmissionPolicyBypassNotification": True,
+    "browser.tabs.warnOnClose": False,
+    "browser.sessionstore.resume_from_crash": False,
+    # Apple's sign-in window is opened by the page when asked from here,
+    # not by a click, which Firefox would otherwise block.
+    "dom.disable_open_during_load": False,
+}
+# What Apple's player says it is doing (MusicKit's PlaybackStates).
+APPLE_PLAYING, APPLE_PAUSED, APPLE_STOPPED, APPLE_ENDED, APPLE_COMPLETED = 2, 3, 4, 5, 10
+APPLE_STATUS_JS = """(() => {
+  const k = window.MusicKit, m = k && k.getInstance && k.getInstance();
+  if (!m) return JSON.stringify({ready: false});
+  const i = m.nowPlayingItem;
+  return JSON.stringify({ready: true, auth: !!m.isAuthorized, state: m.playbackState,
+    position: m.currentPlaybackTime || 0, duration: m.currentPlaybackDuration || 0,
+    volume: m.volume, id: i ? String(i.id || "") : "", name: i ? i.title || "" : "",
+    artist: i ? i.artistName || "" : "", album: i ? i.albumName || "" : "",
+    index: m.nowPlayingItemIndex, count: m.queue ? m.queue.length : 0});
+})()"""
+
+
+def apple_prefs_text():
+    return "".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n"
+                   for k, v in APPLE_FIREFOX_PREFS.items())
+
+
+def apple_play_js(ids, index):
+    """Apple's player: play these songs (Apple Music catalogue numbers),
+    from ids[index]."""
+    ids = [str(i) for i in ids if str(i).isdigit()]
+    if not ids:
+        raise ValueError("no songs")
+    index = max(0, min(int(index), len(ids) - 1))
+    return ("(async () => { const m = MusicKit.getInstance();"
+            f" await m.setQueue({{songs: {json.dumps(ids)}}});"
+            f" if ({index}) await m.changeToMediaAtIndex({index});"
+            " await m.play(); return 'ok'; })()")
+
+
+def apple_song_link(ident, country=None):
+    return f"https://music.apple.com/{country or apple_country()}/song/{ident}" \
+        if str(ident).isdigit() else ""
+
+
+class AppleWebError(Exception):
+    pass
+
+
+class AppleWeb:
+    """music.apple.com in Firefox, driven through WebDriver BiDi.
+
+    on_event(self, kind, data) is called in the window's own loop with
+    ("ready", signed in) once Apple's player is there, ("signed_in", bool)
+    when that changes, ("song", row) when a new song starts, ("paused",
+    bool), ("finished", None) at the end of the songs asked for,
+    ("failed", words) when they didn't start, ("message", words) and
+    ("ended", words or None) when Firefox is gone.
+
+    position and duration are in seconds, and paused is kept, as the
+    window's other players keep them."""
+
+    def __init__(self, glib, on_event, program=None):
+        self.glib = glib
+        self.on_event = on_event
+        self.stopping = False
+        self.gone = False
+        self.ready = False
+        self.signed_in = None
+        self.paused = False
+        self.position = 0.0
+        self.duration = 0.0
+        self.active = False       # playing what the window asked for
+        self.seen = False         # ... and it has begun
+        self.song = None          # the song playing, as last said
+        self.index = 0
+        self.count = 0
+        self.ws = None
+        self.context = None
+        self.ids = 0
+        program = program or shutil.which("firefox")
+        if not program:
+            raise AppleWebError("Firefox isn't installed, and Apple Music plays in Firefox.")
+        os.makedirs(APPLE_PROFILE, mode=0o700, exist_ok=True)
+        os.chmod(APPLE_PROFILE, 0o700)
+        with open(os.path.join(APPLE_PROFILE, "user.js"), "w") as f:
+            f.write(apple_prefs_text())
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        parent = os.getpid()
+        self.proc = subprocess.Popen(
+            [program, "--no-remote", "--new-instance", "--profile", APPLE_PROFILE,
+             "--remote-debugging-port", str(self.port), "--new-window",
+             f"{APPLE_START}/{apple_country()}/home"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, preexec_fn=lambda: die_with_us(parent))
+        glib.child_watch_add(glib.PRIORITY_DEFAULT, self.proc.pid, self.exited)
+        self.jobs = queue.Queue()
+        threading.Thread(target=self.worker, daemon=True).start()
+
+    # --- talking to Firefox (the worker thread only) ---
+    def post(self, kind, data=None):
+        self.glib.idle_add(lambda: self.on_event(self, kind, data) and False)
+
+    def call(self, method, params, timeout=30):
+        self.ids += 1
+        ident = self.ids
+        self.ws.send(json.dumps({"id": ident, "method": method, "params": params}))
+        end = time.monotonic() + timeout
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise AppleWebError("Firefox didn't answer.")
+            msg = json.loads(self.ws.recv(timeout=left))
+            if msg.get("id") == ident:
+                if msg.get("type") == "error":
+                    raise AppleWebError(msg.get("message") or msg.get("error") or "error")
+                return msg.get("result") or {}
+
+    def run_js(self, expr, timeout=30):
+        """What expr gives in Apple's page (a string, a number or a
+        boolean), awaited if it is a promise."""
+        try:
+            res = self.call("script.evaluate", {"expression": expr, "awaitPromise": True,
+                                                "target": {"context": self.context}}, timeout)
+        except AppleWebError as e:
+            if "no such frame" in str(e).lower() or "context" in str(e).lower():
+                self.context = self.top_context()
+                res = self.call("script.evaluate", {"expression": expr, "awaitPromise": True,
+                                                    "target": {"context": self.context}}, timeout)
+            else:
+                raise
+        if res.get("type") == "exception":
+            raise AppleWebError((res.get("exceptionDetails") or {}).get("text") or "error")
+        return (res.get("result") or {}).get("value")
+
+    def top_context(self):
+        tree = self.call("browsingContext.getTree", {"maxDepth": 0})
+        contexts = tree.get("contexts") or []
+        for c in contexts:
+            if str(c.get("url", "")).startswith(APPLE_START):
+                return c["context"]
+        if not contexts:
+            raise AppleWebError("The Apple Music window is closed.")
+        return contexts[0]["context"]
+
+    def connect(self):
+        from websockets.sync.client import connect
+        end = time.monotonic() + 60
+        while True:
+            try:
+                self.ws = connect(f"ws://127.0.0.1:{self.port}/session", max_size=None,
+                                  open_timeout=5)
+                break
+            except (OSError, Exception) as e:  # noqa: BLE001  (not up yet)
+                if self.gone or time.monotonic() > end:
+                    raise AppleWebError("Firefox didn't start its remote control.") from e
+                time.sleep(0.5)
+        self.call("session.new", {"capabilities": {}})
+        self.context = self.top_context()
+        # Apple's page sets its player up a few seconds after it loads.
+        end = time.monotonic() + 90
+        while True:
+            st = json.loads(self.run_js(APPLE_STATUS_JS) or "{}")
+            if st.get("ready"):
+                return st
+            if time.monotonic() > end:
+                raise AppleWebError("Apple Music's web player didn't load. Check the "
+                                    "internet connection, and try again.")
+            time.sleep(1)
+
+    def worker(self):
+        try:
+            st = self.connect()
+        except Exception as e:  # noqa: BLE001  (said, not lost)
+            if not self.gone:
+                self.post("failed", str(e) if isinstance(e, AppleWebError)
+                          else f"Apple Music couldn't be reached: {plain_error(e)}")
+                self.quit()
+            return
+        self.ready = True
+        self.signed_in = bool(st.get("auth"))
+        self.post("ready", self.signed_in)
+        while not self.gone:
+            try:
+                job = self.jobs.get(timeout=1)
+            except queue.Empty:
+                job = "status"
+            if job is None:
+                break
+            try:
+                if job == "status":
+                    self.status_seen(json.loads(self.run_js(APPLE_STATUS_JS, 10) or "{}"))
+                elif job[0] == "activate":
+                    self.call("browsingContext.activate", {"context": self.context})
+                else:
+                    expr, problem = job
+                    try:
+                        self.run_js(expr)
+                    except AppleWebError as e:
+                        if problem:
+                            self.active = False
+                            self.post("failed", f"{problem} ({e})")
+            except Exception:  # noqa: BLE001  (Firefox closing; exited() says so)
+                if self.gone:
+                    break
+                time.sleep(1)
+        try:
+            self.call("session.end", {}, 5)
+            self.ws.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def status_seen(self, st):
+        if not st.get("ready"):
+            return
+        auth = bool(st.get("auth"))
+        if auth != self.signed_in:
+            self.signed_in = auth
+            self.post("signed_in", auth)
+        if not self.active:
+            return
+        state = st.get("state")
+        self.position = float(st.get("position") or 0)
+        self.duration = float(st.get("duration") or 0)
+        self.index, self.count = int(st.get("index") or 0), int(st.get("count") or 0)
+        if state == APPLE_PLAYING:
+            self.seen = True
+        if st.get("id") and st.get("id") != self.song and state == APPLE_PLAYING:
+            self.song = st["id"]
+            self.post("song", {"id": st["id"], "name": st.get("name") or "",
+                               "by": st.get("artist") or "", "album": st.get("album") or "",
+                               "index": self.index, "count": self.count})
+        paused = state == APPLE_PAUSED
+        if self.seen and paused != self.paused and state in (APPLE_PLAYING, APPLE_PAUSED):
+            self.paused = paused
+            self.post("paused", paused)
+        if self.seen and (state == APPLE_COMPLETED or (
+                state in (APPLE_ENDED, APPLE_STOPPED) and self.index + 1 >= self.count)):
+            self.active = False
+            self.post("finished", None)
+
+    def send(self, expr, problem=None):
+        self.jobs.put((expr, problem))
+
+    # --- what the window asks for ---
+    def play(self, ids, index=0):
+        self.active = True
+        self.seen = False
+        self.paused = False
+        self.song = None
+        self.position = self.duration = 0.0
+        self.send(apple_play_js(ids, index), "Apple Music wouldn't play that.")
+
+    def pause(self):
+        if not self.active:
+            return
+        self.paused = not self.paused
+        self.send("MusicKit.getInstance()." + ("pause()" if self.paused else "play()"))
+        self.on_event(self, "paused", self.paused)
+
+    def next_song(self):
+        if self.index + 1 >= self.count:
+            return "This is the last song."
+        self.send("MusicKit.getInstance().skipToNextItem()")
+        return None
+
+    def previous_song(self):
+        if self.position > 5 or self.index == 0:
+            self.send("MusicKit.getInstance().seekToTime(0)")
+            return "Start of the song."
+        self.send("MusicKit.getInstance().skipToPreviousItem()")
+        return None
+
+    def seek(self, secs):
+        self.send("(m => m.seekToTime(Math.max(0, (m.currentPlaybackTime || 0) + "
+                  f"{float(secs)})))(MusicKit.getInstance())")
+
+    def speed(self, step):
+        self.on_event(self, "message", "Apple Music can't play faster or slower.")
+
+    def volume(self, step):
+        self.send("(m => { m.volume = Math.min(1, Math.max(0, m.volume + "
+                  f"{float(step) / 100})); return 'ok'; }})(MusicKit.getInstance())")
+
+    def sign_in(self):
+        self.send("MusicKit.getInstance().authorize().then(() => 'ok')")
+
+    def show(self):
+        """Bring the Apple Music window to the front."""
+        self.jobs.put(("activate", None))
+
+    def sign_out(self):
+        self.send("MusicKit.getInstance().unauthorize().then(() => 'ok')")
+
+    def stop(self, now=False):
+        """Stop playing. now: close the Apple Music window (the window
+        closing)."""
+        self.active = False
+        if now:
+            self.quit()
+        elif not self.gone:
+            self.send("Promise.resolve(MusicKit.getInstance().stop()).then(() => 'ok')")
+
+    def quit(self):
+        self.stopping = True
+        self.jobs.put(None)
+        if self.proc.poll() is None:
+            try:
+                self.proc.terminate()
+            except OSError:
+                pass
+
+    def exited(self, pid, status):
+        self.gone = True
+        self.ready = False
+        self.jobs.put(None)
+        self.on_event(self, "ended", None if self.stopping else
+                      "The Apple Music window was closed.")
 
 
 # ---------- Convert Music: your own music files, to another kind ----------
@@ -8284,6 +8637,11 @@ def run_gui():
             episode in the queue."""
             if isinstance(self.player, Librespot):
                 return self.spotify_next()
+            if isinstance(self.player, AppleWeb):
+                said = self.player.next_song()
+                if said:
+                    self.say(said)
+                return
             if isinstance(self.player, Pianobar):
                 self.say("Next song.")
                 self.player.next_song()
@@ -8302,6 +8660,11 @@ def run_gui():
             start, the one before."""
             if isinstance(self.player, Librespot):
                 return self.spotify_previous()
+            if isinstance(self.player, AppleWeb):
+                said = self.player.previous_song()
+                if said:
+                    self.say(said)
+                return
             if not self.queue or self.player is None or isinstance(self.player, Pianobar):
                 self.say("There's no previous track." if self.player else "Nothing is playing.")
                 return
@@ -9959,7 +10322,8 @@ def run_gui():
             if self.player is None:
                 self.say("Nothing is playing.")
                 return False
-            if not isinstance(self.player, (Mpv, Vlc, Librespot)) or self.playing.get("service") in SERVICES:
+            if not isinstance(self.player, (Mpv, Vlc, Librespot, AppleWeb)) or \
+                    self.playing.get("service") in SERVICES:
                 self.say(f"{what} doesn't work on live radio or Pandora.")
                 return False
             return True
@@ -10084,7 +10448,7 @@ def run_gui():
                         "SupportedUriSchemes": GLib.Variant("as", []),
                         "SupportedMimeTypes": GLib.Variant("as", [])}.get(prop)
             playing = self.player is not None
-            several = len(self.queue) > 1 or isinstance(self.player, (Pianobar, Librespot))
+            several = len(self.queue) > 1 or isinstance(self.player, (Pianobar, Librespot, AppleWeb))
             seekable = playing and isinstance(self.player, (Mpv, Vlc)) \
                 and (self.playing or {}).get("service") not in SERVICES
             values = {
@@ -10100,7 +10464,8 @@ def run_gui():
                     "xesam:title": GLib.Variant("s", self.music_title())}
                     if playing else {}),
                 "CanGoNext": GLib.Variant("b", playing and several),
-                "CanGoPrevious": GLib.Variant("b", playing and (len(self.queue) > 1 or isinstance(self.player, Librespot))),
+                "CanGoPrevious": GLib.Variant("b", playing and (len(self.queue) > 1 or isinstance(
+                    self.player, (Librespot, AppleWeb)))),
                 "CanPlay": GLib.Variant("b", playing),
                 "CanPause": GLib.Variant("b", playing),
                 "CanSeek": GLib.Variant("b", bool(seekable)),
@@ -11148,13 +11513,15 @@ def run_gui():
         # ----- Apple Music: search, previews and links -----
         def build_applemusic(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self.note(page, "Search Apple Music for songs, albums and artists. No account "
-                      "is needed to search. Enter on a song plays its 30-second preview, "
-                      "and the songs after it follow; Enter on an album or an artist opens "
-                      "it, and Backspace goes back. Copy link, or Control+C in the list, "
-                      "puts the Apple Music address of the song, album or artist on the "
-                      "clipboard, to paste anywhere. Open in Apple Music opens it in your "
-                      "web browser, where you sign in to Apple Music to hear all of it.")
+            self.note(page, "Search Apple Music for songs, albums and artists. Enter on a "
+                      "song plays it, and the songs after it follow; Enter on an album or "
+                      "an artist opens it, and Backspace goes back. Songs play in Apple's "
+                      "own web player, in a Firefox window of Sona Media Center's own; the "
+                      "keys in the Now Playing menu work as usual. Sign in to Apple Music "
+                      "once to hear whole songs; without it, Apple plays 30 seconds of "
+                      "each. Play preview plays the 30 seconds straight away, without "
+                      "Apple's player. Copy link, or Control+C in the list, puts the Apple "
+                      "Music address on the clipboard, to paste anywhere.")
             self.am_find = self.search_box(page, "Search Apple Music:", "Search Apple Music",
                                            self.apple_search)
             box = Gtk.Box(spacing=6)
@@ -11176,10 +11543,16 @@ def run_gui():
                                           lambda w, e: self.on_apple_key(e))
             self.am_frame = self.titled("Apple Music", self.am_list)
             page.pack_start(self.am_frame, True, True, 0)
-            btns = self.buttons(page, [("Play preview or open", self.apple_enter),
+            self.apple = None           # AppleWeb while its window is open
+            self.apple_signing = False  # sign in once Apple's player is ready
+            btns = self.buttons(page, [("Play or open", self.apple_enter),
+                                       ("Play preview", self.apple_preview),
                                        ("Copy link", self.apple_copy),
-                                       ("Open in Apple Music", self.apple_open),
+                                       ("Open in your web browser", self.apple_open),
                                        ("Back", lambda: self.free_back("applemusic"))])
+            btns += self.buttons(page, [("Sign in to Apple Music", self.apple_sign_in),
+                                        ("Show the Apple Music window", self.apple_show),
+                                        ("Sign out of Apple Music", self.apple_sign_out)])
             self.add_tab(page, "Apple Music", [self.am_find, self.am_kind, self.am_list] + btns,
                          "applemusic")
             page.search_widget = self.am_find
@@ -11231,19 +11604,161 @@ def run_gui():
                                lambda rows: f"{free_count(len(rows), 'album')}. Enter opens one.",
                                "Apple Music lists no albums by them.")
                 return
-            # A song: its preview, and the previews of the songs after it.
+            # A song: in Apple's player, and the songs after it.
+            songs = self.apple_songs()
+            if item not in songs or not item.get("id"):
+                self.say("Apple Music gave no way to play that song.")
+                return
+            lib = self.apple_start()
+            if lib is None:
+                return
+            self.stop(quiet=True)
+            self.player = lib
+            self.playing = {"service": "applemusic", "name": item["name"],
+                            "about": "Apple Music", "link": item.get("link", "")}
+            self.status.set_text(f"Apple Music: {item['name']}")
+            if not lib.ready:
+                self.say(f"Opening Apple Music for {item['title']}. It starts in a few "
+                         "seconds.")
+            elif not lib.signed_in:
+                self.say(f"{item['title']}: 30 seconds only, as you aren't signed in to "
+                         "Apple Music.")
+            lib.play([s["id"] for s in songs], songs.index(item))
+
+        def apple_songs(self):
+            """The songs on the list showing."""
+            p = self.free_pages["applemusic"]
+            rows = (p["trail"][-1]["items"] if p["trail"] else [])
+            return [i for i in rows if i.get("kind") == "song" and i.get("id")]
+
+        def apple_preview(self):
+            """Play preview: the song's 30 seconds, with mpv, straight away."""
+            item = self.selected_on(self.am_list)
+            if item is None or item.get("kind") != "song":
+                self.say("Select a song first.")
+                return
             p = self.free_pages["applemusic"]
             rows = (p["trail"][-1]["items"] if p["trail"] else [])
             songs = [i for i in rows if i.get("kind") == "song" and i.get("preview")]
             if item not in songs:
-                self.say("Apple Music has no preview of this song. Open in Apple Music "
-                         "plays all of it in your web browser.")
+                self.say("Apple Music has no preview of this song. Enter plays it in "
+                         "Apple's player.")
                 return
             self.play_queue([{"source": s["preview"], "title": s["title"],
                               "playing": {"service": "applemusic", "name": s["name"],
                                           "about": "Apple Music preview",
                                           "link": s.get("link", "")}}
                              for s in songs], songs.index(item))
+
+        def apple_start(self):
+            """Apple's web player, its window opened if it isn't; None,
+            having said why, if it can't be."""
+            if self.apple is not None and not self.apple.gone:
+                return self.apple
+            try:
+                self.apple = AppleWeb(GLib, self.on_apple)
+            except (AppleWebError, OSError) as e:
+                self.apple = None
+                self.say(str(e) if isinstance(e, AppleWebError)
+                         else f"Firefox couldn't be started: {plain_error(e)}")
+                return None
+            return self.apple
+
+        def apple_sign_in(self):
+            lib = self.apple_start()
+            if lib is None:
+                return
+            if lib.ready and lib.signed_in:
+                self.say("You are signed in to Apple Music already.")
+                return
+            self.say("Apple's sign-in window is opening in Firefox. Sign in there with "
+                     "your Apple ID. You are told here when you are signed in."
+                     + ("" if lib.ready else " Apple Music is loading first."))
+            if lib.ready:
+                lib.sign_in()
+            else:
+                self.apple_signing = True
+
+        def apple_sign_out(self):
+            if self.apple is None or not self.apple.ready:
+                self.say("The Apple Music window isn't open. Sign out happens there; "
+                         "open it with Sign in to Apple Music or by playing a song.")
+                return
+            self.apple.sign_out()
+            self.say("Signing out of Apple Music.")
+
+        def apple_show(self):
+            lib = self.apple_start()
+            if lib is not None:
+                self.say("The Apple Music window." if lib.ready else
+                         "Opening the Apple Music window.")
+                lib.show()
+
+        def on_apple(self, lib, kind, data):
+            mine = lib is self.player
+            if kind == "ended":
+                if mine:
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                if lib is self.apple:
+                    self.apple = None
+                    self.apple_signing = False
+                    if data:
+                        self.say(data)
+                return
+            if lib is not self.apple:
+                return
+            if kind == "ready":
+                if self.apple_signing:
+                    self.apple_signing = False
+                    if not data:
+                        lib.sign_in()
+                        return
+                    self.say("You are signed in to Apple Music already.")
+                if not data:
+                    self.say("Apple Music is open, but you aren't signed in, so songs play "
+                             "for 30 seconds only. To hear whole songs, press Sign in to "
+                             "Apple Music on the Apple Music page.", speak=not mine)
+            elif kind == "signed_in":
+                self.say("Signed in to Apple Music. Whole songs play now." if data
+                         else "Signed out of Apple Music.")
+            elif kind == "song":
+                if not mine:
+                    return
+                about = ", ".join(x for x in (f"by {data['by']}" if data["by"] else "",
+                                              f"from {data['album']}" if data["album"] else "")
+                                  if x)
+                first = not self.playing.get("began")
+                self.playing.update({"name": data["name"], "about": about, "began": True,
+                                     "link": apple_song_link(data["id"])})
+                self.status.set_text(f"Apple Music: {data['name']}"
+                                     + (f", {about}" if about else ""))
+                count = (f", song {data['index'] + 1} of {data['count']}"
+                         if data["count"] > 1 else "")
+                if first:
+                    self.say(f"{data['name']}{', ' + about if about else ''}{count}.")
+                else:
+                    self.say(f"Now playing: {data['name']}" + (f", {about}" if about else ""),
+                             speak=self.say_songs_item.get_active())
+            elif kind == "paused":
+                if mine:
+                    self.is_paused = data
+                    if self.asked == "pause":
+                        self.asked = None
+                        self.say("Paused." if data else "Playing.")
+            elif kind in ("finished", "failed"):
+                if mine:
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                    self.say(data or "That's the end.")
+                elif kind == "failed" and data:
+                    self.say(data)
+            elif kind == "message":
+                self.say(data)
 
         def apple_selected_link(self):
             item = self.selected_on(self.am_list)
@@ -12862,9 +13377,9 @@ def run_gui():
                 job["stopped"] = True
                 end_now(job["proc"])
                 shutil.rmtree(job["partial"], ignore_errors=True)
-            for player in {self.player, self.pandora, self.spotify} - {None}:
+            for player in {self.player, self.pandora, self.spotify, self.apple} - {None}:
                 player.stop(now=True)
-            self.player = self.pandora = self.spotify = None
+            self.player = self.pandora = self.spotify = self.apple = None
             Gtk.main_quit()
 
     tidy_temp()
