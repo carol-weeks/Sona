@@ -1961,6 +1961,648 @@ class Vlc:
     kill = Mpv.kill
 
 
+# ---------- free sound: LibriVox, World Radio and the Internet Archive ----------
+#
+# Three places that give sound away: no account, no payment.
+#
+# LibriVox (librivox.org): books whose copyright has run out, read aloud by
+# volunteers. Its own catalogue (/api/feed/audiobooks) finds a title only
+# by how it begins ("title=^words"; without the ^ the whole title has to
+# match, and titles are kept without a leading "The"), and an author only
+# by the exact last name: "sherlock holmes" finds nothing there. So the
+# Internet Archive is asked as well. It keeps every LibriVox recording (its
+# collection "librivoxaudio") and finds words anywhere in a title or a
+# name. The sound files are on archive.org whichever of the two found the
+# book, and are fetched one part at a time, each with its size known
+# before it comes.
+#
+# Radio Browser (radio-browser.info): a directory of the world's radio
+# stations, kept up by the people who use it. Its documentation asks four
+# things of a program, and they are done here: find its servers by looking
+# up all.api.radio-browser.info and then the name of each address that
+# comes back, and pick one by chance; say who is asking (User-Agent); leave
+# out stations that no longer answer (hidebroken); and tell it of each
+# play (/json/url/STATIONUUID, a "click").
+#
+# The Internet Archive (archive.org): old time radio, concerts, records,
+# talks. /advancedsearch.php searches; /metadata/IDENTIFIER lists one
+# item's files; a file comes from /download/IDENTIFIER/NAME.
+#
+# (For testing, each can be given another address: SONA_LIBRIVOX_URL,
+# SONA_RADIOBROWSER_URL and SONA_ARCHIVE_URL.)
+
+import http.client
+import random
+
+LIBRIVOX = "https://librivox.org"
+ARCHIVE = "https://archive.org"
+RADIOBROWSER = "all.api.radio-browser.info"
+# Downloads from the Internet Archive go in this folder inside Music.
+ARCHIVE_FOLDER = "Internet Archive"
+# No book or recording bigger than this is taken, and this much of the
+# disk is left free.
+FREE_MOST = 12 * 1024 ** 3
+FREE_SPARE = 200 * 1024 ** 2
+# An answer to a question (not a sound file) is never longer than this.
+FREE_ANSWER_MOST = 30 * 1024 ** 2
+# A download is put together in a hidden folder, so that neither
+# Audiobooks nor the Music Library lists a book that is only half there.
+FREE_UNFINISHED = ".unfinished-download-"
+# How many lines a list of stations or recordings has at most.
+RB_MOST = 100
+IA_MOST = 50
+IA_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}")
+# The same track is often kept in several forms: the one that plays
+# everywhere and is smallest comes first.
+IA_ENDINGS = [".mp3", ".ogg", ".oga", ".opus", ".m4a", ".m4b", ".aac", ".flac"]
+# The places to start from. (LibriVox's books are in "Audio Books and
+# Poetry" too; they have a category of their own, so they are left out.)
+IA_STARTS = [
+    {"name": "Old Time Radio", "collection": "oldtimeradio"},
+    {"name": "Live Music Archive: concerts", "collection": "etree"},
+    {"name": "Audio Books and Poetry", "collection": "audio_bookspoetry",
+     "without": "librivoxaudio"},
+    {"name": "78 RPM records and cylinder recordings", "collection": "78rpm"},
+    {"name": "Radio programmes", "collection": "radioprograms"},
+]
+# Radio Browser gives countries their full official names ("The United
+# Kingdom Of Great Britain And Northern Ireland"). These are the ones
+# worth shortening by hand; the rest only lose a leading "The".
+RB_COUNTRIES = {
+    "GB": "United Kingdom", "US": "United States", "RU": "Russia", "KR": "South Korea",
+    "KP": "North Korea", "IR": "Iran", "LA": "Laos", "MD": "Moldova", "TW": "Taiwan",
+    "TZ": "Tanzania", "VE": "Venezuela", "MK": "North Macedonia", "VA": "Vatican City",
+    "CD": "Congo, Democratic Republic", "CG": "Congo, Republic",
+    "FK": "Falkland Islands", "SH": "Saint Helena", "SX": "Sint Maarten",
+}
+
+
+class FreeSourceError(OSError):
+    """Something one of these three could not do, in words to say as they
+    are. (An OSError, because plain_error hands those on unchanged: the
+    words reach the person whichever part of the window was asking.)"""
+
+
+class FreeSourceStopped(Exception):
+    """The download was stopped by the person."""
+
+
+def free_odd(who):
+    return FreeSourceError(f"{who} sent an answer Sona Media Center doesn't understand. "
+                           "Try again later; if it keeps happening, Sona Media Center "
+                           "needs updating.")
+
+
+def free_json(url, who, missing=None, timeout=20):
+    """What one of these services answers at url, read as JSON. who is its
+    name, for the words said when no answer can be had. missing: what to
+    give back when the service says, in JSON, that there is no such thing
+    (LibriVox answers a search that finds nothing with "404 Not Found")."""
+    try:
+        req = urllib.request.Request(web_only(url), headers={"User-Agent": AGENT})
+        with urllib.request.urlopen(req, timeout=timeout) as reply:
+            raw = reply.read(FREE_ANSWER_MOST + 1)
+    except urllib.error.HTTPError as e:
+        if e.code == 404 and missing is not None:
+            # Only if it is the service's own "nothing found". A web
+            # page saying 404 means the address itself has gone.
+            try:
+                if isinstance(json.loads(e.read(100_000)), dict):
+                    return missing
+            except (OSError, ValueError, http.client.HTTPException):
+                pass
+        raise FreeSourceError(f"{who} answered with an error, number {e.code}. "
+                              "Try again later.") from e
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise FreeSourceError(f"{who} could not be reached. Check the internet "
+                              "connection and try again.") from e
+    try:
+        if len(raw) > FREE_ANSWER_MOST:
+            raise ValueError("too long")
+        return json.loads(raw)
+    except ValueError as e:     # nothing at all, a web page, half an answer
+        raise free_odd(who) from e
+
+
+def free_text(value):
+    """What a service gave for a name, as one line of text. It can come as
+    a list (two authors), as a number (a year), or not at all."""
+    if isinstance(value, (list, tuple)):
+        value = ", ".join(free_text(v) for v in value if free_text(v))
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return ""
+    return " ".join(str(value).split())
+
+
+def free_count(n, word):
+    return f"{n} {word}{'s' * (n != 1)}"
+
+
+# ----- the Internet Archive -----
+
+def archive_base():
+    return (os.environ.get("SONA_ARCHIVE_URL") or ARCHIVE).rstrip("/")
+
+
+def archive_folder():
+    return os.path.join(user_dir("MUSIC", "~/Music"), ARCHIVE_FOLDER)
+
+
+def ia_query(words, collection="", without="", fields=("title", "creator", "subject")):
+    """The question put to the Internet Archive's search: sound only, in
+    one collection if one is named, with every word somewhere in the
+    title, the maker's name or the subjects."""
+    # (Concerts in the Live Music Archive are of a kind of their own.)
+    q = "mediatype:(audio OR etree)"
+    if collection:
+        q += f" AND collection:{collection}"
+    if without:
+        q += f" AND NOT collection:{without}"
+    # Each word goes in quotation marks, and nothing but letters and
+    # digits is let through: brackets, colons and words such as OR mean
+    # something to the search, and must not when a person types them.
+    terms = re.findall(r"[^\W_]+(?:['’][^\W_]+)*", words or "")
+    if terms:
+        group = "(" + " AND ".join(f'"{t}"' for t in terms) + ")"
+        q += " AND (" + " OR ".join(f"{field}:{group}" for field in fields) + ")"
+    return q
+
+
+def ia_search(words, collection="", without="", fields=("title", "creator", "subject")):
+    """Recordings in the Internet Archive for these words, the most
+    listened to first; with no words, the most listened to of the
+    collection. Each: {"kind": "item", "identifier", "name", "by", "year",
+    "length", "about"}."""
+    who = "The Internet Archive"
+    if words and not re.search(r"[^\W_]", words):
+        return []       # nothing in it to look for
+    params = [("q", ia_query(words, collection, without, fields))]
+    params += [("fl[]", f) for f in ("identifier", "title", "creator", "year", "runtime")]
+    params += [("sort[]", "downloads desc"), ("rows", IA_MOST), ("page", 1),
+               ("output", "json")]
+    data = free_json(f"{archive_base()}/advancedsearch.php?{urllib.parse.urlencode(params)}",
+                     who, timeout=30)
+    docs = data.get("response") if isinstance(data, dict) else None
+    docs = docs.get("docs") if isinstance(docs, dict) else None
+    if not isinstance(docs, list):
+        # (A question it can't make sense of gets {"error": "..."}.)
+        raise free_odd(who)
+    found = []
+    for d in docs:
+        if not isinstance(d, dict):
+            continue
+        identifier = free_text(d.get("identifier"))
+        if not IA_IDENTIFIER.fullmatch(identifier):
+            continue
+        by, year = free_text(d.get("creator")), free_text(d.get("year"))
+        found.append({"kind": "item", "identifier": identifier,
+                      "name": free_text(d.get("title")) or identifier,
+                      "by": by, "year": year, "length": seconds(free_text(d.get("runtime"))),
+                      "about": ", ".join(x for x in (by and f"by {by}", year) if x)})
+    return found
+
+
+def ia_item(identifier, small=False):
+    """One item of the Internet Archive: {"title", "files"}, its sound
+    files in order, each track once: {"kind": "file", "name", "about",
+    "url", "file", "size"}. An item keeps a track in several forms (the
+    FLAC it was given, an MP3 and an Ogg made from that); MP3 is taken
+    where there is one. small: of two MP3s of one track, the smaller
+    (LibriVox makes one at 64 kbps of every part, which is all a reading
+    voice needs); otherwise the bigger."""
+    who = "The Internet Archive"
+    identifier = str(identifier or "")
+    if not IA_IDENTIFIER.fullmatch(identifier):
+        raise free_odd(who)
+    base = archive_base()
+    data = free_json(f"{base}/metadata/{identifier}", who, timeout=30)
+    if data == {}:
+        # What it answers for something it doesn't have (any more).
+        raise FreeSourceError("The Internet Archive no longer has that one.")
+    if not isinstance(data, dict) or not isinstance(data.get("files", []), list):
+        raise free_odd(who)
+    by_name = {f["name"]: f for f in data.get("files", [])
+               if isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"]}
+
+    def first_form(name):
+        """The file this one was made from (an MP3 from a FLAC from a
+        WAV): what is made from the same file is the same track."""
+        for _ in range(5):
+            parent = by_name.get(name, {}).get("original")
+            if not isinstance(parent, str) or not parent or parent == name:
+                break
+            name = parent
+        return name
+
+    tracks = {}
+    for name, f in by_name.items():
+        ending = os.path.splitext(name)[1].lower()
+        # Not taken: what isn't sound, what the Archive lets nobody
+        # fetch, and a name that points out of the item's own folder.
+        if (ending not in AUDIO_TYPES or str(f.get("private")).lower() == "true"
+                or name.startswith(("/", "\\")) or ".." in re.split(r"[/\\]", name)):
+            continue
+        try:
+            size = max(0, int(f.get("size") or 0))
+        except (TypeError, ValueError):
+            size = 0
+        order = IA_ENDINGS.index(ending) if ending in IA_ENDINGS else len(IA_ENDINGS)
+        rank = (order, size if small else -size)
+        track = first_form(name)
+        if track not in tracks or rank < tracks[track][0]:
+            tracks[track] = (rank, name, size)
+    files = []
+    for track in sorted(tracks, key=natural):
+        _rank, name, size = tracks[track]
+        both = (by_name[name], by_name.get(track, {}))
+        said = (free_text(both[0].get("title")) or free_text(both[1].get("title"))
+                or os.path.splitext(os.path.basename(name))[0].replace("_", " ").strip())
+        length = (seconds(free_text(both[0].get("length")))
+                  or seconds(free_text(both[1].get("length"))))
+        files.append({"kind": "file", "name": said or "Untitled",
+                      "about": how_long(length) if length else "",
+                      "url": f"{base}/download/{identifier}/{urllib.parse.quote(name)}",
+                      "file": name, "size": size})
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    return {"title": free_text(meta.get("title")) or identifier, "files": files}
+
+
+# ----- LibriVox -----
+
+def librivox_about(book):
+    return ", ".join(x for x in (book["by"] and f"by {book['by']}",
+                                 book["length"] and how_long(book["length"])) if x)
+
+
+def librivox_own(words):
+    """What LibriVox's own catalogue has for these words: the titles that
+    begin with them, and the books of the author whose last name is the
+    last of them. Each as ia_search gives them."""
+    base = (os.environ.get("SONA_LIBRIVOX_URL") or LIBRIVOX).rstrip("/")
+    words = " ".join(words.split())
+    if not words:
+        return []
+    # (It keeps "The Time Machine" as "Time Machine".)
+    start = re.sub(r"^(the|an|a)\s+", "", words, flags=re.I)
+    books = []
+    for ask in ({"title": "^" + start}, {"author": words.split()[-1]}):
+        q = urllib.parse.urlencode({"format": "json", "limit": 50, **ask})
+        data = free_json(f"{base}/api/feed/audiobooks?{q}", "LibriVox", missing={})
+        found = data.get("books", []) if isinstance(data, dict) else None
+        if isinstance(found, dict):
+            found = list(found.values())
+        if not isinstance(found, list):
+            raise free_odd("LibriVox")
+        for b in found:
+            if not isinstance(b, dict):
+                continue
+            # Where its sound is kept: the name in the Internet Archive,
+            # which is part of the address of the book's zip file. A book
+            # still being read has none yet, and is left out.
+            where = re.search(r"archive\.org/(?:compress|download|details)/([^/?#\s]+)",
+                              free_text(b.get("url_zip_file")) + " "
+                              + free_text(b.get("url_iarchive")))
+            title = free_text(b.get("title"))
+            if not where or not IA_IDENTIFIER.fullmatch(where.group(1)) or not title:
+                continue
+            authors = [" ".join(x for x in (free_text(a.get("first_name")),
+                                            free_text(a.get("last_name"))) if x)
+                       for a in b.get("authors") or [] if isinstance(a, dict)]
+            authors = [a for a in authors if a]
+            by = (", ".join(authors[:-1]) + " and " + authors[-1] if len(authors) > 1
+                  else "".join(authors))
+            length = b.get("totaltimesecs")
+            if isinstance(length, bool) or not isinstance(length, (int, float)):
+                length = seconds(free_text(b.get("totaltime")))
+            books.append({"kind": "item", "identifier": where.group(1), "name": title,
+                          "by": by, "year": "", "length": max(0, int(length))})
+    return books
+
+
+def librivox_search(words):
+    """LibriVox books for a title or an author: what the Internet Archive
+    finds among LibriVox's recordings (the most listened to first), then
+    what only LibriVox's own catalogue found. One of the two being away
+    is no matter while the other answers."""
+    books, errors = {}, []
+    for look in (lambda: ia_search(words, "librivoxaudio", fields=("title", "creator")),
+                 lambda: librivox_own(words)):
+        try:
+            for b in look():
+                books.setdefault(b["identifier"].lower(), b)
+        except FreeSourceError as e:
+            errors.append(e)
+    if not books and errors:
+        raise errors[0]
+    for b in books.values():
+        b["about"] = librivox_about(b)
+    return list(books.values())
+
+
+# ----- Radio Browser -----
+
+_rb_servers = []    # found once in a run; the one that answered last is first
+
+
+def rb_country(name, code=""):
+    """A country's name, short enough to listen to."""
+    short = RB_COUNTRIES.get(free_text(code).upper())
+    if short:
+        return short
+    name = re.sub(r"^The\s+", "", free_text(name))
+    return re.sub(r"\b(Of|And|The)\b", lambda m: m.group(1).lower(), name)
+
+
+def rb_servers():
+    """The addresses of Radio Browser's servers, found the way its
+    documentation asks: look up all.api.radio-browser.info, then the name
+    of each address that comes back, and take them in an order left to
+    chance, so that every program doesn't lean on the same one."""
+    given = os.environ.get("SONA_RADIOBROWSER_URL")
+    if given:
+        return [given.rstrip("/")]
+    if _rb_servers:
+        return list(_rb_servers)
+    names = set()
+    try:
+        for found in socket.getaddrinfo(RADIOBROWSER, 443, proto=socket.IPPROTO_TCP):
+            try:
+                name = socket.gethostbyaddr(found[4][0])[0].lower().rstrip(".")
+            except OSError:
+                continue
+            # (Only a name of Radio Browser's own is believed.)
+            if name.endswith(".api.radio-browser.info"):
+                names.add(name)
+    except OSError:
+        pass
+    names = sorted(names)
+    random.shuffle(names)
+    # The name that was looked up leads to one of them too: tried last,
+    # and all there is on a network that gives no names for addresses.
+    servers = [f"https://{name}" for name in names] + [f"https://{RADIOBROWSER}"]
+    if names:
+        _rb_servers[:] = servers
+    return servers
+
+
+def rb_get(path, **params):
+    """Ask Radio Browser; if one server is away, the next is asked."""
+    q = urllib.parse.urlencode(params)
+    error = None
+    for base in rb_servers()[:3]:
+        try:
+            answer = free_json(base + path + (f"?{q}" if q else ""), "Radio Browser",
+                               timeout=12)
+        except FreeSourceError as e:
+            error = e
+            continue
+        if base in _rb_servers and _rb_servers[0] != base:
+            _rb_servers.remove(base)
+            _rb_servers.insert(0, base)
+        return answer
+    raise error
+
+
+def rb_station(s):
+    """One row of a list of stations; None for one with no name or number."""
+    if not isinstance(s, dict):
+        return None
+    number, name = free_text(s.get("stationuuid")), free_text(s.get("name"))[:120].strip()
+    if not number or not name:
+        return None
+    tags = [t.strip() for t in free_text(s.get("tags")).split(",") if t.strip()][:3]
+    rate = s.get("bitrate")
+    about = [rb_country(s.get("country"), s.get("countrycode")), ", ".join(tags),
+             f"{rate} kbps" if isinstance(rate, int) and not isinstance(rate, bool)
+             and rate > 0 else ""]
+    return {"service": "radiobrowser", "id": number, "name": name,
+            "about": ", ".join(x for x in about if x)}
+
+
+def rb_list(what):
+    """A list from Radio Browser. what is ("search", words), ("top",),
+    ("country", code) or ("tag", name) for stations, the most listened to
+    first; ("countries",) or ("tags",) for folders that open into them."""
+    kind = what[0]
+    if kind in ("countries", "tags"):
+        if kind == "countries":
+            rows = rb_get("/json/countries", order="name", hidebroken="true")
+        else:
+            # Anyone can make up a tag, and there are thousands. The
+            # ones with the most stations are the kinds of radio.
+            rows = rb_get("/json/tags", order="stationcount", reverse="true",
+                          hidebroken="true", limit=150)
+        if not isinstance(rows, list):
+            raise free_odd("Radio Browser")
+        found = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            count = r.get("stationcount")
+            count = count if isinstance(count, int) and not isinstance(count, bool) else 0
+            if kind == "countries":
+                code = free_text(r.get("iso_3166_1")).upper()
+                if not re.fullmatch(r"[A-Z]{2}", code):
+                    continue
+                title = rb_country(r.get("name"), code)
+                opens = ("country", code)
+            else:
+                title = free_text(r.get("name"))
+                opens = ("tag", title)
+            if title and count > 0:
+                found.append({"name": f"{title}, {free_count(count, 'station')}",
+                              "title": title, "folder": True, "open": opens})
+        if kind == "countries":
+            found.sort(key=lambda i: natural(i["title"]))
+        return found
+    ask = {"limit": RB_MOST, "hidebroken": "true", "order": "clickcount", "reverse": "true"}
+    if kind == "search":
+        ask["name"] = what[1]
+    elif kind == "country":
+        ask["countrycode"] = what[1]
+    elif kind == "tag":
+        ask["tag"], ask["tagExact"] = what[1], "true"
+    rows = rb_get("/json/stations/search", **ask)
+    if not isinstance(rows, list):
+        raise free_odd("Radio Browser")
+    return [s for s in map(rb_station, rows) if s]
+
+
+def rb_url(station_id):
+    """Where a station plays from today. It is asked each time, also for a
+    favorite: only the station's lasting number (its "stationuuid") is
+    kept, because the address of a stream changes and the number does not.
+    Asking this way is also how Radio Browser wants to be told of a play;
+    it counts one a day from each computer."""
+    number = urllib.parse.quote(str(station_id), safe="")
+    answer = rb_get(f"/json/url/{number}")
+    url = answer.get("url") if isinstance(answer, dict) else None
+    if isinstance(url, str) and url.lower().startswith(("http://", "https://")):
+        return url
+    # No address came with that. The station's own entry has one too, if
+    # the station is still listed.
+    rows = rb_get(f"/json/stations/byuuid/{number}")
+    for s in rows if isinstance(rows, list) else []:
+        if isinstance(s, dict):
+            for key in ("url_resolved", "url"):
+                url = s.get(key)
+                if isinstance(url, str) and url.lower().startswith(("http://", "https://")):
+                    return url
+    if rows == []:
+        raise FreeSourceError("that station is no longer in Radio Browser's directory. "
+                              "Search for it again; if it is one of your favorites, "
+                              "remove it there.")
+    return None
+
+
+SERVICES["radiobrowser"] = ("World Radio", rb_url)
+
+
+# ----- downloading a book or a recording -----
+
+def free_work(top):
+    """A new hidden folder inside top, to put a download together in."""
+    work = os.path.join(top, f"{FREE_UNFINISHED}{os.getpid()}-{time.monotonic_ns()}")
+    os.makedirs(work)
+    return work
+
+
+def free_reason(e, who):
+    if isinstance(e, urllib.error.HTTPError):
+        return f"{who} answered with an error, number {e.code}"
+    if isinstance(e, urllib.error.URLError):
+        return f"{who} could not be reached"
+    return str(getattr(e, "strerror", None) or e or "the connection was lost")
+
+
+def free_fetch(files, top, title, progress, should_stop, who, work=None):
+    """Download files (each {"url", "file", "size"}, as ia_item gives them)
+    into a new folder inside top named after title. Returns (the folder,
+    how many files). progress(bytes done, bytes in all, file number, how
+    many files) is called as it goes; bytes in all is 0 when the sizes
+    aren't known. should_stop() true ends it. who: the service's name, as
+    a sentence begins with it. work: the hidden folder to put it together
+    in, if the caller has made one.
+
+    What comes is from the internet and goes into someone's home folder,
+    so: only sound files are taken; a file's name is only ever its last
+    part, made safe, so nothing can be written outside the folder; a web
+    page sent in place of sound is refused; and there must be room on
+    the disk. If anything goes wrong, or it is stopped, nothing is left
+    behind."""
+    try:
+        files = [f for f in files
+                 if os.path.splitext(str(f.get("file") or ""))[1].lower() in AUDIO_TYPES]
+        if not files:
+            raise FreeSourceError(f"{who} has no sound files for it that can be fetched.")
+        total = sum(f.get("size") or 0 for f in files)
+        if total > FREE_MOST:
+            raise FreeSourceError("It is bigger than Sona Media Center takes "
+                                  "(12 gigabytes).")
+        if total + FREE_SPARE > shutil.disk_usage(top).free:
+            raise FreeSourceError("There is not enough room on the disk for it: it is "
+                                  f"{max(1, total // 1024 ** 2)} megabytes.")
+        if work is None:
+            work = free_work(top)
+        inside = os.path.realpath(work)
+        done, taken = 0, set()
+        for index, f in enumerate(files):
+            name = safe_name(os.path.basename(str(f["file"]).replace("\\", "/")))
+            stem, ending = os.path.splitext(name)
+            n = 2
+            while name.lower() in taken:    # two files of one name, in two folders
+                name = f"{stem} {n}{ending}"
+                n += 1
+            taken.add(name.lower())
+            target = os.path.join(inside, name)
+            if os.path.dirname(os.path.realpath(target)) != inside:
+                raise FreeSourceError(f"{who} gave a file a name that is not safe "
+                                      "to use.")
+
+            def so_far(got, before=done, number=index + 1):
+                progress(before + got, total, number, len(files))
+
+            for attempt in (1, 2):
+                try:
+                    done += free_fetch_one(f["url"], target, who, should_stop, so_far,
+                                           FREE_MOST - done)
+                    break
+                except FreeSourceError:
+                    raise
+                except (OSError, http.client.HTTPException) as e:
+                    # A connection that drops is tried once more before
+                    # the whole book is given up.
+                    if attempt == 2:
+                        raise FreeSourceError(
+                            f"The download broke off at part {index + 1} of {len(files)}: "
+                            f"{free_reason(e, who)}. Try again.") from e
+        dest = av_free_path(os.path.join(top, safe_name(title)))
+        os.rename(work, dest)
+        return dest, len(files)
+    except BaseException:
+        # Stopped, or something went wrong: nothing is left behind.
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+        raise
+
+
+def free_fetch_one(url, target, who, should_stop, progress, most):
+    """Fetch one file to target; returns its size. It is written under
+    another name until it is whole."""
+    part = target + ".part"
+    req = urllib.request.Request(web_only(url), headers={"User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=60) as reply:
+        kind = (reply.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if kind in ("text/html", "application/xhtml+xml"):
+            raise FreeSourceError(f"{who} sent a web page where the sound should be. "
+                                  "Try again later.")
+        size = reply.headers.get("Content-Length") or ""
+        size = int(size) if size.isdecimal() else 0
+        if size > most:
+            raise FreeSourceError("It is bigger than Sona Media Center takes "
+                                  "(12 gigabytes).")
+        if size + FREE_SPARE > shutil.disk_usage(os.path.dirname(target)).free:
+            raise FreeSourceError("There is not enough room on the disk for it.")
+        got = 0
+        with open(part, "wb") as out:
+            while True:
+                if should_stop():
+                    raise FreeSourceStopped()
+                chunk = reply.read(256 * 1024)
+                if not chunk:
+                    break
+                got += len(chunk)
+                if got > most:
+                    raise FreeSourceError("It is bigger than Sona Media Center takes "
+                                          "(12 gigabytes).")
+                out.write(chunk)
+                progress(got)
+        # A connection that closes early just ends the reading, with no
+        # error. Only the size that was promised shows it isn't all there.
+        if got < size:
+            raise OSError("the connection was lost part way through a file")
+    os.replace(part, target)
+    return got
+
+
+def free_tidy():
+    """Remove downloads that a run which was killed left half done.
+    (Closing the window removes its own.) An hour with nothing written to
+    one means nothing is still at work on it."""
+    import glob
+    for top in (AUDIOBOOK_DIR, archive_folder()):
+        for path in glob.glob(os.path.join(glob.escape(top), FREE_UNFINISHED + "*")):
+            try:
+                if os.path.islink(path) or not os.path.isdir(path):
+                    continue
+                times = [os.path.getmtime(path)]
+                times += [os.path.getmtime(os.path.join(path, n)) for n in os.listdir(path)]
+                if time.time() - max(times) >= 3600:
+                    shutil.rmtree(path, ignore_errors=True)
+            except OSError:
+                pass
+
+
 # ---------- pianobar: Pandora ----------
 
 def pandora_account():
@@ -4700,6 +5342,439 @@ def run_gui():
                 self.library_back()
                 return True
             return False
+
+        # ----- free sound: LibriVox, World Radio and the Internet Archive -----
+        def build_free_sources(self):
+            # What each of the three pages is showing. "trail" is the lists
+            # opened one inside another (a country's stations, a
+            # recording's sound files), each {"title", "items", "keep"};
+            # keep is the row to come back to. With nothing opened, a page
+            # shows its lists to start from. "wanted" marks the list
+            # being fetched, so that only the last one asked for is shown.
+            self.free_pages = {}
+            self.free_jobs = []     # downloads running
+            self.build_worldradio()
+            self.build_librivox()
+            self.build_archive()
+            # Their places among the categories: World Radio with the
+            # other radio, LibriVox and the Internet Archive after
+            # Audiobooks.
+            for tab_id, after in (("worldradio", "browse"), ("librivox", "audiobooks"),
+                                  ("archive", "librivox")):
+                ids = [p.tab_id for p in self.tabs.get_children()]
+                if after in ids:
+                    self.tabs.child_set_property(self.page_of[tab_id], "position",
+                                                 ids.index(after) + 1)
+            self.connect("destroy", self.free_closing)
+            # In the background: the folders it looks in may be on a slow disk.
+            threading.Thread(target=free_tidy, daemon=True).start()
+
+        def free_page(self, key, name, lb, frame, title, start, empty):
+            self.free_pages[key] = {"name": name, "list": lb, "frame": frame, "title": title,
+                                    "start": start, "empty": empty, "trail": [], "keep": 0,
+                                    "wanted": None}
+            self.free_show(key)
+
+        def build_worldradio(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Radio stations from all over the world, from Radio Browser "
+                      "(radio-browser.info), a free directory kept up by the people who "
+                      "use it. Type a station's name and press Enter, or open one of the "
+                      "lists below. Enter opens a list or plays a station, Backspace goes "
+                      "back, and Control+D adds the station to Favorites.")
+            self.wr_find = self.search_box(page, "Search World Radio:", "Search World Radio",
+                                           self.world_search)
+            self.wr_list = self.make_list("World Radio", "Nothing here.",
+                                          lambda w, e: self.on_free_key("worldradio", e))
+            self.wr_frame = self.titled("World Radio", self.wr_list)
+            page.pack_start(self.wr_frame, True, True, 0)
+            btns = self.buttons(page, [("Open or play", self.world_enter),
+                                       ("Back", lambda: self.free_back("worldradio")),
+                                       ("Add to favorites", self.favorite_selected)])
+            self.add_tab(page, "_World Radio", [self.wr_find, self.wr_list] + btns,
+                         "worldradio")
+            page.search_widget = self.wr_find
+            self.free_page("worldradio", "World Radio", self.wr_list, self.wr_frame,
+                           "World Radio", [
+                               {"name": "Stations by country", "folder": True,
+                                "open": ("countries",)},
+                               {"name": "Stations by kind: music, news, talk and more",
+                                "title": "Stations by kind", "folder": True,
+                                "open": ("tags",)},
+                               {"name": "The stations most listened to", "folder": True,
+                                "open": ("top",)}],
+                           "Nothing here.")
+
+        def build_librivox(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Free audiobooks from LibriVox (librivox.org): books whose "
+                      "copyright has run out, read aloud by volunteers. Type a title or "
+                      "an author and press Enter. Enter on a book downloads it into the "
+                      "Audiobooks folder in your home folder; the Audiobooks category "
+                      "then plays it, and remembers where you stopped. You are told when "
+                      "a download starts and when it is done. No account is needed.")
+            self.lv_find = self.search_box(page, "Search LibriVox:", "Search LibriVox",
+                                           self.librivox_search)
+            empty = "Type a title or an author in the search box and press Enter."
+            self.lv_list = self.make_list("LibriVox books", empty)
+            self.lv_frame = self.titled("LibriVox books", self.lv_list)
+            page.pack_start(self.lv_frame, True, True, 0)
+            btns = self.buttons(page, [
+                ("Download", self.librivox_enter),
+                ("How far is the download", lambda: self.free_progress("librivox")),
+                ("Stop downloading", lambda: self.free_stop("librivox"))])
+            self.add_tab(page, "LibriVo_x", [self.lv_find, self.lv_list] + btns, "librivox")
+            page.search_widget = self.lv_find
+            self.free_page("librivox", "LibriVox", self.lv_list, self.lv_frame,
+                           "LibriVox books", [], empty)
+
+        def build_archive(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Old time radio, concerts, records and talks kept by the "
+                      "Internet Archive (archive.org), free to hear. Type what to look "
+                      "for and press Enter, or open one of the places to start from "
+                      "below; with one of those open, a search looks only in it. Enter "
+                      "opens a recording's sound files, and Enter on one of them plays "
+                      "it and the ones after it. Backspace goes back. Download saves the "
+                      "whole recording in the Internet Archive folder in your Music "
+                      "folder.")
+            self.ar_find = self.search_box(page, "Search the Internet Archive:",
+                                           "Search the Internet Archive", self.archive_search)
+            self.ar_list = self.make_list("Internet Archive", "Nothing here.",
+                                          lambda w, e: self.on_free_key("archive", e))
+            self.ar_frame = self.titled("Internet Archive", self.ar_list)
+            page.pack_start(self.ar_frame, True, True, 0)
+            btns = self.buttons(page, [
+                ("Open or play", self.archive_enter),
+                ("Download", self.archive_download),
+                ("How far is the download", lambda: self.free_progress("archive")),
+                ("Stop downloading", lambda: self.free_stop("archive")),
+                ("Back", lambda: self.free_back("archive"))])
+            self.add_tab(page, "Inte_rnet Archive", [self.ar_find, self.ar_list] + btns,
+                         "archive")
+            page.search_widget = self.ar_find
+            self.free_page("archive", "the Internet Archive", self.ar_list, self.ar_frame,
+                           "Internet Archive: places to start from",
+                           [dict(s, kind="start", folder=True) for s in IA_STARTS],
+                           "Nothing here.")
+
+        def free_show(self, key, why=None):
+            """Fill a page's list with what is on top of its trail, or with
+            its lists to start from. why: what the list says if it is
+            empty."""
+            p = self.free_pages[key]
+            top = p["trail"][-1] if p["trail"] else {"title": p["title"], "items": p["start"],
+                                                     "keep": p["keep"]}
+            p["frame"].set_label(top["title"])
+            p["list"].get_accessible().set_name(top["title"])
+            self.fill(p["list"], top["items"], why or p["empty"])
+            if 0 < top["keep"] < len(top["items"]):
+                p["list"].select_row(p["list"].get_row_at_index(top["keep"]))
+
+        def free_open(self, key, title, fetch, opening, found, nothing, under=None,
+                      loading="Opening.", **more):
+            """Fetch a list in the background, and show it on top of the
+            page's trail. fetch() gives its rows. opening is said now;
+            found(rows) gives what is said when they are here; nothing is
+            said if there are none. under: for a search, how much of the
+            trail stays beneath its results (0, or 1 for the place to
+            start from that it looks in). more is kept with the list."""
+            p = self.free_pages[key]
+            lb = p["list"]
+            if under is not None:
+                del p["trail"][under:]
+            elif p["wanted"] is None:
+                # The row to come back to. (Not while another list is
+                # still being fetched: the row showing then is "Opening.")
+                row = lb.get_selected_row()
+                (p["trail"][-1] if p["trail"] else p)["keep"] = row.get_index() if row else 0
+            self.say(opening)
+            self.fill(lb, [], loading)
+            # Only the last list asked for is shown, however quickly
+            # several are.
+            p["wanted"] = wanted = object()
+
+            def work():
+                try:
+                    rows, error = fetch(), None
+                except FreeSourceError as e:
+                    rows, error = [], str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    rows, error = [], f"Problem with {p['name']}: {plain_error(e)}"
+                GLib.idle_add(done, rows, error)
+
+            def done(rows, error):
+                if p["wanted"] is not wanted:
+                    return False
+                p["wanted"] = None
+                if error is not None or not rows:
+                    # Back to the list that was showing, on the row that
+                    # was chosen. Left empty, there would be nothing to
+                    # go back from.
+                    self.free_show(key, "Couldn't get it." if error else nothing)
+                    self.say(error or nothing)
+                    return False
+                p["trail"].append(dict(more, title=title, items=rows, keep=0))
+                lb.want_focus = True
+                self.free_show(key)
+                self.say(found(rows))
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def free_back(self, key):
+            p = self.free_pages[key]
+            if p["wanted"] is not None:
+                # Still fetching: give up on it, and show what was there.
+                p["wanted"] = None
+            elif p["trail"]:
+                p["trail"].pop()
+            else:
+                self.say("This is the first list.")
+                return
+            p["list"].want_focus = True
+            self.free_show(key)
+            self.say((p["trail"][-1]["title"] if p["trail"] else p["title"]) + ".")
+
+        def free_top(self, key):
+            """An empty search box is the way back to the lists to start
+            from."""
+            p = self.free_pages[key]
+            p["trail"], p["wanted"] = [], None
+            p["list"].want_focus = True
+            self.free_show(key)
+            self.say(p["title"] + ".")
+
+        def on_free_key(self, key, event):
+            if Gdk.keyval_name(event.keyval) == "BackSpace" and plain(event):
+                self.free_back(key)
+                return True
+            return False
+
+        def free_enter(self, key):
+            {"worldradio": self.world_enter, "librivox": self.librivox_enter,
+             "archive": self.archive_enter}[key]()
+
+        def world_search(self):
+            words = self.wr_find.get_text().strip()
+            if not words:
+                self.free_top("worldradio")
+                return
+            self.free_open("worldradio", f"World Radio: {words}",
+                           lambda: rb_list(("search", words)),
+                           f"Searching World Radio for {words}.",
+                           lambda rows: f"{free_count(len(rows), 'station')} found.",
+                           "Nothing found. Try other words.", under=0, loading="Searching.")
+
+        def world_enter(self):
+            item = self.selected_on(self.wr_list)
+            if item is None:
+                self.say("Select a station first.")
+                return
+            if not item.get("folder"):
+                self.play(item)
+                return
+            what, title = item["open"], item.get("title") or item["name"]
+
+            def found(rows):
+                if what[0] == "countries":
+                    return f"{free_count(len(rows), 'country').replace('countrys', 'countries')}. Enter opens one."
+                if what[0] == "tags":
+                    return f"The {len(rows)} kinds with the most stations. Enter opens one."
+                if len(rows) >= RB_MOST:
+                    # (The stations of a big country run to thousands.)
+                    return (f"{title}: the {len(rows)} stations most listened to. For "
+                            "another, type its name in the search box.")
+                return f"{title}: {free_count(len(rows), 'station')}."
+
+            self.free_open("worldradio", title, lambda: rb_list(what), f"Opening {title}.",
+                           found, "There are no stations in it just now.")
+
+        def librivox_search(self):
+            words = self.lv_find.get_text().strip()
+            if not words:
+                self.say("Type a title or an author to search for first.")
+                return
+            self.free_open("librivox", f"LibriVox: {words}", lambda: librivox_search(words),
+                           f"Searching LibriVox for {words}.",
+                           lambda rows: f"{free_count(len(rows), 'book')} found.",
+                           f"LibriVox has nothing for {words}. Try other words.",
+                           under=0, loading="Searching.")
+
+        def librivox_enter(self):
+            item = self.selected_on(self.lv_list)
+            if item is None:
+                self.say("Select a book first.")
+                return
+            self.free_get("librivox", item)
+
+        def archive_search(self):
+            words = self.ar_find.get_text().strip()
+            if not words:
+                self.free_top("archive")
+                return
+            p = self.free_pages["archive"]
+            # With one of the places to start from open, the search looks
+            # only in it.
+            start = (p["trail"][0].get("start") if p["trail"] else None) or {}
+            where = start.get("name") or "the Internet Archive"
+            self.free_open("archive", f"{start.get('name') or 'Internet Archive'}: {words}",
+                           lambda: ia_search(words, start.get("collection", ""),
+                                             start.get("without", "")),
+                           f"Searching {where} for {words}.",
+                           lambda rows: f"{free_count(len(rows), 'recording')} found.",
+                           f"Nothing found in {where} for {words}. Try other words.",
+                           under=1 if start else 0, loading="Searching.")
+
+        def archive_enter(self):
+            item = self.selected_on(self.ar_list)
+            if item is None:
+                self.say("Select something first.")
+                return
+            name = item["name"]
+            if item["kind"] == "start":
+                def found(rows):
+                    if len(rows) >= IA_MOST:
+                        return (f"{name}: the {len(rows)} recordings most listened to. "
+                                "Enter opens one. A search now looks only in here.")
+                    return f"{name}: {free_count(len(rows), 'recording')}."
+                self.free_open("archive", name,
+                               lambda: ia_search("", item["collection"],
+                                                 item.get("without", "")),
+                               f"Opening {name}.", found, "There is nothing in it just now.",
+                               start=item)
+            elif item["kind"] == "item":
+                self.free_open("archive", name, lambda: ia_item(item["identifier"])["files"],
+                               f"Opening {name}.",
+                               lambda rows: (f"{free_count(len(rows), 'sound file')}. Enter "
+                                             "plays from the selected one."),
+                               "It has no sound files that can be played here.", item=item)
+            else:
+                # One of a recording's sound files: it plays, and the ones
+                # after it follow.
+                top = self.free_pages["archive"]["trail"][-1]
+                files = [i for i in top["items"] if i.get("kind") == "file"]
+                self.play_queue([{"source": f["url"], "title": f["name"],
+                                  "playing": {"service": "archive", "name": f["name"],
+                                              "about": top["title"]}}
+                                 for f in files], files.index(item))
+
+        def archive_download(self):
+            item = self.selected_on(self.ar_list)
+            trail = self.free_pages["archive"]["trail"]
+            if item is not None and item.get("kind") == "file" and trail:
+                item = trail[-1].get("item")    # the recording whose files are showing
+            if item is None or item.get("kind") != "item":
+                self.say("Select a recording first. Download saves all of its sound files.")
+                return
+            self.free_get("archive", item)
+
+        def free_get(self, kind, item):
+            """Download a LibriVox book into the Audiobooks folder, or an
+            Internet Archive recording into Music."""
+            title = item["name"]
+            if kind == "librivox":
+                top, where, who = AUDIOBOOK_DIR, "your audiobooks", "LibriVox"
+            else:
+                top, who = archive_folder(), "The Internet Archive"
+                where = "the Internet Archive folder in Music"
+            if any(j["identifier"] == item["identifier"] for j in self.free_jobs):
+                self.say(f"{title} is downloading already.")
+                return
+            if os.path.lexists(os.path.join(top, safe_name(title))) and not self.confirm(
+                    f"{title} is already in {where}. Download it again?",
+                    "Download it again"):
+                return
+            try:
+                os.makedirs(top, exist_ok=True)
+                work = free_work(top)
+            except OSError as e:
+                self.say(f"Couldn't make a folder for {title}: {e.strerror or e}")
+                return
+            job = {"kind": kind, "identifier": item["identifier"], "name": title,
+                   "work": work, "done": 0, "total": 0, "part": 0, "parts": 0,
+                   "stopped": False}
+            self.free_jobs.append(job)
+            self.say(f"Downloading {title}. You can carry on meanwhile. You are told "
+                     "when it is done.")
+
+            def progress(done, total, part, parts):
+                job.update(done=done, total=total, part=part, parts=parts)
+
+            def fetch():
+                dest, count, error = None, 0, None
+                try:
+                    # (LibriVox's sound is kept by the Internet Archive.)
+                    files = ia_item(item["identifier"], small=kind == "librivox")["files"]
+                    dest, count = free_fetch(files, top, title, progress,
+                                             lambda: job["stopped"], who, work)
+                except FreeSourceStopped:
+                    error = ""
+                except FreeSourceError as e:
+                    error = str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    error = str(plain_error(e))
+                if dest is None:
+                    shutil.rmtree(work, ignore_errors=True)
+                GLib.idle_add(done, dest, count, error)
+
+            def done(dest, count, error):
+                if job in self.free_jobs:
+                    self.free_jobs.remove(job)
+                if dest and kind == "librivox":
+                    self.say(f"Downloaded {title}: {free_count(count, 'part')}. It is in "
+                             "Audiobooks; Alt+A goes there.")
+                    self.refresh_books()
+                elif dest:
+                    self.say(f"Downloaded {title}: {free_count(count, 'file')}, to "
+                             f"{where}. The Music Library has it too.")
+                    # The Music Library looks again next time it is opened.
+                    self.library = None
+                elif error == "":
+                    self.say(f"Stopped downloading {title}.")
+                else:
+                    self.say(f"Couldn't download {title}: {error}")
+                return False
+
+            threading.Thread(target=fetch, daemon=True).start()
+
+        def free_progress(self, kind):
+            jobs = [j for j in self.free_jobs if j["kind"] == kind]
+            if not jobs:
+                self.say(f"Nothing is downloading from {self.free_pages[kind]['name']}.")
+                return
+            word = "part" if kind == "librivox" else "file"
+            said = []
+            for j in jobs:
+                mb = j["done"] // 1024 ** 2
+                if not j["parts"]:
+                    said.append(f"{j['name']}: just starting")
+                elif j["total"]:
+                    said.append(f"{j['name']}: {word} {j['part']} of {j['parts']}, "
+                                f"{j['done'] * 100 // j['total']} percent, {mb} of "
+                                f"{max(1, j['total'] // 1024 ** 2)} megabytes")
+                else:
+                    said.append(f"{j['name']}: {word} {j['part']} of {j['parts']}, "
+                                f"{mb} megabytes so far")
+            self.say(". ".join(said) + ".")
+
+        def free_stop(self, kind):
+            jobs = [j for j in self.free_jobs if j["kind"] == kind and not j["stopped"]]
+            if not jobs:
+                self.say(f"Nothing is downloading from {self.free_pages[kind]['name']}.")
+                return
+            for job in jobs:
+                job["stopped"] = True
+            # (Each one says "Stopped downloading" itself, once it has let go.)
+            self.say("Stopping.")
+
+        def free_closing(self, *args):
+            # The window is closing. What is half downloaded is removed
+            # here and now: the downloads end with the program, and get
+            # no chance to tidy up after themselves.
+            for job in self.free_jobs:
+                job["stopped"] = True
+                shutil.rmtree(job["work"], ignore_errors=True)
 
         # ----- Audiobooks -----
         def build_audiobooks(self):
