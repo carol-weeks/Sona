@@ -32,16 +32,28 @@ let
     pname = "sona-manager";
     version = "2026.11.29";
     src = ./sona-tools;
-    nativeBuildInputs = [ pkgs.gobject-introspection pkgs.wrapGAppsHook3 ];
+    nativeBuildInputs = [ pkgs.gobject-introspection pkgs.wrapGAppsHook3 pkgs.glib ];
     buildInputs = [ pkgs.gtk3 python ];
     dontBuild = true;
-    # MATE's keyboard, mouse and touchpad settings, for the Keyboard and
-    # Mouse category (they are only in mate-settings-daemon's own folder).
+    # The Sona desktop's own settings (org.sona.desktop.gschema.xml), so
+    # that Sona Manager and sona-settings find them.
     preFixup = ''
-      gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : "${pkgs.mate-settings-daemon}/share/gsettings-schemas/${pkgs.mate-settings-daemon.name}")
+      gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : "$out/share/gsettings-schemas/$name")
+      # These programs are also run where almost nothing is set up (at
+      # startup and in an update, by home.nix), so the tools they call
+      # are found even there.
+      gappsWrapperArgs+=(--suffix PATH : "${lib.makeBinPath [ pkgs.dconf pkgs.dbus ]}:/run/current-system/sw/bin")
     '';
     installPhase = ''
       install -Dm755 sona $out/bin/sona
+      # The Sona desktop (sona-desktop.nix says what each part is).
+      install -Dm755 sona-session $out/bin/sona-session
+      install -Dm755 sona-settings $out/bin/sona-settings
+      install -Dm755 sona-desktop $out/bin/sona-desktop
+      install -Dm755 sona-notify $out/bin/sona-notify
+      install -Dm644 org.sona.desktop.gschema.xml \
+        $out/share/gsettings-schemas/$name/glib-2.0/schemas/org.sona.desktop.gschema.xml
+      glib-compile-schemas --strict $out/share/gsettings-schemas/$name/glib-2.0/schemas
       install -Dm755 sona-agent-speech $out/bin/sona-agent-speech
       install -Dm755 sona-clock $out/bin/sona-clock
       install -Dm755 sona-menu $out/bin/sona-menu
@@ -71,7 +83,7 @@ let
       Name=Talking Clock chimes and alarms
       Exec=sona-clock daemon
       NoDisplay=true
-      X-MATE-AutoRestart=true
+      X-Sona-AutoRestart=true
       EOF
       # Sona Main Menu: kept ready from login on, so it opens at once, and
       # xcape, which turns a tap of the Super (Windows) key into
@@ -83,7 +95,7 @@ let
       Name=Sona Main Menu, ready in the background
       Exec=sona-menu --background
       NoDisplay=true
-      X-MATE-AutoRestart=true
+      X-Sona-AutoRestart=true
       EOF
       # On a computer with more than one sound output, the first log in
       # (and every start of the live ISO) goes through them one at a time,
@@ -105,7 +117,7 @@ let
       Name=Offer a fix when Wi-Fi keeps dropping
       Exec=sona-wifi watch
       NoDisplay=true
-      X-MATE-AutoRestart=true
+      X-Sona-AutoRestart=true
       EOF
       # With automatic login no password is typed, so a keyring with a
       # password would ask for it at every login. This gives a new login
@@ -118,7 +130,7 @@ let
       Name=Keyring without a password question at automatic login
       Exec=sona-keyring login
       NoDisplay=true
-      X-MATE-Autostart-Phase=Initialization
+      X-Sona-Autostart-Phase=Initialization
       EOF
       cat > $out/etc/xdg/autostart/sona-menu-key.desktop <<EOF
       [Desktop Entry]
@@ -133,8 +145,7 @@ let
       install -Dm644 ${./installer/sona-hardware.py} $out/share/sona/sona_hardware.py
       install -Dm644 sona-manager.desktop $out/share/applications/sona-manager.desktop
       # Menu entries that open Sona Manager straight on one tab, in the
-      # MATE menu's usual places (System, Preferences and Administration).
-      # home.nix hides MATE's own entries that these replace.
+      # menu's Preferences and Administration groups.
       tab() {
         cat > $out/share/applications/sona-$1.desktop <<EOF
       [Desktop Entry]
@@ -149,18 +160,18 @@ let
       }
       tab sound "Sound" "Speakers, headphones, microphones and volume" audio-volume-high "Settings;HardwareSettings;"
       tab printers "Printers and Scanners" "Add and set up printers and scanners" printer "Settings;HardwareSettings;"
-      tab network "Network and Wi-Fi" "Wi-Fi, wired networks and the internet connection" network-wireless "Settings;X-MATE-NetworkSettings;"
-      tab speech "Speech" "Linda's voice, speed and other speech settings" preferences-desktop-accessibility "Settings;X-MATE-PersonalSettings;"
-      tab startup "Startup Programs" "Programs that start when you log in" system-run "Settings;X-MATE-PersonalSettings;"
+      tab network "Network and Wi-Fi" "Wi-Fi, wired networks and the internet connection" network-wireless "Settings;"
+      tab speech "Speech" "Linda's voice, speed and other speech settings" preferences-desktop-accessibility "Settings;DesktopSettings;"
+      tab startup "Startup Programs" "Programs that start when you log in" system-run "Settings;DesktopSettings;"
       tab accounts "Accounts" "Add and change the people who use this computer" system-users "Settings;System;"
       tab recommended "Services" "Switch services such as Bluetooth, SSH and printing on and off" preferences-system "Settings;System;"
       tab bluetooth "Bluetooth" "Pair and connect headphones, speakers, keyboards and other devices" bluetooth "Settings;HardwareSettings;"
       tab hardware "Hardware" "Find and fix hardware problems, like graphics or Wi-Fi drivers" computer "Settings;HardwareSettings;"
       tab keyboard "Keyboard and Mouse" "Key repeat, mouse speed, and touchpad settings like tap to click" input-keyboard "Settings;HardwareSettings;"
-      tab menu "Main Menu" "The Sona Main Menu's style, and whether MATE's own menu is shown" start-here "Settings;X-MATE-PersonalSettings;"
+      tab menu "Main Menu" "The Sona Main Menu's style, and how its programs are shown" start-here "Settings;DesktopSettings;"
       tab display "Display" "Screen resolution and the main screen" video-display "Settings;HardwareSettings;"
-      tab defaults "Default Programs" "Which program opens web links, email, music, videos, pictures and documents" preferences-desktop "Settings;X-MATE-PersonalSettings;"
-      tab cloud "Cloud Storage" "Google Drive, OneDrive, Dropbox and others as folders" folder-remote "Settings;X-MATE-NetworkSettings;"
+      tab defaults "Default Programs" "Which program opens web links, email, music, videos, pictures and documents" preferences-desktop "Settings;DesktopSettings;"
+      tab cloud "Cloud Storage" "Google Drive, OneDrive, Dropbox and others as folders" folder-remote "Settings;"
       tab security "Sign-in and Security" "Password, fingerprint and face recognition" security-high "Settings;System;"
       tab power "Power" "Power mode, battery, brightness, and what the lid and power button do" battery "Settings;HardwareSettings;"
       tab system "System Information" "This computer's hardware and the Sona version" computer "Settings;System;"
@@ -174,7 +185,7 @@ let
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';
     postFixup = ''
-      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped .sona-keyring-wrapped; do
+      for f in .sona-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped .sona-keyring-wrapped .sona-session-wrapped .sona-settings-wrapped .sona-desktop-wrapped .sona-notify-wrapped; do
         [ -e $out/bin/$f ] && sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/$f
       done
     '';

@@ -762,8 +762,9 @@ def desktop_env(user):
         env = dict(i.split("=", 1) for i in items if "=" in i)
         if env.get("DISPLAY") and env.get("DBUS_SESSION_BUS_ADDRESS"):
             # The session's own programs know best; any desktop program
-            # will do. (On Sona their names look like ".mate-session-w".)
-            first = any(word in name for word in ("mate-session", "marco", "mate-panel"))
+            # will do. (On Sona their names look like ".sona-session-w".)
+            first = any(word in name for word in ("sona-session", "metacity", "sona-settin",
+                                                  "mate-session", "marco"))
             found.append((0 if first else 1, int(pid), env))
     return min(found, key=lambda f: f[:2])[2] if found else None
 

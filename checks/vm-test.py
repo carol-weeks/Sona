@@ -16,6 +16,11 @@
 #     "runs" but is silent fails.
 #   - The screen reader is running, and it really speaks when a window
 #     opens. Again the sound is recorded and measured.
+#   - The Sona desktop's own parts are up: the window manager, the
+#     Desktop, the settings, the keys, notifications (which must be
+#     spoken), and the window that asks about shutting down.
+#   - Settings a person chose while Sona ran inside MATE are carried over.
+#   - Logging out ends the desktop.
 #   - Fenrir, the screen reader for the text consoles, is running.
 #   - Sona Manager's commands work, and its window opens.
 #
@@ -66,8 +71,10 @@ with subtest("Sona reaches the desktop by itself"):
     machine.wait_for_x()
     machine.wait_for_file("/home/sona/.Xauthority")
     machine.succeed("xauth merge /home/sona/.Xauthority")
-    machine.wait_until_succeeds("pgrep -u sona -f mate-session", timeout=180)
-    machine.wait_until_succeeds("pgrep -u sona -x marco || pgrep -u sona -f marco", timeout=180)
+    machine.wait_until_succeeds("pgrep -u sona -f 'bin/[.]?sona-session'", timeout=180)
+    machine.wait_until_succeeds("pgrep -u sona -x metacity || pgrep -u sona -f metacity", timeout=180)
+    # Nothing of MATE is left to start.
+    machine.fail("pgrep -u sona -f 'mate-session|mate-panel|mate-settings-daemon|marco|caja'")
 
 with subtest("The person's own settings were put in place"):
     machine.wait_for_unit("home-manager-sona.service")
@@ -75,8 +82,54 @@ with subtest("The person's own settings were put in place"):
     machine.succeed("test -e \"/home/sona/Desktop/What's new in Sona.txt\"")
     machine.succeed("test -e /home/sona/.config/linda/nvda.ini")
     machine.succeed("test -d /home/sona/.config/linda/addons/agentSpeech")
-    pack = machine.succeed(person("dconf read /org/mate/desktop/sound/theme-name")).strip()
-    assert pack == "'oxygen'", f"A new account should start with the Oxygen sound pack, not {pack}."
+    found = machine.succeed(person("sona-sounds find desktop-login")).strip()
+    assert "/oxygen/" in found.lower(), \
+        f"A new account should start with the Oxygen sound pack, not {found}."
+
+with subtest("Settings chosen in MATE are carried over, once"):
+    # Someone who had Sona while it ran inside MATE has their choices in
+    # MATE's settings. Made up here: another sound pack, event sounds off,
+    # a slower key repeat, the lid doing nothing, a key of their own.
+    old = {
+        "/org/mate/desktop/sound/theme-name": "'freedesktop'",
+        "/org/mate/desktop/sound/event-sounds": "false",
+        "/org/mate/desktop/peripherals/keyboard/delay": "700",
+        "/org/mate/power-manager/button-lid-ac": "'nothing'",
+        "/org/mate/desktop/interface/gtk-theme": "'HighContrast'",
+        "/org/mate/desktop/keybindings/custom0/binding": "'<Primary><Alt>j'",
+        "/org/mate/desktop/keybindings/custom0/action": "'xed'",
+        "/org/mate/desktop/keybindings/custom0/name": "'Text editor'",
+    }
+    for key, value in old.items():
+        machine.succeed(person(f"dconf write {key} \"{value}\""))
+    machine.succeed("rm -f /home/sona/.local/state/sona/carried-over-from-mate "
+                    "/home/sona/.config/sona/keys")
+    machine.succeed("systemctl reset-failed home-manager-sona.service; "
+                    "timeout 120 systemctl restart home-manager-sona.service", timeout=180)
+    machine.succeed("test -e /home/sona/.local/state/sona/carried-over-from-mate")
+    new = {
+        "/org/sona/desktop/sound/theme-name": "'freedesktop'",
+        "/org/sona/desktop/sound/event-sounds": "false",
+        "/org/sona/desktop/keyboard/delay": "700",
+        "/org/sona/desktop/power/button-lid-ac": "'nothing'",
+        "/org/sona/desktop/interface/gtk-theme": "'HighContrast'",
+    }
+    for key, value in new.items():
+        got = machine.succeed(person(f"dconf read {key}")).strip()
+        assert got == value, f"{key} should have been carried over as {value}, not {got}."
+    keys = machine.succeed("cat /home/sona/.config/sona/keys")
+    assert "ctrl + alt + j" in keys and "xed" in keys, keys
+    # A second time changes nothing: what the person chooses in Sona from
+    # now on is not overwritten by what they once had in MATE.
+    machine.succeed(person("dconf write /org/sona/desktop/sound/theme-name \"'oxygen'\""))
+    machine.succeed("systemctl reset-failed home-manager-sona.service; "
+                    "timeout 120 systemctl restart home-manager-sona.service", timeout=180)
+    got = machine.succeed(person("dconf read /org/sona/desktop/sound/theme-name")).strip()
+    assert got == "'oxygen'", got
+    # Back to where a new account starts, for the rest of the test.
+    for key in new:
+        machine.succeed(person(f"dconf reset {key}"))
+    machine.succeed("rm -f /home/sona/.config/sona/keys")
 
 with subtest("The step that puts them in place never gets stuck"):
     # It runs at every start and at every update, with no desktop around
@@ -151,7 +204,7 @@ with subtest("The welcome tour opens for a new person"):
     machine.sleep(5)
 
 # From here on only speech should make sound: no desktop event sounds.
-machine.succeed(person("dconf write /org/mate/desktop/sound/event-sounds false"))
+machine.succeed(person("dconf write /org/sona/desktop/sound/event-sounds false"))
 machine.sleep(3)
 
 with subtest("Silence measures as silence"):
@@ -179,7 +232,7 @@ with subtest("The voice everything uses by default is OpenEVV"):
 with subtest("The screen reader speaks when a window opens"):
     machine.sleep(3)
     record("screen-reader")
-    machine.execute(person("pluma '/home/sona/Desktop/Sona README.txt'") + " >/dev/null 2>&1 &")
+    machine.execute(person("xed '/home/sona/Desktop/Sona README.txt'") + " >/dev/null 2>&1 &")
     machine.wait_for_window("Sona README", timeout=120)
     machine.sleep(10)
     loud = heard("screen-reader")
@@ -197,7 +250,7 @@ with subtest("Orca can be chosen instead, and Linda chosen back"):
     # Another program this time: the text editor is still open, and would
     # only add the file to the window it already has.
     record("orca")
-    machine.execute(person("mate-calc") + " >/dev/null 2>&1 &")
+    machine.execute(person("gnome-calculator") + " >/dev/null 2>&1 &")
     machine.wait_for_window("[Cc]alculator", timeout=120)
     machine.sleep(10)
     loud = heard("orca")
@@ -206,6 +259,69 @@ with subtest("Orca can be chosen instead, and Linda chosen back"):
     assert "Linda is now your screen reader" in said, said
     machine.wait_until_succeeds(person("linda -k"), timeout=120)
     machine.fail("pgrep -u sona -x orca")
+
+with subtest("The Sona desktop's own parts are up"):
+    # The Desktop: where the focus lands when no window is open.
+    machine.succeed(person("xdotool search --name '^Desktop$'"))
+    for part in ("sona-settings", "sona-desktop", "sona-notify", "sxhkd", "xsettingsd",
+                 "polkit-gnome-au"):
+        machine.succeed(f"pgrep -u sona -f '{part}'")
+    # The look reached the programs: the XP theme a new account starts with.
+    look = machine.succeed(person("cat $XDG_RUNTIME_DIR/sona/xsettingsd.conf"))
+    assert 'Net/ThemeName "Windows XP Luna"' in look, look
+    # A key: Control+Alt+T opens a terminal.
+    machine.succeed(person("xdotool key ctrl+alt+t"))
+    machine.wait_until_succeeds(person("xdotool search --class terminator"), timeout=60)
+    # The window that asks about shutting down opens, and Escape closes it.
+    machine.succeed(person("xdotool key ctrl+alt+Delete"))
+    machine.wait_for_window("Leave Sona", timeout=60)
+    machine.sleep(2)
+    machine.succeed(person("xdotool key Escape"))
+    machine.wait_until_fails(person("xdotool search --name '^Leave Sona$'"), timeout=30)
+
+with subtest("A notification is said aloud and kept in the list"):
+    machine.sleep(3)
+    record("notification")
+    machine.succeed(person("notify-send 'Checking notifications' "
+                           "'This is Sona, checking that a notification is spoken.'"))
+    machine.sleep(10)
+    loud = heard("notification")
+    assert loud > HEARD, f"A notification came and nothing was said ({loud})."
+
+with subtest("The screen reader reads the Sona desktop's own windows"):
+    # Each is recorded, and the recordings are kept with the result of
+    # this test (the .wav files), so that what was really said can be
+    # listened to or turned into text afterwards.
+    def said(name, keys, seconds, what):
+        machine.sleep(2)
+        record(name)
+        machine.succeed(person(f"xdotool key {keys}"))
+        machine.sleep(seconds)
+        loud = heard(name)
+        assert loud > HEARD, f"{what}, and the screen reader said nothing ({loud})."
+
+    # Super+D: the Desktop, a list with the home folder at the top.
+    said("desktop", "super+d", 8, "Super+D went to the Desktop")
+    said("desktop-down", "Down", 4, "Down Arrow moved in the Desktop's list")
+    # Alt+F2: the Run window.
+    said("run-window", "alt+F2", 7, "The Run window opened")
+    machine.succeed(person("xdotool key Escape"))
+    # Control+Alt+Delete: shut down, restart, log out or sleep?
+    said("leave-window", "ctrl+alt+Delete", 9, "The window that asks about shutting down opened")
+    said("leave-window-tab", "Tab", 4, "Tab moved to the next button of that window")
+    machine.succeed(person("xdotool key Escape"))
+    # The file manager, on the home folder.
+    machine.sleep(2)
+    record("files")
+    machine.execute(person("thunar /home/sona") + " >/dev/null 2>&1 &")
+    machine.wait_until_succeeds(person("xdotool search --class thunar"), timeout=60)
+    machine.sleep(8)
+    loud = heard("files")
+    assert loud > HEARD, f"The file manager opened and the screen reader said nothing ({loud})."
+    said("files-down", "Down", 4, "Down Arrow moved in the file manager's list")
+    for name in ("desktop", "desktop-down", "run-window", "leave-window", "leave-window-tab",
+                 "files", "files-down", "notification", "screen-reader"):
+        machine.copy_from_machine(f"/tmp/{name}.wav")
 
 with subtest("Fenrir is ready on the text consoles"):
     machine.wait_for_unit("fenrir.service", timeout=120)
@@ -232,3 +348,8 @@ with subtest("Nothing that matters failed to start"):
         assert not any(word in unit for word in (
             "fenrir", "speech", "pipewire", "wireplumber", "display-manager",
             "home-manager", "NetworkManager", "sona")), f"{unit} failed to start."
+
+with subtest("Logging out ends the desktop"):
+    machine.succeed(person("sona-session logout"))
+    machine.wait_until_fails("pgrep -u sona -f 'bin/[.]?sona-session'", timeout=60)
+    machine.wait_until_fails("pgrep -u sona -x metacity", timeout=30)

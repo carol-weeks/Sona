@@ -1,0 +1,795 @@
+#!/usr/bin/env python3
+"""sona-session: the Sona desktop's session. It is what "logging in" starts.
+
+    sona-session              start the desktop (the login screen and
+                              start-sona run this; nobody types it)
+    sona-session quit [WHAT]  the window that asks: shut down, restart,
+                              log out or sleep? WHAT (shutdown, restart,
+                              logout or sleep) is the button that has the
+                              focus when it opens
+    sona-session logout       log out now, without asking
+    sona-session restart      restart the computer now, without asking
+    sona-session shutdown     shut down now, without asking
+
+Sona used to run inside MATE, whose session did this job. This one starts,
+in this order:
+
+  1. what must be there before anything else: the keyring step and the
+     other startup entries marked as early ones;
+  2. the window manager (windows, Alt+Tab, Alt+F4);
+  3. Sona's own parts: the settings (sona-settings: the look, keyboard,
+     mouse, power), the keys (Control+Alt+N and the rest), the password
+     window for administrator tasks, notifications (sona-notify) and the
+     Desktop (sona-desktop);
+  4. every startup entry: the screen reader first of all, then the rest
+     (the files in /etc/xdg/autostart and ~/.config/autostart, the same
+     ones as before, switched on and off in Sona Manager's Startup
+     Programs).
+
+A part that stops by mistake is started again, a few times. When the
+session ends, programs are told first (so the log out sound can play and
+programs can save), then everything is stopped.
+
+Programs talk to it the way they talked to MATE's and GNOME's session
+(org.gnome.SessionManager on the session bus), so they need no changes.
+"""
+
+import os
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+import gi
+from gi.repository import Gio, GLib
+
+# The names this desktop answers to in startup entries. A startup entry can
+# say "only in MATE"; Sona was MATE, so those still count.
+DESKTOPS = ("Sona", "MATE")
+# Startup entries that say when they want to start use one of these lines.
+PHASE_KEYS = ("X-Sona-Autostart-Phase", "X-MATE-Autostart-Phase", "X-GNOME-Autostart-Phase")
+# The early ones, in the order they are started in.
+EARLY_PHASES = ("earlyinitialization", "predisplayserver", "displayserver", "initialization")
+RESTART_KEYS = ("X-Sona-AutoRestart", "X-MATE-AutoRestart", "X-GNOME-AutoRestart")
+# Switched off in Sona Manager's Startup Programs (it writes the first two).
+ENABLED_KEYS = ("X-MATE-Autostart-enabled", "X-Sona-Autostart-enabled",
+                "X-GNOME-Autostart-enabled")
+
+BUS_NAME = "org.gnome.SessionManager"
+BUS_PATH = "/org/gnome/SessionManager"
+OWN_NAME = "org.sona.Session"
+OWN_PATH = "/org/sona/Session"
+
+# What a program may hold up (the numbers are the standard's).
+INHIBIT_LOGOUT, INHIBIT_SWITCH, INHIBIT_SUSPEND, INHIBIT_IDLE = 1, 2, 4, 8
+
+INTERFACE = """
+<node>
+  <interface name="org.gnome.SessionManager">
+    <method name="Setenv"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
+    <method name="InitializationError"><arg type="s" direction="in"/><arg type="b" direction="in"/></method>
+    <method name="RegisterClient">
+      <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="o" direction="out"/>
+    </method>
+    <method name="UnregisterClient"><arg type="o" direction="in"/></method>
+    <method name="Inhibit">
+      <arg type="s" direction="in"/><arg type="u" direction="in"/>
+      <arg type="s" direction="in"/><arg type="u" direction="in"/>
+      <arg type="u" direction="out"/>
+    </method>
+    <method name="Uninhibit"><arg type="u" direction="in"/></method>
+    <method name="IsInhibited"><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
+    <method name="GetClients"><arg type="ao" direction="out"/></method>
+    <method name="GetInhibitors"><arg type="ao" direction="out"/></method>
+    <method name="IsAutostartConditionHandled">
+      <arg type="s" direction="in"/><arg type="b" direction="out"/>
+    </method>
+    <method name="Shutdown"/>
+    <method name="Reboot"/>
+    <method name="RequestShutdown"/>
+    <method name="RequestReboot"/>
+    <method name="CanShutdown"><arg type="b" direction="out"/></method>
+    <method name="Logout"><arg type="u" direction="in"/></method>
+    <method name="IsSessionRunning"><arg type="b" direction="out"/></method>
+    <signal name="ClientAdded"><arg type="o"/></signal>
+    <signal name="ClientRemoved"><arg type="o"/></signal>
+    <signal name="InhibitorAdded"><arg type="o"/></signal>
+    <signal name="InhibitorRemoved"><arg type="o"/></signal>
+    <signal name="SessionRunning"/>
+    <signal name="SessionOver"/>
+    <property name="SessionName" type="s" access="read"/>
+    <property name="SessionIsActive" type="b" access="read"/>
+    <property name="InhibitedActions" type="u" access="read"/>
+  </interface>
+  <interface name="org.gnome.SessionManager.ClientPrivate">
+    <method name="EndSessionResponse">
+      <arg type="b" direction="in"/><arg type="s" direction="in"/>
+    </method>
+    <signal name="Stop"/>
+    <signal name="QueryEndSession"><arg type="u"/></signal>
+    <signal name="EndSession"><arg type="u"/></signal>
+    <signal name="CancelEndSession"/>
+  </interface>
+  <interface name="org.sona.Session">
+    <method name="End"><arg type="s" direction="in"/></method>
+    <method name="Holding">
+      <arg type="u" direction="in"/><arg type="a(ss)" direction="out"/>
+    </method>
+  </interface>
+</node>
+"""
+
+
+def log(*words):
+    print(time.strftime("%H:%M:%S"), "sona-session:", *words, file=sys.stderr, flush=True)
+
+
+# ---------- the environment programs are started with ----------
+
+def clean_environment():
+    """The environment as it was before this program's own start-up script
+    added to it. sona-session is started through a script that puts the
+    folders of its own helpers and libraries into the environment; every
+    program in the desktop would inherit those. So the script that starts
+    the session (sona.nix) writes the environment down first, and programs
+    are started with that."""
+    path = os.environ.get("SONA_SESSION_ENV")
+    env = None
+    if path:
+        try:
+            with open(path, "rb") as f:
+                items = f.read().split(b"\0")
+            env = {}
+            for item in items:
+                if b"=" in item:
+                    k, v = item.split(b"=", 1)
+                    env[k.decode("utf-8", "surrogateescape")] = v.decode("utf-8", "surrogateescape")
+        except OSError:
+            env = None
+    if not env:
+        env = dict(os.environ)
+    env.pop("SONA_SESSION_ENV", None)
+    # The bus and the screen are whatever this session really has.
+    for name in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    env["XDG_CURRENT_DESKTOP"] = "Sona"
+    env["XDG_SESSION_DESKTOP"] = "sona"
+    env["DESKTOP_SESSION"] = "sona"
+    env.setdefault("XDG_SESSION_TYPE", "x11")
+    # Older programs (GTK 2) only tell a screen reader about themselves
+    # when these two are loaded. Newer ones do by themselves, and ignore
+    # the names.
+    modules = [m for m in env.get("GTK_MODULES", "").split(":") if m]
+    for module in ("gail", "atk-bridge"):
+        if module not in modules:
+            modules.append(module)
+    env["GTK_MODULES"] = ":".join(modules)
+    return env
+
+
+# ---------- startup entries ----------
+
+def read_entry(path):
+    """The [Desktop Entry] part of a .desktop file, or {} if it can't be
+    read."""
+    entry, inside = {}, False
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("["):
+                    inside = line == "[Desktop Entry]"
+                elif inside and "=" in line and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    entry.setdefault(k.strip(), v.strip())
+    except OSError:
+        return {}
+    return entry
+
+
+def autostart_dirs():
+    home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    system = [d for d in os.environ.get("XDG_CONFIG_DIRS", "/etc/xdg").split(":") if d]
+    return [os.path.join(d, "autostart") for d in [home] + system]
+
+
+def setting_is_on(schema, key):
+    """A startup entry may say "only if this setting is on". Read straight
+    from the settings store, so it works for settings whose description
+    isn't installed."""
+    path = "/" + schema.replace(".", "/") + "/" + key
+    try:
+        out = subprocess.run(["dconf", "read", path], capture_output=True, text=True,
+                             timeout=10, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out == "true"
+
+
+def condition_met(condition):
+    words = condition.split()
+    if not words:
+        return True
+    kind, rest = words[0], words[1:]
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    if kind in ("if-exists", "unless-exists") and rest:
+        there = os.path.exists(os.path.join(config, " ".join(rest)))
+        return there if kind == "if-exists" else not there
+    if kind == "GSettings" and len(rest) >= 2:
+        return setting_is_on(rest[0], rest[1])
+    # Conditions only GNOME or MATE themselves understand.
+    return False
+
+
+def wanted(entry, path_dirs):
+    """Whether a startup entry should be started in this desktop, and if
+    not, why not."""
+    if not entry:
+        return "it can't be read"
+    if entry.get("Type", "Application") != "Application" or not entry.get("Exec"):
+        return "it starts nothing"
+    if entry.get("Hidden", "false").lower() == "true":
+        return "it is switched off"
+    for key in ENABLED_KEYS:
+        if entry.get(key, "true").lower() == "false":
+            return "it is switched off"
+    only = [x for x in entry.get("OnlyShowIn", "").split(";") if x]
+    never = [x for x in entry.get("NotShowIn", "").split(";") if x]
+    if only and not any(d in only for d in DESKTOPS):
+        return "it is for another desktop"
+    if any(d in never for d in DESKTOPS):
+        return "it is not for this desktop"
+    tryexec = entry.get("TryExec")
+    if tryexec and not shutil.which(tryexec, path=path_dirs):
+        return "its program is not installed"
+    condition = entry.get("AutostartCondition")
+    if condition and not condition_met(condition):
+        return "its condition is not met"
+    return None
+
+
+def command_of(entry):
+    """The command of a startup entry, without the %f and %u that only mean
+    something when a file is opened."""
+    try:
+        words = shlex.split(entry["Exec"])
+    except ValueError:
+        return []
+    out = []
+    for w in words:
+        if w in ("%f", "%F", "%u", "%U", "%i", "%c", "%k", "%d", "%D", "%n", "%N", "%v", "%m"):
+            continue
+        out.append(w.replace("%%", "%"))
+    return out
+
+
+def startup_entries(path_dirs):
+    """[(file name, entry)] to start, the person's own file winning over
+    the system's of the same name."""
+    seen, out = set(), []
+    for d in autostart_dirs():
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for name in names:
+            if not name.endswith(".desktop") or name in seen:
+                continue
+            entry = read_entry(os.path.join(d, name))
+            if not entry and d == autostart_dirs()[0]:
+                # A file of the person's that says nothing (empty, or a
+                # link to a program since removed) decides nothing: the
+                # system's entry of that name counts, as in Sona Manager.
+                continue
+            seen.add(name)
+            why_not = wanted(entry, path_dirs)
+            if why_not:
+                log(f"not starting {name}: {why_not}")
+                continue
+            out.append((name, entry))
+    return out
+
+
+def phase_of(entry):
+    for key in PHASE_KEYS:
+        if key in entry:
+            return "early" if entry[key].lower() in EARLY_PHASES else "normal"
+    return "normal"
+
+
+def early_rank(entry):
+    for key in PHASE_KEYS:
+        if entry.get(key, "").lower() in EARLY_PHASES:
+            return EARLY_PHASES.index(entry[key].lower())
+    return len(EARLY_PHASES)
+
+
+# ---------- the session ----------
+
+class Part:
+    """One program the session started and looks after."""
+
+    def __init__(self, name, argv, restart=False, extra_env=None):
+        self.name, self.argv, self.restart = name, argv, restart
+        self.extra_env = extra_env or {}
+        self.process = None
+        self.starts = []          # when it was started, to notice a loop
+        self.gave_up = False
+
+
+class Session:
+    def __init__(self):
+        self.env = clean_environment()
+        self.path_dirs = self.env.get("PATH", os.environ.get("PATH", ""))
+        self.loop = GLib.MainLoop()
+        self.parts = []
+        self.ending = None
+        self.bus = None
+        self.clients = {}         # object path -> {"sender", "app", "answered"}
+        self.client_ids = {}      # object path -> registration id on the bus
+        self.inhibitors = {}      # cookie -> {"sender", "app", "reason", "flags"}
+        self.next_client = 1
+        self.next_cookie = 1
+        self.running = False
+        self.node = Gio.DBusNodeInfo.new_for_xml(INTERFACE)
+
+    # ----- starting programs -----
+
+    def find(self, program):
+        """Where a program is: in the desktop's own folders first, then
+        among this program's own helpers."""
+        if os.path.isabs(program):
+            return program if os.access(program, os.X_OK) else None
+        return shutil.which(program, path=self.path_dirs) or shutil.which(program)
+
+    def start(self, part):
+        exe = self.find(part.argv[0])
+        if not exe:
+            log(f"{part.name}: {part.argv[0]} is not installed")
+            part.gave_up = True
+            return False
+        env = dict(self.env)
+        env.update(part.extra_env)
+        try:
+            part.process = subprocess.Popen(
+                [exe] + part.argv[1:], env=env, cwd=os.path.expanduser("~"),
+                stdin=subprocess.DEVNULL)
+        except OSError as e:
+            log(f"{part.name}: could not start: {e}")
+            part.gave_up = True
+            return False
+        part.starts.append(time.monotonic())
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, part.process.pid, self.stopped, part)
+        return True
+
+    def stopped(self, pid, status, part):
+        try:
+            part.process.wait(timeout=0)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        if self.ending or not part.restart or part.process is None or part.process.pid != pid:
+            return
+        # Started again, but not for ever: a part that stops five times in
+        # a minute is broken, and starting it over and over helps nobody.
+        recent = [t for t in part.starts if time.monotonic() - t < 60]
+        part.starts = recent
+        if len(recent) >= 5:
+            log(f"{part.name} stopped five times in a minute. It is left stopped.")
+            part.gave_up = True
+            return
+        log(f"{part.name} stopped (status {status}). Starting it again.")
+        GLib.timeout_add(1000 if len(recent) < 3 else 5000, self.start_again, part)
+
+    def start_again(self, part):
+        if not self.ending:
+            self.start(part)
+        return False
+
+    def add(self, name, argv, restart=False, extra_env=None):
+        part = Part(name, argv, restart, extra_env)
+        self.parts.append(part)
+        self.start(part)
+        return part
+
+    def run_and_wait(self, name, argv, limit):
+        """For the few things that must be done before the rest starts."""
+        exe = self.find(argv[0])
+        if not exe:
+            return
+        try:
+            subprocess.run([exe] + argv[1:], env=self.env, timeout=limit,
+                           stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            log(f"{name} took more than {limit} seconds. Carrying on without waiting.")
+        except OSError as e:
+            log(f"{name}: {e}")
+
+    def window_manager_ready(self, limit=15):
+        """Wait until the window manager has taken charge of the screen, so
+        that the first windows are not opened without one."""
+        xprop = self.find("xprop")
+        if not xprop:
+            time.sleep(2)
+            return
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline:
+            try:
+                out = subprocess.run([xprop, "-root", "_NET_SUPPORTING_WM_CHECK"],
+                                     capture_output=True, text=True, timeout=5,
+                                     env=self.env).stdout
+            except (OSError, subprocess.TimeoutExpired):
+                out = ""
+            if "window id" in out:
+                return
+            time.sleep(0.1)
+        log("The window manager did not report in. Carrying on.")
+
+    def bring_up(self):
+        entries = startup_entries(self.path_dirs)
+        early = [(n, e) for n, e in entries if phase_of(e) == "early"]
+        early.sort(key=lambda item: early_rank(item[1]))
+        normal = [(n, e) for n, e in entries if phase_of(e) != "early"]
+
+        # 1. Early entries. They are short jobs (the keyring step), so each
+        # is waited for, but never for long.
+        for name, entry in early:
+            argv = command_of(entry)
+            if argv:
+                self.run_and_wait(name, argv, 15)
+
+        # 2. The window manager.
+        self.add("the window manager", ["metacity"], restart=True)
+        self.window_manager_ready()
+
+        # 3. Sona's own parts.
+        self.add("settings", ["sona-settings", "daemon"], restart=True)
+        # Sona's keys (sona-desktop.nix), and after them the person's own.
+        sona_keys = os.environ.get("SONA_KEYS", "/etc/sona/keys")
+        keys = ["sxhkd", "-c", sona_keys]
+        own_keys = os.path.join(os.environ.get("XDG_CONFIG_HOME")
+                                or os.path.expanduser("~/.config"), "sona", "keys")
+        if os.path.isfile(own_keys):
+            keys.append(own_keys)
+        if os.path.isfile(sona_keys):
+            self.add("the keys", keys, restart=True)
+        agent = os.environ.get("SONA_POLKIT_AGENT")
+        if agent:
+            self.add("the password window", [agent], restart=True)
+        self.add("notifications", ["sona-notify", "daemon", "--replace"], restart=True)
+        self.add("the Desktop", ["sona-desktop"], restart=True)
+
+        # 4. Everything else, the screen reader first.
+        normal.sort(key=lambda item: 0 if item[0] == "linda.desktop" else 1)
+        number = 0
+        for name, entry in normal:
+            argv = command_of(entry)
+            if not argv:
+                continue
+            number += 1
+            restart = any(entry.get(k, "").lower() == "true" for k in RESTART_KEYS)
+            self.add(name, argv, restart=restart,
+                     extra_env={"DESKTOP_AUTOSTART_ID": f"sona{os.getpid()}n{number}"})
+        self.running = True
+        self.emit("SessionRunning", None)
+        log(f"The desktop is up: {len(self.parts)} programs started.")
+        return False
+
+    # ----- the bus -----
+
+    def emit(self, signal_name, params, path=BUS_PATH, interface=BUS_NAME, to=None):
+        if not self.bus:
+            return
+        try:
+            self.bus.emit_signal(to, path, interface, signal_name, params)
+        except GLib.Error:
+            pass
+
+    def on_bus(self, bus, _name):
+        self.bus = bus
+        info = self.node.lookup_interface("org.gnome.SessionManager")
+        bus.register_object(BUS_PATH, info, self.manager_call, self.manager_get, None)
+        # Sona's own few calls: end the session, and who is holding it up.
+        own = self.node.lookup_interface("org.sona.Session")
+        bus.register_object(OWN_PATH, own, self.own_call, None, None)
+        # A program that leaves the bus takes its holds with it.
+        bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus",
+                             "NameOwnerChanged", "/org/freedesktop/DBus", None,
+                             Gio.DBusSignalFlags.NONE, self.name_changed)
+
+    def name_changed(self, _bus, _sender, _path, _iface, _signal, params):
+        name, _old, new = params.unpack()
+        if new or not name.startswith(":"):
+            return
+        for cookie in [c for c, i in self.inhibitors.items() if i["sender"] == name]:
+            self.drop_inhibitor(cookie)
+        for path in [p for p, c in self.clients.items() if c["sender"] == name]:
+            self.drop_client(path)
+        self.end_progress()
+
+    def drop_inhibitor(self, cookie):
+        if self.inhibitors.pop(cookie, None) is not None:
+            self.emit("InhibitorRemoved",
+                      GLib.Variant("(o)", (f"{BUS_PATH}/Inhibitor{cookie}",)))
+
+    def drop_client(self, path):
+        if self.clients.pop(path, None) is not None:
+            reg = self.client_ids.pop(path, None)
+            if reg and self.bus:
+                self.bus.unregister_object(reg)
+            self.emit("ClientRemoved", GLib.Variant("(o)", (path,)))
+
+    def held(self, flags):
+        return [i for i in self.inhibitors.values() if i["flags"] & flags]
+
+    def manager_get(self, _bus, _sender, _path, _iface, prop):
+        if prop == "SessionName":
+            return GLib.Variant("s", "sona")
+        if prop == "SessionIsActive":
+            return GLib.Variant("b", True)
+        if prop == "InhibitedActions":
+            flags = 0
+            for i in self.inhibitors.values():
+                flags |= i["flags"]
+            return GLib.Variant("u", flags)
+        return None
+
+    def manager_call(self, bus, sender, _path, _iface, method, params, invocation):
+        args = params.unpack()
+        reply = None
+        if method == "RegisterClient":
+            path = f"{BUS_PATH}/Client{self.next_client}"
+            self.next_client += 1
+            self.clients[path] = {"sender": sender, "app": args[0], "answered": True}
+            info = self.node.lookup_interface("org.gnome.SessionManager.ClientPrivate")
+            self.client_ids[path] = bus.register_object(path, info, self.client_call, None, None)
+            self.emit("ClientAdded", GLib.Variant("(o)", (path,)))
+            reply = GLib.Variant("(o)", (path,))
+        elif method == "UnregisterClient":
+            self.drop_client(args[0])
+            self.end_progress()
+        elif method == "Inhibit":
+            cookie = self.next_cookie
+            self.next_cookie += 1
+            self.inhibitors[cookie] = {"sender": sender, "app": args[0],
+                                       "reason": args[2], "flags": args[3]}
+            self.emit("InhibitorAdded",
+                      GLib.Variant("(o)", (f"{BUS_PATH}/Inhibitor{cookie}",)))
+            reply = GLib.Variant("(u)", (cookie,))
+        elif method == "Uninhibit":
+            self.drop_inhibitor(args[0])
+        elif method == "IsInhibited":
+            reply = GLib.Variant("(b)", (bool(self.held(args[0])),))
+        elif method == "GetClients":
+            reply = GLib.Variant("(ao)", (list(self.clients),))
+        elif method == "GetInhibitors":
+            reply = GLib.Variant("(ao)", ([f"{BUS_PATH}/Inhibitor{c}" for c in self.inhibitors],))
+        elif method == "IsAutostartConditionHandled":
+            reply = GLib.Variant("(b)", (False,))
+        elif method == "CanShutdown":
+            reply = GLib.Variant("(b)", (True,))
+        elif method == "IsSessionRunning":
+            reply = GLib.Variant("(b)", (self.running,))
+        elif method in ("Shutdown", "RequestShutdown"):
+            self.ask("shutdown")
+        elif method in ("Reboot", "RequestReboot"):
+            self.ask("restart")
+        elif method == "Logout":
+            # 0 asks first; 1 and 2 don't.
+            if args[0] == 0:
+                self.ask("logout")
+            else:
+                GLib.idle_add(self.end, "logout")
+        invocation.return_value(reply)
+
+    def own_call(self, _bus, _sender, _path, _iface, method, params, invocation):
+        args = params.unpack()
+        if method == "End":
+            if args[0] not in ("logout", "restart", "shutdown"):
+                invocation.return_dbus_error("org.sona.Session.Error",
+                                             "End takes logout, restart or shutdown.")
+                return
+            GLib.idle_add(self.end, args[0])
+            invocation.return_value(None)
+        elif method == "Holding":
+            invocation.return_value(GLib.Variant(
+                "(a(ss))", ([(i["app"], i["reason"]) for i in self.held(args[0])],)))
+
+    def client_call(self, _bus, sender, path, _iface, method, _params, invocation):
+        if method == "EndSessionResponse":
+            client = self.clients.get(path)
+            if client and client["sender"] == sender:
+                client["answered"] = True
+            self.end_progress()
+        invocation.return_value(None)
+
+    def ask(self, what):
+        """Open the window that asks (a program of its own, so a problem
+        in a window can never take the session down)."""
+        part = Part("the leave window", ["sona-session", "quit", what])
+        self.start(part)
+
+    # ----- ending -----
+
+    def end(self, what):
+        if self.ending:
+            return False
+        self.ending = what
+        log(f"Ending the session: {what}.")
+        self.end_stage = "query"
+        self.tell_clients("QueryEndSession")
+        self.end_timer = GLib.timeout_add(2000, self.end_next)
+        self.end_progress()
+        return False
+
+    def tell_clients(self, signal_name):
+        for path, client in self.clients.items():
+            client["answered"] = False
+            self.emit(signal_name, GLib.Variant("(u)", (0,)), path=path,
+                      interface="org.gnome.SessionManager.ClientPrivate", to=client["sender"])
+
+    def end_progress(self):
+        """Move on as soon as every program has answered."""
+        if self.ending and all(c["answered"] for c in self.clients.values()):
+            if getattr(self, "end_timer", None):
+                GLib.source_remove(self.end_timer)
+                self.end_timer = None
+            GLib.idle_add(self.end_next)
+
+    def end_next(self):
+        self.end_timer = None
+        if self.end_stage == "query":
+            # Now programs really finish: the log out sound plays here, and
+            # is waited for, but not for ever.
+            self.end_stage = "end"
+            self.tell_clients("EndSession")
+            self.end_timer = GLib.timeout_add(12000, self.end_next)
+            self.end_progress()
+        elif self.end_stage == "end":
+            self.end_stage = "done"
+            self.finish()
+        return False
+
+    def finish(self):
+        self.emit("SessionOver", None)
+        for client in self.clients.values():
+            self.emit("Stop", None, interface="org.gnome.SessionManager.ClientPrivate",
+                      to=client["sender"])
+        if self.ending == "restart":
+            subprocess.Popen(["systemctl", "reboot"], stdin=subprocess.DEVNULL)
+        elif self.ending == "shutdown":
+            subprocess.Popen(["systemctl", "poweroff"], stdin=subprocess.DEVNULL)
+        # Stop what this session started: asked first, then made to. Only
+        # the session's own programs, by their process numbers.
+        alive = [p.process for p in self.parts if p.process and p.process.poll() is None]
+        for process in alive:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and any(p.poll() is None for p in alive):
+            time.sleep(0.1)
+        for process in alive:
+            if process.poll() is None:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+        self.loop.quit()
+
+    def run(self):
+        Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE,
+                         self.on_bus, None, None)
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            try:
+                from gi.repository import GLibUnix
+                GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, number, self.end, "logout")
+            except (ImportError, AttributeError, TypeError):
+                GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, self.end, "logout")
+        GLib.idle_add(self.bring_up)
+        self.loop.run()
+
+
+# ---------- asking, and telling the session ----------
+
+def session_call(method, params, interface=OWN_NAME, path=OWN_PATH, reply=None):
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    return bus.call_sync(BUS_NAME, path, interface, method, params, reply,
+                         Gio.DBusCallFlags.NONE, 5000, None)
+
+
+def leave(what):
+    """Do it: through the session if it is Sona's, and if it is not (the
+    first log out after the update that brought the Sona desktop is still
+    MATE's session), in the way that works anywhere."""
+    if what == "sleep":
+        subprocess.Popen(["systemctl", "suspend"], stdin=subprocess.DEVNULL)
+        return
+    try:
+        session_call("End", GLib.Variant("(s)", (what,)))
+        return
+    except GLib.Error:
+        pass
+    if what == "restart":
+        subprocess.Popen(["systemctl", "reboot"], stdin=subprocess.DEVNULL)
+    elif what == "shutdown":
+        subprocess.Popen(["systemctl", "poweroff"], stdin=subprocess.DEVNULL)
+    else:
+        try:
+            session_call("Logout", GLib.Variant("(u)", (1,)), interface=BUS_NAME, path=BUS_PATH)
+        except GLib.Error:
+            session = os.environ.get("XDG_SESSION_ID")
+            if session:
+                subprocess.Popen(["loginctl", "terminate-session", session],
+                                 stdin=subprocess.DEVNULL)
+
+
+def unsaved():
+    """Programs that asked not to be closed, with their reasons (a text
+    editor with a file that isn't saved, a disc being written)."""
+    try:
+        got = session_call("Holding", GLib.Variant("(u)", (INHIBIT_LOGOUT,)),
+                           reply=GLib.VariantType("(a(ss))")).unpack()[0]
+    except GLib.Error:
+        return []
+    return [(app or "A program", reason or "is busy") for app, reason in got]
+
+
+def quit_window(what):
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+
+    choices = [("shutdown", "Shut _down"), ("restart", "_Restart"),
+               ("logout", "_Log out"), ("sleep", "_Sleep")]
+    if what not in dict(choices):
+        what = "shutdown"
+    text = "Shut down, restart, log out or sleep?"
+    busy = unsaved()
+    more = "Save your work in other programs first. Escape closes this window."
+    if busy:
+        more = ("Careful: " + "; ".join(f"{app}: {reason}" for app, reason in busy)
+                + ". Shutting down, restarting or logging out closes it. " + more)
+    dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION,
+                               buttons=Gtk.ButtonsType.NONE, text=text)
+    dialog.set_title("Leave Sona")
+    dialog.format_secondary_text(more)
+    dialog.set_keep_above(True)
+    dialog.set_position(Gtk.WindowPosition.CENTER)
+    numbers = {}
+    for number, (key, label) in enumerate(choices, start=1):
+        dialog.add_button(label, number)
+        numbers[number] = key
+    dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+    dialog.set_default_response([n for n, k in numbers.items() if k == what][0])
+    button = dialog.get_widget_for_response([n for n, k in numbers.items() if k == what][0])
+    if button:
+        button.grab_focus()
+    dialog.present()
+    answer = dialog.run()
+    dialog.destroy()
+    while Gtk.events_pending():
+        Gtk.main_iteration()
+    if answer in numbers:
+        leave(numbers[answer])
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        Session().run()
+        return 0
+    if args[0] == "quit":
+        return quit_window(args[1] if len(args) > 1 else "shutdown")
+    if args[0] in ("logout", "restart", "shutdown", "sleep"):
+        leave(args[0])
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

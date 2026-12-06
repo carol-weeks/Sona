@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""sona-desktop: the Desktop. What is in your Desktop folder, as one plain
+list behind every window.
+
+    sona-desktop          the Desktop itself (sona-session starts it)
+    sona-desktop run      the Run window (Alt+F2): type a command or the
+                          name of a program and press Enter
+
+The Desktop is where the focus lands when no window is open, or after
+Super+D. Without it the screen reader would have nothing to stand on and
+would say nothing.
+
+Keys in the list:
+    Enter           open the file, folder or program
+    Menu key        (or Shift+F10) what can be done with it
+    Delete          move it to the trash
+    F2              rename it
+    F5              read the folder again
+    a letter        jump to the next name that starts with it
+The first two lines are always your home folder and the trash.
+
+MATE's file manager used to draw the Desktop, as a field of icons.
+"""
+
+import os
+import shlex
+import subprocess
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+HOME, TRASH = "home", "trash"
+
+
+def desktop_folder():
+    folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP)
+    return folder or os.path.expanduser("~/Desktop")
+
+
+def open_uri(uri):
+    try:
+        Gio.AppInfo.launch_default_for_uri(uri, None)
+        return None
+    except GLib.Error as e:
+        return e.message
+
+
+class Desktop(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Desktop")
+        # The kind of window that stays behind all others, fills the
+        # screen, and is not in the Alt+Tab list.
+        self.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
+        self.set_decorated(False)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.stick()
+        self.fit()
+        screen = Gdk.Screen.get_default()
+        screen.connect("size-changed", lambda *_: self.fit())
+        screen.connect("monitors-changed", lambda *_: self.fit())
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=12)
+        self.add(box)
+        label = Gtk.Label(label="_Desktop", use_underline=True, xalign=0)
+        box.pack_start(label, False, False, 0)
+        # name shown, what it is (HOME, TRASH or a path)
+        self.store = Gtk.ListStore(str, str)
+        self.view = Gtk.TreeView(model=self.store, headers_visible=False)
+        self.view.append_column(Gtk.TreeViewColumn("Name", Gtk.CellRendererText(), text=0))
+        self.view.set_enable_search(True)
+        self.view.set_search_column(0)
+        self.view.get_accessible().set_name("Desktop")
+        label.set_mnemonic_widget(self.view)
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(self.view)
+        box.pack_start(scroll, True, True, 0)
+        self.status = Gtk.Label(xalign=0)
+        box.pack_start(self.status, False, False, 0)
+
+        self.view.connect("row-activated", lambda *_: self.open())
+        self.view.connect("key-press-event", self.key)
+        self.view.connect("button-press-event", self.click)
+        self.view.connect("popup-menu", lambda *_: self.menu() or True)
+        # The Desktop is never closed: Alt+F4 here asks about leaving, as
+        # it did on MATE's Desktop.
+        self.connect("delete-event", lambda *_: self.leave() or True)
+
+        self.folder = Gio.File.new_for_path(desktop_folder())
+        try:
+            self.folder.make_directory_with_parents(None)
+        except GLib.Error:
+            pass
+        try:
+            self.monitor = self.folder.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+            self.monitor.connect("changed", lambda *_: self.fill_soon())
+        except GLib.Error:
+            self.monitor = None
+        self.filling = 0
+        self.fill()
+
+    def fit(self):
+        display = Gdk.Display.get_default()
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        if monitor is None:
+            return
+        area = monitor.get_geometry()
+        self.move(area.x, area.y)
+        self.resize(area.width, area.height)
+
+    def say(self, text):
+        self.status.set_text(text)
+        # Handed to the screen reader, which says it in its own voice.
+        self.get_accessible().emit("announcement", text)
+
+    # ----- the list -----
+
+    def fill_soon(self):
+        """A copy of many files changes the folder many times; the list is
+        read again once, when it has gone quiet."""
+        if self.filling:
+            GLib.source_remove(self.filling)
+        self.filling = GLib.timeout_add(400, self.fill)
+
+    def fill(self):
+        self.filling = 0
+        keep = self.selected()
+        rows = []
+        try:
+            children = self.folder.enumerate_children(
+                "standard::name,standard::display-name,standard::is-hidden,standard::type",
+                Gio.FileQueryInfoFlags.NONE, None)
+            for info in children:
+                if info.get_is_hidden() or info.get_name().endswith("~"):
+                    continue
+                path = os.path.join(self.folder.get_path(), info.get_name())
+                name = info.get_display_name()
+                if info.get_file_type() == Gio.FileType.DIRECTORY:
+                    name += ", folder"
+                elif name.endswith(".desktop"):
+                    # A shortcut to a program is shown by the program's name.
+                    try:
+                        app = Gio.DesktopAppInfo.new_from_filename(path)
+                    except TypeError:
+                        app = None
+                    if app:
+                        name = app.get_display_name() + ", program"
+                rows.append((name, path))
+        except GLib.Error:
+            pass
+        rows.sort(key=lambda r: r[0].lower())
+        self.store.clear()
+        self.store.append(("Home folder", HOME))
+        self.store.append(("Trash", TRASH))
+        for row in rows:
+            self.store.append(row)
+        # The focus stays on the line it was on, or the first.
+        place = 0
+        if keep:
+            for i, row in enumerate(self.store):
+                if row[1] == keep[1]:
+                    place = i
+                    break
+        self.view.set_cursor(Gtk.TreePath(place), None, False)
+        return False
+
+    def selected(self):
+        model, it = self.view.get_selection().get_selected()
+        return (model[it][0], model[it][1]) if it else None
+
+    # ----- what can be done -----
+
+    def open(self):
+        row = self.selected()
+        if not row:
+            return
+        name, what = row
+        problem = None
+        if what == HOME:
+            problem = open_uri(Gio.File.new_for_path(os.path.expanduser("~")).get_uri())
+        elif what == TRASH:
+            problem = open_uri("trash:///")
+        elif what.endswith(".desktop"):
+            try:
+                app = Gio.DesktopAppInfo.new_from_filename(what)
+            except TypeError:
+                app = None
+            if app:
+                try:
+                    app.launch([], None)
+                except GLib.Error as e:
+                    problem = e.message
+            else:
+                problem = "this shortcut can't be read"
+        else:
+            problem = open_uri(Gio.File.new_for_path(what).get_uri())
+        if problem:
+            self.say(f"Couldn't open {name}: {problem}")
+
+    def show_in_files(self):
+        row = self.selected()
+        folder = self.folder.get_path()
+        if row and row[1] == HOME:
+            folder = os.path.expanduser("~")
+        problem = open_uri(Gio.File.new_for_path(folder).get_uri())
+        if problem:
+            self.say("Couldn't open the folder: " + problem)
+
+    def to_trash(self):
+        row = self.selected()
+        if not row or row[1] in (HOME, TRASH):
+            self.say("This one can't be moved to the trash.")
+            return
+        name, path = row
+        try:
+            Gio.File.new_for_path(path).trash(None)
+        except GLib.Error as e:
+            self.say(f"Couldn't move {name} to the trash: {e.message}")
+            return
+        self.fill()
+        self.say(f"Moved {name} to the trash.")
+
+    def rename(self):
+        row = self.selected()
+        if not row or row[1] in (HOME, TRASH):
+            self.say("This one can't be renamed.")
+            return
+        old = os.path.basename(row[1])
+        dialog = Gtk.Dialog(title="Rename", transient_for=self, modal=True)
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("_Rename", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        label = Gtk.Label(label="_New name:", use_underline=True, xalign=0)
+        entry = Gtk.Entry(text=old, activates_default=True)
+        label.set_mnemonic_widget(entry)
+        area = dialog.get_content_area()
+        area.set_spacing(6)
+        area.set_border_width(12)
+        area.add(label)
+        area.add(entry)
+        dialog.show_all()
+        answer = dialog.run()
+        new = entry.get_text().strip()
+        dialog.destroy()
+        if answer != Gtk.ResponseType.OK or not new or new == old:
+            return
+        if "/" in new:
+            self.say("A name can't have a slash in it.")
+            return
+        target = os.path.join(os.path.dirname(row[1]), new)
+        if os.path.lexists(target):
+            self.say(f"There is already something called {new} here.")
+            return
+        try:
+            os.rename(row[1], target)
+        except OSError as e:
+            self.say(f"Couldn't rename it: {e.strerror}")
+            return
+        self.fill()
+        for i, r in enumerate(self.store):
+            if r[1] == target:
+                self.view.set_cursor(Gtk.TreePath(i), None, False)
+        self.say(f"Renamed to {new}.")
+
+    def leave(self):
+        subprocess.Popen(["sona-session", "quit", "shutdown"], stdin=subprocess.DEVNULL)
+
+    def menu(self, event=None):
+        menu = Gtk.Menu()
+        for label, action in (("_Open", self.open),
+                              ("Open the Desktop _folder in Files", self.show_in_files),
+                              ("Re_name", self.rename),
+                              ("Move to the _trash", self.to_trash),
+                              ("Read the Desktop _again", self.fill),
+                              ("_Shut down, restart or log out", self.leave)):
+            item = Gtk.MenuItem(label=label, use_underline=True)
+            item.connect("activate", lambda _i, a=action: a())
+            menu.append(item)
+        menu.show_all()
+        menu.attach_to_widget(self.view)
+        if event is not None:
+            menu.popup_at_pointer(event)
+        else:
+            menu.popup_at_widget(self.view, Gdk.Gravity.CENTER, Gdk.Gravity.CENTER, None)
+
+    def click(self, _view, event):
+        if event.button == 3:
+            hit = self.view.get_path_at_pos(int(event.x), int(event.y))
+            if hit:
+                self.view.set_cursor(hit[0], None, False)
+            self.menu(event)
+            return True
+        return False
+
+    def key(self, _view, event):
+        name = Gdk.keyval_name(event.keyval)
+        if name in ("Delete", "KP_Delete"):
+            self.to_trash()
+        elif name == "F2":
+            self.rename()
+        elif name == "F5":
+            self.fill()
+            self.say("Desktop read again.")
+        elif name == "Menu":
+            self.menu()
+        else:
+            return False
+        return True
+
+
+def run_window():
+    """Alt+F2: run a command, as MATE's Run Application did."""
+    dialog = Gtk.Dialog(title="Run")
+    dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+    dialog.add_button("_Run", Gtk.ResponseType.OK)
+    dialog.set_default_response(Gtk.ResponseType.OK)
+    label = Gtk.Label(label="_Command or program to run:", use_underline=True, xalign=0)
+    entry = Gtk.Entry(activates_default=True, width_chars=50)
+    label.set_mnemonic_widget(entry)
+    area = dialog.get_content_area()
+    area.set_spacing(6)
+    area.set_border_width(12)
+    area.add(label)
+    area.add(entry)
+    dialog.set_keep_above(True)
+    dialog.set_position(Gtk.WindowPosition.CENTER)
+    dialog.show_all()
+    while True:
+        answer = dialog.run()
+        text = entry.get_text().strip()
+        if answer != Gtk.ResponseType.OK or not text:
+            break
+        try:
+            words = shlex.split(text)
+        except ValueError:
+            words = []
+        target = os.path.expanduser(words[0]) if words else ""
+        problem = None
+        if words and len(words) == 1 and (os.path.exists(target) or "://" in text):
+            # A file, a folder or a web address: opened, not run.
+            uri = text if "://" in text else Gio.File.new_for_path(target).get_uri()
+            problem = open_uri(uri)
+        elif words and "/" not in words[0] and "=" not in words[0] \
+                and not GLib.find_program_in_path(words[0]):
+            problem = f"there is no program called {words[0]}"
+        else:
+            try:
+                subprocess.Popen(["sh", "-c", text], stdin=subprocess.DEVNULL,
+                                 start_new_session=True, cwd=os.path.expanduser("~"))
+            except OSError as e:
+                problem = e.strerror
+        if not problem:
+            break
+        dialog.get_accessible().emit("announcement", f"That didn't work: {problem}.")
+        entry.grab_focus()
+    dialog.destroy()
+    return 0
+
+
+def main():
+    if sys.argv[1:2] == ["run"]:
+        return run_window()
+    if sys.argv[1:]:
+        print(__doc__)
+        return 2
+    window = Desktop()
+    window.show_all()
+    window.status.set_text("")
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

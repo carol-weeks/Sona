@@ -1,8 +1,8 @@
 # sona.nix: Sona, the part every Sona computer shares.
 #
-# This is the accessible desktop itself: MATE, the screen readers (Linda,
-# Orca for those who choose it, and Fenrir on the text consoles), sound,
-# and the programs. Chase's own computers use it through
+# This is the accessible desktop itself: the Sona desktop (sona-desktop.nix),
+# the screen readers (Linda, Orca for those who choose it, and Fenrir on
+# the text consoles), sound, and the programs. Chase's own computers use it through
 # configuration.nix, and the Sona live ISO uses it through iso.nix.
 #
 # Things that only fit Chase (his account and password-free sudo) are in
@@ -26,7 +26,8 @@ let
   fenrir = pkgs.callPackage ./fenrir.nix { };
 
   # start-sona: start the desktop after logging in at a text console. It
-  # runs the same session setup the login screen runs, then MATE.
+  # runs the same session setup the login screen runs, then the Sona
+  # desktop (sona-desktop.nix).
   # The keyboard descriptions the desktop uses (xkeyboard-config), with one
   # change: Shift+F10 gives the Menu key (the applications key). GTK
   # programs open the context menu on Shift+F10 themselves, but Qt programs
@@ -95,10 +96,7 @@ let
 
   sonaXinitrc = pkgs.writeShellScript "sona-xinitrc" ''
     export XDG_SESSION_TYPE=x11
-    export XDG_CURRENT_DESKTOP=MATE
-    export XDG_SESSION_DESKTOP=mate
-    export DESKTOP_SESSION=mate
-    exec ${config.services.displayManager.sessionData.wrapper} ${pkgs.mate-session-manager}/bin/mate-session
+    exec ${config.services.displayManager.sessionData.wrapper} ${config.sona.sessionStart}
   '';
   # Is a keyboard plugged in that Fenrir can use? Fenrir stops with an error
   # when it finds none, so its service asks this first. It is the same test
@@ -135,7 +133,7 @@ let
       *) echo "start-sona starts the desktop from a text console. This is not a text console."
          exit 1 ;;
     esac
-    if [ -n "$DISPLAY" ] || ${pkgs.procps}/bin/pgrep -u "$(id -u)" -f mate-session >/dev/null; then
+    if [ -n "$DISPLAY" ] || ${pkgs.procps}/bin/pgrep -u "$(id -u)" -f 'bin/[.]?sona-session' >/dev/null; then
       echo "Your desktop is already running."
       exit 1
     fi
@@ -222,11 +220,11 @@ let
 in
 {
   # Sona Manager (sona-tools.nix).
-  imports = [ ./sona-tools.nix ./ready-built.nix ];
+  imports = [ ./sona-tools.nix ./sona-desktop.nix ./ready-built.nix ];
 
   # ===== Network, time and language =====
 
-  # NetworkManager: the panel icon and nmcli.
+  # NetworkManager: Sona Manager's Network category, and nmcli.
   networking.networkmanager.enable = true;
 
   # The Wi-Fi country, from the time zone (America/Chicago is the US), set
@@ -273,17 +271,12 @@ in
   i18n.defaultLocale = lib.mkDefault "en_US.UTF-8";
   console.keyMap = lib.mkDefault "us";
 
-  # ===== Desktop: MATE =====
+  # ===== The desktop =====
 
-  # The X11 graphics system. MATE runs on X11, which Linda reads best.
-  services.xserver.enable = true;
-  # The MATE desktop.
-  services.xserver.desktopManager.mate.enable = true;
-  # The terminal is Terminator instead of MATE Terminal. It is the same
-  # kind of terminal underneath (VTE), so Linda reads it the same way, and
-  # it can split one window into several terminals. Control+Alt+T opens it
-  # (home.nix).
-  environment.mate.excludePackages = [ pkgs.mate-terminal ];
+  # The Sona desktop itself is in sona-desktop.nix.
+  # The terminal is Terminator. Linda reads it well (it is a VTE terminal),
+  # and it can split one window into several terminals. Control+Alt+T
+  # opens it (sona-desktop.nix).
   # Programs that need a terminal (Terminal=true in their menu entry) open
   # in Terminator too.
   xdg.terminal-exec = {
@@ -336,8 +329,8 @@ in
   # instructions say it must be on.
   services.gnome.at-spi2-core.enable = true;
 
-  # Start the screen reader every time you log in. This makes a MATE
-  # startup entry for it. sona-reader (reader.nix) starts Linda, unless
+  # Start the screen reader every time you log in. This makes a startup
+  # entry for it, which sona-session starts before the others. sona-reader (reader.nix) starts Linda, unless
   # the person logging in chose another screen reader, and falls back to
   # Linda if that one doesn't come up.
   environment.etc."xdg/autostart/linda.desktop".text = ''
@@ -346,7 +339,6 @@ in
     Name=Screen reader
     Comment=Start the screen reader at login (Linda, unless you chose another)
     Exec=sona-reader start
-    X-MATE-Autostart-Phase=Applications
     NoDisplay=true
   '';
 
@@ -489,7 +481,7 @@ in
   #
   # A Windows program (.exe, .msi, .bat, shortcuts) runs with Wine.
   xdg.mime.defaultApplications = lib.genAttrs windows-program-types (t: "sona-wine.desktop")
-    # Text files, scripts and program source open in Pluma, the plain text
+    # Text files, scripts and program source open in Xed, the plain text
     # editor. Left to itself the desktop picked gVim, the first program in
     # its list that says it reads text, which is no editor to land in by
     # accident. A script opens to be read, not run.
@@ -498,12 +490,12 @@ in
       "text/x-c++hdr" "text/x-c++src" "text/x-chdr" "text/x-csrc" "text/x-java"
       "text/x-makefile" "text/x-moc" "text/x-pascal" "text/x-tcl" "text/x-tex"
       "text/x-python" "text/x-log" "text/markdown" "text/csv" "application/json"
-    ] (t: "pluma.desktop")
+    ] (t: "xed.desktop")
     # Pictures open in the picture viewer, not the web browser.
     // lib.genAttrs [
       "image/jpeg" "image/png" "image/gif" "image/webp" "image/bmp" "image/tiff"
       "image/svg+xml"
-    ] (t: "eom.desktop")
+    ] (t: "xviewer.desktop")
     # Music and video open in VLC, and stay with it if another program that
     # plays them is installed later.
     // lib.genAttrs [
@@ -515,6 +507,10 @@ in
       "video/3gpp"
     ] (t: "vlc.desktop")
     // {
+    # PDFs open in Xreader, the document viewer, and folders in Thunar, the
+    # file manager.
+    "application/pdf" = "xreader.desktop";
+    "inode/directory" = "thunar.desktop";
     # Postroom is the email program: Control+Alt+E and mail links open it.
     # People can pick Evolution or Thunderbird in Default Programs instead.
     "x-scheme-handler/mailto" = "io.github.postroom.Postroom.desktop";
@@ -533,7 +529,7 @@ in
   # switches between them.
   services.power-profiles-daemon.enable = true;
 
-  # Bluetooth, with the Blueman panel icon.
+  # Bluetooth. Blueman runs in the background for pairing questions.
   hardware.bluetooth.enable = on.bluetooth;
   services.blueman.enable = on.bluetooth;
 
@@ -706,7 +702,7 @@ in
     unzip
     unrar
     cabextract
-    # More kinds of archive for the archive manager (Engrampa), which uses
+    # More kinds of archive for the archive manager (Xarchiver), which uses
     # whichever of these it finds: zip makes .zip files (unzip only opens
     # them), and the rest open and make less common kinds.
     zip

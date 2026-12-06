@@ -10,6 +10,51 @@ says.
 December 5, 2026
 ----------------
 
+- Sona has a desktop of its own now. MATE, the desktop Sona ran inside,
+  is gone. After this update Sona Manager asks you to log out or
+  restart; the new desktop starts when you log in again.
+  What you chose stays: the look, the sound pack and Event sounds, the
+  keyboard, mouse and touchpad settings, the power settings, Num Lock,
+  the screen lock, your startup programs, and keys you made yourself
+  were all carried over.
+  What is the same: the Sona Main Menu on the Super key, Sona Manager,
+  Linda, every Sona key (Control+Alt+N, Control+Alt+S, Control+Alt+T
+  and the rest), Alt+Tab, Alt+F4, Alt+F2, and Super+D for the Desktop.
+  What is different:
+  - There is no panel any more, and no MATE menu. Alt+F1 opens the
+    Sona Main Menu. The time is on Control+Alt+K, and sound, network,
+    Bluetooth and the battery are in Sona Manager.
+  - The Desktop (Super+D) is one plain list of what is in your Desktop
+    folder, not a field of icons. Enter opens, Delete moves to the
+    trash, F2 renames, the Menu key shows more.
+  - Notifications are said aloud and kept. Super+N opens the list;
+    Super+Shift+N says the newest one again.
+  - Files is Thunar (it was Caja). It starts in a list view.
+  - Text files open in Xed (was Pluma), PDFs in Xreader (was Atril),
+    pictures in Xviewer (was Eye of MATE), archives in Xarchiver (was
+    Engrampa). They work the same way; Xed, Xreader and Xviewer are
+    the same programs under other names. The calculator is GNOME's.
+    If you had picked Pluma, Atril or Caja as a default program, the
+    new one opens instead.
+  - A USB stick is ready when you plug it in, and Sona says so. It no
+    longer opens a window by itself; it is in Files.
+  - The look (theme, icons, window borders, text size) is now in Sona
+    Manager's Display category. MATE's themes are still there to
+    choose from, so a look you chose is kept.
+  - Control+Alt+Delete asks: shut down, restart, log out or sleep?
+    One window for all four, with no countdown.
+  - Control+Alt+L locks the screen and says so first. The lock stays
+    off by itself unless you had switched it on. Its switches are now
+    in Sona Manager's Power category.
+  - A low battery is said aloud at 10 percent and at 3 percent.
+  - Print Screen saves a picture of the screen in Pictures and says so.
+  - MATE's own windows are gone: Control Center, Appearance, Keyboard
+    Shortcuts, the screensaver, System Monitor, the panel's volume and
+    Bluetooth icons. Your own keys now go in a file (the README says
+    how, under "The Sona desktop"); keys you had made were put there.
+  - "Pressing Ctrl shows where the pointer is" is gone from Keyboard
+    and Mouse; it was MATE's.
+
 - Updates and installs are quicker: Sona's own parts now come
   ready-built. Until now every computer built Linda, the voices, Sona
   Manager and Sona's other programs itself, at each update that touched

@@ -1,8 +1,8 @@
 # flake.nix: Sona, an accessible desktop built on NixOS.
 #
-# Sona is MATE with the Linda screen reader talking from the start, Sona
-# Manager to look after the computer without the command line, and the
-# programs blind people use every day.
+# Sona is a desktop of its own with the Linda screen reader talking from the
+# start, Sona Manager to look after the computer without the command line,
+# and the programs blind people use every day.
 #
 # Every Sona computer gets Sona from here (github:chasecichorz/Sona),
 # so when Sona changes, "Update everything" in Sona Manager brings the
@@ -201,6 +201,9 @@
           # GitHub builds this before it lets new versions of Linda or
           # NixOS into main (.github/workflows/refresh-versions.yml).
           sona-system = system.config.system.build.toplevel;
+          # Sona Manager and the Sona desktop's own programs, by themselves.
+          sona-manager = nixpkgs.lib.findFirst (p: (p.pname or "") == "sona-manager") null
+            system.config.environment.systemPackages;
           # Sona, started in a virtual machine nobody sees, as a person
           # logging in for the first time: it must reach the desktop by
           # itself, the screen reader must be running, and speech must

@@ -4,4 +4,3 @@ Name=Sona update check
 Comment=Ask about Sona updates once a day after login
 Exec=sona notify
 NoDisplay=true
-X-MATE-Autostart-Phase=Applications
