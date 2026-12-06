@@ -25,7 +25,11 @@ import wave
 import zipfile
 
 
-PROGRAM = Path(__file__).resolve().parents[1] / "sona-media-center" / "sona-media-center"
+# The Sona folder is the first argument (the flake's check gives it);
+# this checkout's own if there is none.
+TOP = Path(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-")
+           else Path(__file__).resolve().parents[1])
+PROGRAM = TOP / "sona-media-center" / "sona-media-center"
 UUID = "4fd68ec8-e7bb-4e93-b465-dea57f08a277"
 
 
@@ -114,7 +118,12 @@ class Site(http.server.BaseHTTPRequestHandler):
             data = {"night-show": {"metadata": {"title": "Night Show"}, "files": files},
                     "silent": {"metadata": {}, "files": [{"name": "cover.jpg"}]},
                     "restricted": {"metadata": {"access-restricted-item": "true"}, "files": files},
-                    "malformed": {"files": 15}}
+                    "malformed": {"files": 15},
+                    # Only one file numbered, as in a real old time radio
+                    # item: the names must give the order then.
+                    "half-numbered": {"metadata": {"title": "Episodes"}, "files": [
+                        {"name": "show_ep10.mp3", "track": "11"},
+                        {"name": "show_ep2.mp3"}, {"name": "show_ep3.mp3"}]}}
             return self.send(data.get(path.split("/")[-1], {}))
         if path.startswith("/rb/"):
             station = {"stationuuid": UUID, "name": " Test Radio ", "countrycode": "GB",
@@ -321,6 +330,8 @@ class Tests(unittest.TestCase):
         dest = self.fetch(files, "Night Show")
         self.assertEqual(sorted(f.name for f in dest.iterdir()), ["001 z first.wav", "002 a late.wav"])
         self.assertEqual(self.updates[-1], (2 * len(SOUND), 2 * len(SOUND), 2, 2))
+        self.assertEqual([f["file"] for f in mc.ia_item("half-numbered")["files"]],
+                         ["show_ep2.mp3", "show_ep3.mp3", "show_ep10.mp3"])
         self.assertEqual(mc.ia_item("silent")["files"], [])
         for identifier in ("gone", "restricted", "malformed", "../bad"):
             with self.subTest(identifier=identifier), self.assertRaises(mc.FreeSourceError):
@@ -384,7 +395,7 @@ class Tests(unittest.TestCase):
         gi = types.ModuleType("gi")
         gi.require_version = lambda *a: None
         repository = types.ModuleType("gi.repository")
-        repository.Gtk, repository.Gdk, repository.GLib = gtk, None, glib
+        repository.Gtk, repository.Gdk, repository.GLib, repository.Gio = gtk, None, glib, None
         class StopBeforeWindow(Exception):
             pass
         with patch.dict(sys.modules, {"gi": gi, "gi.repository": repository}), patch.object(
@@ -398,7 +409,7 @@ class Tests(unittest.TestCase):
         win.refresh_favorites, win.refresh_books, win.confirm = Mock(), Mock(), Mock(return_value=True)
         win.free_jobs, win.free_pages = [], {}
         for widget in ("ih_list", "ti_list", "br_list", "pd_list", "pc_list", "ep_list", "ps_list",
-                       "yt_list", "lib_list", "ab_list", "dm_list", "cd_list"):
+                       "yt_list", "lib_list", "ab_list", "dm_list", "cl_list", "vid_list", "cd_list"):
             setattr(win, widget, Mock())
         for key, attr in (("worldradio", "wr_list"), ("archive", "ar_list"), ("librivox", "lv_list")):
             lb = Mock()
@@ -551,6 +562,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serve", action="store_true", help="serve the fixtures for a separate window test")
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("folder", nargs="?", help="the Sona folder (this checkout if left out)")
     args = parser.parse_args()
     if args.serve:
         with local_site(args.port) as site:

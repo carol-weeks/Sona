@@ -2412,6 +2412,7 @@ class Vlc:
 # (For testing, each can be given another address: SONA_LIBRIVOX_URL,
 # SONA_RADIOBROWSER_URL and SONA_ARCHIVE_URL.)
 
+import errno
 import http.client
 import random
 import zipfile
@@ -2621,12 +2622,19 @@ def ia_item(identifier):
         if track not in tracks or rank < tracks[track][0]:
             tracks[track] = (rank, name, size)
 
-    def track_order(track):
+    def place(track, field):
         chosen = by_name[tracks[track][1]]
-        original = by_name.get(track, {})
-        disc = number(chosen.get("disc") or original.get("disc")) or 1
-        position = number(chosen.get("track") or original.get("track"))
-        return disc, position == 0, position, natural(track)
+        return number(chosen.get(field) or by_name.get(track, {}).get(field))
+
+    # Track numbers are believed only when every track has one: an item
+    # where a few files were numbered and the rest not (Dragnet's
+    # episode 10 said "track 11", the others nothing) would otherwise
+    # play those few first. Then the file names give the order.
+    numbered = all(place(track, "track") for track in tracks)
+
+    def track_order(track):
+        return (place(track, "disc") or 1, place(track, "track") if numbered else 0,
+                natural(track))
 
     files = []
     for track in sorted(tracks, key=track_order):
@@ -3029,8 +3037,16 @@ def free_fetch(files, work, progress, should_stop, who):
                 if isinstance(e, urllib.error.HTTPError):
                     e.close()
                 if attempt == 2:
-                    raise FreeSourceError(f"Could not download file {i} of {len(files)}. "
-                                          f"{e}. Check the connection and free disk space, then try again.") from e
+                    # Said in words, not as the error's own text ("<urlopen
+                    # error [Errno -3] ...>" means nothing read out).
+                    if isinstance(e, urllib.error.HTTPError):
+                        why = f"The server answered with error number {e.code}."
+                    elif getattr(e, "errno", None) == errno.ENOSPC:
+                        why = "The disk is full."
+                    else:
+                        why = "The connection broke off."
+                    raise FreeSourceError(f"Could not download file {i} of {len(files)}. {why} "
+                                          "Check the connection and free disk space, then try again.") from e
         if f.get("zip"):
             return free_unzip(target, progress, should_stop)
         done += os.path.getsize(target)
@@ -6727,8 +6743,9 @@ def run_gui():
                                 f"{j['done'] * 100 // j['total']} percent, {mb} of "
                                 f"{max(1, j['total'] // 1024 ** 2)} megabytes")
                 else:
+                    so_far = f"{mb} megabytes" if mb else "less than a megabyte"
                     said.append(f"{j['name']}: {word} {j['part']} of {j['parts']}, "
-                                f"{mb} megabytes so far")
+                                f"{so_far} so far")
             self.say(". ".join(said) + ".")
 
         def free_stop(self, kind):
