@@ -10,6 +10,18 @@ says.
 December 6, 2026
 ----------------
 
+- Braille displays work. Before, Linda showed nothing on a braille
+  display: BRLTTY, which drives the display, turned Linda away, and a
+  Bluetooth display was never used at all. Now a USB display works as
+  soon as it is plugged in and switched on. For a Bluetooth display,
+  pair it in Sona Manager, Bluetooth, then choose it in the new Sona
+  Manager category Braille Display (under Devices). It then works at
+  every start of the computer, and comes back by itself when it is
+  switched on again. To read and type contracted braille, choose
+  "English (Unified English Braille Code) grade 2" in Linda: Linda+N,
+  Preferences, Settings, Braille, Output table and Input table. Your
+  Linda settings are not changed.
+
 - When an update needs no restart and nothing on the desktop changed,
   Sona now says so: "No restart, or logging out and back in, is needed:
   no desktop changes were made." Before, it only said that no restart
