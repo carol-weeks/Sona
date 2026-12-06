@@ -10,6 +10,30 @@ says.
 December 6, 2026
 ----------------
 
+- Sona's windows work better with a mouse and with a touchscreen, for
+  sighted family and friends. Nothing changes for the keyboard or the
+  screen reader: every key works as before, and Linda says the same.
+  What is new:
+  - The Desktop: a right click, or a finger held on a line, opens its
+    menu, which now also has "Open the Sona Main Menu" (when opened by
+    mouse or finger). Its lines are taller, easier to hit.
+  - Sona Media Center, Talking Maps and the Sona Jukebox queue: a click
+    or a tap on a line only selects it, so the buttons can be used on
+    it; a double click does what Enter does. Before, a single click
+    already played, opened or saved it.
+  - Search boxes in Sona Manager, Sona Media Center and Sona Jukebox
+    have a magnifying glass at the end that searches, for an on-screen
+    keyboard without an Enter key.
+  - Talking Clock: a click on a setting changes it, and a right click on
+    an alarm gives Change, Switch on or off and Delete.
+  - Talking Maps has a Menu button for its settings menu (and Quit).
+  - Virtual Cables: right click menus on apps and devices, and a Mute
+    button by each volume.
+  - The sound card chooser has buttons to click, and links in the Claude
+    Code Window open with a click.
+  - Some windows fit smaller screens: Sona Manager, Talking Maps and
+    Sona Media Center can be made narrower than before.
+
 - Sona Media Center can record the radio. While a station plays, press
   Control+R to record it, and Control+R again to stop. Recordings go in
   the Radio Recordings folder in your Music folder. In the new Recordings
