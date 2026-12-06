@@ -309,6 +309,10 @@
               # Sona Media Center's Audio Vault part, against a stand-in
               # for the website (checks/audiovault-test.py).
               python3 ${./checks/audiovault-test.py} ${self}
+              # Films and Videos: choosing the description track
+              # (checks/video-test.py; the part with real files needs
+              # ffmpeg and skips itself here).
+              python3 ${./checks/video-test.py} ${self}
               touch $out
             '';
           # The installer's hardware detection, tried on made-up computers:

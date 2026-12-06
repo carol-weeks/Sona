@@ -10,6 +10,25 @@ says.
 December 6, 2026
 ----------------
 
+- Sona Media Center has more:
+  - Films and Videos (Alt+J): the films in your Videos folder. Enter
+    plays a film's sound from where you stopped. If a sound track is
+    marked as audio description, Sona chooses it and says so. Control+J
+    tries the next sound track, and your choice is kept for that film.
+  - Continue Listening (Alt+U): everything you started and have not
+    finished (books, described films, podcast episodes), the latest
+    first. Enter carries on.
+  - Bookmarks: Control+M marks a place in a book, film or episode, and
+    Control+G lists your bookmarks to go back to one.
+  - The keyboard's own Play, Pause, Next and Previous keys now work in
+    Sona Media Center, from any program.
+  - In the Now Playing menu: Even Out Loud and Quiet brings quiet speech
+    up and loud bangs down, good for films. Sound Output chooses where
+    Sona Media Center plays, apart from your screen reader.
+  - In Described Movies: Newly Added lists what Audio Vault got most
+    lately, and "Download, and play when it is here" starts a film by
+    itself once it has arrived.
+
 - Sona Media Center has a Described Movies category (Alt+V): films and
   television with audio description, from Audio Vault (audiovault.net).
   What you get is the sound with the description mixed in, no picture.
