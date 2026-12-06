@@ -1,6 +1,6 @@
 # iso.nix: the Sona live ISO.
 #
-# Boots straight into MATE with Linda talking, as the user "nixos" (no
+# Boots straight into the Sona desktop with Linda talking, as the user "nixos" (no
 # password). It has the normal NixOS graphical installer (Calamares) on it.
 #
 # Build it in the Sona folder with:
@@ -12,7 +12,7 @@
 {
   imports = [
     # NixOS's own graphical installer ISO, with Calamares. It has no desktop
-    # of its own; Sona's MATE comes from sona.nix.
+    # of its own; Sona's desktop comes from sona.nix.
     "${modulesPath}/installer/cd-dvd/installation-cd-graphical-calamares.nix"
     ./sona.nix
   ];
@@ -30,7 +30,7 @@
   systemd.services.xe-daemon.unitConfig.ConditionVirtualization = "xen";
   systemd.services.xe-linux-distribution.unitConfig.ConditionVirtualization = "xen";
 
-  # Log in to MATE automatically as the live user.
+  # Log in automatically as the live user.
   services.displayManager.autoLogin = {
     enable = true;
     user = "nixos";

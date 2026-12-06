@@ -24,7 +24,10 @@ straight away. See "Installing Sona" below.
 What you get
 ------------
 
-- The MATE desktop, with the Windows XP look.
+- The Sona desktop: Sona's own, made for the keyboard and a screen
+  reader, with the Windows XP look. It has no panel and no icons to
+  hunt for: the menu, the Desktop, notifications and the time are each
+  one key away (see "The Sona desktop" below).
 - Sound packs to choose from: Oxygen (the default), Windows XP, Ocean, Yaru
   and freedesktop. Pick one in Sona Manager's Sound category, under Sound
   pack. The log in, log out and USB plug-in sounds follow your choice. To
@@ -80,9 +83,15 @@ These work anywhere on the desktop.
 - Control+Alt+T: a terminal.
 - Control+Alt+E: email. Control+Alt+W: the web browser.
   Control+Shift+Alt+H: your home folder.
-- Super+D: the desktop, where this README and What's new in Sona are.
+- Super+D: the Desktop, where this README and What's new in Sona are.
+- Super+N: the list of notifications. Super+Shift+N says the newest one
+  again. Super+Control+N switches "do not disturb" on and off.
 - Alt+Tab: the next window. Alt+F4: close the window. Alt+F2: run a
-  command.
+  command. Alt+F1: the Sona Main Menu, like the Super key.
+- Control+Alt+Delete: shut down, restart, log out or sleep.
+- Control+Alt+L: lock the screen. Sona says "Screen locked"; type your
+  password and press Enter to unlock.
+- Print Screen: a picture of the screen, saved in your Pictures folder.
 - Shift+F10: the context menu (the right-click menu), in every program,
   for keyboards with no Applications key.
 - Control+Alt+F2: a text console, where Fenrir talks. Control+Alt+F1 goes
@@ -275,10 +284,57 @@ Arrow keys move. Right Arrow or Enter opens a submenu and Left Arrow goes
 back. A letter jumps to the entries that start with it. Escape closes.
 
 Sona Manager's Main Menu category chooses the style (this menu, or the
-search list straight away) and how Programs are shown. It can also take
-MATE's own menu (Applications, Places, System) off the panel; Alt+F1 then
-opens the Sona Main Menu too. Until you do that, Alt+F1 opens MATE's menu
-as before.
+search list straight away) and how Programs are shown. Alt+F1 opens the
+Sona Main Menu too.
+
+
+The Sona desktop
+----------------
+
+Sona has a desktop of its own. It used to run inside the MATE desktop;
+what you chose there (the look, the sounds, keyboard, mouse and power
+settings, keys you made) was carried over.
+
+- The Desktop (Super+D) is one plain list of what is in your Desktop
+  folder, with your home folder and the trash at the top. Enter opens
+  the selected one. The Menu key or Shift+F10 shows what else can be
+  done, and has "Shut down, restart or log out" too. Delete moves it
+  to the trash, F2 renames it, and a letter jumps to the next name that
+  starts with it.
+- Files is Thunar. It starts in its list view, one file on a line. Its
+  left pane has your folders, the trash, and USB sticks and drives.
+- Notifications are said aloud when they come, and kept. Super+N opens
+  the list: Enter does what the notification offers, Tab goes to its
+  other buttons, Delete removes it, Escape closes the list.
+  Super+Control+N (or the Do not disturb box in that window) stops them
+  being said; they are still kept. Press it again to hear them again.
+- A USB stick or drive is ready to use when you plug it in, and Sona
+  says so. It is on the Desktop, after the trash, and in Files; it no
+  longer opens a window by itself. Before you unplug it, press the Menu
+  key on it on the Desktop and choose Safely remove; Sona says when it
+  can be unplugged.
+- There is no panel. The time: Control+Alt+K. Sound, network, Bluetooth
+  and the battery: Sona Manager. Open windows: Alt+Tab.
+- The look (theme, icons, window borders, text size) is in Sona
+  Manager's Display category. High Contrast themes are there.
+- The programs: Xed for text files, Xreader for PDFs, Xviewer for
+  pictures, Xarchiver for archives such as .zip files, and Calculator.
+- The battery: Sona says when it is low (10 percent) and very low
+  (3 percent).
+- The screen lock is off unless you switch it on (Sona Manager, Power:
+  "Lock the screen when not in use"). A locked screen says
+  nothing: type your password and press Enter. A rising tone means it
+  is waiting for the password, a falling tone that the password was
+  wrong.
+- Your own keys go in the file .config/sona/keys in your home folder
+  (make it if it is not there). Write the key on one line and, under
+  it, moved in by a few spaces, what it should run. For example:
+
+      ctrl + alt + j
+          xed
+
+  The keys work after you log in again. Keys you had made in MATE's
+  Keyboard Shortcuts were put in that file for you.
 
 
 Station: radio broadcasting
@@ -450,8 +506,7 @@ shortcuts for those same buttons.
 - Network (Alt+W): Wi-Fi networks in range; Connect to the selected
   network (or Enter) connects. Saved networks: Forget the selected
   saved network (or Delete) forgets one. Also turns Wi-Fi on or off.
-- Main Menu: the Sona Main Menu's style, how its Programs are shown, and
-  whether MATE's own menu stays on the panel.
+- Main Menu: the Sona Main Menu's style, and how its Programs are shown.
 - Printers and Scanners (Alt+C): add a printer (most printers on your
   network or plugged in work without a driver), print a test page,
   choose the default, and scan a page into your Documents folder.

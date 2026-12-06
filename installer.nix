@@ -48,7 +48,7 @@ let
     cp ${./README.txt} $dest/README.txt
   '';
 
-  # "Install Sona" in the MATE menu, under System Tools. The installer also
+  # "Install Sona" in the menu, under System Tools. The installer also
   # opens by itself when the live ISO starts.
   install-sona-menu = pkgs.makeDesktopItem {
     name = "install-sona";

@@ -35,7 +35,7 @@ stdenv.mkDerivation {
   installPhase = ''
     # The program itself.
     install -Dm755 virtual-cables $out/bin/virtual-cables
-    # Its menu entry, so it shows up in the MATE menu.
+    # Its menu entry, so it shows up in the menu.
     install -Dm644 virtual-cables.desktop $out/share/applications/virtual-cables.desktop
     # The background services that keep each cable running. They pointed at
     # /usr/bin on Arch, so they are changed to point at this package.

@@ -14,7 +14,7 @@
 # It needs only the speech it talks through, not the whole Sona desktop, so
 # the pieces it shares with sona.nix (Speech Dispatcher with the three
 # voices, and Fenrir) are set up here on their own rather than by importing
-# sona.nix, which would pull in MATE and make the image large.
+# sona.nix, which would pull in the whole desktop and make the image large.
 #
 # Build it with:
 #     nix build .#sona-netinst-iso

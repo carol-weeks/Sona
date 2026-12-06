@@ -197,9 +197,10 @@ def say_now():
 
 def find_sound(names):
     """A sound from the chosen sound pack (or freedesktop's)."""
-    theme = "freedesktop"
+    # (A new account's sound pack is Oxygen until another is chosen.)
+    theme = "oxygen"
     try:
-        out = subprocess.run(["gsettings", "get", "org.mate.sound", "theme-name"],
+        out = subprocess.run(["dconf", "read", "/org/sona/desktop/sound/theme-name"],
                              capture_output=True, text=True, timeout=5).stdout.strip()
         theme = out.strip("'") or theme
     except (OSError, subprocess.TimeoutExpired):
