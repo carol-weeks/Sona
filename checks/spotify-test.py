@@ -52,8 +52,10 @@ def song(uri):
         name, artists, album = SONGS[uri]
     else:
         name, artists, album = f"Song {uri.rsplit(':', 1)[-1]}", ["The Band"], "Fillers"
+    # How go-librespot says the song is coded (its status since 0.10.6).
     return {"uri": uri, "name": name, "artist_names": artists, "album_name": album,
-            "duration": DURATION}
+            "duration": DURATION, "format": "OGG_VORBIS_320", "codec": "vorbis",
+            "bitrate": 320}
 
 
 # ---------- the stand-in for go-librespot ----------
@@ -421,6 +423,18 @@ check("the settings keep it to this computer, without its own music keys or auto
       "address: 127.0.0.1" in conf and "zeroconf_enabled: false" in conf
       and "mpris_enabled: false" in conf and "disable_autoplay: true" in conf
       and "type: device_auth" in conf)
+check("the settings ask for the best sound Spotify gives other players, and not FLAC "
+      "(which would stop go-librespot from starting)",
+      "\nbitrate: 320\n" in conf and "flac" not in conf.lower().replace("(flac)", ""))
+
+# ----- the quality, in words -----
+check("320 kilobits of Ogg Vorbis is said as such",
+      mc.spotify_quality({"codec": "vorbis", "bitrate": 320}) ==
+      "320 kilobits a second, Ogg Vorbis")
+check("a lossless song, should Spotify ever send one, is said as lossless",
+      mc.spotify_quality({"codec": "flac", "bitrate": None}) == "FLAC, lossless")
+check("a status that doesn't say gives nothing",
+      mc.spotify_quality({}) == "" and mc.spotify_quality(None) == "")
 
 # ----- why it stopped, in plain words -----
 said, forget = mc.spotify_trouble('level=fatal msg="failed running app" error="accesspoint '
@@ -507,6 +521,8 @@ events.clear()
 lib.play("spotify:album:a1", skip_to="spotify:track:t2")
 n, row = wait_for("song")
 check("an album plays from the song chosen", row and row["name"] == "Money, Money, Money")
+check("the quality of the song playing is known, for Control+I",
+      lib.quality == "320 kilobits a second, Ogg Vorbis")
 check("go-librespot was asked for the album, from that song",
       {"uri": "spotify:album:a1", "skip_to_uri": "spotify:track:t2"} in
       [r["body"] for r in requests() if r["path"] == "/player/play"])

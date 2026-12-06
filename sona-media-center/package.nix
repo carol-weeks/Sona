@@ -8,8 +8,9 @@
 
 let
   # discid reads a CD's table of contents for MusicBrainz; mutagen reads
-  # music files' tags.
-  python = python3.withPackages (ps: [ ps.pygobject3 ps.discid ps.mutagen ]);
+  # music files' tags; yt-dlp's cookie reader takes the Bandcamp sign in
+  # from your web browser.
+  python = python3.withPackages (ps: [ ps.pygobject3 ps.discid ps.mutagen ps.yt-dlp ]);
 in
 stdenv.mkDerivation {
   pname = "sona-media-center";

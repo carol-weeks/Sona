@@ -100,6 +100,38 @@ December 6, 2026
   - Some windows fit smaller screens: Sona Manager, Talking Maps and
     Sona Media Center can be made narrower than before.
 
+- Sona Media Center plays SiriusXM (Alt+Z), with your own SiriusXM
+  subscription. Type your SiriusXM email address and password on its
+  page and press Sign in. The channels are a plain list: arrow up and
+  down, and Enter plays one. Type in "Find a channel" to narrow the list
+  by name or number. Each new song is said as it starts, and Control+D
+  keeps a channel in Favorites. SiriusXM has no way in for other
+  players, so this works the way SiriusXM's own web player does; if
+  SiriusXM changes that, the page says so in plain words until Sona is
+  updated. SiriusXM channels can't be recorded.
+
+- Sona Media Center has Bandcamp (Alt+K): everything you bought on
+  Bandcamp, to download in FLAC into your Music folder, as the artist,
+  then the album. Sign in at bandcamp.com in your web browser as usual,
+  then press "Use my Bandcamp sign in from this browser". Enter on a
+  purchase downloads it, or plays it if it is here already; "Download
+  all that aren't here yet" fetches the rest.
+
+- Spotify in Sona Media Center now plays at 320 kilobits a second, the
+  best quality Spotify gives players other than its own apps (it was 160
+  before). Control+I says the quality of the song playing. Spotify's
+  lossless sound can't be had in Sona Media Center: Spotify locks it in
+  a way other players are not allowed to unlock.
+
+- Sona Media Center: Control+O plays any web address, such as a radio
+  station's stream or a YouTube or SoundCloud page, and can keep it in
+  Favorites. Control+Shift+C copies the address of what is playing, to
+  send to someone. A station that drops after playing a while is now
+  connected again by itself (up to three times in five minutes), and an
+  episode or a video whose connection is lost carries on from where it
+  stopped. Before, a station that dropped was sometimes said to be
+  "Finished". These three ideas come from Kevin's StreamerBot.
+
 - Sona Media Center can record the radio. While a station plays, press
   Control+R to record it, and Control+R again to stop. Recordings go in
   the Radio Recordings folder in your Music folder. In the new Recordings

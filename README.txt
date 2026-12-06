@@ -53,7 +53,9 @@ What you get
   YouTube, music, audiobooks, films and television with audio
   description from Audio Vault, free audiobooks from LibriVox, radio
   from all over the world, old time radio from the Internet Archive,
-  Spotify with a Premium account, recording the radio, and CDs), Talking Maps (weather, places
+  Spotify with a Premium account, SiriusXM with your own subscription,
+  your Bandcamp purchases in FLAC, recording the radio, and CDs; F1 in
+  it lists every key), Talking Maps (weather, places
   nearby, directions and weather alerts), the Talking Clock (chimes,
   alarms and timers), Postroom (email, made for screen readers), Virtual
   Cables, the Claude Code Window (the AI helper Claude Code in a window,
@@ -509,6 +511,34 @@ and claude-sessions.json, which conversations were started in the
 window. The conversations themselves are kept by Claude Code, as always.
 Resume lists the ones from the window and from the terminal, not the
 ones other programs start in the background.
+
+
+Sona Media Center
+-----------------
+
+Radio, podcasts, YouTube, Spotify, SiriusXM, Bandcamp, your music,
+audiobooks, described films and CDs in one window. It is in the Main
+Menu under Sound and Video. F1 in it lists every key; the main ones:
+
+- Alt and a letter goes to a category, for example Alt+F Favorites,
+  Alt+I iHeartRadio, Alt+O Podcasts, Alt+Y YouTube, Alt+M Music
+  Library, Alt+Q Spotify, Alt+Z SiriusXM, Alt+K Bandcamp, Alt+L Log.
+- Enter plays what is selected. Control+P pauses, Control+S stops,
+  Control+I says what is playing, Control+Up and Control+Down change the
+  volume, Control+D adds a station to Favorites.
+- Control+O plays an address: a radio stream, or a YouTube or other page
+  whose sound can be played. Control+Shift+C copies the address of what
+  is playing, to send to someone.
+- SiriusXM needs your own subscription; type your SiriusXM email address
+  and password on its page. It uses the same way in as SiriusXM's own
+  web player, so it may stop working for a while when SiriusXM changes
+  that. SiriusXM channels can't be recorded.
+- Bandcamp lists what you bought there and downloads it in FLAC into
+  your Music folder. Sign in at bandcamp.com in your web browser first;
+  the page then takes that sign in from the browser.
+- Spotify plays at 320 kilobits a second for Premium accounts, the best
+  Spotify allows players other than its own apps. Its lossless sound
+  can't be had outside Spotify's own apps.
 
 
 Station: radio broadcasting
