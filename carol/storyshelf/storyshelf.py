@@ -36,6 +36,33 @@ PLURAL = {"story": "Stories", "poem": "Poems", "novel": "Novels"}
 
 
 # ----------------------------------------------------------------- helpers
+# Sona: speech-dispatcher's own Python client, for Read Aloud. Sona's
+# package puts it on the path; without it Read Aloud falls back to espeak-ng.
+try:
+    import speechd
+except ImportError:
+    speechd = None
+
+
+def announce(widget, text):
+    """Sona: have the screen reader say a short line now. A status line that
+    only changes is not read by Linda, so the line is also sent as an
+    accessibility announcement (as Sona's own programs do), or to
+    speech-dispatcher when that cannot be sent."""
+    try:
+        widget.get_accessible().emit("announcement", text)
+        return
+    except Exception:
+        pass
+    exe = shutil.which("spd-say")
+    if exe:
+        try:
+            subprocess.Popen([exe, "-P", "message", "--", text],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+
 def set_name(widget, name, desc=None):
     acc = widget.get_accessible()
     if acc:
@@ -187,9 +214,32 @@ def work_page(w):
     return page(w["title"], "".join(b))
 
 
+# Sona: a file Story Shelf leaves in its website folder. Story Shelf only
+# writes into (and removes work pages from) a folder that has it or is empty,
+# so choosing a folder that holds other files cannot overwrite them.
+MARKER = ".storyshelf-website"
+# Sona: the only files network sharing hands out (see SiteHandler).
+WORK_PAGE = re.compile(r"work-[0-9a-f]{1,32}\.html")
+
+
+def usable_site_dir(path):
+    try:
+        names = os.listdir(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return not names or MARKER in names
+
+
 def build_site(store):
     site = store.cfg["site_dir"]
     os.makedirs(site, exist_ok=True)
+    if not usable_site_dir(site):
+        raise OSError("The website folder %s has other files in it. "
+                      "Choose an empty folder in the Publish menu." % site)
+    with open(os.path.join(site, MARKER), "w", encoding="utf-8") as f:
+        f.write("This folder is a Story Shelf website.\n")
     pub = [w for w in store.all() if w.get("published")]
     for fn in os.listdir(site):
         if fn.startswith("work-") and fn.endswith(".html"):
@@ -215,9 +265,37 @@ def build_site(store):
     return len(pub)
 
 
-class QuietHandler(SimpleHTTPRequestHandler):
+class SiteHandler(SimpleHTTPRequestHandler):
+    """Sona: hands out only the website Story Shelf made: index.html, the
+    work pages and works.json. No folder listings, no other file in the
+    folder, no links that lead out of it, and nothing but reading."""
+
     def log_message(self, *args):
         pass
+
+    def send_head(self):
+        name = self.path.split("?", 1)[0].split("#", 1)[0]
+        name = name.lstrip("/") or "index.html"
+        if not (name in ("index.html", "works.json") or WORK_PAGE.fullmatch(name)):
+            self.send_error(404, "Not found")
+            return None
+        path = os.path.join(self.directory, name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            self.send_error(404, "Not found")
+            return None
+        try:
+            f = open(path, "rb")
+        except OSError:
+            self.send_error(404, "Not found")
+            return None
+        size = os.fstat(f.fileno()).st_size
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8"
+                         if name.endswith(".json") else "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(size))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        return f
 
 
 class Server:
@@ -229,8 +307,10 @@ class Server:
         return self.httpd is not None
 
     def start(self, directory, port):
-        handler = functools.partial(QuietHandler, directory=directory)
-        self.httpd = ThreadingHTTPServer(("0.0.0.0", port), handler)
+        handler = functools.partial(SiteHandler, directory=directory)
+        # Every network of this computer, as the help says: sharing is for
+        # other computers. It is only on after Control+H, never by itself.
+        self.httpd = ThreadingHTTPServer(("0.0.0.0", int(port)), handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def stop(self):
@@ -244,7 +324,11 @@ class Server:
 class Reader(Gtk.Window):
     def __init__(self, parent, work):
         super().__init__(title="Reading: " + work["title"], transient_for=parent)
-        self.work, self.idx, self.size, self.proc = work, 0, 18, None
+        # Sona: opened from Browse an Online Library, which is modal, the
+        # reader took no keys at all. Modal too in that case, it does.
+        if parent.get_modal():
+            self.set_modal(True)
+        self.work, self.idx, self.size, self.proc, self.spd = work, 0, 18, None, None
         self.set_default_size(760, 600)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         box.set_border_width(8)
@@ -278,7 +362,7 @@ class Reader(Gtk.Window):
         small = Gtk.Button.new_with_mnemonic("S_maller Text")
         close = Gtk.Button.new_with_mnemonic("_Close")
         self.read_b.connect("clicked", self.read_aloud)
-        self.stop_b.connect("clicked", lambda b: self.stop_speech())
+        self.stop_b.connect("clicked", lambda b: self.stop_speech(say=True))
         big.connect("clicked", lambda b: self.resize(2))
         small.connect("clicked", lambda b: self.resize(-2))
         close.connect("clicked", lambda b: self.destroy())
@@ -299,7 +383,7 @@ class Reader(Gtk.Window):
         box.pack_start(self.status, False, False, 0)
 
         self.connect("key-press-event", self.on_key)
-        self.connect("destroy", lambda w: self.stop_speech())
+        self.connect("destroy", lambda w: self.stop_speech(close=True))
         self.resize(0)
         self.show_chapter()
         self.show_all()
@@ -352,6 +436,22 @@ class Reader(Gtk.Window):
 
     def read_aloud(self, *a):
         self.stop_speech()
+        # Sona: through speech-dispatcher first, in the voice chosen for the
+        # computer, at "text" priority: the screen reader's own speech comes
+        # first and stops the reading, as Linda's say all does, so the two
+        # never talk at once. Nothing is announced here, as that would stop
+        # the reading at once.
+        if speechd is not None:
+            try:
+                if self.spd is None:
+                    self.spd = speechd.SSIPClient("storyshelf")
+                    self.spd.set_priority(speechd.Priority.TEXT)
+                self.spd.speak(self.chapter_text())
+                self.status.set_text("Reading aloud. Press Alt S to stop. "
+                                     "Anything the screen reader says also stops it.")
+                return
+            except Exception:
+                self.spd = None
         exe = shutil.which("espeak-ng") or shutil.which("espeak")
         if not exe:
             message(self, "Speech is not installed. Add espeak-ng to your system.", Gtk.MessageType.ERROR)
@@ -368,10 +468,22 @@ class Reader(Gtk.Window):
         threading.Thread(target=feed, args=(self.proc, text), daemon=True).start()
         self.status.set_text("Reading aloud. Press Alt S to stop.")
 
-    def stop_speech(self):
+    def stop_speech(self, say=False, close=False):
+        if self.spd is not None:
+            try:
+                self.spd.cancel()
+                if close:
+                    self.spd.close()
+            except Exception:
+                pass
+            if close:
+                self.spd = None
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
         self.proc = None
+        if say:
+            self.status.set_text("Stopped reading")
+            announce(self, "Stopped reading")
 
 
 # ------------------------------------------------------------------ editor
@@ -509,6 +621,28 @@ class Editor(Gtk.Dialog):
 
 
 # ------------------------------------------------------------ online browse
+# Sona: a library on the internet is someone else's file. Only the parts
+# Story Shelf uses are kept, as plain text, so a damaged or unfriendly
+# works.json cannot stop the program or put odd things on the shelf.
+MAX_LIBRARY = 20 * 1024 * 1024
+
+
+def clean_work(w):
+    if not isinstance(w, dict):
+        return None
+    text = lambda v: v if isinstance(v, str) else ""  # noqa: E731
+    chapters = []
+    for c in w.get("chapters") or []:
+        if isinstance(c, dict):
+            chapters.append({"title": text(c.get("title")), "text": text(c.get("text"))})
+    if not chapters:
+        chapters = [{"title": "", "text": ""}]
+    kind = w.get("kind") if w.get("kind") in KINDS else "story"
+    return {"id": uuid.uuid4().hex[:12], "title": text(w.get("title")) or "Untitled",
+            "kind": kind, "author": text(w.get("author")), "summary": text(w.get("summary")),
+            "chapters": chapters, "published": False, "updated": 0}
+
+
 class OnlineDialog(Gtk.Dialog):
     def __init__(self, parent, store):
         super().__init__(title="Browse an Online Library", transient_for=parent, modal=True)
@@ -523,7 +657,8 @@ class OnlineDialog(Gtk.Dialog):
         self.url_e = Gtk.Entry(text=store.cfg.get("last_url", ""), hexpand=True,
                                activates_default=False)
         self.url_e.connect("activate", self.connect_url)
-        go = Gtk.Button.new_with_mnemonic("_Connect")
+        # Sona: Alt+N, as Alt+C is the Close button's.
+        go = Gtk.Button.new_with_mnemonic("Co_nnect")
         go.connect("clicked", self.connect_url)
         row.pack_start(labelled("Library _address:", self.url_e), False, False, 0)
         row.pack_start(self.url_e, True, True, 0)
@@ -555,17 +690,23 @@ class OnlineDialog(Gtk.Dialog):
         url = self.url_e.get_text().strip()
         if not url:
             return
-        if not url.startswith("http"):
+        if not re.match(r"https?://", url, re.I):
             url = "http://" + url
         if not url.endswith(".json"):
             url = url.rstrip("/") + "/works.json"
         self.status.set_text("Connecting...")
         try:
             with urllib.request.urlopen(url, timeout=10) as r:
-                data = json.loads(r.read().decode("utf-8"))
-            self.works = data["works"]
+                raw = r.read(MAX_LIBRARY + 1)
+            if len(raw) > MAX_LIBRARY:
+                raise ValueError("the library is too big")
+            data = json.loads(raw.decode("utf-8"))
+            self.works = [c for c in map(clean_work, data["works"]) if c]
+            if not isinstance(data.get("library", ""), str):
+                data["library"] = "Library"
         except Exception as e:
             self.status.set_text("Could not connect: %s" % e)
+            announce(self, "Could not connect")
             message(self, "Could not load that library: %s" % e, Gtk.MessageType.ERROR)
             return
         self.store.cfg["last_url"] = self.url_e.get_text().strip()
@@ -574,6 +715,7 @@ class OnlineDialog(Gtk.Dialog):
         for w in self.works:
             self.model.append([w["title"], w.get("author") or "Anonymous", KINDS.get(w["kind"], "Story")])
         self.status.set_text("%s: %d works found" % (data.get("library", "Library"), len(self.works)))
+        announce(self, self.status.get_text())
         self.tree.grab_focus()
 
     def current(self):
@@ -595,6 +737,7 @@ class OnlineDialog(Gtk.Dialog):
             c["id"], c["published"] = uuid.uuid4().hex[:12], False
             self.store.save(c)
             self.status.set_text("Saved a copy of %s to your shelf" % c["title"])
+            announce(self, self.status.get_text())
 
 
 # ----------------------------------------------------------------- library
@@ -640,12 +783,14 @@ class Library(Gtk.ApplicationWindow):
 
         bar = Gtk.Box(spacing=6, margin_start=8, margin_end=8)
         box.pack_start(bar, False, False, 0)
-        for label, fn in [("New _Story", lambda b: self.new("story")),
-                          ("New P_oem", lambda b: self.new("poem")),
-                          ("New N_ovel", lambda b: self.new("novel")),
+        # Sona: each button has a letter of its own. Alt+S was also Show,
+        # Alt+O was both New Poem and New Novel, Alt+P also the Publish menu.
+        for label, fn in [("New S_tory", lambda b: self.new("story")),
+                          ("New Poe_m", lambda b: self.new("poem")),
+                          ("New No_vel", lambda b: self.new("novel")),
                           ("_Read", lambda b: self.read()),
                           ("_Edit", lambda b: self.edit()),
-                          ("_Publish or Unpublish", lambda b: self.toggle_publish()),
+                          ("Publish or _Unpublish", lambda b: self.toggle_publish()),
                           ("_Delete", lambda b: self.delete())]:
             b = Gtk.Button.new_with_mnemonic(label)
             b.connect("clicked", fn)
@@ -699,6 +844,16 @@ class Library(Gtk.ApplicationWindow):
 
     def say(self, text):
         self.status.set_text(text)
+        announce(self, text)
+
+    def site(self):
+        """Sona: build_site, saying so if the folder may not be used."""
+        try:
+            return build_site(self.store)
+        except OSError as e:
+            message(self, "The website could not be made: %s" % (e.strerror or e),
+                    Gtk.MessageType.ERROR)
+            return None
 
     def on_tree_key(self, w, ev):
         if ev.keyval == Gdk.KEY_Delete:
@@ -727,7 +882,8 @@ class Library(Gtk.ApplicationWindow):
         if row_to_select:
             self.tree.get_selection().select_iter(row_to_select)
             self.tree.set_cursor(self.model.get_path(row_to_select))
-        self.say("%d works shown" % len(self.model))
+        # Sona: shown, not said: the list itself is read as it gets the focus.
+        self.status.set_text("%d works shown" % len(self.model))
 
     def selected(self):
         model, it = self.tree.get_selection().get_selected()
@@ -757,7 +913,7 @@ class Library(Gtk.ApplicationWindow):
         if res:
             self.store.save(res)
             if res.get("published"):
-                build_site(self.store)
+                self.site()
             self.refresh(res["id"])
             self.say("Saved %s" % res["title"])
 
@@ -767,8 +923,10 @@ class Library(Gtk.ApplicationWindow):
             return
         w["published"] = not w.get("published")
         self.store.save(w)
-        n = build_site(self.store)
+        n = self.site()
         self.refresh(w["id"])
+        if n is None:
+            return
         if w["published"]:
             where = ("Readers on your network can open %s" % self.url() if self.server.running
                      else "Start sharing from the Publish menu, or upload the website folder %s to any web host." % self.store.cfg["site_dir"])
@@ -780,7 +938,7 @@ class Library(Gtk.ApplicationWindow):
         w = self.selected()
         if w and confirm(self, "Delete %s permanently?" % w["title"]):
             self.store.delete(w["id"])
-            build_site(self.store)
+            self.site()
             self.refresh()
             self.say("Deleted %s" % w["title"])
 
@@ -809,7 +967,9 @@ class Library(Gtk.ApplicationWindow):
         return "http://%s:%d/" % (local_ip(), self.store.cfg["port"])
 
     def rebuild(self):
-        n = build_site(self.store)
+        n = self.site()
+        if n is None:
+            return
         self.say("Website rebuilt with %d published works in %s" % (n, self.store.cfg["site_dir"]))
 
     def toggle_server(self):
@@ -819,7 +979,8 @@ class Library(Gtk.ApplicationWindow):
             self.serve_item.set_use_underline(True)
             self.say("Sharing stopped")
             return
-        build_site(self.store)
+        if self.site() is None:
+            return
         try:
             self.server.start(self.store.cfg["site_dir"], self.store.cfg["port"])
         except OSError as e:
@@ -828,6 +989,10 @@ class Library(Gtk.ApplicationWindow):
         self.serve_item.set_label("Stop _Sharing on the Network")
         self.serve_item.set_use_underline(True)
         message(self, "Sharing is on. Anyone on your network can read your published works at %s. "
+                      "Only the published works are shared, nothing else on this computer. "
+                      "Sharing stops when you press Control H again or close Story Shelf. "
+                      "If other computers cannot open the address, this computer's firewall "
+                      "may be keeping them out. "
                       "To share with the whole world, upload the website folder %s to a web host."
                 % (self.url(), self.store.cfg["site_dir"]))
 
@@ -835,7 +1000,13 @@ class Library(Gtk.ApplicationWindow):
         dlg = Gtk.FileChooserDialog(title="Choose website folder", transient_for=self,
                                     action=Gtk.FileChooserAction.SELECT_FOLDER)
         dlg.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Choose", Gtk.ResponseType.ACCEPT)
-        if dlg.run() == Gtk.ResponseType.ACCEPT:
+        chosen = dlg.get_filename() if dlg.run() == Gtk.ResponseType.ACCEPT else None
+        if chosen and not usable_site_dir(chosen):
+            # Sona: Story Shelf writes index.html there and removes old work
+            # pages, so a folder with other files in it is not used.
+            message(self, "That folder has other files in it. Choose an empty folder, "
+                          "or one Story Shelf made before.", Gtk.MessageType.WARNING)
+        elif chosen:
             self.store.cfg["site_dir"] = dlg.get_filename()
             self.store.save_cfg()
             self.say("Website folder is now " + dlg.get_filename())
@@ -859,7 +1030,7 @@ class Library(Gtk.ApplicationWindow):
             self.store.cfg["author"] = a.get_text().strip()
             self.store.cfg["library_title"] = t.get_text().strip() or "My Story Shelf"
             self.store.save_cfg()
-            build_site(self.store)
+            self.site()
             self.say("Saved")
         dlg.destroy()
 

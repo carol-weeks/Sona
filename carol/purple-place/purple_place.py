@@ -46,6 +46,23 @@ def play(name):
             pass
 
 
+def announce(widget, text):
+    """Sona: have the screen reader say a line now. Linda does not read a
+    status line that only changes, so the line is sent as an accessibility
+    announcement, as Sona's own programs do (spd-say only where none can
+    be sent)."""
+    try:
+        widget.get_accessible().emit("announcement", text)
+        return
+    except Exception:
+        pass
+    try:
+        subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
 def combo(items, name):
     c = Gtk.ComboBoxText()
     for i in items:
@@ -196,7 +213,11 @@ class Cakes(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.say = say
         self.order_lab = Gtk.Label(xalign=0, wrap=True)
-        self.order_lab.get_accessible().set_name("Current order")
+        # Sona: "Current order" as the description, so the screen reader reads
+        # the order itself as the label's name.
+        self.order_lab.get_accessible().set_description("Current order")
+        # Sona: Tab stops here, so the order can be heard again.
+        self.order_lab.set_selectable(True)
         self.pack_start(self.order_lab, False, False, 0)
         self.combos = {}
         for k, items in self.OPTS.items():
@@ -261,7 +282,8 @@ class Window(Gtk.ApplicationWindow):
         self.stack = Gtk.Stack()
         root.pack_start(self.stack, True, True, 0)
         self.status = Gtk.Label(xalign=0, wrap=True)
-        self.status.get_accessible().set_name("Status")
+        self.status.get_accessible().set_description("Status")  # Sona: as the order above
+        self.status.set_selectable(True)  # Sona: Tab stops here, to hear it again
         root.pack_start(self.status, False, False, 0)
 
         menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -286,9 +308,13 @@ class Window(Gtk.ApplicationWindow):
         make_sounds()
         self.show_all()
         self.show_menu()
+        # Sona: said again once the window is up; said at once, the screen
+        # reader is not listening to the window yet and misses it.
+        GLib.timeout_add(1000, lambda: (announce(self, self.status.get_text()), False)[1])
 
     def say(self, text):
         self.status.set_text(text)
+        announce(self, text)  # Sona: said aloud, not only shown
 
     def show_menu(self):
         self.game = None
@@ -314,6 +340,15 @@ class Window(Gtk.ApplicationWindow):
         from gi.repository import Gdk
         if ev.keyval == Gdk.KEY_Escape and self.game:
             self.show_menu(); return True
+        # Sona: on the main menu 1, 2 and 3 start a game and Q quits, as the
+        # menu says; before, only Alt+1 and so on worked.
+        if self.game is None and not ev.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK):
+            keys = {Gdk.KEY_1: 0, Gdk.KEY_KP_1: 0, Gdk.KEY_2: 1, Gdk.KEY_KP_2: 1,
+                    Gdk.KEY_3: 2, Gdk.KEY_KP_3: 2}
+            if ev.keyval in keys:
+                self.start(list(self.games.values())[keys[ev.keyval]]); return True
+            if ev.keyval in (Gdk.KEY_q, Gdk.KEY_Q):
+                self.get_application().quit(); return True
         return False
 
 

@@ -16,6 +16,31 @@ def set_a11y(widget, name, description=None):
             acc.set_description(description)
 
 
+def announce_text(widget, text):
+    """Sona: have the screen reader say a line now. Linda does not read a
+    label whose text or name changes, so the line is sent as an
+    accessibility announcement, as Sona's own programs do; spd-say is only
+    for where no announcement can be sent."""
+    try:
+        widget.get_accessible().emit("announcement", text)
+        return
+    except Exception:
+        pass
+    try:
+        subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def readable(label):
+    """Sona: a label the Tab key stops on, so a screen reader user can go
+    back to it and hear it again."""
+    label.set_selectable(True)
+    label.set_can_focus(True)
+    return label
+
+
 def play_cue(event_id="message-new-instant"):
     try:
         subprocess.Popen(
@@ -31,6 +56,8 @@ class NewLifeDialog(Gtk.Dialog):
     def __init__(self, parent, preset_cities):
         super().__init__(title="LifePulse Atlas - Start Your Life", transient_for=parent, flags=0)
         self.add_buttons(Gtk.STOCK_OK, Gtk.ResponseType.OK)
+        # Sona: Enter in the name box starts the life.
+        self.set_default_response(Gtk.ResponseType.OK)
         self.set_default_size(460, 340)
 
         box = self.get_content_area()
@@ -42,12 +69,15 @@ class NewLifeDialog(Gtk.Dialog):
 
         intro = Gtk.Label(label="Welcome to LifePulse Atlas. Choose your starting life stage and where in the world you want to live.")
         intro.set_line_wrap(True)
+        readable(intro)
         box.pack_start(intro, False, False, 0)
 
         name_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         name_lbl = Gtk.Label(label="Your Name:")
         self.name_entry = Gtk.Entry()
         self.name_entry.set_text("Alex")
+        self.name_entry.set_activates_default(True)
+        name_lbl.set_mnemonic_widget(self.name_entry)  # Sona: label and box belong together
         set_a11y(self.name_entry, "Character Name", "Enter your character's first name")
         name_box.pack_start(name_lbl, False, False, 0)
         name_box.pack_start(self.name_entry, True, True, 0)
@@ -69,12 +99,16 @@ class NewLifeDialog(Gtk.Dialog):
         city_lbl = Gtk.Label(label="Where in the World Do You Want to Live? (Pick preset or type any city):")
         city_lbl.set_xalign(0)
         box.pack_start(city_lbl, False, False, 0)
+        city_lbl_for = city_lbl
 
         self.city_combo = Gtk.ComboBoxText.new_with_entry()
         for c in preset_cities:
             self.city_combo.append_text(c)
         self.city_combo.set_active(0)
         set_a11y(self.city_combo, "City and Country Selector", "Choose a preset city or type any city in the world")
+        # Sona: the box typed in, which takes the focus, gets the name too.
+        set_a11y(self.city_combo.get_child(), "City and Country", "Choose a preset city or type any city in the world")
+        city_lbl_for.set_mnemonic_widget(self.city_combo)  # Sona
         box.pack_start(self.city_combo, False, False, 0)
 
         self.show_all()
@@ -111,7 +145,10 @@ class EndOfDayDialog(Gtk.Dialog):
         )
         recap.set_line_wrap(True)
         recap.set_xalign(0)
-        set_a11y(recap, "Daily Financial Summary")
+        # Sona: the label's name is its text, so the screen reader reads the
+        # figures; "Daily Financial Summary" is said as its description.
+        recap.get_accessible().set_description("Daily Financial Summary")
+        readable(recap)
         box.pack_start(recap, False, False, 0)
 
         q1_lbl = Gtk.Label(label="1. How did today feel overall?")
@@ -184,13 +221,16 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
         self.status_label = Gtk.Label()
         self.status_label.set_xalign(0)
         self.status_label.set_line_wrap(True)
-        set_a11y(self.status_label, "Character and Household Status Bar")
+        # Sona: as the recap above, the name stays the text itself.
+        self.status_label.get_accessible().set_description("Character and Household Status Bar")
+        readable(self.status_label)
         root.pack_start(self.status_label, False, False, 0)
 
         self.announce_label = Gtk.Label(label="Welcome to LifePulse Atlas. Use Tab or Alt+1 through Alt+7 to navigate Smartphone Apps.")
         self.announce_label.set_xalign(0)
         self.announce_label.set_line_wrap(True)
         set_a11y(self.announce_label, "Latest Action Feedback")
+        readable(self.announce_label)
         root.pack_start(self.announce_label, False, False, 0)
 
         self.notebook = Gtk.Notebook()
@@ -216,6 +256,7 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
     def announce(self, text, sound="message-new-instant"):
         self.announce_label.set_text(text)
         set_a11y(self.announce_label, f"Announcement: {text}")
+        announce_text(self, text)  # Sona: said aloud, not only shown
         play_cue(sound)
 
     def prompt_new_life(self):
@@ -238,6 +279,7 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
         self.home_summary = Gtk.Label()
         self.home_summary.set_xalign(0)
         self.home_summary.set_line_wrap(True)
+        readable(self.home_summary)
         box.pack_start(self.home_summary, False, False, 0)
 
         btn_work = Gtk.Button(label="Work Current Job Shift")
@@ -310,11 +352,14 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
         self.city_header = Gtk.Label()
         self.city_header.set_xalign(0)
         self.city_header.set_line_wrap(True)
+        readable(self.city_header)
         self.city_box.pack_start(self.city_header, False, False, 0)
 
         c_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        c_box.pack_start(Gtk.Label(label="Wireless Carrier:"), False, False, 0)
+        carrier_lbl = Gtk.Label(label="Wireless Carrier:")
+        c_box.pack_start(carrier_lbl, False, False, 0)
         self.carrier_combo = Gtk.ComboBoxText()
+        carrier_lbl.set_mnemonic_widget(self.carrier_combo)  # Sona
         set_a11y(self.carrier_combo, "Local Wireless Carrier Selector")
         c_box.pack_start(self.carrier_combo, True, True, 0)
         btn_carrier = Gtk.Button(label="Switch Phone Carrier")
@@ -323,8 +368,10 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
         self.city_box.pack_start(c_box, False, False, 0)
 
         b_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        b_box.pack_start(Gtk.Label(label="Local Bank:"), False, False, 0)
+        bank_lbl = Gtk.Label(label="Local Bank:")
+        b_box.pack_start(bank_lbl, False, False, 0)
         self.bank_combo = Gtk.ComboBoxText()
+        bank_lbl.set_mnemonic_widget(self.bank_combo)  # Sona
         set_a11y(self.bank_combo, "Local Bank Selector")
         b_box.pack_start(self.bank_combo, True, True, 0)
         btn_bank = Gtk.Button(label="Open Account at Bank")
@@ -337,8 +384,10 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
         self.city_box.pack_start(self.btn_mall, False, False, 0)
 
         m_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        m_box.pack_start(Gtk.Label(label="Relocate Anywhere in the World:"), False, False, 0)
+        move_lbl = Gtk.Label(label="Relocate Anywhere in the World:")
+        m_box.pack_start(move_lbl, False, False, 0)
         self.relocate_entry = Gtk.Entry()
+        move_lbl.set_mnemonic_widget(self.relocate_entry)  # Sona
         self.relocate_entry.set_placeholder_text("Enter city, state, or country (e.g., Dallas, TX, USA or Tokyo, Japan)")
         set_a11y(self.relocate_entry, "Relocate City Input")
         m_box.pack_start(self.relocate_entry, True, True, 0)
@@ -371,6 +420,7 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
 
         self.dmv_status = Gtk.Label()
         self.dmv_status.set_xalign(0)
+        readable(self.dmv_status)
         box.pack_start(self.dmv_status, False, False, 0)
 
         btn_permit = Gtk.Button(label="Take DMV Written Permit Test ($25)")
@@ -416,6 +466,7 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
         self.family_status = Gtk.Label()
         self.family_status.set_xalign(0)
         self.family_status.set_line_wrap(True)
+        readable(self.family_status)
         box.pack_start(self.family_status, False, False, 0)
 
         btn_date = Gtk.Button(label="Meet Someone / Go on a Date (+2 hrs)")
@@ -451,14 +502,20 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
         self.msg_view.set_editable(False)
         self.msg_view.set_wrap_mode(Gtk.WrapMode.WORD)
         set_a11y(self.msg_view, "Cell Phone Text Message History")
-        box.pack_start(self.msg_view, True, True, 0)
+        # Sona: in a scrolled box, so a long history does not make the
+        # window taller than the screen.
+        sw = Gtk.ScrolledWindow()
+        sw.add(self.msg_view)
+        box.pack_start(sw, True, True, 0)
 
         send_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.msg_to = Gtk.ComboBoxText.new_with_entry()
         self.msg_to.append_text("Mom")
         self.msg_to.append_text("Best Friend")
+        self.msg_contacts = ["Mom", "Best Friend"]
         self.msg_to.set_active(0)
         set_a11y(self.msg_to, "Text Recipient")
+        set_a11y(self.msg_to.get_child(), "Text Recipient")  # Sona: the box typed in
 
         self.msg_entry = Gtk.Entry()
         self.msg_entry.set_placeholder_text("Type your text message here...")
@@ -484,7 +541,9 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
         self.log_view.set_editable(False)
         self.log_view.set_wrap_mode(Gtk.WrapMode.WORD)
         set_a11y(self.log_view, "Life Event History Log")
-        box.pack_start(self.log_view, True, True, 0)
+        sw = Gtk.ScrolledWindow()  # Sona: as above
+        sw.add(self.log_view)
+        box.pack_start(sw, True, True, 0)
 
         self.notebook.append_page(box, Gtk.Label(label="7. Life Event Log"))
 
@@ -572,6 +631,7 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
             box.set_margin_end(10)
             lbl = Gtk.Label(label=q["question"])
             lbl.set_line_wrap(True)
+            readable(lbl)  # Sona: Tab can go back to the question
             box.pack_start(lbl, False, False, 0)
             rbs = []
             for opt in q["options"]:
@@ -579,6 +639,8 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
                 rbs.append(rb)
                 box.pack_start(rb, False, False, 0)
             dlg.show_all()
+            lbl.grab_focus()  # Sona: GTK would put the focus on the first answer, so the question went unheard
+            lbl.select_region(0, 0)
             dlg.run()
             chosen = next((idx for idx, rb in enumerate(rbs) if rb.get_active()), 0)
             if chosen == q["answer_index"]:
@@ -614,6 +676,7 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
             box.set_margin_end(10)
             lbl = Gtk.Label(label=sc["prompt"])
             lbl.set_line_wrap(True)
+            readable(lbl)  # Sona: Tab can go back to the question
             box.pack_start(lbl, False, False, 0)
             rbs = []
             for opt in sc["options"]:
@@ -621,6 +684,8 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
                 rbs.append(rb)
                 box.pack_start(rb, False, False, 0)
             dlg.show_all()
+            lbl.grab_focus()  # Sona: GTK would put the focus on the first answer, so the question went unheard
+            lbl.select_region(0, 0)
             dlg.run()
             chosen = next((idx for idx, rb in enumerate(rbs) if rb.get_active()), 0)
             if chosen == sc["answer_index"]:
@@ -654,7 +719,9 @@ class LifePulseAtlasWindow(Gtk.ApplicationWindow):
 
     def on_date(self, _):
         _, msg = self.state.meet_and_date()
-        if self.state.partner_name:
+        # Sona: added once; every date used to add the name to the list again.
+        if self.state.partner_name and self.state.partner_name not in self.msg_contacts:
+            self.msg_contacts.append(self.state.partner_name)
             self.msg_to.append_text(self.state.partner_name)
         self.refresh_ui()
         self.announce(msg)

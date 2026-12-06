@@ -198,6 +198,12 @@ let
   # Sona Jukebox: a listening room shared by the computers in a home. Its
   # code is in the sona-jukebox folder.
   sona-jukebox-app = pkgs.callPackage ./sona-jukebox/package.nix { };
+  # Carol's programs (the carol folder): LifePulse Atlas, a life simulation
+  # game; Story Shelf, to write, read aloud and publish stories; and Purple
+  # Place, three games in one window.
+  lifepulse-atlas-game = pkgs.callPackage ./carol/lifepulse-atlas/package.nix { };
+  storyshelf-app = pkgs.callPackage ./carol/storyshelf/package.nix { };
+  purple-place-game = pkgs.callPackage ./carol/purple-place/package.nix { };
 
   # GitHub Notifier (github.com/chasecichorz/github-notifier), a helper
   # that runs in the background from login. For someone signed in to
@@ -692,6 +698,9 @@ in
     sona-media-center-app
     talking-maps-app
     sona-jukebox-app
+    # (Carol's programs are left out until she has given them a license;
+    # see carol/LICENSE-PENDING.txt. They are quick to make on each
+    # computer.)
     github-notifier-app
     open-road-trucker-game
     road-ready-game
@@ -742,6 +751,11 @@ in
     # Josh's audio games: Open Road Trucker and Road Ready.
     open-road-trucker-game
     road-ready-game
+    # Carol's programs (the carol folder): LifePulse Atlas and Purple Place
+    # in Games, Story Shelf in Office.
+    lifepulse-atlas-game
+    storyshelf-app
+    purple-place-game
     # Opening a Windows program in the file manager runs it with Wine.
     wine-open
     # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's

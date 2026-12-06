@@ -10,6 +10,22 @@ says.
 December 6, 2026
 ----------------
 
+- Three programs by Carol, a Sona user, come with Sona. Find them in the
+  Main Menu:
+  - LifePulse Atlas (Games): live a life anywhere in the world. Start as
+    a child, a teen or an adult, go to school, get a job, pass the DMV
+    tests, buy a car, date, marry and raise a family. Alt+1 to Alt+7
+    switch between its pages, and what happens is said aloud.
+  - Purple Place (Games): three games in one window. Memory Match (find
+    the pairs), Dress Up Shop (guess the secret pattern of four colors)
+    and Cupcake Corner (bake the cake the customer ordered). On its menu
+    press 1, 2 or 3 to start a game, Escape to come back, Q to quit.
+  - Story Shelf (Office): write stories, poems and novels, have them
+    read aloud in your own Sona voice, and publish them as a small
+    website. Control+H shares that website with the other computers on
+    your network until you press Control+H again or close Story Shelf;
+    it is never on by itself, and only your published works are shared.
+
 - Braille displays work. Before, Linda showed nothing on a braille
   display: BRLTTY, which drives the display, turned Linda away, and a
   Bluetooth display was never used at all. Now a USB display works as

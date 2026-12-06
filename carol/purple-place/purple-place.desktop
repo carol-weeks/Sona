@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Purple Place
+GenericName=Games for all ages
+Comment=Memory Match, Dress Up Shop and Cupcake Corner
+Exec=purple-place
+Icon=applications-games
+Terminal=false
+Categories=Game;KidsGame;
