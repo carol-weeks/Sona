@@ -252,6 +252,10 @@ hear, the computer seems dead.
   at all, open Sona Manager, Sound, and switch off "Ask which sound card
   to use when a new one is found". The button "Choose a sound card by
   listening" there starts it whenever you want.
+- If the one you chose is away when you log in (a USB headset that is
+  switched off) and you don't answer, the sound is on another output
+  only until yours returns. Switch the headset on, and the sound and
+  your screen reader go back to it by themselves.
 - At any time, Control+Alt+S goes to the next sound output and says its
   name through it. Press it until you hear speech.
 - Sona Manager's Sound category has the same outputs in a list, with

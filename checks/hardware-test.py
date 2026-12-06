@@ -259,6 +259,18 @@ s = computer(network=[(hw.BROADCOM, 0x43A0, "0000:03:00.0")])
 check("Broadcom wl card: Hardware offers the driver", "broadcom-wl" in found(s))
 s = computer(network=[(hw.BROADCOM, 0x43A0, "0000:03:00.0")], modules=["wl"])
 check("Broadcom wl card with the driver: nothing to fix", "broadcom-wl" not in found(s))
+s = computer(network=[(hw.BROADCOM, 0x4331, "0000:02:00.0")])
+check("Broadcom 4331 (2011 and 2012 Macs): counted as a wl card",
+      [c[2] for c in hw.wl_cards(s)] == ["0000:02:00.0"])
+check("Broadcom wl card, driver not running: installer writes nothing",
+      hw.hardware_json(s) == {})
+s = computer(network=[(hw.BROADCOM, 0x4331, "0000:02:00.0")], modules=["wl"])
+check("Broadcom wl card running on wl: installer keeps the driver",
+      hw.hardware_json(s) == {"broadcom-wl": True})
+# A 2015 MacBook Pro's card, which the free brcmfmac driver runs.
+s = computer(network=[(hw.BROADCOM, 0x43BA, "0000:03:00.0")], modules=["wl"])
+check("Broadcom 43602 (brcmfmac): not a wl card",
+      hw.wl_cards(s) == [] and hw.hardware_json(s) == {} and found(s) == {})
 s = computer(network=[(IN, 0x2725, "0000:03:00.0")])
 check("Intel Wi-Fi: nothing to fix", found(s) == {}, str(found(s)))
 
