@@ -37,6 +37,15 @@
     github-notifier.url = "github:chasecichorz/github-notifier";
     github-notifier.flake = false;
 
+    # Two audio games by Josh (jhdrummer3), from their own GitHub: Open
+    # Road Trucker (a talking truck driving game) and Road Ready (a
+    # driving test practice game that opens in Firefox). Each one's
+    # package.nix says how it is built.
+    open-road-trucker.url = "github:jhdrummer3/open-road-trucker";
+    open-road-trucker.flake = false;
+    road-ready.url = "github:jhdrummer3/road-ready";
+    road-ready.flake = false;
+
     # Home Manager looks after the settings in each person's home folder.
     # The release that goes with the NixOS release above. Home Manager's
     # main branch moves on to the next release and then warns that its
@@ -45,7 +54,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, github-notifier, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, github-notifier, open-road-trucker, road-ready, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -56,7 +65,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station github-notifier home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station github-notifier open-road-trucker road-ready home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -78,7 +87,7 @@
       };
       # What Sona's files are handed besides the usual: where Linda and
       # Sona's own programs come from.
-      sonaArgs = { inherit linda postroom station github-notifier; };
+      sonaArgs = { inherit linda postroom station github-notifier open-road-trucker road-ready; };
       # The files a Sona computer is made of. (The test in a virtual machine
       # further down is made of the same ones.)
       sonaModules = { name ? "sona", dir, users ? [ ], modules ? [ ], homeModules ? { } }:
@@ -142,7 +151,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station github-notifier;
+          inherit linda postroom station github-notifier open-road-trucker road-ready;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -274,6 +283,8 @@
           station = pkgs.sona-station;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
+          open-road-trucker = pkgs.callPackage "${open-road-trucker}/package.nix" { };
+          road-ready = pkgs.callPackage "${road-ready}/sona/package.nix" { };
           talking-maps = pkgs.callPackage ./talking-maps/package.nix { };
           # Sona's own parts that GitHub builds, signs and puts in the store
           # of ready-built parts, one link to each. ready-built.nix says

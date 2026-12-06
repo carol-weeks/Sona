@@ -139,6 +139,22 @@
         "type": "github"
       }
     },
+    "open-road-trucker": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796550487,
+        "narHash": "sha256-oNmwgLWjlTLIs1W+hHgCnSOMzCu5AFmHSlv/SWz9Rco=",
+        "owner": "jhdrummer3",
+        "repo": "open-road-trucker",
+        "rev": "61a8b673e883a0b1c6d8c0dcd8548d015f2dba1a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jhdrummer3",
+        "repo": "open-road-trucker",
+        "type": "github"
+      }
+    },
     "openevv": {
       "flake": false,
       "locked": {
@@ -172,13 +188,31 @@
         "type": "github"
       }
     },
+    "road-ready": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796546147,
+        "narHash": "sha256-0Ajo88UMUx+WiXsSUDQ0T0trpGR9e8lJXlc3xhcPYpE=",
+        "owner": "jhdrummer3",
+        "repo": "road-ready",
+        "rev": "0d3477301e11df378fecf328187c8f920c895fee",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jhdrummer3",
+        "repo": "road-ready",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "github-notifier": "github-notifier",
         "home-manager": "home-manager",
         "linda": "linda",
         "nixpkgs": "nixpkgs_2",
+        "open-road-trucker": "open-road-trucker",
         "postroom": "postroom",
+        "road-ready": "road-ready",
         "station": "station"
       }
     },

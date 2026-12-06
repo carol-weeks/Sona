@@ -36,6 +36,11 @@ December 6, 2026
   song, the volume, the sleep timer and the keyboard's music keys. This
   is new and has not yet been tried with a real Spotify account, so tell
   us if something goes wrong.
+- Two audio games by Josh, a Sona user, now come with Sona. They are in
+  the menu under Games.
+  - Open Road Trucker: haul cargo between ten towns, by ear.
+  - Road Ready: a car and truck driving game you play by ear. It opens
+    in Firefox.
 
 - Sona Media Center has three new places to find free sound, with no
   account needed.
