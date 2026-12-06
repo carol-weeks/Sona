@@ -179,11 +179,26 @@ def offer(keyring, at_login):
         d.destroy()
 
 
+def login_mode():
+    """automatic, talking or console (login-screen.nix writes it)."""
+    try:
+        with open("/etc/sona/login") as f:
+            return f.read().strip()
+    except OSError:
+        return "automatic"
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode not in ("login", "blank"):
         print(__doc__, file=sys.stderr)
         return 2
+    if mode == "login" and login_mode() != "automatic":
+        # A password was typed at the login screen, and it opened the
+        # keyring (and made it, the first time): nothing to do. This can be
+        # started anyway, because the entry is also in Sona Manager's own
+        # folder of startup entries.
+        return 0
     # If the keyring program goes away in the middle (it has been seen to
     # crash, see Keyring.__init__), the desktop starts it again when it is
     # next asked for. So a failure is tried again a few times, a little
