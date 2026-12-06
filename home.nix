@@ -264,6 +264,25 @@ in
       '';
     });
 
+  # Older Sona Manager versions linked each cloud account straight to the
+  # template's file in /nix/store. Once an update cleaned that file away,
+  # the account never started again. Point those links at Home Manager's
+  # copy of the template instead, which always follows the current one.
+  home.activation.cloudLinks = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    d="$HOME/.config/systemd/user"
+    for f in "$d"/sona-cloud@?*.service "$d"/default.target.wants/sona-cloud@?*.service; do
+      [ -L "$f" ] || continue
+      case "$(readlink "$f")" in
+        /nix/store/*-sona-cloud-.service/*) ;;
+        *) continue ;;
+      esac
+      run rm -f "$f"
+      case "$f" in
+        */default.target.wants/*) run ln -s "$d/sona-cloud@.service" "$f" ;;
+      esac
+    done
+  '';
+
   # Your speech-dispatcher choices from Sona Manager's Speech category sit
   # on top of the system's settings file, which says where this version's
   # speech engines are. After each update the personal file is rebuilt from

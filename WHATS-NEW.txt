@@ -10,6 +10,13 @@ says.
 December 5, 2026
 ----------------
 
+- Cloud Storage in Sona Manager: an account you add starts again. After
+  an update, cloud folders could stop appearing in your Cloud folder,
+  and adding an account (Dropbox, say) ended with "Couldn't show it as a
+  folder" right after you signed in. Accounts you already have are
+  fixed by this update and show up again at your next login; nothing
+  needs to be added again.
+
 - Sona has a desktop of its own now. MATE, the desktop Sona ran inside,
   is gone. After this update Sona Manager asks you to log out or
   restart; the new desktop starts when you log in again.

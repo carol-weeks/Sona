@@ -1764,11 +1764,37 @@ def cloud_unit(name):
     return f"sona-cloud@{name}.service"
 
 
+SYSTEMD_USER_DIR = os.path.expanduser("~/.config/systemd/user")
+
+
+def cloud_unlink(name):
+    """Take away the links that start an account at login. The one at the
+    top is left over from older Sona versions (see cloud_link)."""
+    for d in (SYSTEMD_USER_DIR, os.path.join(SYSTEMD_USER_DIR, "default.target.wants")):
+        try:
+            os.remove(os.path.join(d, cloud_unit(name)))
+        except OSError:
+            pass
+
+
+def cloud_link(name):
+    """Start an account at every login. "systemctl add-wants" isn't used:
+    it linked straight to the template's file in /nix/store, and after an
+    update cleaned that file away, the leftover link stopped the account
+    from starting ever again ("Failed to open ... No such file"). This
+    links to Home Manager's copy, which always points at the current one."""
+    cloud_unlink(name)
+    wants = os.path.join(SYSTEMD_USER_DIR, "default.target.wants")
+    os.makedirs(wants, exist_ok=True)
+    os.symlink(os.path.join(SYSTEMD_USER_DIR, "sona-cloud@.service"),
+               os.path.join(wants, cloud_unit(name)))
+    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+
+
 def cloud_show(name, log=print):
     """Show an account as a folder in ~/Cloud, from now on at every login."""
     unit = cloud_unit(name)
-    subprocess.run(["systemctl", "--user", "add-wants", "default.target", unit],
-                   capture_output=True, text=True)
+    cloud_link(name)
     r = subprocess.run(["systemctl", "--user", "start", unit], capture_output=True,
                        text=True)
     if r.returncode != 0:
@@ -1852,11 +1878,7 @@ def cloud_add(name, kind, settings, log=print):
 
 def cloud_remove(name):
     subprocess.run(["systemctl", "--user", "stop", cloud_unit(name)], capture_output=True)
-    try:
-        os.remove(os.path.expanduser("~/.config/systemd/user/default.target.wants/"
-                                     + cloud_unit(name)))
-    except OSError:
-        pass
+    cloud_unlink(name)
     subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
     subprocess.run(["rclone", "config", "delete", name], capture_output=True)
     try:
