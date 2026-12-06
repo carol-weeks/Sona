@@ -198,6 +198,9 @@ let
   # Sona Jukebox: a listening room shared by the computers in a home. Its
   # code is in the sona-jukebox folder.
   sona-jukebox-app = pkgs.callPackage ./sona-jukebox/package.nix { };
+  # Sona Studio: make songs from loops, by ear and with the keyboard (an
+  # early first version). Its code is in the sona-studio folder.
+  sona-studio-app = pkgs.callPackage ./sona-studio/package.nix { };
   # Carol's programs (the carol folder): LifePulse Atlas, a life simulation
   # game; Story Shelf, to write, read aloud and publish stories; and Purple
   # Desserts, three games in one window.
@@ -706,6 +709,7 @@ in
     sona-media-center-app
     talking-maps-app
     sona-jukebox-app
+    sona-studio-app
     # (Carol's programs are left out until she has given them a license;
     # see carol/LICENSE-PENDING.txt. They are quick to make on each
     # computer.)
@@ -754,6 +758,9 @@ in
     # Sona Jukebox: every computer at home plays the same queue together
     # (the sona-jukebox folder).
     sona-jukebox-app
+    # Sona Studio: copy a loop, go to a bar, paste; songs from loops that
+    # follow the song's tempo and key (the sona-studio folder).
+    sona-studio-app
     # GitHub Notifier, in the background, for people who use GitHub.
     github-notifier-app
     # Josh's audio games: Open Road Trucker and Road Ready.

@@ -429,6 +429,8 @@
             (lib.imap0 (i: p: { name = "${toString i}-${lib.getName p}"; path = p; })
               system.config.sona.readyBuilt);
           sona-jukebox = pkgs.callPackage ./sona-jukebox/package.nix { };
+          # Sona Studio, the music program (sona-studio/README.md).
+          sona-studio = pkgs.callPackage ./sona-studio/package.nix { };
           lifepulse-atlas = pkgs.callPackage ./carol/lifepulse-atlas/package.nix { };
           storyshelf = pkgs.callPackage ./carol/storyshelf/package.nix { };
           purple-desserts = pkgs.callPackage ./carol/purple-desserts/package.nix { };
@@ -486,6 +488,10 @@
               # Bandcamp purchases in FLAC, against a stand-in for
               # bandcamp.com and for the web browser (checks/bandcamp-test.py).
               python3 ${./checks/bandcamp-test.py} ${self}
+              # Sona Studio's loops and songs: paste, delete, undo, saving,
+              # and every loop in every key (checks/studio-test.py; the
+              # part with the sound engine is the "studio" check).
+              python3 ${./checks/studio-test.py} --model ${self}
               # Play an Address: only web addresses (checks/play-address-test.py).
               python3 ${./checks/play-address-test.py} ${self}
               # Apple Music search against a stand-in for Apple's search,
@@ -496,6 +502,19 @@
               # Firefox's remote control, against a stand-in Firefox
               # (checks/apple-web-test.py; needs Python's websockets).
               ${pkgs.python3.withPackages (ps: [ ps.websockets ])}/bin/python3 ${./checks/apple-web-test.py} ${self}
+              touch $out
+            '';
+          # Sona Studio with its real sound engine and Surge XT, and no sound
+          # card: songs made by pasting loops are rendered and each loop must
+          # start on its bar to the millisecond; every sound must be heard
+          # and not too loud; hearing a loop, playing, looping and stopping
+          # (checks/studio-test.py). Builds the engine, so it is not part of
+          # the quick checks GitHub runs on every pull request.
+          studio =
+            let studio = self.packages.x86_64-linux.sona-studio; in
+            pkgs.runCommand "sona-studio-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+              export HOME=$TMPDIR
+              python3 ${./checks/studio-test.py} ${studio} ${studio.passthru.surge-xt}
               touch $out
             '';
           # The installer's hardware detection, tried on made-up computers:

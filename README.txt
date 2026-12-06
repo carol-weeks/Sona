@@ -545,6 +545,50 @@ Menu under Sound and Video. F1 in it lists every key; the main ones:
   can't be had outside Spotify's own apps.
 
 
+Sona Studio: making music from loops
+------------------------------------
+
+An early first version, to try. Sona Studio makes songs the way Logic
+does with loops: hear loops, copy one, go to a bar of the song, paste it.
+It is in the Main Menu under Sound and Video. It comes with 50 loops
+made by Sona itself (drums, bass, keys and synths), played by the free
+Surge XT synthesizer and Sona's own drum kit. Every loop follows the
+song's tempo, and every loop but the drums follows its key, so loops
+always fit together. Loops with the same name at the start ("Pop
+chords", "Pop bass", "Pop pad") are made to be played together.
+
+Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages. F1
+lists every key. The main ones:
+
+- In Loops: Up and Down play each loop, at the song's tempo and key;
+  Space or Escape stops it. Control+C copies the loop.
+- In Song: Up and Down go through the tracks, each saying what it has at
+  the playhead. Left and Right move the playhead a bar and say the bar
+  number; Control+Left and Control+Right move it a beat. Home and End go
+  to the start and the end of the song.
+- Control+V pastes the copied loop at the playhead, on the track you are
+  on; when that track has another sound or is taken there, it goes on
+  another track, or a new one. Control+Shift+V asks how many times to
+  paste it, one after another. Control+G goes to a bar.
+- W says what is at the playhead on every track, for example "Bar 9:
+  Drum kit, Basic beat; Electric bass, Pop bass". T says the tempo, the
+  key and where you are.
+- Space plays from the playhead and stops. Square brackets mark where a
+  loop of bars starts and ends ([ at the first bar, ] at the last), and L
+  turns that loop on and off. M mutes a track, S plays it alone (solo).
+- Delete removes the loop at the playhead on the track; Control+Delete
+  removes the whole track. Control+Z undoes and says what it undid;
+  Control+Y does it again.
+- Minus and Plus change the tempo by 5; the Tempo and Key fields set
+  them exactly.
+- Control+S saves the song, Control+O opens one, Control+N starts a new
+  one, and Control+E makes a sound file (WAV) of the whole song. Songs
+  and sound files go in Music, Sona Studio.
+
+Not there yet: recording, playing notes on a keyboard, changing the
+sounds, other instruments, and effects.
+
+
 Station: radio broadcasting
 ---------------------------
 
