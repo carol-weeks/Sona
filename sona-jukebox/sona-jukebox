@@ -1456,6 +1456,9 @@ def run_gui(startup):
                 (None, None, None),
                 ("Play Selected _Next", self.selected_next, "<Control>n"),
                 ("_Take Selected Out", self.selected_remove, None),
+                # Alt+Up and Alt+Down in the queue, for the mouse.
+                ("Move Selected _Up", lambda: self.selected_move(-1), None),
+                ("Move Selected _Down", lambda: self.selected_move(1), None),
             ]))
             menubar.append(self.make_menu("_Play", accel, [
                 ("_Pause or Resume for Everyone", self.pause, "<Control>p"),
@@ -1518,6 +1521,9 @@ def run_gui(startup):
             self.stops = [self.queue_list, self.board_list, self.people_list, self.history]
 
             self.queue_list.connect("key-press-event", self.on_queue_key)
+            # A click only selects, so the Queue menu can be used on that
+            # song; a double click (like Enter) plays it next.
+            self.queue_list.set_activate_on_single_click(False)
             self.queue_list.connect("row-activated", lambda *_: self.selected_next())
             self.board_list.connect("row-activated", self.on_board_row)
             self.connect("key-press-event", self.on_key)
@@ -2028,6 +2034,11 @@ def run_gui(startup):
                 return True
             return False
 
+        def selected_move(self, by):
+            item = self.selected_item()
+            if item and self.in_room():
+                self.link.send({"type": "move", "id": item["id"], "by": by})
+
         def on_key(self, win, event):
             if Gdk.keyval_name(event.keyval) in ("Tab", "ISO_Left_Tab") \
                     and not event.state & Gdk.ModifierType.CONTROL_MASK:
@@ -2294,6 +2305,11 @@ def run_gui(startup):
             lab.set_xalign(0)
             entry = Gtk.Entry()
             lab.set_mnemonic_widget(entry)
+            # A magnifying glass that searches, for a mouse or an
+            # on-screen keyboard without Enter.
+            entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
+                                          "edit-find-symbolic")
+            entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Search")
             nxt = Gtk.CheckButton.new_with_mnemonic("Play it _next")
             rl = Gtk.Label.new_with_mnemonic("_Found (Enter adds it to the queue):")
             rl.set_xalign(0)
@@ -2315,7 +2331,7 @@ def run_gui(startup):
                     r = Gtk.ListBoxRow()
                     r.item = item
                     text = item["title"] + (f", {item['about']}" if item.get("about") else "")
-                    r.add(Gtk.Label(label=text, xalign=0))
+                    r.add(Gtk.Label(label=text, xalign=0, wrap=True))
                     results.add(r)
                 results.show_all()
                 self.say(said or f"{len(items)} found.", speak=True)
@@ -2348,6 +2364,7 @@ def run_gui(startup):
                     self.say("Opening...")
                     run(lambda _x: more(), None)
             entry.connect("activate", searched)
+            entry.connect("icon-press", lambda *_: searched(None))
             results.connect("row-activated", activated)
             d.show_all()
             d.run()

@@ -79,8 +79,9 @@ END = "@@sona-media-center-end@@"
 
 HELP = """Sona Media Center keyboard help
 
-Radio (iHeartRadio, TuneIn, Pandora), podcasts, YouTube, your music,
-audiobooks, films with audio description and CDs, in one window.
+Radio (iHeartRadio, TuneIn, Pandora, SiriusXM), podcasts, YouTube,
+Spotify, Bandcamp, your music, audiobooks, films with audio description
+and CDs, in one window.
 
 The window has a list of categories on the left and a page for each.
 Tab and Shift+Tab move around the page you are on.
@@ -92,8 +93,15 @@ Alt and a category's underlined letter goes straight to it:
   Alt+M Music Library, Alt+A Audiobooks, Alt+V Described Movies,
   Alt+J Films and Videos, Alt+G Recordings, Alt+Q Spotify, Alt+C CD, Alt+L Log.
   Alt+X LibriVox, Alt+W World Radio, Alt+R Internet Archive.
-  (Spotify is Alt+Q because every letter of its name is taken.)
+  Alt+Z SiriusXM, Alt+K Bandcamp.
+  (Spotify is Alt+Q, SiriusXM Alt+Z and Bandcamp Alt+K because every
+  letter of their names is taken.)
+  Apple Music and Convert Music have no Alt key, as every letter is
+  taken: choose them in the list of categories, or with Control+Page Down.
 F10: the menus.
+Control+O: play an address: a radio station's stream, or a YouTube,
+SoundCloud or other page whose sound can be played. Keep it in
+Favorites if you like.
 
 In a list of stations:
   Enter plays the selected station.
@@ -124,6 +132,8 @@ While something plays, from anywhere in the window:
   Control+P pauses and resumes.
   Control+S stops.
   Control+I says what is playing.
+  Control+Shift+C copies the address of what is playing, to send to
+  someone (a station's stream, a video, a Spotify song or an episode).
   Control+Up and Control+Down change the volume.
   Control+N: the next song (Pandora), or the next track or part.
   Control+B: back a track or part.
@@ -279,6 +289,60 @@ Spotify (Alt+Q):
   Control+P, Control+S, Control+N, Control+B, the volume, Control+I,
   Alt+Right and Alt+Left and the sleep timer work as for everything
   else. Sign out of Spotify removes the sign in from this computer.
+  Spotify plays at 320 kilobits a second, the best it lets players
+  other than its own apps have; Control+I says the quality of the song
+  playing. Spotify's lossless sound can't be had here: Spotify locks it
+  in a way other players are not allowed to unlock.
+
+A station that stops after playing for a while is connected again by
+itself (up to three times in five minutes), and an episode or a video
+whose connection is lost carries on from where it stopped, once.
+
+SiriusXM (Alt+Z):
+  Needs your own SiriusXM subscription that includes listening online.
+  Type your SiriusXM email address and password and press Sign in.
+  The channels are listed in a plain list: Up and Down arrows, and
+  Enter plays one. Type in Find a channel and press Enter to show only
+  the channels with those words or that number; Enter in the empty box
+  shows them all. What's on this channel says what the selected channel
+  is playing. Control+D adds a channel to Favorites. Each new song is
+  said as it starts. SiriusXM channels can't be recorded. SiriusXM has
+  no way in for other players, so this works the way its own web player
+  does, and may stop working when SiriusXM changes it; it then says so.
+
+Bandcamp (Alt+K):
+  Your Bandcamp purchases, downloaded in FLAC into your Music folder,
+  as the artist, then the album. Sign in at bandcamp.com in your web
+  browser first (Open Bandcamp's sign-in page), then choose the browser
+  and press Use my Bandcamp sign in from this browser. Enter on a
+  purchase downloads it, or plays it when it is here already. Download
+  all that aren't here yet fetches the rest, one after another. How far
+  is the download, and Stop downloading, as for Audio Vault.
+
+Apple Music:
+  Search Apple Music for songs, albums or artists (choose which in
+  Search for). Enter on a song plays it, and the songs after it follow;
+  Enter on an album or an artist opens it; Backspace goes back. Songs
+  play in Apple's own web player, in a Firefox window of Sona Media
+  Center's own, which opens the first time; Control+P, Control+N,
+  Control+B, Alt+Right and Left, Control+Up and Down and Control+I work
+  as for everything else. Press Sign in to Apple Music once, and sign in
+  with your Apple ID in the window that opens, to hear whole songs;
+  without it Apple plays 30 seconds of each. Show the Apple Music window
+  brings that window forward. Play preview plays the 30 seconds straight
+  away, without Apple's player. Copy link, or Control+C in the list,
+  copies the Apple Music address; Control+Shift+C copies the song
+  playing. Nothing from Apple Music is downloaded or saved.
+
+Convert Music:
+  Change your own music files to another kind: MP3, M4A, FLAC, Opus, Ogg
+  Vorbis or WAV. Add files, or a whole folder; Delete takes a file off
+  the list. Choose the kind, the quality, and whether the new files go
+  next to each file or in the Converted folder in your Music folder, then
+  press Convert. The files you have stay as they are, and the new ones
+  keep the song names. How far is it says which file it is on. Files
+  with copy protection (such as Apple Music subscription songs) can't be
+  converted, and are said to be so.
 
 Control+Q quits. The radio stops when the window closes."""
 
@@ -1564,6 +1628,8 @@ RECORD_KINDS = {"mp3": ".mp3", "aac": ".aac", "opus": ".opus", "vorbis": ".ogg",
 # What can't be recorded: only live radio can.
 NOT_RADIO = {"podcast", "youtube", "video", "audiobook", "described", "music", "cd",
              "recording", "pandora"}
+# Radio that may not be recorded: SiriusXM's terms don't allow it.
+NOT_RECORDED = {"siriusxm"}
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 PODCAST_KEEP = 5
 # For testing the window: a made-up station, at the address given, that
@@ -2830,6 +2896,11 @@ class Mpv:
         self.rate = float(speed)
         self.size = 0.0           # the file's length in bytes, and how far
         self.read = 0.0           # into it playing has got (see at_end)
+        # A live stream has no length of its own; for some (MP3 over plain
+        # http) mpv gives what has come so far, growing as it plays. Such a
+        # stream stopping isn't the end of anything (see the window's
+        # reconnect). Counted: a file's length is said once or twice.
+        self.lengths = 0
         self.on_event = on_event
         self.folder = temp_folder("player")
         self.path = os.path.join(self.folder, "mpv.sock")
@@ -2954,6 +3025,8 @@ class Mpv:
             self.rate = float(data)
             self.on_event(self, "speed", round(data, 2))
         elif name == "duration" and isinstance(data, (int, float)):
+            if float(data) != self.duration:
+                self.lengths += 1
             self.duration = float(data)
         elif name == "track-list" and data:
             self.on_event(self, "tracks", data)
@@ -3692,6 +3765,18 @@ def rb_url(station_id):
 
 
 SERVICES["radiobrowser"] = ("World Radio", rb_url)
+# A web address typed in Play an Address (Control+O): a station's stream,
+# or a page yt-dlp can play the sound of (YouTube, SoundCloud and so on).
+# Kept in Favorites like any station. (From StreamerBot's "u" command.)
+SERVICES["address"] = ("Web address", web_only)
+RECONNECT_AFTER = 15     # seconds a stream must have played to be connected again
+
+
+def address_name(url):
+    """A short name for a typed address: its site and the end of its path."""
+    u = urllib.parse.urlparse(url)
+    tail = urllib.parse.unquote(u.path.rstrip("/").rsplit("/", 1)[-1])
+    return f"{u.hostname or url}{', ' + tail if tail else ''}"
 
 
 # ----- downloading a book or a recording -----
@@ -4192,6 +4277,9 @@ SPOTIFY_MOST = 30        # search results of one kind
 SPOTIFY_TOKEN_KEEP = 30 * 60   # its tokens last an hour; a fresh one well before
 SPOTIFY_LIST_WAIT = 30   # seconds to wait for the names in an album or playlist
 SPOTIFY_START_WAIT = 25  # seconds for a song to start before saying it didn't
+SPOTIFY_BITRATE = 320    # kilobits a second: the best go-librespot may ask for
+# What go-librespot says a song is coded as, in words.
+SPOTIFY_CODECS = {"vorbis": "Ogg Vorbis", "mp3": "MP3", "aac": "AAC", "flac": "FLAC, lossless"}
 SPOTIFY_NO_PREMIUM = (
     "Spotify says this account doesn't have Spotify Premium. Sona Media Center can "
     "only play Spotify with Premium: Spotify lets the free kind of account play in "
@@ -4237,6 +4325,12 @@ def spotify_config(port, device):
             # everywhere else in Sona Media Center, instead of Spotify
             # choosing more songs by itself.
             "disable_autoplay: true\n"
+            # The best sound Spotify gives any player but its own apps:
+            # 320 kilobits a second (Premium's "Very high"). Where a song
+            # has no such copy, go-librespot takes the nearest one by
+            # itself. Lossless (FLAC) is not offered: Spotify locks it
+            # with a protection that open players are not allowed to undo.
+            f"bitrate: {SPOTIFY_BITRATE}\n"
             "credentials:\n"
             "  type: device_auth\n"
             "server:\n"
@@ -4282,6 +4376,21 @@ def spotify_trouble(text):
             said = ": ".join(m.group(1) for m in (msg, err) if m) or line
             return f"Spotify's player stopped: {said[:240]}", False
     return None, False
+
+
+def spotify_quality(track):
+    """How the song playing is coded, in words, from go-librespot's status
+    (its format, codec and bitrate), or "" when it doesn't say."""
+    if not isinstance(track, dict):
+        return ""
+    codec = SPOTIFY_CODECS.get(str(track.get("codec") or "").lower(), "")
+    rate = track.get("bitrate")
+    bits = []
+    if isinstance(rate, int) and rate > 0:
+        bits.append(f"{rate} kilobits a second")
+    if codec:
+        bits.append(codec)
+    return ", ".join(bits)
 
 
 def spotify_names(people):
@@ -4421,6 +4530,7 @@ class Librespot:
         self.expect = None        # the song that should start
         self.started_at = 0.0
         self.track = None         # the song playing, as last said
+        self.quality = ""         # how it is coded, in words (spotify_quality)
         self.tracks = None        # a search's songs, played one by one; or None
         self.index = 0
         self.quiet_until = 0.0    # a pause just sent isn't undone by an old status
@@ -4547,6 +4657,7 @@ class Librespot:
         if track:
             self.position = (track.get("position") or 0) / 1000
             self.duration = (track.get("duration") or 0) / 1000
+            self.quality = spotify_quality(track) or self.quality
         if not self.active:
             return
         uri = (track or {}).get("uri")
@@ -4589,6 +4700,7 @@ class Librespot:
                                   else None)
         self.started_at = time.monotonic()
         self.position = self.duration = 0.0
+        self.quality = ""
         self.use_output()
         body = {"uri": uri}
         if skip_to:
@@ -4793,6 +4905,1524 @@ class Librespot:
                 for x in answer.get("tracks") or [] if isinstance(x, dict) and x.get("uri")]
 
 
+# ---------- SiriusXM, with your own subscription ----------
+#
+# SiriusXM has no public way in for other players. What is used here is
+# what its own web player uses (api.edge-gateway.siriusxm.com), as worked
+# out by open-source players that do the same: sxm-player by yob15662
+# (Apache 2.0) and stream-providers by profullstack (MIT). No code of
+# theirs is copied; the addresses and the order of the steps are theirs to
+# thank for. SiriusXM can change any of it at any time, and then this part
+# says so in words and stops until Sona Media Center is updated.
+#
+# Signing in: this computer is registered once as a web player (a
+# "device"), then a session starts with your email address and password.
+# They are kept, with the session, in SIRIUSXM_ACCOUNT, which only you can
+# read (as the Pandora and Audio Vault sign ins are). The sound itself is
+# the HLS stream the web player gets: pieces of about ten seconds, locked
+# with a key that SiriusXM hands to a signed-in listener. mpv plays it
+# through a small go-between in this program, on this computer alone
+# (127.0.0.1, at an address with a secret in it), which fetches the
+# pieces and asks SiriusXM for the key with your session: only one
+# channel plays at a time, as on a radio.
+
+SIRIUSXM_ACCOUNT = os.path.join(CONFIG_DIR, "siriusxm.json")
+# For testing: the address that stands in for SiriusXM.
+SIRIUSXM_API = (os.environ.get("SONA_SIRIUSXM_API")
+                or "https://api.edge-gateway.siriusxm.com").rstrip("/")
+# Its gateway turns away requests that don't look like its web player.
+SIRIUSXM_BROWSER = ("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 "
+                    "Firefox/140.0")
+# The page of its web player that lists every channel, as it names it.
+SIRIUSXM_PAGE = "403ab6a5-d3c9-4c2a-a722-a94a6a5fd056"
+SIRIUSXM_CONTAINER = "3JoBfOCIwo6FmTpzM1S2H7"
+SIRIUSXM_CHANNEL_KINDS = ("channel-linear", "channel-xtra")
+SIRIUSXM_ASK_EVERY = 20     # seconds between asking what is on, while one plays
+SIRIUSXM_CHANGED = ("SiriusXM answered in a way Sona Media Center doesn't understand. "
+                    "SiriusXM may have changed its web player; Sona Media Center needs "
+                    "updating. Try again later.")
+
+
+class SiriusXMError(OSError):
+    """A problem with SiriusXM, in words a person can act on. (An OSError,
+    as FreeSourceError is, so that playing a channel says these words.)"""
+
+
+class SiriusXMSignIn(SiriusXMError):
+    """SiriusXM turned the email address and password away."""
+
+
+def sxm_state():
+    data = load_json(SIRIUSXM_ACCOUNT, {})
+    return data if isinstance(data, dict) else {}
+
+
+def sxm_account():
+    """(email address, password) saved for SiriusXM, or None."""
+    data = sxm_state()
+    if data.get("email") and data.get("password"):
+        return str(data["email"]), str(data["password"])
+    return None
+
+
+def sxm_save(data):
+    """Keep the SiriusXM sign in and session, readable only by you."""
+    av_private(SIRIUSXM_ACCOUNT + ".new")
+    with open(SIRIUSXM_ACCOUNT + ".new", "w") as f:
+        json.dump(data, f)
+        f.write("\n")
+    os.replace(SIRIUSXM_ACCOUNT + ".new", SIRIUSXM_ACCOUNT)
+
+
+def sxm_forget():
+    av_remove(SIRIUSXM_ACCOUNT)
+
+
+def sxm_text(texts, name):
+    t = (texts or {}).get(name) if isinstance(texts, dict) else None
+    if isinstance(t, dict):
+        return str(t.get("default") or t.get("short") or t.get("medium") or "").strip()
+    return str(t or "").strip()
+
+
+def sxm_channels(data):
+    """The channel list from SiriusXM's answer, as rows for the list, in
+    channel number order. Shows, episodes and the like are left out."""
+    sets = ((data or {}).get("container") or {}).get("sets") if isinstance(data, dict) else None
+    out, seen = [], set()
+    for block in sets or []:
+        for item in (block or {}).get("items") or []:
+            entity = (item or {}).get("entity") or {}
+            kind = entity.get("type") or "channel-linear"
+            if not entity.get("id") or kind not in SIRIUSXM_CHANNEL_KINDS:
+                continue
+            texts = entity.get("texts") or {}
+            name = sxm_text(texts, "title")
+            ident = f"{kind}:{entity['id']}"
+            if not name or ident in seen:
+                continue
+            seen.add(ident)
+            deco = item.get("decorations") or {}
+            n = deco.get("channelNumber")
+            bits = []
+            if isinstance(n, (int, float)):
+                bits.append(f"channel {int(n)}")
+            if deco.get("contentTypeLabel"):
+                bits.append(str(deco["contentTypeLabel"]))
+            about = sxm_text(texts, "description")
+            if about:
+                bits.append(about)
+            if deco.get("unentitled"):
+                bits.append("not in your plan")
+            out.append({"name": name, "about": ", ".join(bits), "service": "siriusxm",
+                        "id": ident, "number": int(n) if isinstance(n, (int, float)) else None})
+    out.sort(key=lambda c: (c["number"] is None, c["number"] or 0, c["name"].lower()))
+    return out
+
+
+def sxm_variant(text, base):
+    """The address of the best sound in an HLS master playlist (the most
+    bits a second), or None when text is already the playlist of pieces."""
+    lines = text.splitlines()
+    best, best_rate = None, -1
+    for i, line in enumerate(lines):
+        if not line.startswith("#EXT-X-STREAM-INF"):
+            continue
+        uri = next((u.strip() for u in lines[i + 1:] if u.strip() and not u.startswith("#")),
+                   None)
+        m = re.search(r"(?<![A-Z-])BANDWIDTH=(\d+)", line)
+        rate = int(m.group(1)) if m else 0
+        if uri and rate > best_rate:
+            best, best_rate = urllib.parse.urljoin(base, uri), rate
+    return best
+
+
+SIRIUSXM_GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+                           r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def sxm_rewrite(text, base, piece, key):
+    """The playlist of pieces with every address pointed at the go-between:
+    piece(absolute address) and key(key id) give the new addresses."""
+    out = []
+    for line in text.splitlines():
+        t = line.strip()
+        if t.startswith("#EXT-X-KEY"):
+            m = re.search(r'URI="([^"]+)"', t)
+            if m:
+                ids = SIRIUSXM_GUID.findall(m.group(1))
+                if not ids:
+                    raise SiriusXMError(SIRIUSXM_CHANGED)
+                t = t.replace(m.group(0), f'URI="{key(ids[-1])}"')
+            out.append(t)
+        elif t and not t.startswith("#"):
+            out.append(piece(urllib.parse.urljoin(base, t)))
+        else:
+            out.append(t)
+    return "\n".join(out) + "\n"
+
+
+def sxm_now(data, now=None):
+    """'Artist, Title' of what is on now, from SiriusXM's live update, or
+    None."""
+    items = (data or {}).get("items") if isinstance(data, dict) else None
+    now = time.time() if now is None else now
+
+    def when(text):
+        try:
+            text = str(text).replace("Z", "+00:00")
+            from datetime import datetime
+            return datetime.fromisoformat(text).timestamp()
+        except (TypeError, ValueError):
+            return None
+
+    current = None
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        start = when(it.get("startTime") or it.get("startTimestamp"))
+        end = when(it.get("endTime") or it.get("endTimestamp"))
+        if start is not None and start <= now and (end is None or now <= end + 1):
+            if current is None or start >= current[0]:
+                current = (start, it)
+    if current is None:
+        return None
+    it = current[1]
+    words = ", ".join(x for x in (str(it.get("artistName") or "").strip(),
+                                  str(it.get("name") or "").strip()) if x)
+    return words or None
+
+
+class SiriusXM:
+    """Talks to SiriusXM's web player gateway: sign in, the channels, a
+    channel's stream, its key and what is on. One at a time (a lock), so
+    two threads never sign in twice over."""
+
+    lock = threading.RLock()
+
+    def __init__(self):
+        self.state = sxm_state()
+
+    def call(self, method, path, body=None, bearer=None, query=None, timeout=20):
+        """(status, answer) from the gateway. An answer that isn't JSON is
+        given as text. A SiriusXMError if it can't be reached."""
+        url = f"{SIRIUSXM_API}/{path}"
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
+        headers = {"User-Agent": SIRIUSXM_BROWSER, "Accept": "application/json",
+                   "Origin": "https://www.siriusxm.com", "Referer": "https://www.siriusxm.com/",
+                   "x-sxm-platform": "browser", "x-sxm-tenant": "sxm",
+                   "x-sxm-clock": "[0,1]"}
+        data = None
+        if method != "GET":
+            data = json.dumps(body if body is not None else {}).encode()
+            headers["Content-Type"] = "application/json; charset=utf-8"
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                status, raw = r.status, r.read(5_000_000)
+        except urllib.error.HTTPError as e:
+            status, raw = e.code, e.read(200_000)
+        except (urllib.error.URLError, OSError):
+            raise SiriusXMError("SiriusXM couldn't be reached. Check the internet "
+                                "connection and try again.") from None
+        try:
+            return status, json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            return status, raw.decode("utf-8", "replace")
+
+    @staticmethod
+    def trouble(status, what):
+        """Words for an answer that isn't a success."""
+        if status in (401, 403):
+            return SiriusXMSignIn(f"SiriusXM wouldn't let this computer {what}. Sign out of "
+                                  "SiriusXM and sign in again.")
+        if status == 429:
+            return SiriusXMError("SiriusXM says too many requests came from here. Wait a "
+                                 "few minutes, then try again.")
+        if status >= 500:
+            return SiriusXMError(f"SiriusXM had a problem of its own (error {status}). "
+                                 "Try again in a few minutes.")
+        return SiriusXMError(f"SiriusXM answered with an error (number {status}) when "
+                             f"asked to {what}. " + SIRIUSXM_CHANGED.split(". ", 1)[1])
+
+    def session(self, answer):
+        s = answer.get("session") if isinstance(answer.get("session"), dict) else answer
+        token = s.get("accessToken") or s.get("access_token")
+        if not token:
+            raise SiriusXMError(SIRIUSXM_CHANGED)
+        return str(token), str(s.get("accessTokenExpiresAt") or "")
+
+    def sign_in(self, email, password):
+        """Start a session with the email address and password; they are
+        kept, with it, only when SiriusXM accepts them."""
+        with self.lock:
+            state = {k: v for k, v in sxm_state().items() if k in ("device", "grant")}
+            for attempt in (0, 1):
+                if not state.get("grant"):
+                    status, answer = self.call("POST", "device/v1/devices", {
+                        "devicePlatform": "web-desktop",
+                        "deviceAttributes": {"browser": {
+                            "browser": "Firefox", "browserVersion": "140.0",
+                            "userAgent": SIRIUSXM_BROWSER, "sdk": "web", "app": "web",
+                            "sdkVersion": "140.0", "appVersion": "140.0"}}})
+                    if status >= 300:
+                        raise self.trouble(status, "sign in")
+                    if not isinstance(answer, dict) or not answer.get("grant"):
+                        raise SiriusXMError(SIRIUSXM_CHANGED)
+                    state = {"device": answer.get("deviceId"), "grant": answer["grant"]}
+                    # Kept at once: a mistyped password mustn't mean
+                    # registering this computer again next time.
+                    sxm_save(dict(sxm_state(), **state))
+                status, answer = self.call("POST", "session/v1/sessions/anonymous",
+                                           bearer=state["grant"])
+                if status in (401, 403) and attempt == 0:
+                    # This computer's registration has run out: once more,
+                    # as a new one.
+                    state = {}
+                    continue
+                break
+            if status >= 300 or not isinstance(answer, dict):
+                raise self.trouble(status, "sign in")
+            anon, _ = self.session(answer)
+            status, answer = self.call("POST", "identity/v1/identities/authenticate/password",
+                                       {"handle": email, "password": password}, bearer=anon)
+            if status in (400, 401, 403, 404):
+                raise SiriusXMSignIn("SiriusXM did not accept that email address and "
+                                     "password. Use the ones you sign in to siriusxm.com "
+                                     "with.")
+            grant = answer.get("grant") if isinstance(answer, dict) else None
+            if status >= 300 or not grant:
+                raise self.trouble(status, "sign in") if status >= 300 else \
+                    SiriusXMError(SIRIUSXM_CHANGED)
+            status, answer = self.call("POST", "session/v1/sessions/authenticated",
+                                       bearer=grant)
+            if status >= 300 or not isinstance(answer, dict):
+                raise self.trouble(status, "sign in")
+            token, until = self.session(answer)
+            state.update({"email": email, "password": password, "token": token,
+                          "until": until, "at": time.time()})
+            sxm_save(state)
+            self.state = state
+
+    def token(self, fresh=False):
+        """A session that is good for some minutes yet, signing in again
+        with the saved email address and password when it has run out."""
+        with self.lock:
+            self.state = sxm_state()
+            until = 0.0
+            try:
+                from datetime import datetime
+                until = datetime.fromisoformat(
+                    str(self.state.get("until")).replace("Z", "+00:00")).timestamp()
+            except (TypeError, ValueError):
+                # Not said: SiriusXM's sessions have lasted some hours.
+                until = float(self.state.get("at") or 0) + 3600
+            if not fresh and self.state.get("token") and until - time.time() > 600:
+                return self.state["token"]
+            account = sxm_account()
+            if not account:
+                raise SiriusXMSignIn("Sign in to SiriusXM first.")
+            self.sign_in(*account)
+            return self.state["token"]
+
+    def api(self, method, path, body=None, query=None, what="answer"):
+        """A call with the session; signed in again once if SiriusXM says
+        it has run out."""
+        for attempt in (0, 1):
+            status, answer = self.call(method, path, body, self.token(fresh=attempt == 1),
+                                       query)
+            if status in (401, 403) and attempt == 0:
+                continue
+            if status >= 300:
+                raise self.trouble(status, what)
+            return answer
+        raise self.trouble(401, what)
+
+    def channels(self):
+        answer = self.api("GET", "relationship/v1/container/all-channels", query={
+            "containerId": SIRIUSXM_CONTAINER, "useCuratedContext": "false",
+            "entityType": "curated-grouping", "entityId": SIRIUSXM_PAGE,
+            "offset": "0", "size": "1000", "setStyle": "small_list"},
+            what="list the channels")
+        found = sxm_channels(answer)
+        if not found:
+            raise SiriusXMError(SIRIUSXM_CHANGED)
+        return found
+
+    def tune(self, ident):
+        """The address of a channel's stream (signed, and good for a while)."""
+        kind, _, channel = str(ident).partition(":")
+        if kind not in SIRIUSXM_CHANNEL_KINDS or not channel:
+            raise SiriusXMError("That isn't a SiriusXM channel.")
+        answer = self.api("POST", "playback/play/v1/tuneSource", {
+            "id": channel, "type": kind, "hlsVersion": "V3", "mtcVersion": "V2",
+            "manifestVariant": "WEB" if kind == "channel-linear" else "FULL",
+            "trackResumeSupported": False}, what="play that channel")
+        streams = answer.get("streams") if isinstance(answer, dict) else None
+        urls = (streams[0] or {}).get("urls") if streams else None
+        url = next((u.get("url") for u in urls or [] if isinstance(u, dict)
+                    and u.get("isPrimary") and u.get("url")), None) or next(
+            (u.get("url") for u in urls or [] if isinstance(u, dict) and u.get("url")), None)
+        if not url:
+            raise SiriusXMError("SiriusXM didn't offer that channel. It may not be in "
+                                "your plan.")
+        return str(url)
+
+    def key(self, key_id):
+        answer = self.api("GET", f"playback/key/v1/{urllib.parse.quote(key_id)}",
+                          what="unlock the channel")
+        raw = ""
+        if isinstance(answer, dict):
+            raw = str(answer.get("key") or answer.get("value") or "")
+        try:
+            import base64
+            key = base64.b64decode(raw + "=" * (-len(raw) % 4))
+        except ValueError:
+            key = b""
+        if len(key) != 16:
+            raise SiriusXMError(SIRIUSXM_CHANGED)
+        return key
+
+    def now_playing(self, ident):
+        """'Artist, Title' on a channel now, or None."""
+        channel = str(ident).partition(":")[2]
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        stamp = "%Y-%m-%dT%H:%M:%S.000Z"
+        answer = self.api("POST", "playback/play/v1/liveUpdate", {
+            "channelId": channel,
+            "startTimestamp": (now - timedelta(minutes=30)).strftime(stamp),
+            "endTimestamp": (now + timedelta(minutes=1)).strftime(stamp)},
+            what="say what is on")
+        return sxm_now(answer)
+
+
+def sxm_host_ok(url):
+    """Only SiriusXM's own addresses are fetched for mpv (or the stand-in's,
+    when testing)."""
+    u = urllib.parse.urlparse(url)
+    api = urllib.parse.urlparse(SIRIUSXM_API)
+    return ((u.scheme == "https" and (u.hostname or "").endswith(".siriusxm.com"))
+            or (u.scheme, u.netloc) == (api.scheme, api.netloc))
+
+
+class SiriusXMRelay:
+    """The go-between mpv plays SiriusXM through. Started once, when a
+    channel is first played; it lives as long as this program. Its
+    addresses carry a secret, so nothing else on this computer can use
+    your session through it."""
+
+    me = None
+
+    @classmethod
+    def get(cls):
+        with SiriusXM.lock:
+            if cls.me is None:
+                cls.me = cls()
+            return cls.me
+
+    def __init__(self):
+        import http.server
+        import secrets
+        self.secret = secrets.token_urlsafe(18)
+        self.playlist = None       # the playlist of pieces of the channel playing
+        self.keys = {}
+        relay = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                relay.answer(self)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_port}/{self.secret}"
+
+    def fetch(self, url, limit=20_000_000):
+        if not sxm_host_ok(url):
+            raise SiriusXMError(SIRIUSXM_CHANGED)
+        req = urllib.request.Request(url, headers={"User-Agent": SIRIUSXM_BROWSER})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.read(limit), r.geturl()
+
+    def tune(self, ident):
+        """Ask SiriusXM for the channel; the address mpv is to play."""
+        url = SiriusXM().tune(ident)
+        try:
+            text, where = self.fetch(url, 2_000_000)
+        except (urllib.error.URLError, OSError):
+            raise SiriusXMError("SiriusXM's stream couldn't be reached. Check the "
+                                "internet connection and try again.") from None
+        text = text.decode("utf-8", "replace")
+        if "#EXTM3U" not in text:
+            raise SiriusXMError(SIRIUSXM_CHANGED)
+        self.playlist = sxm_variant(text, where) or where
+        self.ident = ident
+        return f"{self.base}/live.m3u8?n={int(time.time())}"
+
+    def answer(self, req):
+        path, _, query = req.path.partition("?")
+        if not path.startswith(f"/{self.secret}/"):
+            req.send_error(404)
+            return
+        what = path[len(self.secret) + 2:]
+        try:
+            if what == "live.m3u8" and self.playlist:
+                text, where = self.fetch(self.playlist, 2_000_000)
+                body = sxm_rewrite(
+                    text.decode("utf-8", "replace"), where,
+                    lambda u: f"{self.base}/piece?u={urllib.parse.quote(u, safe='')}",
+                    lambda k: f"{self.base}/key/{k}").encode()
+                kind = "application/vnd.apple.mpegurl"
+            elif what.startswith("key/"):
+                key_id = what[4:]
+                if not SIRIUSXM_GUID.fullmatch(key_id):
+                    raise SiriusXMError("not a key")
+                if key_id not in self.keys:
+                    self.keys[key_id] = SiriusXM().key(key_id)
+                body, kind = self.keys[key_id], "application/octet-stream"
+            elif what == "piece":
+                url = urllib.parse.parse_qs(query).get("u", [""])[0]
+                body, _ = self.fetch(url)
+                kind = "application/octet-stream"
+            else:
+                req.send_error(404)
+                return
+        except (SiriusXMError, urllib.error.URLError, OSError, ValueError):
+            try:
+                req.send_error(502)
+            except OSError:
+                pass
+            return
+        try:
+            req.send_response(200)
+            req.send_header("Content-Type", kind)
+            req.send_header("Content-Length", str(len(body)))
+            req.send_header("Cache-Control", "no-store")
+            req.end_headers()
+            req.wfile.write(body)
+        except OSError:
+            pass    # mpv went away meanwhile
+
+
+def sxm_url(ident):
+    """For SERVICES: the address mpv plays a SiriusXM channel at."""
+    return SiriusXMRelay.get().tune(ident)
+
+
+SERVICES["siriusxm"] = ("SiriusXM", sxm_url)
+
+
+# ---------- Bandcamp: your purchases, in FLAC ----------
+#
+# Bandcamp lets everyone who bought music there download it again, as
+# often as they like, in FLAC and other formats. This lists your
+# collection and downloads a purchase into your Music folder, as Artist,
+# then the album, so the Music Library finds it.
+#
+# Signing in: Bandcamp's own sign-in page has a "prove you are a person"
+# test that a program can't pass, so you sign in to bandcamp.com in your
+# web browser, as usual, and Sona Media Center takes that sign in (the
+# "identity" cookie, and nothing else) from the browser. yt-dlp reads it,
+# as it does for "--cookies-from-browser". It is kept in BANDCAMP_ACCOUNT,
+# which only you can read. The same requests bandcamp.com's own pages make
+# are used, one at a time: your collection, a purchase's download page,
+# and the file. The way bandcampsync (by meeb, BSD licence) does it was the
+# guide; no code of it is copied.
+
+BANDCAMP_ACCOUNT = os.path.join(CONFIG_DIR, "bandcamp.json")
+# For testing: the address that stands in for bandcamp.com.
+BANDCAMP = (os.environ.get("SONA_BANDCAMP_URL") or "https://bandcamp.com").rstrip("/")
+BANDCAMP_MOST = 12 * 1024 ** 3     # the biggest download taken: 12 gigabytes
+# The formats asked for, best first: FLAC, and if a purchase has none, the
+# best MP3.
+BANDCAMP_FORMATS = [("flac", "FLAC"), ("mp3-320", "MP3"), ("mp3-v0", "MP3")]
+BANDCAMP_BROWSERS = [("brave", "Brave"), ("firefox", "Firefox"), ("chromium", "Chromium"),
+                     ("chrome", "Google Chrome"), ("vivaldi", "Vivaldi"),
+                     ("opera", "Opera"), ("edge", "Microsoft Edge")]
+BANDCAMP_CHANGED = ("Bandcamp answered in a way Sona Media Center doesn't understand. "
+                    "Bandcamp may have changed its website; Sona Media Center needs "
+                    "updating. Try again later.")
+BANDCAMP_KEEP = {".jpg", ".jpeg", ".png", ".pdf", ".txt"}   # kept beside the music
+
+
+class BandcampError(OSError):
+    """A problem with Bandcamp, in words a person can act on."""
+
+
+class BandcampSignIn(BandcampError):
+    """Bandcamp doesn't know who this is: sign in again."""
+
+
+class BandcampStopped(Exception):
+    pass
+
+
+def bc_account():
+    """{"identity", "name", "fan_id"} kept for Bandcamp, or None."""
+    data = load_json(BANDCAMP_ACCOUNT, {})
+    if isinstance(data, dict) and data.get("identity"):
+        return data
+    return None
+
+
+def bc_save(data):
+    av_private(BANDCAMP_ACCOUNT + ".new")
+    with open(BANDCAMP_ACCOUNT + ".new", "w") as f:
+        json.dump(data, f)
+        f.write("\n")
+    os.replace(BANDCAMP_ACCOUNT + ".new", BANDCAMP_ACCOUNT)
+
+
+def bc_forget():
+    av_remove(BANDCAMP_ACCOUNT)
+
+
+def bc_browser_identity(browser):
+    """Your Bandcamp sign in, from a web browser on this computer: the
+    value of bandcamp.com's "identity" cookie."""
+    try:
+        from yt_dlp.cookies import extract_cookies_from_browser
+    except ImportError:
+        raise BandcampError("yt-dlp isn't installed, so the sign in can't be taken from "
+                            "the web browser.") from None
+
+    class Quiet:
+        def debug(self, *a, **k):
+            pass
+        info = warning = error = debug
+
+        def progress_bar(self):
+            return None
+
+    try:
+        jar = extract_cookies_from_browser(browser, logger=Quiet())
+    except Exception as e:  # noqa: BLE001  (yt-dlp's own reasons, put in words)
+        name = dict(BANDCAMP_BROWSERS).get(browser, browser)
+        raise BandcampError(f"Sona Media Center couldn't read {name}'s sign ins. Is "
+                            f"{name} installed and used on this computer? ({str(e)[:160]})"
+                            ) from None
+    best = None
+    for c in jar:
+        domain = (c.domain or "").lstrip(".")
+        if c.name == "identity" and (domain == "bandcamp.com" or domain.endswith(".bandcamp.com")) \
+                and c.value:
+            if best is None or (c.expires or 0) > (best.expires or 0):
+                best = c
+    if best is None:
+        name = dict(BANDCAMP_BROWSERS).get(browser, browser)
+        raise BandcampSignIn(f"{name} isn't signed in to Bandcamp. Sign in at bandcamp.com "
+                             f"in {name} first, then try again.")
+    # Kept just as the browser has it: it is sent back the same way.
+    return best.value
+
+
+def bc_page_data(html_text, ident):
+    """The JSON a Bandcamp page carries in <div id=ident data-blob="...">."""
+    import html as htmllib
+    m = re.search(r'<div[^>]*\bid="' + re.escape(ident) + r'"[^>]*\bdata-blob="([^"]*)"',
+                  html_text) or re.search(
+        r'<div[^>]*\bdata-blob="([^"]*)"[^>]*\bid="' + re.escape(ident) + '"', html_text)
+    if not m:
+        return None
+    try:
+        return json.loads(htmllib.unescape(m.group(1)))
+    except ValueError:
+        return None
+
+
+def bc_item(x, redownload, have=None):
+    """One purchase as a row for the list, or None."""
+    if not isinstance(x, dict) or not x.get("item_title") or not x.get("band_name"):
+        return None
+    kind = "track" if x.get("tralbum_type") == "t" or x.get("item_type") == "track" else "album"
+    artist, title = str(x["band_name"]).strip(), str(x["item_title"]).strip()
+    url = (redownload or {}).get(f"{x.get('sale_item_type')}{x.get('sale_item_id')}")
+    about = f"{'song' if kind == 'track' else 'album'} by {artist}"
+    if not url:
+        about += ", no download (it may be a record, a tape or a CD only)"
+    elif have is not None and have(artist, title, kind):
+        about += ", on this computer"
+    return {"name": title, "about": about, "artist": artist, "title": title, "kind": kind,
+            "item_id": x.get("item_id"), "download": url}
+
+
+def bc_where(artist, title, kind, top=None):
+    """Where a purchase goes in the Music folder: Artist/Album, or, for a
+    song bought on its own, Artist/Singles."""
+    top = top or (music_dirs() or [os.path.expanduser("~/Music")])[0]
+    return os.path.join(top, safe_name(artist) or "Unknown artist",
+                        "Singles" if kind == "track" else (safe_name(title) or "Untitled"))
+
+
+def bc_have(artist, title, kind, top=None):
+    where = bc_where(artist, title, kind, top)
+    if kind == "track":
+        try:
+            return any(os.path.splitext(n)[0].lower().endswith(safe_name(title).lower())
+                       for n in os.listdir(where))
+        except OSError:
+            return False
+    return os.path.isdir(where)
+
+
+def bc_stat_url(url, body):
+    """Bandcamp's "is the file ready" answer: the address to fetch it from.
+    A plain "ok" means the one it has; otherwise it may name a fresh one."""
+    m = re.search(r'"download_url"\s*:\s*"([^"]+)"', body)
+    return m.group(1).replace("\\/", "/") if m else url
+
+
+class Bandcamp:
+    """bandcamp.com, as the signed-in you."""
+
+    def __init__(self, identity=None):
+        account = bc_account() or {}
+        self.identity = identity or account.get("identity")
+        if not self.identity:
+            raise BandcampSignIn("Sign in to Bandcamp first.")
+
+    def open(self, url, data=None, timeout=30):
+        if not url.startswith(("http://", "https://")):
+            url = BANDCAMP + url
+        u = urllib.parse.urlparse(url)
+        host = u.hostname or ""
+        mine = host == "bandcamp.com" or host.endswith(".bandcamp.com") or \
+            url.startswith(BANDCAMP + "/")
+        headers = {"User-Agent": AGENT, "Accept": "*/*"}
+        # The sign in goes to Bandcamp alone. (Downloads come from its own
+        # addresses too, such as p4.bcbits.com, which need no sign in.)
+        if mine:
+            headers["Cookie"] = "identity=" + re.sub(r"[;\r\n]", "", self.identity)
+        body = None
+        if data is not None:
+            body = json.dumps(data).encode()
+            headers["Content-Type"] = "application/json"
+        if u.scheme != "https" and not url.startswith(BANDCAMP + "/"):
+            raise BandcampError(BANDCAMP_CHANGED)
+        req = urllib.request.Request(url, data=body, headers=headers)
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise BandcampSignIn("Bandcamp no longer accepts this sign in. Sign in "
+                                     "again.") from None
+            if e.code == 429:
+                raise BandcampError("Bandcamp says too many requests came from here. "
+                                    "Wait a few minutes, then try again.") from None
+            raise BandcampError(f"Bandcamp answered with an error, number {e.code}. "
+                                "Try again later.") from None
+        except (urllib.error.URLError, OSError):
+            raise BandcampError("Bandcamp could not be reached. Check the internet "
+                                "connection and try again.") from None
+
+    def text(self, url, data=None):
+        with self.open(url, data) as r:
+            text = r.read(20_000_000).decode("utf-8", "replace")
+        if "Client Challenge" in text and "_fs-ch-" in text:
+            raise BandcampError("Bandcamp asked for a check that only a web browser can "
+                                "do. Try again in a while.")
+        return text
+
+    def json(self, url, data=None):
+        try:
+            answer = json.loads(self.text(url, data))
+        except ValueError:
+            raise BandcampError(BANDCAMP_CHANGED) from None
+        if not isinstance(answer, dict):
+            raise BandcampError(BANDCAMP_CHANGED)
+        if answer.get("error"):
+            if "logged in" in str(answer.get("error_message", "")).lower():
+                raise BandcampSignIn("Bandcamp doesn't know this sign in any more. Sign in "
+                                     "at bandcamp.com in your web browser, then use it "
+                                     "here again.")
+            raise BandcampError(f"Bandcamp said: {str(answer.get('error_message'))[:200]}")
+        return answer
+
+    def who(self):
+        """(fan id, name): who is signed in."""
+        answer = self.json("/api/fan/2/collection_summary")
+        summary = answer.get("collection_summary") or {}
+        fan = answer.get("fan_id") or summary.get("fan_id")
+        if not isinstance(fan, int):
+            raise BandcampError(BANDCAMP_CHANGED)
+        return fan, str(summary.get("username") or "")
+
+    def collection(self, fan_id, have=None, most=5000):
+        """Everything you bought, the newest first."""
+        out = []
+        token = f"{int(time.time())}::a::"
+        while len(out) < most:
+            answer = self.json("/api/fancollection/1/collection_items",
+                               {"fan_id": fan_id, "count": 100, "older_than_token": token})
+            items = answer.get("items") or []
+            redownload = answer.get("redownload_urls") or {}
+            for x in items:
+                row = bc_item(x, redownload, have)
+                if row:
+                    out.append(row)
+            last = items[-1].get("token") if items and isinstance(items[-1], dict) else None
+            if not items or not answer.get("more_available", True) or not last \
+                    or last == token:
+                break
+            token = last
+        return out
+
+    def file_url(self, item):
+        """(the address of the purchase's file, the format's name)."""
+        if not item.get("download"):
+            raise BandcampError("Bandcamp has no download for that one. It may be a "
+                                "record, a tape or a CD only.")
+        data = bc_page_data(self.text(item["download"]), "pagedata")
+        if not isinstance(data, dict) or not isinstance(data.get("digital_items"), list):
+            raise BandcampError(BANDCAMP_CHANGED)
+        digital = [d for d in data["digital_items"] if isinstance(d, dict)]
+        mine = next((d for d in digital if d.get("item_id") == item.get("item_id")),
+                    digital[0] if len(digital) == 1 else None)
+        downloads = (mine or {}).get("downloads")
+        if not isinstance(downloads, dict) or not downloads:
+            raise BandcampError("Bandcamp has no download for that one just now.")
+        for key, name in BANDCAMP_FORMATS:
+            if isinstance(downloads.get(key), dict) and downloads[key].get("url"):
+                url = str(downloads[key]["url"])
+                break
+        else:
+            raise BandcampError("Bandcamp offers that one only in formats Sona Media "
+                                "Center doesn't take.")
+        # Bandcamp first makes sure the file is ready ("statdownload").
+        stat = url.replace("/download/", "/statdownload/", 1)
+        if stat != url:
+            try:
+                url = bc_stat_url(url, self.text(stat + ("&" if "?" in stat else "?")
+                                                 + ".vrs=1"))
+            except BandcampSignIn:
+                raise
+            except BandcampError:
+                pass    # the address it gave is tried as it is
+        return url, name
+
+    def download(self, item, folder, progress, should_stop):
+        """Fetch the purchase into folder, under a hidden name: (where it
+        is, its file name, the format's name)."""
+        url, fmt = self.file_url(item)
+        with self.open(url, timeout=120) as reply:
+            kind = (reply.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if kind.startswith("text/html"):
+                raise BandcampError("Bandcamp sent a web page where the music should be. "
+                                    "Try again later.")
+            try:
+                total = int(reply.headers.get("Content-Length") or 0)
+            except ValueError:
+                total = 0
+            if total > BANDCAMP_MOST:
+                raise BandcampError("That download is bigger than Sona Media Center takes "
+                                    "(12 gigabytes).")
+            os.makedirs(folder, exist_ok=True)
+            if total and shutil.disk_usage(folder).free < total * 2 + 200 * 1024 ** 2:
+                raise BandcampError("There is not enough room on the disk for it.")
+            name = av_file_name(reply, kind, item.get("item_id") or "bandcamp")
+            part = os.path.join(folder, f".downloading-bandcamp-{item.get('item_id')}")
+            done = 0
+            try:
+                with open(part, "wb") as out:
+                    while True:
+                        if should_stop():
+                            raise BandcampStopped()
+                        chunk = reply.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        done += len(chunk)
+                        if done > BANDCAMP_MOST:
+                            raise BandcampError("That download is bigger than Sona Media "
+                                                "Center takes (12 gigabytes).")
+                        out.write(chunk)
+                        progress(done, total)
+                if total and done < total:
+                    raise BandcampError("The download broke off part way. Try again.")
+            except OSError as e:
+                av_remove(part)
+                if isinstance(e, BandcampError):
+                    raise
+                raise BandcampError(f"The download broke off: {e.strerror or e}. "
+                                    "Try again.") from None
+            except BaseException:
+                av_remove(part)
+                raise
+        return part, name, fmt
+
+
+def bc_keep(part, name, item, top=None):
+    """Put a finished download in the Music folder: a zip (an album)
+    unpacked into Artist/Album, a song on its own into Artist/Singles.
+    Returns the folder. A zip comes from the internet, so it is looked
+    through whole first: nothing in it may point outside its folder, only
+    music (and the cover and notes) is taken, and it may not unpack to
+    more than the disk has room for."""
+    import zipfile
+    dest = bc_where(item["artist"], item["title"], item["kind"], top)
+    try:
+        if zipfile.is_zipfile(part):
+            with zipfile.ZipFile(part) as archive:
+                members, total = [], 0
+                for info in archive.infolist():
+                    if info.is_dir():
+                        continue
+                    inner = info.filename.replace("\\", "/")
+                    if (inner.startswith("/") or re.match(r"^[A-Za-z]:", inner)
+                            or ".." in inner.split("/")):
+                        raise BandcampError("Bandcamp sent a zip file that is not safe "
+                                            "to open.")
+                    ending = os.path.splitext(inner)[1].lower()
+                    if ending not in AUDIO_TYPES and ending not in BANDCAMP_KEEP:
+                        continue
+                    total += info.file_size
+                    members.append(info)
+                if not any(os.path.splitext(i.filename)[1].lower() in AUDIO_TYPES
+                           for i in members):
+                    raise BandcampError("Bandcamp sent a zip file with no music in it.")
+                if total > BANDCAMP_MOST or total > shutil.disk_usage(
+                        os.path.dirname(part)).free:
+                    raise BandcampError("There is not enough room on the disk to unpack it.")
+                os.makedirs(dest, exist_ok=True)
+                made = []
+                try:
+                    for info in members:
+                        base = safe_name(os.path.basename(info.filename.replace("\\", "/")))
+                        target = os.path.join(dest, base)
+                        if os.path.lexists(target):
+                            os.remove(target)     # downloaded again: the new copy wins
+                        with archive.open(info) as source, open(target, "wb") as out:
+                            made.append(target)
+                            written = 0
+                            while True:
+                                chunk = source.read(1024 * 1024)
+                                if not chunk:
+                                    break
+                                written += len(chunk)
+                                if written > info.file_size + 1024 * 1024:
+                                    raise BandcampError("Bandcamp sent a zip file that is "
+                                                        "not safe to open.")
+                                out.write(chunk)
+                except BaseException:
+                    for path in made:
+                        av_remove(path)
+                    raise
+            return dest
+        ending = os.path.splitext(name)[1].lower()
+        if ending not in AUDIO_TYPES:
+            raise BandcampError("Bandcamp sent something that is neither music nor a zip "
+                                "file.")
+        os.makedirs(dest, exist_ok=True)
+        target = os.path.join(dest, safe_name(os.path.splitext(name)[0]) + ending)
+        os.replace(part, target)
+        return dest
+    except zipfile.BadZipFile:
+        raise BandcampError("Bandcamp sent a zip file that can't be opened.") from None
+    except BandcampError:
+        raise
+    except OSError as e:
+        raise BandcampError(f"It could not be put in the Music folder: "
+                            f"{e.strerror or e}.") from None
+    finally:
+        av_remove(part)
+
+
+# ---------- Apple Music: search, previews and links ----------
+#
+# Apple's public search (the iTunes Search API) finds songs, albums and
+# artists in the Apple Music catalogue. It needs no account. Each song has
+# a 30-second preview, which plays here, and an address on
+# music.apple.com, which opens in the web browser, where you sign in to
+# Apple Music to hear all of it. Sona Media Center doesn't download or
+# save anything from Apple Music.
+
+APPLE_URL = (os.environ.get("SONA_ITUNES_URL") or "https://itunes.apple.com").rstrip("/")
+APPLE_MOST = 50     # results of a search
+APPLE_KINDS = {"song": ("Songs", "song"), "album": ("Albums", "album"),
+               "artist": ("Artists", "musicArtist")}
+
+
+def apple_country():
+    """Apple's store for this computer's country (from LANG: en_GB is gb),
+    the United States's if it can't be told."""
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        m = re.match(r"[a-z]{2,3}_([A-Za-z]{2})\b", os.environ.get(name) or "")
+        if m:
+            return m.group(1).lower()
+    return "us"
+
+
+def apple_link(url):
+    """An Apple Music address, without the "uo" tracking part the search
+    adds; anything not on an Apple site is no address at all."""
+    try:
+        u = urllib.parse.urlsplit(str(url or ""))
+    except ValueError:
+        return ""
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not (host == "apple.com" or host.endswith(".apple.com")):
+        return ""
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(u.query) if k != "uo"]
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path,
+                                    urllib.parse.urlencode(query), ""))
+
+
+def apple_item(x, in_album=False):
+    """One search or lookup result as a row; None for what isn't a song,
+    an album or an artist (music videos, for one). in_album: the album's
+    name isn't said again on each of its songs."""
+    if not isinstance(x, dict):
+        return None
+    kind = x.get("wrapperType")
+    artist = free_text(x.get("artistName"))
+    if kind == "track" and x.get("kind") == "song":
+        title = free_text(x.get("trackName")) or "Untitled"
+        album = free_text(x.get("collectionName"))
+        about = [f"by {artist}" if artist else "",
+                 f"from {album}" if album and not in_album else "",
+                 how_long(int(x.get("trackTimeMillis") or 0) // 1000)
+                 if x.get("trackTimeMillis") else "",
+                 "explicit" if x.get("trackExplicitness") == "explicit" else ""]
+        preview = str(x.get("previewUrl") or "")
+        return {"kind": "song", "name": ", ".join([title] + [a for a in about if a]),
+                "title": title, "artist": artist, "id": str(x.get("trackId") or ""),
+                "link": apple_link(x.get("trackViewUrl")),
+                "preview": preview if preview.startswith("https://") else "",
+                "disc": number(x.get("discNumber")), "track": number(x.get("trackNumber"))}
+    if kind == "collection":
+        title = free_text(x.get("collectionName")) or "Untitled"
+        count = number(x.get("trackCount"))
+        year = str(x.get("releaseDate") or "")[:4]
+        about = [f"by {artist}" if artist else "",
+                 free_count(count, "song") if count else "", year if year.isdigit() else ""]
+        return {"kind": "album", "id": x.get("collectionId"), "folder": True,
+                "name": ", ".join([title] + [a for a in about if a]), "title": title,
+                "artist": artist, "link": apple_link(x.get("collectionViewUrl")),
+                "date": str(x.get("releaseDate") or "")}
+    if kind == "artist":
+        genre = free_text(x.get("primaryGenreName"))
+        return {"kind": "artist", "id": x.get("artistId"), "folder": True,
+                "name": artist + (f", {genre}" if genre else ""), "title": artist,
+                "link": apple_link(x.get("artistLinkUrl"))}
+    return None
+
+
+def apple_get(path, **params):
+    params.setdefault("country", apple_country())
+    data = free_json(f"{APPLE_URL}/{path}?{urllib.parse.urlencode(params)}", "Apple Music")
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        raise free_odd("Apple Music")
+    return data["results"]
+
+
+def apple_search(words, kind="song"):
+    found = apple_get("search", term=words, media="music", entity=APPLE_KINDS[kind][1],
+                      limit=APPLE_MOST)
+    return [i for i in map(apple_item, found) if i and i["kind"] == kind]
+
+
+def apple_album(ident):
+    """An album's songs, in order."""
+    found = [i for i in (apple_item(x, in_album=True)
+                         for x in apple_get("lookup", id=ident, entity="song", limit=200))
+             if i and i["kind"] == "song"]
+    return sorted(found, key=lambda i: (i["disc"], i["track"]))
+
+
+def apple_artist(ident):
+    """An artist's albums, newest first."""
+    found = [i for i in map(apple_item, apple_get("lookup", id=ident, entity="album", limit=200))
+             if i and i["kind"] == "album"]
+    return sorted(found, key=lambda i: i["date"], reverse=True)
+
+
+# ----- Apple Music, played by Apple's own web player -----
+#
+# Full songs from Apple Music are copy protected, so they can't be played
+# by mpv. Apple's web player (music.apple.com) plays them, in a web browser
+# that can play protected media: Firefox, with Widevine. Sona Media Center
+# opens music.apple.com in a Firefox window of its own (its own profile,
+# in APPLE_PROFILE, so your everyday Firefox isn't touched), where you sign
+# in to Apple Music once. It then tells Apple's player, through Firefox's
+# remote control (WebDriver BiDi, on 127.0.0.1 only), which songs to play,
+# and to pause, skip, seek and change the volume, and asks it what is
+# playing. Nothing is downloaded or saved. Without a sign in, Apple's
+# player plays only the previews.
+
+APPLE_PROFILE = os.path.join(CONFIG_DIR, "apple-music-firefox")
+APPLE_START = (os.environ.get("SONA_APPLE_WEB_URL") or "https://music.apple.com").rstrip("/")
+# Firefox's settings in that profile: protected media (Widevine) on,
+# playing without a click allowed, and the keyboard's music keys left to
+# Sona Media Center; no first-run pages.
+APPLE_FIREFOX_PREFS = {
+    "media.eme.enabled": True,
+    "media.gmp-widevinecdm.enabled": True,
+    "media.gmp-widevinecdm.visible": True,
+    "media.autoplay.default": 0,
+    "media.hardwaremediakeys.enabled": False,
+    "browser.shell.checkDefaultBrowser": False,
+    "browser.aboutwelcome.enabled": False,
+    "browser.startup.homepage_override.mstone": "ignore",
+    "datareporting.policy.dataSubmissionPolicyBypassNotification": True,
+    "browser.tabs.warnOnClose": False,
+    "browser.sessionstore.resume_from_crash": False,
+    # Apple's sign-in window is opened by the page when asked from here,
+    # not by a click, which Firefox would otherwise block.
+    "dom.disable_open_during_load": False,
+}
+# What Apple's player says it is doing (MusicKit's PlaybackStates).
+APPLE_PLAYING, APPLE_PAUSED, APPLE_STOPPED, APPLE_ENDED, APPLE_COMPLETED = 2, 3, 4, 5, 10
+APPLE_STATUS_JS = """(() => {
+  const k = window.MusicKit, m = k && k.getInstance && k.getInstance();
+  if (!m) return JSON.stringify({ready: false});
+  const i = m.nowPlayingItem;
+  return JSON.stringify({ready: true, auth: !!m.isAuthorized, state: m.playbackState,
+    position: m.currentPlaybackTime || 0, duration: m.currentPlaybackDuration || 0,
+    volume: m.volume, id: i ? String(i.id || "") : "", name: i ? i.title || "" : "",
+    artist: i ? i.artistName || "" : "", album: i ? i.albumName || "" : "",
+    index: m.nowPlayingItemIndex, count: m.queue ? m.queue.length : 0});
+})()"""
+
+
+def apple_prefs_text():
+    return "".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n"
+                   for k, v in APPLE_FIREFOX_PREFS.items())
+
+
+def apple_play_js(ids, index):
+    """Apple's player: play these songs (Apple Music catalogue numbers),
+    from ids[index]."""
+    ids = [str(i) for i in ids if str(i).isdigit()]
+    if not ids:
+        raise ValueError("no songs")
+    index = max(0, min(int(index), len(ids) - 1))
+    return ("(async () => { const m = MusicKit.getInstance();"
+            f" await m.setQueue({{songs: {json.dumps(ids)}}});"
+            f" if ({index}) await m.changeToMediaAtIndex({index});"
+            " await m.play(); return 'ok'; })()")
+
+
+def apple_song_link(ident, country=None):
+    return f"https://music.apple.com/{country or apple_country()}/song/{ident}" \
+        if str(ident).isdigit() else ""
+
+
+class AppleWebError(Exception):
+    pass
+
+
+class AppleWeb:
+    """music.apple.com in Firefox, driven through WebDriver BiDi.
+
+    on_event(self, kind, data) is called in the window's own loop with
+    ("ready", signed in) once Apple's player is there, ("signed_in", bool)
+    when that changes, ("song", row) when a new song starts, ("paused",
+    bool), ("finished", None) at the end of the songs asked for,
+    ("failed", words) when they didn't start, ("message", words) and
+    ("ended", words or None) when Firefox is gone.
+
+    position and duration are in seconds, and paused is kept, as the
+    window's other players keep them."""
+
+    def __init__(self, glib, on_event, program=None):
+        self.glib = glib
+        self.on_event = on_event
+        self.stopping = False
+        self.gone = False
+        self.ready = False
+        self.signed_in = None
+        self.paused = False
+        self.position = 0.0
+        self.duration = 0.0
+        self.active = False       # playing what the window asked for
+        self.seen = False         # ... and it has begun
+        self.song = None          # the song playing, as last said
+        self.index = 0
+        self.count = 0
+        self.ws = None
+        self.context = None
+        self.ids = 0
+        program = program or shutil.which("firefox")
+        if not program:
+            raise AppleWebError("Firefox isn't installed, and Apple Music plays in Firefox.")
+        os.makedirs(APPLE_PROFILE, mode=0o700, exist_ok=True)
+        os.chmod(APPLE_PROFILE, 0o700)
+        with open(os.path.join(APPLE_PROFILE, "user.js"), "w") as f:
+            f.write(apple_prefs_text())
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        parent = os.getpid()
+        self.proc = subprocess.Popen(
+            [program, "--no-remote", "--new-instance", "--profile", APPLE_PROFILE,
+             "--remote-debugging-port", str(self.port), "--new-window",
+             f"{APPLE_START}/{apple_country()}/home"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, preexec_fn=lambda: die_with_us(parent))
+        glib.child_watch_add(glib.PRIORITY_DEFAULT, self.proc.pid, self.exited)
+        self.jobs = queue.Queue()
+        threading.Thread(target=self.worker, daemon=True).start()
+
+    # --- talking to Firefox (the worker thread only) ---
+    def post(self, kind, data=None):
+        self.glib.idle_add(lambda: self.on_event(self, kind, data) and False)
+
+    def call(self, method, params, timeout=30):
+        self.ids += 1
+        ident = self.ids
+        self.ws.send(json.dumps({"id": ident, "method": method, "params": params}))
+        end = time.monotonic() + timeout
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise AppleWebError("Firefox didn't answer.")
+            msg = json.loads(self.ws.recv(timeout=left))
+            if msg.get("id") == ident:
+                if msg.get("type") == "error":
+                    raise AppleWebError(msg.get("message") or msg.get("error") or "error")
+                return msg.get("result") or {}
+
+    def run_js(self, expr, timeout=30):
+        """What expr gives in Apple's page (a string, a number or a
+        boolean), awaited if it is a promise."""
+        try:
+            res = self.call("script.evaluate", {"expression": expr, "awaitPromise": True,
+                                                "target": {"context": self.context}}, timeout)
+        except AppleWebError as e:
+            if "no such frame" in str(e).lower() or "context" in str(e).lower():
+                self.context = self.top_context()
+                res = self.call("script.evaluate", {"expression": expr, "awaitPromise": True,
+                                                    "target": {"context": self.context}}, timeout)
+            else:
+                raise
+        if res.get("type") == "exception":
+            raise AppleWebError((res.get("exceptionDetails") or {}).get("text") or "error")
+        return (res.get("result") or {}).get("value")
+
+    def top_context(self):
+        tree = self.call("browsingContext.getTree", {"maxDepth": 0})
+        contexts = tree.get("contexts") or []
+        for c in contexts:
+            if str(c.get("url", "")).startswith(APPLE_START):
+                return c["context"]
+        if not contexts:
+            raise AppleWebError("The Apple Music window is closed.")
+        return contexts[0]["context"]
+
+    def connect(self):
+        from websockets.sync.client import connect
+        end = time.monotonic() + 60
+        while True:
+            try:
+                self.ws = connect(f"ws://127.0.0.1:{self.port}/session", max_size=None,
+                                  open_timeout=5)
+                break
+            except (OSError, Exception) as e:  # noqa: BLE001  (not up yet)
+                if self.gone or time.monotonic() > end:
+                    raise AppleWebError("Firefox didn't start its remote control.") from e
+                time.sleep(0.5)
+        self.call("session.new", {"capabilities": {}})
+        self.context = self.top_context()
+        # Apple's page sets its player up a few seconds after it loads.
+        end = time.monotonic() + 90
+        while True:
+            st = json.loads(self.run_js(APPLE_STATUS_JS) or "{}")
+            if st.get("ready"):
+                return st
+            if time.monotonic() > end:
+                raise AppleWebError("Apple Music's web player didn't load. Check the "
+                                    "internet connection, and try again.")
+            time.sleep(1)
+
+    def worker(self):
+        try:
+            st = self.connect()
+        except Exception as e:  # noqa: BLE001  (said, not lost)
+            if not self.gone:
+                self.post("failed", str(e) if isinstance(e, AppleWebError)
+                          else f"Apple Music couldn't be reached: {plain_error(e)}")
+                self.quit()
+            return
+        self.ready = True
+        self.signed_in = bool(st.get("auth"))
+        self.post("ready", self.signed_in)
+        while not self.gone:
+            try:
+                job = self.jobs.get(timeout=1)
+            except queue.Empty:
+                job = "status"
+            if job is None:
+                break
+            try:
+                if job == "status":
+                    self.status_seen(json.loads(self.run_js(APPLE_STATUS_JS, 10) or "{}"))
+                elif job[0] == "activate":
+                    self.call("browsingContext.activate", {"context": self.context})
+                else:
+                    expr, problem = job
+                    try:
+                        self.run_js(expr)
+                    except AppleWebError as e:
+                        if problem:
+                            self.active = False
+                            self.post("failed", f"{problem} ({e})")
+            except Exception:  # noqa: BLE001  (Firefox closing; exited() says so)
+                if self.gone:
+                    break
+                time.sleep(1)
+        try:
+            self.call("session.end", {}, 5)
+            self.ws.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def status_seen(self, st):
+        if not st.get("ready"):
+            return
+        auth = bool(st.get("auth"))
+        if auth != self.signed_in:
+            self.signed_in = auth
+            self.post("signed_in", auth)
+        if not self.active:
+            return
+        state = st.get("state")
+        self.position = float(st.get("position") or 0)
+        self.duration = float(st.get("duration") or 0)
+        self.index, self.count = int(st.get("index") or 0), int(st.get("count") or 0)
+        if state == APPLE_PLAYING:
+            self.seen = True
+        if st.get("id") and st.get("id") != self.song and state == APPLE_PLAYING:
+            self.song = st["id"]
+            self.post("song", {"id": st["id"], "name": st.get("name") or "",
+                               "by": st.get("artist") or "", "album": st.get("album") or "",
+                               "index": self.index, "count": self.count})
+        paused = state == APPLE_PAUSED
+        if self.seen and paused != self.paused and state in (APPLE_PLAYING, APPLE_PAUSED):
+            self.paused = paused
+            self.post("paused", paused)
+        if self.seen and (state == APPLE_COMPLETED or (
+                state in (APPLE_ENDED, APPLE_STOPPED) and self.index + 1 >= self.count)):
+            self.active = False
+            self.post("finished", None)
+
+    def send(self, expr, problem=None):
+        self.jobs.put((expr, problem))
+
+    # --- what the window asks for ---
+    def play(self, ids, index=0):
+        self.active = True
+        self.seen = False
+        self.paused = False
+        self.song = None
+        self.position = self.duration = 0.0
+        self.send(apple_play_js(ids, index), "Apple Music wouldn't play that.")
+
+    def pause(self):
+        if not self.active:
+            return
+        self.paused = not self.paused
+        self.send("MusicKit.getInstance()." + ("pause()" if self.paused else "play()"))
+        self.on_event(self, "paused", self.paused)
+
+    def next_song(self):
+        if self.index + 1 >= self.count:
+            return "This is the last song."
+        self.send("MusicKit.getInstance().skipToNextItem()")
+        return None
+
+    def previous_song(self):
+        if self.position > 5 or self.index == 0:
+            self.send("MusicKit.getInstance().seekToTime(0)")
+            return "Start of the song."
+        self.send("MusicKit.getInstance().skipToPreviousItem()")
+        return None
+
+    def seek(self, secs):
+        self.send("(m => m.seekToTime(Math.max(0, (m.currentPlaybackTime || 0) + "
+                  f"{float(secs)})))(MusicKit.getInstance())")
+
+    def speed(self, step):
+        self.on_event(self, "message", "Apple Music can't play faster or slower.")
+
+    def volume(self, step):
+        self.send("(m => { m.volume = Math.min(1, Math.max(0, m.volume + "
+                  f"{float(step) / 100})); return 'ok'; }})(MusicKit.getInstance())")
+
+    def sign_in(self):
+        self.send("MusicKit.getInstance().authorize().then(() => 'ok')")
+
+    def show(self):
+        """Bring the Apple Music window to the front."""
+        self.jobs.put(("activate", None))
+
+    def sign_out(self):
+        self.send("MusicKit.getInstance().unauthorize().then(() => 'ok')")
+
+    def stop(self, now=False):
+        """Stop playing. now: close the Apple Music window (the window
+        closing)."""
+        self.active = False
+        if now:
+            self.quit()
+        elif not self.gone:
+            self.send("Promise.resolve(MusicKit.getInstance().stop()).then(() => 'ok')")
+
+    def quit(self):
+        self.stopping = True
+        self.jobs.put(None)
+        if self.proc.poll() is None:
+            try:
+                self.proc.terminate()
+            except OSError:
+                pass
+
+    def exited(self, pid, status):
+        self.gone = True
+        self.ready = False
+        self.jobs.put(None)
+        self.on_event(self, "ended", None if self.stopping else
+                      "The Apple Music window was closed.")
+
+
+# ---------- Convert Music: your own music files, to another kind ----------
+#
+# ffmpeg changes music files from one kind to another (FLAC to MP3, say),
+# keeping their names (tags) and, where the new kind can hold it, the
+# cover picture. Files locked with copy protection (DRM), such as songs
+# from an Apple Music subscription, can't be converted, and are said to
+# be so.
+
+CONVERT_FORMATS = {
+    "mp3": ("MP3: plays everywhere", ".mp3",
+            {"best": ["-b:a", "320k"], "good": ["-q:a", "2"], "small": ["-q:a", "5"]},
+            ["-c:a", "libmp3lame", "-id3v2_version", "3"]),
+    "m4a": ("M4A (AAC): for iPhones and other Apple things", ".m4a",
+            {"best": ["-b:a", "256k"], "good": ["-b:a", "192k"], "small": ["-b:a", "128k"]},
+            ["-c:a", "aac", "-movflags", "+faststart"]),
+    "flac": ("FLAC: nothing of the sound is lost, bigger files", ".flac", {},
+             ["-c:a", "flac", "-compression_level", "8"]),
+    "opus": ("Opus: small files, good quality", ".opus",
+             {"best": ["-b:a", "192k"], "good": ["-b:a", "128k"], "small": ["-b:a", "96k"]},
+             ["-c:a", "libopus"]),
+    "ogg": ("Ogg Vorbis", ".ogg",
+            {"best": ["-q:a", "8"], "good": ["-q:a", "5"], "small": ["-q:a", "3"]},
+            ["-c:a", "libvorbis"]),
+    "wav": ("WAV: not compressed, very big files", ".wav", {}, ["-c:a", "pcm_s16le"]),
+}
+CONVERT_QUALITIES = [("best", "Best quality, bigger files"), ("good", "Good quality"),
+                     ("small", "Smaller files")]
+# The kinds that can keep a file's cover picture.
+CONVERT_COVERS = {"mp3", "m4a", "flac"}
+# How a copy-protected file shows itself: its ending, or its sound's kind.
+CONVERT_LOCKED_ENDINGS = {".m4p", ".m4v"}
+CONVERT_LOCKED_TAGS = {"drms", "drmi", "enca", "encv", "p608"}
+
+
+class ConvertError(Exception):
+    pass
+
+
+def convert_where(path, base, fmt, top=None):
+    """Where path's converted copy goes: next to it, or with top, in top,
+    in the same folders below it as path is below base. A copy of the same
+    kind beside the file gets "(converted)" in its name."""
+    folder = os.path.dirname(path)
+    if top:
+        rel = os.path.relpath(folder, base)
+        folder = top if rel in (".", "") or rel.startswith("..") else os.path.join(top, rel)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    target = os.path.join(folder, stem + CONVERT_FORMATS[fmt][1])
+    if os.path.realpath(target) == os.path.realpath(path):
+        target = os.path.join(folder, f"{stem} (converted){CONVERT_FORMATS[fmt][1]}")
+    return target
+
+
+def convert_probe(path):
+    """What ffprobe finds in path: (the cover picture's stream, or None;
+    whether it is copy protected). ConvertError if it has no sound."""
+    if os.path.splitext(path)[1].lower() in CONVERT_LOCKED_ENDINGS:
+        raise ConvertError("it is copy protected, so it can't be converted")
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json",
+                              "--", path], capture_output=True, text=True, timeout=60,
+                             preexec_fn=die_with_us)
+        streams = json.loads(out.stdout or "{}").get("streams") or []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise ConvertError("it could not be read") from None
+    if any(str(s.get("codec_tag_string", "")).lower() in CONVERT_LOCKED_TAGS for s in streams):
+        raise ConvertError("it is copy protected, so it can't be converted")
+    if not any(s.get("codec_type") == "audio" for s in streams):
+        raise ConvertError("it has no sound in it" if out.returncode == 0
+                           else "it isn't a music file Sona Media Center can read")
+    cover = next((s.get("index") for s in streams if s.get("codec_type") == "video"
+                  and (s.get("disposition") or {}).get("attached_pic")), None)
+    return cover
+
+
+def convert_command(path, part, fmt, quality, cover=None):
+    _text, _ending, qualities, codec = CONVERT_FORMATS[fmt]
+    args = ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", path, "-map", "0:a:0"]
+    if cover is not None and fmt in CONVERT_COVERS:
+        args += ["-map", f"0:{int(cover)}", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
+    return args + ["-map_metadata", "0", *codec, *qualities.get(quality, []), "--", part]
+
+
+def convert_file(path, target, fmt, quality, should_stop=lambda: False):
+    """Convert one file. Returns False if it was stopped; ConvertError says
+    why it couldn't be done. What is half written never stays."""
+    if not shutil.which("ffmpeg"):
+        raise ConvertError("ffmpeg isn't installed")
+    cover = convert_probe(path)
+    folder = os.path.dirname(target)
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as e:
+        raise ConvertError(f"its folder could not be made: {e.strerror or e}") from None
+    part = os.path.join(folder, "." + os.path.basename(target) + ".part"
+                        + CONVERT_FORMATS[fmt][1])
+    try:
+        for attempt in (cover, None):
+            proc = subprocess.Popen(convert_command(path, part, fmt, quality, attempt),
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                    preexec_fn=die_with_us)
+            err = []
+            reader = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
+            reader.start()
+            while proc.poll() is None:
+                if should_stop():
+                    end_now(proc)
+                    return False
+                time.sleep(0.2)
+            reader.join(5)
+            if proc.returncode == 0:
+                os.replace(part, target)
+                return True
+            if attempt is None or cover is None:
+                break
+            # The cover picture is in a kind the new file can't hold: once
+            # more without it.
+        text = (err[0] if err else b"").decode(errors="replace").lower()
+        if any(w in text for w in ("drm", "encrypt", "decrypt")):
+            raise ConvertError("it is copy protected, so it can't be converted")
+        if "no space" in text:
+            raise ConvertError("the disk is full")
+        raise ConvertError("ffmpeg couldn't convert it")
+    except OSError as e:
+        raise ConvertError(f"it could not be saved: {e.strerror or e}") from None
+    finally:
+        if os.path.exists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+
+
 def nm(text):
     return text.replace("_", "")
 
@@ -4863,6 +6493,7 @@ def run_gui():
             self.yt_trail = []        # YouTube lists opened: (title, rows, is a search)
             self.yt_wanted = None     # the YouTube list being fetched
             self.yt_jobs = []         # YouTube downloads running
+            self.reconnects = {}      # a station connected again: when (reconnect)
             GLib.timeout_add_seconds(15, self.keep_position)
             self.page_of = {}
             self.cat_rows = {}
@@ -4884,6 +6515,7 @@ def run_gui():
             self.vlc_item.connect("toggled", self.on_use_vlc)
             menubar.append(self.make_menu("Me_dia", accel, [
                 ("_Play Selected", self.play_selected, None),
+                ("Play an Add_ress...", self.play_address, "<Control>o"),
                 ("_Add Selected Station to Favorites", self.favorite_selected, "<Control>d"),
                 (None, None, None),
                 (self.vlc_item, None, None),
@@ -4900,6 +6532,7 @@ def run_gui():
                 ("_Pause or Resume", self.pause, "<Control>p"),
                 ("_Stop", self.stop, "<Control>s"),
                 ("_What's Playing", self.whats_playing, "<Control>i"),
+                ("_Copy Its Address", self.copy_address, "<Control><Shift>c"),
                 ("Volume _Up", lambda: self.volume(5), "<Control>Up"),
                 ("Volume _Down", lambda: self.volume(-5), "<Control>Down"),
                 (None, None, None),
@@ -4945,12 +6578,15 @@ def run_gui():
             self.build_tunein()
             self.build_browse()
             self.build_pandora()
+            self.build_siriusxm()
             self.build_spotify()
+            self.build_bandcamp()
             self.build_podcasts()
             self.build_episodes()
             self.build_podsearch()
             self.build_youtube()
             self.build_library()
+            self.build_convert()
             self.build_audiobooks()
             self.build_described()
             self.build_videos()
@@ -5066,6 +6702,10 @@ def run_gui():
             lb = Gtk.ListBox()
             lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
             lb.get_accessible().set_name(name)
+            # A click (or a tap) only selects, so the buttons below can be
+            # used on that line; a double click does what Enter does.
+            # (Keys are not touched by this.)
+            lb.set_activate_on_single_click(False)
             lb.connect("row-activated", lambda w, row: self.activate_row(w, row))
             if on_key:
                 lb.connect("key-press-event", on_key)
@@ -5086,6 +6726,12 @@ def run_gui():
             entry = Gtk.Entry()
             entry.connect("activate", lambda w: on_enter())
             entry.get_accessible().set_name(name)
+            # A magnifying glass at the end of the box searches, for a
+            # mouse, or a finger whose on-screen keyboard has no Enter.
+            entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
+                                          "edit-find-symbolic")
+            entry.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Search")
+            entry.connect("icon-press", lambda w, pos, ev: on_enter())
             lab.set_mnemonic_widget(entry)
             box.pack_start(lab, False, False, 6)
             box.pack_start(entry, True, True, 0)
@@ -5108,11 +6754,18 @@ def run_gui():
             page.tab_stops = stops
             page.tab_id = tab_id
             page.tab_title = nm(title)
-            i = title.index("_")
-            page.tab_letter = title[i + 1].lower()
-            page.tab_markup = (GLib.markup_escape_text(title[:i]) + "<u>"
-                               + GLib.markup_escape_text(title[i + 1]) + "</u>"
-                               + GLib.markup_escape_text(title[i + 2:]))
+            if "_" not in title:
+                # Every letter is taken (Apple Music, Convert Music): the
+                # page is reached from the list of categories, or with
+                # Control+Page Down.
+                page.tab_letter = None
+                page.tab_markup = GLib.markup_escape_text(title)
+            else:
+                i = title.index("_")
+                page.tab_letter = title[i + 1].lower()
+                page.tab_markup = (GLib.markup_escape_text(title[:i]) + "<u>"
+                                   + GLib.markup_escape_text(title[i + 1]) + "</u>"
+                                   + GLib.markup_escape_text(title[i + 2:]))
             self.page_of[tab_id] = page
             self.tabs.add_named(page, tab_id)
 
@@ -5216,6 +6869,538 @@ def run_gui():
             page.on_show = self.pandora_shown
             page.show_all()
             self.pandora_layout()
+
+        # ----- SiriusXM -----
+        def build_siriusxm(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.sxm_all = []         # every channel, once SiriusXM has listed them
+            self.sxm_wanted = None    # the channel list being fetched
+            self.sxm_on = None        # the channel playing, while its songs are asked for
+            self.sxm_note = self.note(page, "")
+            self.sxm_signin = Gtk.Grid(column_spacing=6, row_spacing=4)
+            lab = Gtk.Label(label="Email address:", xalign=0)
+            self.sxm_user = Gtk.Entry()
+            self.sxm_user.get_accessible().set_name("SiriusXM email address")
+            lab.set_mnemonic_widget(self.sxm_user)
+            self.sxm_signin.attach(lab, 0, 0, 1, 1)
+            self.sxm_signin.attach(self.sxm_user, 1, 0, 1, 1)
+            lab = Gtk.Label(label="Password:", xalign=0)
+            self.sxm_pass = Gtk.Entry()
+            self.sxm_pass.set_visibility(False)
+            self.sxm_pass.get_accessible().set_name("SiriusXM password")
+            self.sxm_pass.connect("activate", lambda w: self.siriusxm_sign_in())
+            lab.set_mnemonic_widget(self.sxm_pass)
+            self.sxm_signin.attach(lab, 0, 1, 1, 1)
+            self.sxm_signin.attach(self.sxm_pass, 1, 1, 1, 1)
+            self.sxm_user.set_hexpand(True)
+            page.pack_start(self.sxm_signin, False, False, 0)
+            self.sxm_signin_btn = Gtk.Button.new_with_label("Sign in to SiriusXM")
+            self.sxm_signin_btn.connect("clicked", lambda w: self.siriusxm_sign_in())
+            page.pack_start(self.sxm_signin_btn, False, False, 0)
+            self.sxm_find = self.search_box(page, "Find a channel:", "Find a channel",
+                                            self.siriusxm_filter)
+            self.sxm_list = self.make_list("SiriusXM channels", "Signing in to SiriusXM.")
+            self.sxm_frame = self.titled("SiriusXM channels", self.sxm_list)
+            page.pack_start(self.sxm_frame, True, True, 0)
+            self.sxm_btns = self.buttons(page, [
+                ("Play", self.play_selected),
+                ("What's on this channel", self.siriusxm_whats_on),
+                ("Add to favorites", self.favorite_selected),
+                ("List the channels again", lambda: self.siriusxm_channels(speak=True))])
+            self.sxm_out = Gtk.Button.new_with_label("Sign out of SiriusXM")
+            self.sxm_out.connect("clicked", lambda w: self.siriusxm_sign_out())
+            page.pack_start(self.sxm_out, False, False, 0)
+            self.add_tab(page, "SiriusXM (_Z)",
+                         [self.sxm_user, self.sxm_pass, self.sxm_signin_btn, self.sxm_find,
+                          self.sxm_list] + self.sxm_btns + [self.sxm_out], "siriusxm")
+            page.search_widget = self.sxm_find
+            page.on_show = self.siriusxm_shown
+            page.show_all()
+            self.siriusxm_layout()
+
+        def siriusxm_layout(self):
+            account = sxm_account()
+            for w in (self.sxm_signin, self.sxm_signin_btn):
+                w.set_visible(account is None)
+            for w in [self.sxm_find.get_parent(), self.sxm_frame, self.sxm_out] + self.sxm_btns:
+                w.set_visible(account is not None)
+            if account is None:
+                text = ("SiriusXM needs your own SiriusXM subscription that includes "
+                        "listening online (the SiriusXM app). Type the email address and "
+                        "password you use on siriusxm.com, and press Sign in. They are kept "
+                        "on this computer, in a file only you can read. SiriusXM offers no "
+                        "way in for other players, so this uses the same way in as its own "
+                        "web player; if SiriusXM changes that, this page says so, and "
+                        "works again once Sona Media Center is updated.")
+            else:
+                text = (f"Signed in to SiriusXM as {account[0]}. Up and Down arrows go "
+                        "through the channels, and Enter plays one. Type in Find a channel "
+                        "and press Enter to show only the channels with those words or "
+                        "that number; Enter in the empty box shows them all again. Control+D "
+                        "adds a channel to Favorites. The name of each new song is said as "
+                        "it starts, and Control+I says it again. SiriusXM channels can't be "
+                        "recorded.")
+            self.sxm_note.set_text(text)
+
+        def siriusxm_shown(self):
+            self.siriusxm_layout()
+            if sxm_account() and not self.sxm_all and self.sxm_wanted is None:
+                self.siriusxm_channels()
+
+        def siriusxm_sign_in(self):
+            user = self.sxm_user.get_text().strip()
+            password = self.sxm_pass.get_text()
+            if not user or not password:
+                self.say("Type both your email address and your password.")
+                return
+            self.say("Signing in to SiriusXM.")
+            self.sxm_signin_btn.set_sensitive(False)
+
+            def work():
+                try:
+                    SiriusXM().sign_in(user, password)
+                    error = None
+                except SiriusXMError as e:
+                    error = str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    error = str(plain_error(e))
+                GLib.idle_add(done, error)
+
+            def done(error):
+                self.sxm_signin_btn.set_sensitive(True)
+                if error:
+                    self.say(error)
+                    self.sxm_pass.grab_focus()
+                    return False
+                self.sxm_pass.set_text("")
+                self.siriusxm_layout()
+                self.say("Signed in to SiriusXM. Listing the channels.")
+                self.sxm_list.want_focus = True
+                self.siriusxm_channels()
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def siriusxm_sign_out(self):
+            if isinstance(self.playing, dict) and self.playing.get("service") == "siriusxm":
+                self.stop(quiet=True)
+            sxm_forget()
+            self.sxm_all = []
+            self.fill(self.sxm_list, [], "Signing in to SiriusXM.")
+            self.siriusxm_layout()
+            self.say("Signed out of SiriusXM. Your email address and password are removed "
+                     "from this computer.")
+            self.sxm_user.grab_focus()
+
+        def siriusxm_channels(self, speak=False):
+            if not sxm_account():
+                self.say("Sign in to SiriusXM first.")
+                return
+            self.sxm_wanted = wanted = object()
+            if speak:
+                self.say("Asking SiriusXM for its channels.")
+            # Counted when they arrive if asked for, or just after signing in.
+            speak = speak or getattr(self.sxm_list, "want_focus", False)
+            self.fill(self.sxm_list, [], "Asking SiriusXM for its channels.")
+            self.sxm_list.want_focus = speak
+
+            def work():
+                try:
+                    found, error = SiriusXM().channels(), None
+                except SiriusXMError as e:
+                    found, error = [], e
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    found, error = [], plain_error(e)
+                GLib.idle_add(done, found, error)
+
+            def done(found, error):
+                if self.sxm_wanted is not wanted:
+                    return False
+                self.sxm_wanted = None
+                if error is not None:
+                    self.fill(self.sxm_list, [], "Couldn't list the channels.")
+                    self.say(str(error))
+                    if isinstance(error, SiriusXMSignIn):
+                        self.siriusxm_layout()
+                    return False
+                self.sxm_all = found
+                self.siriusxm_filter(quiet=not speak)
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def siriusxm_filter(self, quiet=False):
+            """Find a channel: only the channels whose name, number or
+            description has every word typed; all of them when it is empty."""
+            if not self.sxm_all:
+                if sxm_account() and self.sxm_wanted is None:
+                    self.sxm_list.want_focus = True
+                    self.siriusxm_channels(speak=True)
+                return
+            words = self.sxm_find.get_text().lower().split()
+            shown = [c for c in self.sxm_all
+                     if all(w in f"{c['name']} {c['about']}".lower()
+                            or (w.isdigit() and c.get("number") == int(w)) for w in words)]
+            self.sxm_list.want_focus = True
+            self.fill(self.sxm_list, shown, "No channel has those words. Empty the box and "
+                      "press Enter to see them all.")
+            self.sxm_frame.set_label("SiriusXM channels" + (f": {' '.join(words)}"
+                                                           if words else ""))
+            if not quiet:
+                self.say(f"{len(shown)} channel{'s' * (len(shown) != 1)}." if shown else
+                         "No channel has those words.")
+
+        def siriusxm_whats_on(self):
+            item = self.selected_on(self.sxm_list)
+            if item is None:
+                self.say("Select a channel first.")
+                return
+
+            def work():
+                try:
+                    said = SiriusXM().now_playing(item["id"])
+                    said = (f"On {item['name']}: {said}." if said else
+                            f"SiriusXM doesn't say what is on {item['name']} just now.")
+                except SiriusXMError as e:
+                    said = str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    said = f"Problem with SiriusXM: {plain_error(e)}"
+                GLib.idle_add(lambda: self.say(said) and False)
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def siriusxm_follow(self, station):
+            """While a SiriusXM channel plays, ask now and then what is on, so
+            each new song is said as it is for other stations (mpv can't
+            tell: the stream doesn't carry it)."""
+            player = self.player
+            self.sxm_on = player
+            asking = [False]
+
+            def tick():
+                if self.player is not player or self.sxm_on is not player:
+                    return False
+                if not asking[0]:
+                    asking[0] = True
+                    threading.Thread(target=work, daemon=True).start()
+                return True
+
+            def work():
+                try:
+                    said = SiriusXM().now_playing(station["id"])
+                except Exception:  # noqa: BLE001  (asked again later)
+                    said = None
+                GLib.idle_add(done, said)
+
+            def done(said):
+                asking[0] = False
+                if said and self.player is player and getattr(player, "title", None) != said:
+                    player.title = said
+                    self.on_mpv(player, "title", said)
+                return False
+
+            tick()
+            GLib.timeout_add_seconds(SIRIUSXM_ASK_EVERY, tick)
+
+        # ----- Bandcamp: your purchases -----
+        def build_bandcamp(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.bc_items = []        # your purchases, once listed
+            self.bc_wanted = None     # the list being fetched
+            self.bc_jobs = []         # downloads: {"name", "done", "total", "stopped", ...}
+            self.bc_note = self.note(page, "")
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Your web browser:")
+            self.bc_browser = Gtk.ComboBoxText()
+            for key, text in BANDCAMP_BROWSERS:
+                self.bc_browser.append(key, text)
+            self.bc_browser.set_active_id(self.prefs.get("bandcamp_browser", "brave"))
+            self.name_combo(self.bc_browser, "Your web browser")
+            lab.set_mnemonic_widget(self.bc_browser)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.bc_browser, False, False, 0)
+            page.pack_start(box, False, False, 0)
+            self.bc_browser_box = box
+            self.bc_signin_btns = self.buttons(page, [
+                ("Open Bandcamp's sign-in page", self.bandcamp_open_page),
+                ("Use my Bandcamp sign in from this browser", self.bandcamp_sign_in)])
+            self.bc_list = self.make_list("Your Bandcamp purchases",
+                                          "Asking Bandcamp for your purchases.")
+            self.bc_frame = self.titled("Your Bandcamp purchases", self.bc_list)
+            page.pack_start(self.bc_frame, True, True, 0)
+            self.bc_btns = self.buttons(page, [
+                ("Download, or play", self.bandcamp_enter),
+                ("Download all that aren't here yet", self.bandcamp_download_all),
+                ("How far is the download", self.bandcamp_progress),
+                ("Stop downloading", self.bandcamp_stop),
+                ("List them again", lambda: self.bandcamp_list(speak=True))])
+            self.bc_out = Gtk.Button.new_with_label("Sign out of Bandcamp")
+            self.bc_out.connect("clicked", lambda w: self.bandcamp_sign_out())
+            page.pack_start(self.bc_out, False, False, 0)
+            self.add_tab(page, "Bandcamp (_K)",
+                         [self.bc_browser] + self.bc_signin_btns + [self.bc_list]
+                         + self.bc_btns + [self.bc_out], "bandcamp")
+            page.on_show = self.bandcamp_shown
+            page.show_all()
+            self.bandcamp_layout()
+
+        def bandcamp_layout(self):
+            account = bc_account()
+            for w in [self.bc_browser_box] + self.bc_signin_btns:
+                w.set_visible(account is None)
+            for w in [self.bc_frame, self.bc_out] + self.bc_btns:
+                w.set_visible(account is not None)
+            if account is None:
+                text = ("Your Bandcamp purchases, to download in FLAC (the same quality as "
+                        "a CD, or better) into your Music folder. Bandcamp's own sign-in "
+                        "page has a test that only a person in a web browser can pass, so: "
+                        "sign in at bandcamp.com in your web browser as usual (Open "
+                        "Bandcamp's sign-in page opens it), then choose that browser here "
+                        "and press Use my Bandcamp sign in from this browser. Only "
+                        "Bandcamp's sign in is taken from the browser, and it is kept on "
+                        "this computer in a file only you can read.")
+            else:
+                who = account.get("name") or "you"
+                text = (f"Signed in to Bandcamp as {who}. Your purchases, the newest "
+                        "first. Enter downloads one in FLAC into your Music folder, as "
+                        "the artist, then the album; one that is on this computer already "
+                        "plays. Download all that aren't here yet fetches the rest, one "
+                        "after another. You are told when each one is done; How far is "
+                        "the download says where it has got to.")
+            self.bc_note.set_text(text)
+
+        def bandcamp_shown(self):
+            self.bandcamp_layout()
+            if bc_account() and not self.bc_items and self.bc_wanted is None:
+                self.bandcamp_list()
+
+        def bandcamp_open_page(self):
+            try:
+                Gio.AppInfo.launch_default_for_uri("https://bandcamp.com/login", None)
+                self.say("Bandcamp's sign-in page is opening in your web browser. Sign in "
+                         "there, then come back and press Use my Bandcamp sign in from "
+                         "this browser.")
+            except GLib.Error:
+                self.say("The web browser couldn't be opened. Go to bandcamp.com in your "
+                         "web browser and sign in there.")
+
+        def bandcamp_sign_in(self):
+            browser = self.bc_browser.get_active_id() or "brave"
+            name = dict(BANDCAMP_BROWSERS).get(browser, browser)
+            self.prefs["bandcamp_browser"] = browser
+            save_json(PREFS, self.prefs)
+            self.say(f"Taking the Bandcamp sign in from {name}.")
+            for b in self.bc_signin_btns:
+                b.set_sensitive(False)
+
+            def work():
+                try:
+                    identity = bc_browser_identity(browser)
+                    fan, who = Bandcamp(identity).who()
+                    bc_save({"identity": identity, "fan_id": fan, "name": who})
+                    error = None
+                except BandcampError as e:
+                    error = str(e)
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    error = f"Problem with Bandcamp: {plain_error(e)}"
+                GLib.idle_add(done, error)
+
+            def done(error):
+                for b in self.bc_signin_btns:
+                    b.set_sensitive(True)
+                if error:
+                    self.say(error)
+                    return False
+                self.bandcamp_layout()
+                self.say("Signed in to Bandcamp. Listing your purchases.")
+                self.bc_list.want_focus = True
+                self.bandcamp_list()
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def bandcamp_sign_out(self):
+            for job in self.bc_jobs:
+                job["stopped"] = True
+            bc_forget()
+            self.bc_items = []
+            self.fill(self.bc_list, [], "Asking Bandcamp for your purchases.")
+            self.bandcamp_layout()
+            self.say("Signed out of Bandcamp. Its sign in is removed from this computer; "
+                     "your web browser stays signed in.")
+            self.bc_browser.grab_focus()
+
+        def bandcamp_list(self, speak=False):
+            account = bc_account()
+            if not account:
+                self.say("Sign in to Bandcamp first.")
+                return
+            self.bc_wanted = wanted = object()
+            row = self.bc_list.get_selected_row()
+            keep = row.get_index() if row else 0
+            if speak or not self.bc_items:
+                self.fill(self.bc_list, [], "Asking Bandcamp for your purchases.")
+            if speak:
+                self.say("Asking Bandcamp for your purchases.")
+
+            def work():
+                try:
+                    found, error = Bandcamp().collection(account.get("fan_id"), bc_have), None
+                except BandcampError as e:
+                    found, error = [], e
+                except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                    found, error = [], plain_error(e)
+                GLib.idle_add(done, found, error)
+
+            def done(found, error):
+                if self.bc_wanted is not wanted:
+                    return False
+                self.bc_wanted = None
+                if error is not None:
+                    self.fill(self.bc_list, [], "Couldn't list your purchases.")
+                    self.say(str(error))
+                    if isinstance(error, BandcampSignIn):
+                        bc_forget()
+                        self.bandcamp_layout()
+                    return False
+                self.bc_items = found
+                self.fill(self.bc_list, found, "Nothing bought on Bandcamp yet, or none "
+                          "of it can be downloaded.")
+                if 0 < keep < len(found):
+                    self.bc_list.select_row(self.bc_list.get_row_at_index(keep))
+                if speak:
+                    self.say(f"{len(found)} purchase{'s' * (len(found) != 1)}.")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def bandcamp_enter(self):
+            item = self.selected_on(self.bc_list)
+            if item is None:
+                self.say("Select a purchase first.")
+                return
+            if bc_have(item["artist"], item["title"], item["kind"]):
+                folder = bc_where(item["artist"], item["title"], item["kind"])
+                files = sorted(audio_files(folder), key=natural)
+                if item["kind"] == "track":
+                    files = [f for f in files if os.path.splitext(os.path.basename(f))[0]
+                             .lower().endswith(safe_name(item["title"]).lower())]
+                if files:
+                    tags = scan_files(files)
+                    songs = [dict(tags[p], path=p) for p in files if p in tags]
+                    songs.sort(key=lambda s_: (s_["disc"], s_["track"], natural(s_["title"])))
+                    self.play_songs(songs, 0)
+                    return
+            self.bandcamp_download([item])
+
+        def bandcamp_download_all(self):
+            wanted = [i for i in self.bc_items if i.get("download")
+                      and not bc_have(i["artist"], i["title"], i["kind"])
+                      and not any(j["item"] is i and not j["finished"] for j in self.bc_jobs)]
+            if not wanted:
+                self.say("Everything you bought that can be downloaded is on this computer "
+                         "already." if self.bc_items else "Your purchases aren't listed yet.")
+                return
+            self.bandcamp_download(wanted)
+
+        def bandcamp_download(self, items):
+            items = [i for i in items if not any(j["item"] is i and not j["finished"]
+                                                 for j in self.bc_jobs)]
+            if not items:
+                self.say("That is downloading already.")
+                return
+            if not items[0].get("download"):
+                self.say("Bandcamp has no download for that one. It may be a record, a "
+                         "tape or a CD only.")
+                return
+            jobs = [{"item": i, "name": f"{i['title']} by {i['artist']}", "done": 0,
+                     "total": 0, "stopped": False, "finished": False} for i in items]
+            self.bc_jobs += jobs
+            if len(jobs) == 1:
+                self.say(f"Downloading {jobs[0]['name']}. You can carry on meanwhile. You "
+                         "are told when it is done.")
+            else:
+                self.say(f"Downloading {len(jobs)} purchases, one after another. You can "
+                         "carry on meanwhile.")
+
+            def work():
+                for job in jobs:
+                    if job["stopped"]:
+                        GLib.idle_add(done, job, None, "", None)
+                        continue
+                    item = job["item"]
+                    folder = (music_dirs() or [os.path.expanduser("~/Music")])[0]
+                    where, error, fmt = None, None, None
+
+                    def progress(d, t, job=job):
+                        job["done"], job["total"] = d, t
+                    try:
+                        os.makedirs(folder, exist_ok=True)
+                        part, name, fmt = Bandcamp().download(item, folder, progress,
+                                                              lambda job=job: job["stopped"])
+                        where = bc_keep(part, name, item, folder)
+                    except BandcampStopped:
+                        error = ""
+                    except BandcampError as e:
+                        error = str(e)
+                    except Exception as e:  # noqa: BLE001  (any surprise is said, not lost)
+                        error = str(plain_error(e))
+                    GLib.idle_add(done, job, where, error, fmt)
+                    if error and "sign in" in error.lower():
+                        for rest in jobs:
+                            rest["stopped"] = True
+
+            def done(job, where, error, fmt):
+                job["finished"] = True
+                if job in self.bc_jobs:
+                    self.bc_jobs.remove(job)
+                if where:
+                    self.library = None     # the Music Library looks again
+                    self.say(f"Downloaded {job['name']}" + (f", in {fmt}" if fmt != "FLAC"
+                                                            else "") + ". It is in your Music "
+                             "folder.")
+                    for row in self.bc_list.get_children():
+                        it = getattr(row, "item", None)
+                        if it is job["item"] and ", on this computer" not in it["about"]:
+                            it["about"] += ", on this computer"
+                            text = f"{it['name']}, {it['about']}"
+                            row.get_child().set_text(text)
+                            row.get_accessible().set_name(text)
+                elif error == "":
+                    if job is jobs[-1] or not any(not j["stopped"] for j in jobs):
+                        self.say("Stopped downloading from Bandcamp.")
+                else:
+                    self.say(f"Couldn't download {job['name']}: {error}")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def bandcamp_progress(self):
+            jobs = [j for j in self.bc_jobs if not j["finished"]]
+            if not jobs:
+                self.say("Nothing is downloading from Bandcamp.")
+                return
+            now = [j for j in jobs if j["done"]] or jobs[:1]
+            said = []
+            for j in now:
+                mb = j["done"] // (1024 * 1024)
+                if j["total"]:
+                    said.append(f"{j['name']}: {j['done'] * 100 // j['total']} percent, "
+                                f"{mb} of {j['total'] // (1024 * 1024)} megabytes")
+                else:
+                    said.append(f"{j['name']}: {mb} megabytes so far")
+            waiting = len(jobs) - len(now)
+            if waiting:
+                said.append(f"{waiting} more waiting")
+            self.say(". ".join(said) + ".")
+
+        def bandcamp_stop(self):
+            jobs = [j for j in self.bc_jobs if not j["finished"] and not j["stopped"]]
+            if not jobs:
+                self.say("Nothing is downloading from Bandcamp.")
+                return
+            for job in jobs:
+                job["stopped"] = True
 
         # ----- Spotify, through go-librespot -----
         def build_spotify(self):
@@ -5328,7 +7513,9 @@ def run_gui():
                         "follow. Enter on a song plays it and the songs after it; Enter "
                         "on an album, an artist or a playlist opens it, and Backspace "
                         "goes back. Play all of it plays the selected album or playlist "
-                        "from the start.")
+                        "from the start. Songs play at 320 kilobits a second, the best "
+                        "Spotify gives players other than its own apps; Control+I says "
+                        "the quality of the one playing.")
                 if self.spotify is not None and not self.spotify.ready:
                     text += " Connecting to Spotify."
             for w, visible in show.items():
@@ -5824,7 +8011,11 @@ def run_gui():
                     "youtube": self.yt_list, "music": self.lib_list, "audiobooks": self.ab_list,
                     "described": self.dm_list, "continue": self.cl_list,
                     "videos": self.vid_list, "cd": self.cd_list,
-                    "recordings": self.rec_list, "spotify": self.sp_list}.get(self.current_id())
+                    "recordings": self.rec_list, "spotify": self.sp_list,
+                    "siriusxm": getattr(self, "sxm_list", None),
+                    "bandcamp": getattr(self, "bc_list", None),
+                    "applemusic": getattr(self, "am_list", None),
+                    "convert": getattr(self, "cv_list", None)}.get(self.current_id())
 
         def selected_item(self):
             lb = self.page_list()
@@ -5958,7 +8149,8 @@ def run_gui():
                 self.say("Podcasts aren't kept in Favorites. Subscribe to them instead.")
                 return
             if self.current_id() in ("music", "audiobooks", "described", "continue", "videos",
-                                     "cd", "youtube", "librivox", "archive", "spotify"):
+                                     "cd", "youtube", "librivox", "archive", "spotify",
+                                     "bandcamp"):
                 self.say("Favorites are for radio stations.")
                 return
             item = self.selected_item()
@@ -6025,8 +8217,10 @@ def run_gui():
                     self.pandora_play(row.get_index())
                 return
             page = self.current_id()
-            if page in ("worldradio", "librivox", "archive"):
+            if page in ("worldradio", "librivox", "archive", "applemusic"):
                 return self.free_enter(page)
+            if page == "convert":
+                return self.convert_start()
             if page == "podcasts":
                 self.podcast_open()
                 return
@@ -6060,6 +8254,8 @@ def run_gui():
                 return
             if page == "spotify":
                 return self.spotify_enter()
+            if page == "bandcamp":
+                return self.bandcamp_enter()
             item = self.selected_item()
             if item is None:
                 self.say("Select a station first.")
@@ -6104,6 +8300,8 @@ def run_gui():
                     self.stop(quiet=True)
                     self.start_player(url, station["name"], dict(station))
                     self.status.set_text(f"Playing {station['name']} on {name}.")
+                    if station["service"] == "siriusxm":
+                        self.siriusxm_follow(station)
                 return False
 
             threading.Thread(target=work, daemon=True).start()
@@ -6140,12 +8338,21 @@ def run_gui():
                                speed=self.rate)
             self.player.retry = None if use_vlc or mpv_only else (
                 source, title, playing, start, extra)
+            # For carrying on after a lost connection (on_mpv).
+            self.player.again = (source, title, playing, extra, vlc)
 
         def on_mpv(self, player, kind, data):
             if kind == "paused" and player is self.player:
                 self.is_paused = bool(data)     # for the keyboard's music keys
             if kind == "finished":
                 if player is self.player:
+                    if self.growing(player) and (self.playing or {}).get("service") in SERVICES:
+                        # A station that broke off: it has no end.
+                        if not self.reconnect(player):
+                            self.on_mpv(player, "ended", "It stopped playing. The station "
+                                        "may be off the air, or the internet connection "
+                                        "was lost.")
+                        return
                     self.finished(self.playing)
                 return
             if kind == "ended":
@@ -6163,6 +8370,8 @@ def run_gui():
                     self.start_player(source, title, playing, start, extra, vlc=True)
                     return
                 service = (self.playing or {}).get("service")
+                if data and self.reconnect(player):
+                    return
                 if data and service == "youtube" and not player.duration:
                     data = ("YouTube wouldn't play it. It may be private, for adults "
                             "only, or not there any more.")
@@ -6258,6 +8467,8 @@ def run_gui():
                 about = self.playing.get("about") or self.playing.get("podcast") or ""
                 if len(self.queue) > 1:
                     about += f"{', ' if about else ''}{self.queue_word()} {self.qpos + 1} of {len(self.queue)}"
+                if isinstance(self.player, Librespot) and self.player.quality:
+                    about += f"{', ' if about else ''}sound {self.player.quality}"
                 self.say(f"{self.playing['name']}, {where}" + (f", {about}." if about else ".")
                          + self.sleep_left())
             elif self.now:
@@ -6265,6 +8476,155 @@ def run_gui():
             else:
                 self.say(f"{self.playing['name']}. It hasn't said the song yet."
                          + self.sleep_left())
+
+        # ----- ideas from StreamerBot (by kcrpine), for one person at a desk -----
+        def reconnect(self, player):
+            """A stream that had been playing and broke off is connected
+            again by itself: a station up to three times in five minutes, an
+            episode or a video once, from a little before where it stopped.
+            (StreamerBot does this for its listeners.) True when it is being
+            done; on_mpv says the stop as before otherwise."""
+            again = getattr(player, "again", None)
+            playing = self.playing or {}
+            url = str(getattr(player, "url", ""))
+            started = getattr(player, "started", None)
+            if again is None or started is None or \
+                    time.monotonic() - started < RECONNECT_AFTER:
+                return False    # it never really played: nothing to go back to
+            now = time.monotonic()
+            if playing.get("service") in SERVICES and (
+                    not player.duration or self.growing(player)):
+                key = (playing.get("service"), playing.get("id"))
+                tries = [t for t in self.reconnects.get(key, []) if now - t < 300]
+                if len(tries) >= 3:
+                    return False
+                self.reconnects = {key: tries + [now]}
+                station = {k: playing[k] for k in ("service", "id", "name") if k in playing}
+                self.say(f"Lost {station.get('name') or 'the station'}.")
+
+                def go():
+                    if self.player is player:     # not stopped, nothing else started
+                        self.play(station)
+                    return False
+                GLib.timeout_add_seconds(2, go)
+                return True
+            if (player.duration and url.startswith(("http://", "https://"))
+                    and not playing.get("reconnected")):
+                source, title, first, extra, vlc = again
+                where = max(0.0, player.position - 5)
+                carry = dict(first, reconnected=True)
+                self.say(f"The connection was lost. Carrying on from {how_long(where)}.")
+
+                def go_on():
+                    if self.player is player:
+                        self.start_player(source, title, carry, start=where, extra=extra,
+                                          vlc=vlc)
+                    return False
+                GLib.timeout_add_seconds(2, go_on)
+                return True
+            return False
+
+        def growing(self, player):
+            """Whether the length mpv gave kept growing as it played: a live
+            stream, not a file."""
+            return getattr(player, "lengths", 0) >= 5
+
+        def play_address(self):
+            """Control+O: play a web address: a station's stream, or a page
+            yt-dlp can play the sound of. It can be kept in Favorites."""
+            d = Gtk.Dialog(title="Play an address", transient_for=self, modal=True)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Play", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            box = d.get_content_area()
+            box.set_spacing(6)
+            box.set_border_width(8)
+            grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+            box.pack_start(grid, False, False, 0)
+            url = Gtk.Entry(activates_default=True, hexpand=True)
+            name = Gtk.Entry(activates_default=True)
+            for i, (text, entry) in enumerate((("_Address:", url),
+                                                ("_Name, for Favorites:", name))):
+                lab = Gtk.Label.new_with_mnemonic(text)
+                lab.set_xalign(0)
+                lab.set_mnemonic_widget(entry)
+                entry.get_accessible().set_name(nm(text).rstrip(":"))
+                grid.attach(lab, 0, i, 1, 1)
+                grid.attach(entry, 1, i, 1, 1)
+            keep = Gtk.CheckButton.new_with_mnemonic("_Keep it in Favorites")
+            box.pack_start(keep, False, False, 0)
+            note = Gtk.Label(xalign=0, label="A radio station's stream address, or the "
+                             "address of a YouTube video, a SoundCloud page and the like: "
+                             "its sound plays.")
+            note.set_line_wrap(True)
+            box.pack_start(note, False, False, 0)
+            # Something copied that looks like an address is offered.
+            clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text() or ""
+            if clip.strip().lower().startswith(("http://", "https://")) and "\n" not in clip.strip():
+                url.set_text(clip.strip())
+                url.select_region(0, -1)
+            d.show_all()
+            url.grab_focus()
+            while True:
+                if d.run() != Gtk.ResponseType.OK:
+                    d.destroy()
+                    return
+                address = url.get_text().strip()
+                if address and "://" not in address:
+                    address = "https://" + address
+                host = urllib.parse.urlparse(address).hostname or ""
+                if address.lower().startswith(("http://", "https://")) and \
+                        not re.search(r"\s", address) and \
+                        re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+|localhost", host):
+                    break
+                self.say("Type a web address, such as https://example.org/stream.")
+                url.grab_focus()
+            title = name.get_text().strip() or address_name(address)
+            kept = keep.get_active()
+            d.destroy()
+            station = {"service": "address", "id": address, "name": title}
+            if kept:
+                favs = self.favorites
+                if not any(f["service"] == "address" and f["id"] == address for f in favs):
+                    favs.append(dict(station))
+                    save_json(FAVORITES, favs)
+                    self.refresh_favorites()
+                    self.say(f"Added {title} to favorites.", speak=False)
+            self.play(station)
+
+        def copy_address(self):
+            """Control+Shift+C: put the address of what is playing on the
+            clipboard, to send to someone (StreamerBot's "gl" link)."""
+            player, playing = self.player, self.playing or {}
+            if player is None:
+                self.say("Nothing is playing.")
+                return
+            text, what = None, "Copied the address of what is playing."
+            if isinstance(player, Librespot):
+                kind, _, ident = str(player.track or "").partition(":")[2].partition(":")
+                if kind and ident:
+                    text = f"https://open.spotify.com/{kind}/{ident}"
+            elif playing.get("service") == "applemusic" and playing.get("link"):
+                text, what = playing["link"], "Copied the Apple Music link."
+            elif isinstance(player, Pianobar) or playing.get("service") == "siriusxm":
+                self.say(f"{SERVICES.get(playing.get('service'), ('Pandora',))[0]} has no "
+                         "address to share for what is playing.")
+                return
+            else:
+                url = str(getattr(player, "url", ""))
+                if playing.get("service") == "address":
+                    url = playing.get("id") or url
+                if url.startswith(("http://", "https://")) and \
+                        urllib.parse.urlparse(url).hostname not in ("127.0.0.1", "localhost"):
+                    text = url
+                elif url and not url.startswith(("http://", "https://", "cdda:")):
+                    text, what = url, "It is a file on this computer. Copied where it is."
+            if not text:
+                self.say("What is playing has no address to copy.")
+                return
+            clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clip.set_text(text, -1)
+            clip.store()
+            self.say(what)
 
         def pandora_only(self):
             if not isinstance(self.player, Pianobar):
@@ -6277,6 +8637,11 @@ def run_gui():
             episode in the queue."""
             if isinstance(self.player, Librespot):
                 return self.spotify_next()
+            if isinstance(self.player, AppleWeb):
+                said = self.player.next_song()
+                if said:
+                    self.say(said)
+                return
             if isinstance(self.player, Pianobar):
                 self.say("Next song.")
                 self.player.next_song()
@@ -6295,6 +8660,11 @@ def run_gui():
             start, the one before."""
             if isinstance(self.player, Librespot):
                 return self.spotify_previous()
+            if isinstance(self.player, AppleWeb):
+                said = self.player.previous_song()
+                if said:
+                    self.say(said)
+                return
             if not self.queue or self.player is None or isinstance(self.player, Pianobar):
                 self.say("There's no previous track." if self.player else "Nothing is playing.")
                 return
@@ -6947,6 +9317,9 @@ def run_gui():
                          "to record it.")
                 return
             url = str(getattr(player, "url", ""))
+            if p.get("service") == "siriusxm":
+                self.say("SiriusXM channels can't be recorded: SiriusXM doesn't allow it.")
+                return
             if (not isinstance(player, (Mpv, Vlc)) or p.get("service") in NOT_RADIO
                     or not url.startswith(("http://", "https://"))):
                 self.say("Only radio stations can be recorded, from Favorites, iHeartRadio "
@@ -7077,7 +9450,8 @@ def run_gui():
         def timed_dialog(self, old=None):
             """Ask what to record and when. The new timed recording, or None."""
             import datetime
-            favs = [f for f in self.favorites if f["service"] in SERVICES]
+            favs = [f for f in self.favorites if f["service"] in SERVICES
+                    and f["service"] not in NOT_RECORDED]
             if not favs:
                 self.say("Record later records a station from your Favorites. Add one first: "
                          "find the station, then press Control+D.")
@@ -7948,7 +10322,8 @@ def run_gui():
             if self.player is None:
                 self.say("Nothing is playing.")
                 return False
-            if not isinstance(self.player, (Mpv, Vlc, Librespot)) or self.playing.get("service") in SERVICES:
+            if not isinstance(self.player, (Mpv, Vlc, Librespot, AppleWeb)) or \
+                    self.playing.get("service") in SERVICES:
                 self.say(f"{what} doesn't work on live radio or Pandora.")
                 return False
             return True
@@ -8073,7 +10448,7 @@ def run_gui():
                         "SupportedUriSchemes": GLib.Variant("as", []),
                         "SupportedMimeTypes": GLib.Variant("as", [])}.get(prop)
             playing = self.player is not None
-            several = len(self.queue) > 1 or isinstance(self.player, (Pianobar, Librespot))
+            several = len(self.queue) > 1 or isinstance(self.player, (Pianobar, Librespot, AppleWeb))
             seekable = playing and isinstance(self.player, (Mpv, Vlc)) \
                 and (self.playing or {}).get("service") not in SERVICES
             values = {
@@ -8089,7 +10464,8 @@ def run_gui():
                     "xesam:title": GLib.Variant("s", self.music_title())}
                     if playing else {}),
                 "CanGoNext": GLib.Variant("b", playing and several),
-                "CanGoPrevious": GLib.Variant("b", playing and (len(self.queue) > 1 or isinstance(self.player, Librespot))),
+                "CanGoPrevious": GLib.Variant("b", playing and (len(self.queue) > 1 or isinstance(
+                    self.player, (Librespot, AppleWeb)))),
                 "CanPlay": GLib.Variant("b", playing),
                 "CanPause": GLib.Variant("b", playing),
                 "CanSeek": GLib.Variant("b", bool(seekable)),
@@ -8289,6 +10665,9 @@ def run_gui():
             lb = Gtk.ListBox()
             lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
             lb.get_accessible().set_name("Bookmarks")
+            # A click selects, so Rename and Remove can be used by mouse;
+            # a double click goes there.
+            lb.set_activate_on_single_click(False)
             box.pack_start(self.scrolled(lb), True, True, 0)
 
             def words(m):
@@ -8818,11 +11197,12 @@ def run_gui():
             self.build_worldradio()
             self.build_librivox()
             self.build_archive()
+            self.build_applemusic()
             # Their places among the categories: World Radio with the
             # other radio, LibriVox and the Internet Archive after
-            # Audiobooks.
+            # Audiobooks, Apple Music after Bandcamp.
             for tab_id, after in (("worldradio", "browse"), ("librivox", "audiobooks"),
-                                  ("archive", "librivox")):
+                                  ("archive", "librivox"), ("applemusic", "bandcamp")):
                 ids = [p.tab_id for p in self.tabs.get_children()]
                 if after in ids:
                     self.tabs.child_set_property(self.page_of[tab_id], "position",
@@ -8883,7 +11263,8 @@ def run_gui():
             btns = self.buttons(page, [
                 ("Download", self.librivox_enter),
                 ("How far is the download", lambda: self.free_progress("librivox")),
-                ("Stop downloading", lambda: self.free_stop("librivox"))])
+                ("Stop downloading", lambda: self.free_stop("librivox")),
+                ("Back", lambda: self.free_back("librivox"))])
             self.add_tab(page, "LibriVo_x", [self.lv_find, self.lv_list] + btns, "librivox")
             page.search_widget = self.lv_find
             self.free_page("librivox", "LibriVox", self.lv_list, self.lv_frame,
@@ -9015,7 +11396,7 @@ def run_gui():
 
         def free_enter(self, key):
             {"worldradio": self.world_enter, "librivox": self.librivox_enter,
-             "archive": self.archive_enter}[key]()
+             "archive": self.archive_enter, "applemusic": self.apple_enter}[key]()
 
         def world_search(self):
             words = self.wr_find.get_text().strip()
@@ -9128,6 +11509,285 @@ def run_gui():
                 self.say("Select a recording first. Download saves all of its sound files.")
                 return
             self.free_get("archive", item)
+
+        # ----- Apple Music: search, previews and links -----
+        def build_applemusic(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Search Apple Music for songs, albums and artists. Enter on a "
+                      "song plays it, and the songs after it follow; Enter on an album or "
+                      "an artist opens it, and Backspace goes back. Songs play in Apple's "
+                      "own web player, in a Firefox window of Sona Media Center's own; the "
+                      "keys in the Now Playing menu work as usual. Sign in to Apple Music "
+                      "once to hear whole songs; without it, Apple plays 30 seconds of "
+                      "each. Play preview plays the 30 seconds straight away, without "
+                      "Apple's player. Copy link, or Control+C in the list, puts the Apple "
+                      "Music address on the clipboard, to paste anywhere.")
+            self.am_find = self.search_box(page, "Search Apple Music:", "Search Apple Music",
+                                           self.apple_search)
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Search for:")
+            self.am_kind = Gtk.ComboBoxText()
+            for key, (text, _entity) in APPLE_KINDS.items():
+                self.am_kind.append(key, text)
+            self.am_kind.set_active_id(self.prefs.get("apple_kind", "song"))
+            if self.am_kind.get_active_id() is None:
+                self.am_kind.set_active_id("song")
+            self.am_kind.connect("changed", self.on_apple_kind)
+            self.name_combo(self.am_kind, "Search for")
+            lab.set_mnemonic_widget(self.am_kind)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.am_kind, True, True, 0)
+            page.pack_start(box, False, False, 0)
+            empty = "Type a song, an album or an artist in the search box and press Enter."
+            self.am_list = self.make_list("Apple Music", empty,
+                                          lambda w, e: self.on_apple_key(e))
+            self.am_frame = self.titled("Apple Music", self.am_list)
+            page.pack_start(self.am_frame, True, True, 0)
+            self.apple = None           # AppleWeb while its window is open
+            self.apple_signing = False  # sign in once Apple's player is ready
+            btns = self.buttons(page, [("Play or open", self.apple_enter),
+                                       ("Play preview", self.apple_preview),
+                                       ("Copy link", self.apple_copy),
+                                       ("Open in your web browser", self.apple_open),
+                                       ("Back", lambda: self.free_back("applemusic"))])
+            btns += self.buttons(page, [("Sign in to Apple Music", self.apple_sign_in),
+                                        ("Show the Apple Music window", self.apple_show),
+                                        ("Sign out of Apple Music", self.apple_sign_out)])
+            self.add_tab(page, "Apple Music", [self.am_find, self.am_kind, self.am_list] + btns,
+                         "applemusic")
+            page.search_widget = self.am_find
+            self.free_page("applemusic", "Apple Music", self.am_list, self.am_frame,
+                           "Apple Music", [], empty)
+
+        def on_apple_kind(self, combo):
+            self.prefs["apple_kind"] = combo.get_active_id()
+            save_json(PREFS, self.prefs)
+
+        def on_apple_key(self, event):
+            key = Gdk.keyval_name(event.keyval)
+            control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+            if control and not event.state & Gdk.ModifierType.MOD1_MASK and key in ("c", "C"):
+                self.apple_copy()
+                return True
+            return self.on_free_key("applemusic", event)
+
+        def apple_search(self):
+            words = self.am_find.get_text().strip()
+            if not words:
+                self.free_top("applemusic")
+                return
+            kind = self.am_kind.get_active_id() or "song"
+            word = {"song": "song", "album": "album", "artist": "artist"}[kind]
+            self.free_open("applemusic", f"Apple Music {APPLE_KINDS[kind][0].lower()}: {words}",
+                           lambda: apple_search(words, kind),
+                           f"Searching Apple Music for {words}.",
+                           lambda rows: f"{free_count(len(rows), word)} found.",
+                           f"Apple Music has no {word}s for {words}. Try other words.",
+                           under=0, loading="Searching.")
+
+        def apple_enter(self):
+            item = self.selected_on(self.am_list)
+            if item is None:
+                self.say("Search first, then select a song, an album or an artist.")
+                return
+            if item["kind"] == "album":
+                self.free_open("applemusic", item["title"] + (f", by {item['artist']}"
+                                                              if item.get("artist") else ""),
+                               lambda: apple_album(item["id"]), f"Opening {item['title']}.",
+                               lambda rows: (f"{free_count(len(rows), 'song')}. Enter plays "
+                                             "the previews from the selected one."),
+                               "Apple Music lists no songs on it.")
+                return
+            if item["kind"] == "artist":
+                self.free_open("applemusic", item["title"], lambda: apple_artist(item["id"]),
+                               f"Opening {item['title']}.",
+                               lambda rows: f"{free_count(len(rows), 'album')}. Enter opens one.",
+                               "Apple Music lists no albums by them.")
+                return
+            # A song: in Apple's player, and the songs after it.
+            songs = self.apple_songs()
+            if item not in songs or not item.get("id"):
+                self.say("Apple Music gave no way to play that song.")
+                return
+            lib = self.apple_start()
+            if lib is None:
+                return
+            self.stop(quiet=True)
+            self.player = lib
+            self.playing = {"service": "applemusic", "name": item["name"],
+                            "about": "Apple Music", "link": item.get("link", "")}
+            self.status.set_text(f"Apple Music: {item['name']}")
+            if not lib.ready:
+                self.say(f"Opening Apple Music for {item['title']}. It starts in a few "
+                         "seconds.")
+            elif not lib.signed_in:
+                self.say(f"{item['title']}: 30 seconds only, as you aren't signed in to "
+                         "Apple Music.")
+            lib.play([s["id"] for s in songs], songs.index(item))
+
+        def apple_songs(self):
+            """The songs on the list showing."""
+            p = self.free_pages["applemusic"]
+            rows = (p["trail"][-1]["items"] if p["trail"] else [])
+            return [i for i in rows if i.get("kind") == "song" and i.get("id")]
+
+        def apple_preview(self):
+            """Play preview: the song's 30 seconds, with mpv, straight away."""
+            item = self.selected_on(self.am_list)
+            if item is None or item.get("kind") != "song":
+                self.say("Select a song first.")
+                return
+            p = self.free_pages["applemusic"]
+            rows = (p["trail"][-1]["items"] if p["trail"] else [])
+            songs = [i for i in rows if i.get("kind") == "song" and i.get("preview")]
+            if item not in songs:
+                self.say("Apple Music has no preview of this song. Enter plays it in "
+                         "Apple's player.")
+                return
+            self.play_queue([{"source": s["preview"], "title": s["title"],
+                              "playing": {"service": "applemusic", "name": s["name"],
+                                          "about": "Apple Music preview",
+                                          "link": s.get("link", "")}}
+                             for s in songs], songs.index(item))
+
+        def apple_start(self):
+            """Apple's web player, its window opened if it isn't; None,
+            having said why, if it can't be."""
+            if self.apple is not None and not self.apple.gone:
+                return self.apple
+            try:
+                self.apple = AppleWeb(GLib, self.on_apple)
+            except (AppleWebError, OSError) as e:
+                self.apple = None
+                self.say(str(e) if isinstance(e, AppleWebError)
+                         else f"Firefox couldn't be started: {plain_error(e)}")
+                return None
+            return self.apple
+
+        def apple_sign_in(self):
+            lib = self.apple_start()
+            if lib is None:
+                return
+            if lib.ready and lib.signed_in:
+                self.say("You are signed in to Apple Music already.")
+                return
+            self.say("Apple's sign-in window is opening in Firefox. Sign in there with "
+                     "your Apple ID. You are told here when you are signed in."
+                     + ("" if lib.ready else " Apple Music is loading first."))
+            if lib.ready:
+                lib.sign_in()
+            else:
+                self.apple_signing = True
+
+        def apple_sign_out(self):
+            if self.apple is None or not self.apple.ready:
+                self.say("The Apple Music window isn't open. Sign out happens there; "
+                         "open it with Sign in to Apple Music or by playing a song.")
+                return
+            self.apple.sign_out()
+            self.say("Signing out of Apple Music.")
+
+        def apple_show(self):
+            lib = self.apple_start()
+            if lib is not None:
+                self.say("The Apple Music window." if lib.ready else
+                         "Opening the Apple Music window.")
+                lib.show()
+
+        def on_apple(self, lib, kind, data):
+            mine = lib is self.player
+            if kind == "ended":
+                if mine:
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                if lib is self.apple:
+                    self.apple = None
+                    self.apple_signing = False
+                    if data:
+                        self.say(data)
+                return
+            if lib is not self.apple:
+                return
+            if kind == "ready":
+                if self.apple_signing:
+                    self.apple_signing = False
+                    if not data:
+                        lib.sign_in()
+                        return
+                    self.say("You are signed in to Apple Music already.")
+                if not data:
+                    self.say("Apple Music is open, but you aren't signed in, so songs play "
+                             "for 30 seconds only. To hear whole songs, press Sign in to "
+                             "Apple Music on the Apple Music page.", speak=not mine)
+            elif kind == "signed_in":
+                self.say("Signed in to Apple Music. Whole songs play now." if data
+                         else "Signed out of Apple Music.")
+            elif kind == "song":
+                if not mine:
+                    return
+                about = ", ".join(x for x in (f"by {data['by']}" if data["by"] else "",
+                                              f"from {data['album']}" if data["album"] else "")
+                                  if x)
+                first = not self.playing.get("began")
+                self.playing.update({"name": data["name"], "about": about, "began": True,
+                                     "link": apple_song_link(data["id"])})
+                self.status.set_text(f"Apple Music: {data['name']}"
+                                     + (f", {about}" if about else ""))
+                count = (f", song {data['index'] + 1} of {data['count']}"
+                         if data["count"] > 1 else "")
+                if first:
+                    self.say(f"{data['name']}{', ' + about if about else ''}{count}.")
+                else:
+                    self.say(f"Now playing: {data['name']}" + (f", {about}" if about else ""),
+                             speak=self.say_songs_item.get_active())
+            elif kind == "paused":
+                if mine:
+                    self.is_paused = data
+                    if self.asked == "pause":
+                        self.asked = None
+                        self.say("Paused." if data else "Playing.")
+            elif kind in ("finished", "failed"):
+                if mine:
+                    self.player = None
+                    self.playing = None
+                    self.now = None
+                    self.status.set_text("Nothing is playing.")
+                    self.say(data or "That's the end.")
+                elif kind == "failed" and data:
+                    self.say(data)
+            elif kind == "message":
+                self.say(data)
+
+        def apple_selected_link(self):
+            item = self.selected_on(self.am_list)
+            if item is None:
+                self.say("Search first, then select a song, an album or an artist.")
+                return None
+            if not item.get("link"):
+                self.say("Apple Music gave no address for that.")
+                return None
+            return item
+
+        def apple_copy(self):
+            item = self.apple_selected_link()
+            if item is None:
+                return
+            clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clip.set_text(item["link"], -1)
+            clip.store()
+            self.say(f"Copied the Apple Music link to {item['title']}.")
+
+        def apple_open(self):
+            item = self.apple_selected_link()
+            if item is None:
+                return
+            try:
+                Gio.AppInfo.launch_default_for_uri(item["link"], None)
+                self.say(f"Opening {item['title']} in your web browser.")
+            except GLib.Error as e:
+                self.say(f"The web browser could not be opened: {e.message}")
 
         def free_get(self, kind, item):
             """Download a LibriVox book into the Audiobooks folder, or an
@@ -9250,6 +11910,229 @@ def run_gui():
             for page in self.free_pages.values():
                 page["wanted"] = None
 
+        # ----- Convert Music: your own files, to another kind -----
+        def build_convert(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Change your own music files to another kind, such as FLAC or "
+                      "M4A to MP3. Add files or a whole folder, choose the kind and the "
+                      "quality, and press Convert. The files you have stay as they are; the "
+                      "new ones keep the song names and, in MP3, M4A and FLAC, the cover "
+                      "picture. Delete takes the selected file off the list. Files with "
+                      "copy protection, such as songs from an Apple Music subscription, "
+                      "can't be converted.")
+            self.cv_items = []      # {"name", "path", "base"} (see convert_take)
+            self.cv_job = None      # the conversion running
+            self.cv_list = self.make_list("Files to convert", "No files added yet.",
+                                          self.on_convert_key)
+            page.pack_start(self.titled("Files to convert", self.cv_list), True, True, 0)
+            add = self.buttons(page, [("Add files...", self.convert_add_files),
+                                      ("Add a folder...", self.convert_add_folder),
+                                      ("Remove from the list", self.convert_remove),
+                                      ("Clear the list", self.convert_clear)])
+            combos = []
+            for label, name, choices, pref, default in (
+                    ("Convert to:", "Convert to",
+                     [(k, v[0]) for k, v in CONVERT_FORMATS.items()], "convert_format", "mp3"),
+                    ("Quality:", "Quality", CONVERT_QUALITIES, "convert_quality", "best"),
+                    ("Put the new files:", "Put the new files",
+                     [("beside", "Next to each file"),
+                      ("music", "In the Converted folder in your Music folder")],
+                     "convert_where", "beside")):
+                box = Gtk.Box(spacing=6)
+                lab = Gtk.Label(label=label)
+                combo = Gtk.ComboBoxText()
+                for key, text in choices:
+                    combo.append(key, text)
+                combo.set_active_id(self.prefs.get(pref, default))
+                if combo.get_active_id() is None:
+                    combo.set_active_id(default)
+                combo.connect("changed", lambda c, pref=pref: self.on_convert_choice(c, pref))
+                self.name_combo(combo, name)
+                lab.set_mnemonic_widget(combo)
+                box.pack_start(lab, False, False, 6)
+                box.pack_start(combo, True, True, 0)
+                page.pack_start(box, False, False, 0)
+                combos.append(combo)
+            self.cv_format, self.cv_quality, self.cv_where = combos
+            go = self.buttons(page, [("Convert", self.convert_start),
+                                     ("How far is it", self.convert_progress),
+                                     ("Stop converting", self.convert_stop)])
+            self.add_tab(page, "Convert Music", [self.cv_list] + add + combos + go, "convert")
+            self.connect("destroy", lambda *a: self.cv_job and self.cv_job.update(stop=True))
+            self.convert_show()
+
+        def on_convert_choice(self, combo, pref):
+            self.prefs[pref] = combo.get_active_id()
+            save_json(PREFS, self.prefs)
+
+        def on_convert_key(self, widget, event):
+            if Gdk.keyval_name(event.keyval) in ("Delete", "KP_Delete") and plain(event):
+                self.convert_remove()
+                return True
+            return False
+
+        def convert_show(self, keep=0):
+            self.fill(self.cv_list, self.cv_items, "No files added yet. Add files or a folder.")
+            row = self.cv_list.get_row_at_index(min(keep, max(0, len(self.cv_items) - 1)))
+            if row is not None and self.cv_items:
+                self.cv_list.select_row(row)
+
+        def convert_take(self, pairs):
+            """Add (path, base) pairs to the list, leaving out any already on it.
+            base is the folder whose folders below it are kept in the
+            Converted folder: a file's own, or the one above a folder added."""
+            have = {i["path"] for i in self.cv_items}
+            new = []
+            for path, base in pairs:
+                path = os.path.realpath(path)
+                if path in have or not os.path.isfile(path):
+                    continue
+                have.add(path)
+                rel = os.path.relpath(path, base)
+                new.append({"name": rel if not rel.startswith("..") else os.path.basename(path),
+                            "path": path, "base": base})
+            self.cv_items += new
+            self.convert_show(len(self.cv_items) - len(new))
+            self.say(f"Added {free_count(len(new), 'file')}. "
+                     f"{free_count(len(self.cv_items), 'file')} to convert."
+                     if new else "No new music files were found there.")
+
+        def convert_dialog(self, folder):
+            d = Gtk.FileChooserDialog(
+                title="Add a folder of music" if folder else "Add music files",
+                transient_for=self, modal=True,
+                action=Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Add", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            if not folder:
+                d.set_select_multiple(True)
+                music = Gtk.FileFilter()
+                music.set_name("Music files")
+                for ending in sorted(AUDIO_TYPES):
+                    music.add_pattern("*" + ending)
+                    music.add_pattern("*" + ending.upper())
+                anything = Gtk.FileFilter()
+                anything.set_name("All files")
+                anything.add_pattern("*")
+                d.add_filter(music)
+                d.add_filter(anything)
+            dirs = music_dirs()
+            if dirs:
+                d.set_current_folder(dirs[0])
+            chosen = d.get_filenames() if d.run() == Gtk.ResponseType.OK else []
+            d.destroy()
+            return chosen
+
+        def convert_add_files(self):
+            files = self.convert_dialog(False)
+            if files:
+                self.convert_take([(f, os.path.dirname(f)) for f in files])
+
+        def convert_add_folder(self):
+            for top in self.convert_dialog(True):
+                found = sorted(audio_files(top), key=natural)
+                self.convert_take([(f, os.path.dirname(top.rstrip("/")) or "/")
+                                   for f in found])
+
+        def convert_remove(self):
+            row = self.cv_list.get_selected_row()
+            item = getattr(row, "item", None) if row else None
+            if item is None:
+                self.say("Select a file first.")
+                return
+            at = self.cv_items.index(item)
+            self.cv_items.remove(item)
+            self.cv_list.want_focus = True
+            self.convert_show(at)
+            self.say(f"Took {os.path.basename(item['path'])} off the list.")
+
+        def convert_clear(self):
+            if self.cv_job:
+                self.say("Wait until converting is done, or stop it first.")
+                return
+            self.cv_items = []
+            self.convert_show()
+            self.say("The list is empty.")
+
+        def convert_start(self):
+            if self.cv_job:
+                self.say("Already converting. How far is it says how far.")
+                return
+            if not self.cv_items:
+                self.say("Add files or a folder first.")
+                return
+            if not shutil.which("ffmpeg"):
+                self.say("ffmpeg isn't installed, so music can't be converted.")
+                return
+            fmt = self.cv_format.get_active_id() or "mp3"
+            quality = self.cv_quality.get_active_id() or "best"
+            top = None
+            if self.cv_where.get_active_id() == "music":
+                top = os.path.join(music_dirs()[0] if music_dirs()
+                                   else os.path.expanduser("~/Music"), "Converted")
+            items = list(self.cv_items)
+            job = self.cv_job = {"stop": False, "done": 0, "total": len(items), "now": ""}
+            kind = CONVERT_FORMATS[fmt][0].split(":")[0]
+            self.say(f"Converting {free_count(len(items), 'file')} to {kind}. You can carry "
+                     "on meanwhile; you are told when it is done.")
+
+            def work():
+                made, skipped, failed = [], [], []
+                for item in items:
+                    if job["stop"]:
+                        break
+                    job["now"] = os.path.basename(item["path"])
+                    target = convert_where(item["path"], item["base"], fmt, top)
+                    if os.path.exists(target):
+                        skipped.append(item)
+                    else:
+                        try:
+                            if convert_file(item["path"], target, fmt, quality,
+                                            lambda: job["stop"]):
+                                made.append(item)
+                        except ConvertError as e:
+                            failed.append(item)
+                            GLib.idle_add(self.say, f"{job['now']} wasn't converted: {e}.")
+                    job["done"] += 1
+                GLib.idle_add(done, made, skipped, failed)
+
+            def done(made, skipped, failed):
+                self.cv_job = None
+                finished = {i["path"] for i in made + skipped}
+                self.cv_items = [i for i in self.cv_items if i["path"] not in finished]
+                self.convert_show()
+                said = [f"Converted {free_count(len(made), 'file')} to {kind}"]
+                if top and made:
+                    said.append("They are in the Converted folder in your Music folder")
+                if skipped:
+                    said.append(f"{free_count(len(skipped), 'file')} had been converted "
+                                "already, and were left as they were")
+                if failed:
+                    said.append(f"{free_count(len(failed), 'file')} couldn't be, and "
+                                f"{'stays' if len(failed) == 1 else 'stay'} on the list")
+                if job["stop"]:
+                    said.insert(0, "Stopped converting")
+                self.say(". ".join(said) + ".")
+                if not job["stop"]:
+                    notify("Converting music is done", said[0] + ".")
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def convert_progress(self):
+            job = self.cv_job
+            if not job:
+                self.say("Nothing is being converted.")
+                return
+            self.say(f"File {min(job['done'] + 1, job['total'])} of {job['total']}: {job['now']}.")
+
+        def convert_stop(self):
+            if not self.cv_job:
+                self.say("Nothing is being converted.")
+                return
+            self.cv_job["stop"] = True
+            self.say("Stopping.")
+
         # ----- Audiobooks -----
         def build_audiobooks(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -9369,11 +12252,13 @@ def run_gui():
                                           self.on_described_key)
             self.dm_frame = self.titled("Your described movies", self.dm_list)
             page.pack_start(self.dm_frame, True, True, 0)
+            # In two rows, so the window still fits a small screen.
             btns = self.buttons(page, [
                 ("Play or download", self.described_enter),
                 ("Download, and play when it is here", self.described_download_play),
                 ("Newly added", self.described_newest),
-                ("Start from the beginning", lambda: self.described_play(True)),
+                ("Start from the beginning", lambda: self.described_play(True))])
+            btns += self.buttons(page, [
                 ("How far is the download", self.described_progress),
                 ("Stop downloading", self.described_stop),
                 ("Back", self.described_back),
@@ -10492,9 +13377,9 @@ def run_gui():
                 job["stopped"] = True
                 end_now(job["proc"])
                 shutil.rmtree(job["partial"], ignore_errors=True)
-            for player in {self.player, self.pandora, self.spotify} - {None}:
+            for player in {self.player, self.pandora, self.spotify, self.apple} - {None}:
                 player.stop(now=True)
-            self.player = self.pandora = self.spotify = None
+            self.player = self.pandora = self.spotify = self.apple = None
             Gtk.main_quit()
 
     tidy_temp()

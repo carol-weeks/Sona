@@ -7,7 +7,7 @@ made for blind people using a screen reader. It is laid out like Sona
 Manager, so it works well with the Linda screen reader.
 
 Sona Media Center isn't made by, or connected with, iHeartMedia, TuneIn,
-Pandora, YouTube or Google.
+Pandora, YouTube, Google or Apple.
 
 ## What it does
 
@@ -66,7 +66,42 @@ Pandora, YouTube or Google.
   listens on 127.0.0.1 only. Sign in once; search, or open your
   playlists, liked songs, albums and followed artists. The sign in is
   kept in ~/.config/sona-media-center/spotify, readable only by you;
-  Sign out of Spotify removes it.
+  Sign out of Spotify removes it. Songs play at 320 kilobits a second,
+  the best Spotify gives players other than its own apps; Control+I says
+  the quality. Spotify's lossless (FLAC) sound is not possible: Spotify
+  locks it with a protection (its "PlayPlay" keys) that go-librespot is
+  not allowed to undo.
+- SiriusXM (Alt+Z), with your own subscription: sign in with your
+  SiriusXM email address and password; the channels are a plain list,
+  with Find a channel to narrow it, and each new song is said. SiriusXM
+  has no public way in for other players, so this uses what its web
+  player uses, and may stop working when SiriusXM changes it. Its
+  channels can't be recorded.
+- Bandcamp (Alt+K): your purchases, downloaded in FLAC into your Music
+  folder, as Artist, then Album. You sign in at bandcamp.com in your web
+  browser, and Sona Media Center takes that sign in (its "identity"
+  cookie only) from the browser.
+- Apple Music: search Apple Music's catalogue for songs, albums and
+  artists. Enter plays a song, and the songs after it follow, in Apple's
+  own web player, in a Firefox window of Sona Media Center's own; the
+  Now Playing keys (pause, next, previous, skip, volume, what's playing)
+  work as for everything else. Sign in to Apple Music once, with your own
+  subscription, to hear whole songs; without it Apple plays 30 seconds.
+  Play preview plays the 30 seconds with mpv, without Apple's player.
+  Copy link (Control+C in the list) copies the Apple Music address.
+  Nothing from Apple Music is downloaded or saved. For testing,
+  SONA_ITUNES_URL points the search elsewhere, and SONA_APPLE_WEB_URL
+  the web player.
+- Convert Music: change your own music files (FLAC, MP3, M4A, WAV and so
+  on) to MP3, M4A (AAC), FLAC, Opus, Ogg Vorbis or WAV, at the quality you
+  choose, next to each file or in the Converted folder in your Music
+  folder. The song names and, in MP3, M4A and FLAC, the cover picture are
+  kept. Files with copy protection can't be converted.
+- Play an Address (Control+O): any radio stream, or a page yt-dlp can
+  play the sound of. Control+Shift+C copies the address of what is
+  playing. A station that drops after playing a while is connected again
+  by itself, up to three times in five minutes; an episode or a video
+  whose connection is lost carries on from where it stopped, once.
 - CDs: play audio CDs, with the album, artist and track names from
   MusicBrainz, the free music database. Rip them to FLAC, MP3, Ogg
   Vorbis or Opus, named and tagged, into your Music folder.
@@ -113,7 +148,11 @@ The window has a list of categories on the left and a page for each.
   Search, Alt+Y YouTube, Alt+M Music Library, Alt+A Audiobooks, Alt+V Described
   Movies, Alt+J Films and Videos, Alt+U Continue Listening, Alt+X
   LibriVox, Alt+W World Radio, Alt+R Internet Archive, Alt+G Recordings,
-  Alt+Q Spotify, Alt+C CD, Alt+L Log.
+  Alt+Q Spotify, Alt+Z SiriusXM, Alt+K Bandcamp, Alt+C CD, Alt+L Log.
+  Apple Music and Convert Music have no Alt key (every letter is
+  taken): choose them in the list of categories.
+- Control+O: play an address. Control+Shift+C: copy the address of what
+  is playing.
 - Control+R: record the station that is playing, or stop.
 - Enter on a station: play it. Control+D: add it to Favorites.
 - Browse TuneIn: Enter opens a folder, Backspace goes back up.
@@ -156,6 +195,14 @@ Everything Sona Media Center says is also written in the Log category.
   readable only by you. Sign out of Audio Vault deletes them.
 - What the Music Library found (so it starts quickly):
   `~/.cache/sona-media-center/library.json`
+- SiriusXM sign in: `~/.config/sona-media-center/siriusxm.json` (your
+  email address, password and session), readable only by you. Sign out of
+  SiriusXM deletes it.
+- Bandcamp sign in: `~/.config/sona-media-center/bandcamp.json` (the
+  "identity" cookie from your web browser), readable only by you. Sign
+  out of Bandcamp deletes it; your browser stays signed in.
+- Bandcamp purchases: the Music folder, as Artist, then Album; a song
+  bought on its own goes in the artist's `Singles` folder.
 - Pandora sign in: `~/.config/sona-media-center/pianobar/config`. Only you can
   read it. The password is kept there in plain text, as pianobar needs
   it. Sign out on the Pandora page to delete it.
@@ -181,6 +228,37 @@ which asks yt-dlp for each video's sound. The YouTube page follows
 [StreamerBot](https://github.com/kcrpine/StreamerBot), the TeamTalk
 streaming bot, which does the same in a TeamTalk channel. On other Linux
 systems, install yt-dlp as well.
+
+Play an Address, Copy Its Address and connecting again by itself are
+ideas from StreamerBot too (by kcrpine; MIT licence). No code of it is
+copied.
+
+SiriusXM is reached the way its own web player reaches it
+(api.edge-gateway.siriusxm.com): this computer signs in as a web player,
+asks for a channel's stream, and plays it with mpv through a small
+go-between on 127.0.0.1 that fetches the stream's pieces and asks
+SiriusXM for the key that unlocks them, with your session. The steps
+were learnt from sxm-player by yob15662 (Apache 2.0) and stream-providers
+by profullstack (MIT); no code of theirs is copied.
+
+Apple Music is searched with Apple's public search (the iTunes Search
+API, itunes.apple.com/search and /lookup), in the store of the country
+in LANG. Previews play with mpv. Whole songs are copy protected, so they
+play in Apple's own web player (music.apple.com), in Firefox, which
+plays protected media with Widevine. Sona Media Center starts Firefox
+with a profile of its own (`~/.config/sona-media-center/apple-music-firefox`,
+readable only by you, where your Apple Music sign in is kept) and its
+remote control (WebDriver BiDi) on 127.0.0.1, and asks the page's
+MusicKit player to play, pause, skip and so on, and what is playing. The
+window closes when Sona Media Center does. Firefox must be installed. Convert Music uses ffprobe to look at a
+file and ffmpeg to convert it, writing a hidden part file that is only
+renamed once it is whole.
+
+Bandcamp purchases are listed with the requests bandcamp.com's own pages
+make (collection_summary and fancollection), and fetched from each
+purchase's download page in FLAC (or the best MP3 when there is no
+FLAC). bandcampsync by meeb (BSD) was the guide; no code of it is copied.
+The sign in is read from the web browser with yt-dlp's cookie reader.
 
 ## License
 

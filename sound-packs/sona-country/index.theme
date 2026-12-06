@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Sona Country
+Comment=Front porch at sunset: acoustic guitar, banjo, pedal steel, fiddle, harmonica and a train whistle.
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

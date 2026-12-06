@@ -332,7 +332,18 @@ def pick(once):
     label.set_margin_end(16)
     label.set_margin_top(16)
     label.set_margin_bottom(16)
-    win.add(label)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    box.pack_start(label, True, True, 0)
+    # The same two answers for the mouse or a finger. They never take the
+    # keyboard (it is held for Enter and Escape, above all), so what is
+    # read and what the keys do stays as it was.
+    row = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_bottom=16)
+    use_button = Gtk.Button(label="I can hear this one: use it", can_focus=False)
+    keep_button = Gtk.Button(label="Leave the sound as it was", can_focus=False)
+    row.pack_start(use_button, False, False, 0)
+    row.pack_start(keep_button, False, False, 0)
+    box.pack_start(row, False, False, 0)
+    win.add(box)
 
     def finish():
         if state["timer"]:
@@ -384,26 +395,35 @@ def pick(once):
         state["timer"] = GLib.timeout_add(200, wait)
         return False
 
+    def choose_this():
+        if state["at"] >= 0:
+            at = state["at"]
+            # The chooser moved on a moment ago, before anything could be
+            # heard from the new output and answered: this Enter was for
+            # the output that was speaking. Taking it for the new one
+            # could choose an output nobody can hear.
+            if state["last"] >= 0 and time.monotonic() - state["since"] < LATE:
+                at = state["last"]
+            state["chosen"] = found[at]
+            finish()
+
+    def keep_as_it_was():
+        # Happy with the sound as it was: that is a choice too.
+        use(before)
+        state["chosen"] = "before"
+        finish()
+
     def on_key(widget, event):
         if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
-            if state["at"] >= 0:
-                at = state["at"]
-                # The chooser moved on a moment ago, before anything could be
-                # heard from the new output and answered: this Enter was for
-                # the output that was speaking. Taking it for the new one
-                # could choose an output nobody can hear.
-                if state["last"] >= 0 and time.monotonic() - state["since"] < LATE:
-                    at = state["last"]
-                state["chosen"] = found[at]
-                finish()
+            choose_this()
             return True
         if event.keyval == Gdk.KEY_Escape:
-            # Happy with the sound as it was: that is a choice too.
-            use(before)
-            state["chosen"] = "before"
-            finish()
+            keep_as_it_was()
             return True
         return True
+
+    use_button.connect("clicked", lambda b: choose_this())
+    keep_button.connect("clicked", lambda b: keep_as_it_was())
 
     def grab(*args):
         # Take the keyboard whichever window has it (the installer and the

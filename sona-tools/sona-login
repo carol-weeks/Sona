@@ -1,0 +1,929 @@
+#!/usr/bin/env python3
+"""sona-login: Sona's talking login screen.
+
+    sona-login greeter          the login screen itself (LightDM starts it)
+    sona-login greeter --demo   the same screen in a window, with made-up
+                                people and no real logging in, to try it
+                                (password: sona)
+    sona-login voice            the login screen's voice (the service
+                                sona-login-voice runs it; nobody types it)
+
+The login screen talks by itself, through Speech Dispatcher: no screen
+reader is running yet when it is on the screen. It says "Sona login" and
+asks who is logging in (one person: straight to their password). Letters
+typed into the user name are said; for the password only "star" is said,
+never the letters. A wrong password is said clearly, and so is Caps Lock
+switching on or off. F1 or Alt+H says the keys. Shut down and restart are
+on the screen too, with a question before they happen. Sighted people
+can use it with the mouse or a touch screen: big buttons and labelled
+fields.
+
+Its voice: LightDM runs the login screen as its own account ("lightdm"),
+which has no sound settings and none of the person's choices. So the
+words are said by a small helper, "sona-login voice", that runs as the
+person who uses this computer (the one Sona logs in automatically, or did
+before that was turned off), through their own sound server: the speech
+comes out where their speech and Fenrir's come out, on the sound card they
+chose, with their voice settings, and the login screen's sounds follow
+their sound pack and their Event sounds switch (off means silent). The
+login screen talks to the helper over /run/sona-login/voice, which only
+the lightdm account and the person can open, and can only ask it to say
+something, say a letter, be quiet, or play one of a few named sounds.
+Without the helper (it isn't running, or nobody logs in automatically on
+this computer) the login screen starts Speech Dispatcher itself, in its
+own account, and uses the computer's default sound output.
+"""
+
+import os
+import socket
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+
+VOICE_SOCKET = os.environ.get("SONA_LOGIN_VOICE_SOCKET", "/run/sona-login/voice")
+# The login screen's sounds, by what happens, and the sound events (the
+# standard Linux names, as sona-sounds takes them) to try for each.
+SOUNDS = {
+    "ready": ["system-ready", "dialog-information"],
+    "wrong": ["dialog-error", "dialog-warning", "bell"],
+}
+# How long a thing to say may be; nothing the login screen says is longer.
+LONGEST = 2000
+
+
+def log(text):
+    print(f"sona-login: {text}", file=sys.stderr, flush=True)
+
+
+def clean(text):
+    """One line, no control characters, not too long."""
+    text = "".join(c if c.isprintable() else " " for c in str(text))
+    return text[:LONGEST]
+
+
+# ---------- speaking ----------
+
+class Speech:
+    """Speech Dispatcher, in this account. Connects when first needed and
+    again after Speech Dispatcher has gone away."""
+
+    def __init__(self, name):
+        self.name = name
+        self.client = None
+        self.lock = threading.Lock()
+
+    def _client(self):
+        if self.client is None:
+            import speechd
+            self.client = speechd.SSIPClient(self.name, autospawn=True)
+            self.client.set_priority(speechd.Priority.TEXT)
+        return self.client
+
+    def _do(self, what):
+        with self.lock:
+            for attempt in (1, 2):
+                try:
+                    what(self._client())
+                    return True
+                except Exception as e:  # speechd raises several kinds
+                    try:
+                        if self.client:
+                            self.client.close()
+                    except Exception:
+                        pass
+                    self.client = None
+                    if attempt == 2:
+                        log(f"Speech Dispatcher can't be reached: {e}")
+            return False
+
+    def say(self, text, interrupt=True):
+        def go(c):
+            if interrupt:
+                c.cancel()
+            c.speak(text)
+        return self._do(go)
+
+    def char(self, char):
+        def go(c):
+            c.cancel()
+            c.char(char)
+        return self._do(go)
+
+    def stop(self):
+        return self._do(lambda c: c.cancel())
+
+
+class Voice:
+    """What the login screen uses to talk: the helper (sona-login voice)
+    if it answers, otherwise Speech Dispatcher in the login screen's own
+    account. With SONA_LOGIN_VOICE=print it only prints what it would say
+    (for trying the screen out)."""
+
+    def __init__(self):
+        self.mode = os.environ.get("SONA_LOGIN_VOICE", "")
+        self.sock = None
+        self.local = None
+        self.told = False
+
+    def _send(self, line):
+        if self.mode == "print":
+            print("SAY " + line, flush=True)
+            return True
+        if self.mode != "local":
+            for attempt in (1, 2):
+                try:
+                    if self.sock is None:
+                        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                        s.settimeout(2)
+                        s.connect(VOICE_SOCKET)
+                        self.sock = s
+                    self.sock.sendall((line + "\n").encode("utf-8", "replace"))
+                    return True
+                except OSError:
+                    if self.sock:
+                        try:
+                            self.sock.close()
+                        except OSError:
+                            pass
+                    self.sock = None
+            if not self.told:
+                self.told = True
+                log("The voice helper isn't answering, so the login screen speaks by itself.")
+        return None
+
+    def wait_for_helper(self, seconds):
+        """At the start: give the helper a few seconds to be there (the
+        computer is still starting)."""
+        if self.mode:
+            return
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if os.path.exists(VOICE_SOCKET):
+                return
+            time.sleep(0.25)
+
+    def _local(self):
+        if self.local is None:
+            self.local = Speech("sona-login")
+        return self.local
+
+    def say(self, text, interrupt=True):
+        text = clean(text)
+        if self._send(("say\t" if interrupt else "add\t") + text) is None:
+            self._local().say(text, interrupt)
+
+    def char(self, char):
+        char = clean(char)[:1]
+        if self._send("char\t" + char) is None:
+            self._local().char(char)
+
+    def stop(self):
+        if self._send("stop\t") is None:
+            self._local().stop()
+
+    def sound(self, name):
+        # Without the helper there are no sounds: the sound packs belong to
+        # the person's account.
+        self._send("sound\t" + name)
+
+
+# ---------- the helper: sona-login voice ----------
+
+def sona_sounds():
+    me = os.environ.get("USER") or ""
+    for path in (f"/etc/profiles/per-user/{me}/bin/sona-sounds",
+                 os.path.expanduser("~/.nix-profile/bin/sona-sounds")):
+        if os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def voice_main():
+    """Runs as the person, outside their desktop (sona-login-voice.service).
+    Waits for their sound server, then answers the login screen."""
+    pulse = (os.environ.get("PULSE_SERVER") or "").removeprefix("unix:")
+    if pulse:
+        for _ in range(120):
+            if os.path.exists(pulse):
+                break
+            time.sleep(0.5)
+    speech = Speech("sona-login-voice")
+    playing = []
+
+    def sound(name):
+        events = SOUNDS.get(name)
+        player = sona_sounds()
+        if not events or not player:
+            return
+        playing[:] = [p for p in playing if p.poll() is None]
+        if len(playing) > 2:
+            return
+        try:
+            # sona-sounds plays nothing when Event sounds is off.
+            playing.append(subprocess.Popen([player, "play", *events],
+                                            stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL))
+        except OSError as e:
+            log(f"Couldn't play a sound: {e}")
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            for raw in self.rfile:
+                line = raw.decode("utf-8", "replace").rstrip("\n")
+                what, _, text = line.partition("\t")
+                text = clean(text)
+                if what in ("say", "add"):
+                    # What the login screen says (never a password: it says
+                    # "star" for those) goes in the log, which helps when
+                    # someone reports that it said something wrong.
+                    log(f"Said: {text}")
+                    speech.say(text, interrupt=(what == "say"))
+                elif what == "char":
+                    speech.char(text[:1] or " ")
+                elif what == "stop":
+                    speech.stop()
+                elif what == "sound":
+                    sound(text)
+
+    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+
+    try:
+        os.unlink(VOICE_SOCKET)
+    except FileNotFoundError:
+        pass
+    old = os.umask(0o117)
+    try:
+        server = Server(VOICE_SOCKET, Handler)
+    finally:
+        os.umask(old)
+    os.chmod(VOICE_SOCKET, 0o660)
+    log(f"Ready at {VOICE_SOCKET}.")
+    server.serve_forever()
+    return 0
+
+
+# ---------- the login screen ----------
+
+HELP = ("Keys on the login screen. Type your password and press Enter to log in. "
+        "Escape goes back to the list of people, or to typing a user name. "
+        "In the list, the up and down arrows choose, Enter picks. "
+        "Alt+E is for someone who isn't in the list: you type the user name. "
+        "Tab moves to the buttons. "
+        "Alt+S shuts the computer down, Alt+R restarts it; both ask first. "
+        "Alt+W says again where you are. Control stops the speech. "
+        "F1 or Alt+H says this help.")
+
+
+def run_greeter(demo):
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk
+
+    if demo:
+        backend = DemoBackend(GLib)
+    else:
+        gi.require_version("LightDM", "1")
+        from gi.repository import LightDM
+        backend = LightDMBackend(LightDM)
+
+    voice = Voice()
+    voice.wait_for_helper(10)
+    screen = Screen(Gtk, Gdk, GLib, backend, voice, demo)
+    screen.start()
+    Gtk.main()
+    return 0
+
+
+class LightDMBackend:
+    """LightDM, through its own library."""
+
+    def __init__(self, LightDM):
+        self.L = LightDM
+        self.greeter = LightDM.Greeter()
+        self.ui = None
+
+    def connect(self, ui):
+        self.ui = ui
+        g = self.greeter
+        g.connect("show-prompt", lambda _g, text, kind: ui.on_prompt(
+            text, kind == self.L.PromptType.SECRET))
+        g.connect("show-message", lambda _g, text, kind: ui.on_message(
+            text, kind == self.L.MessageType.ERROR))
+        g.connect("authentication-complete", lambda _g: ui.on_complete(
+            g.get_is_authenticated()))
+        g.connect_to_daemon_sync()
+
+    def people(self):
+        """[(user name, name to say, logged in now)], and the one to start on."""
+        found = []
+        if not self.greeter.get_hide_users_hint():
+            for u in self.L.UserList.get_instance().get_users():
+                found.append((u.get_name(), u.get_display_name() or u.get_name(),
+                              u.get_logged_in()))
+        hint = self.greeter.get_select_user_hint() or ""
+        return found, hint
+
+    def authenticate(self, name):
+        if self.greeter.get_in_authentication():
+            self.greeter.cancel_authentication()
+        self.greeter.authenticate(name)
+
+    def respond(self, text):
+        self.greeter.respond(text)
+
+    def cancel(self):
+        if self.greeter.get_in_authentication():
+            self.greeter.cancel_authentication()
+
+    def start_session(self):
+        # The default session (Sona, login-screen.nix sets it), or else the
+        # first there is.
+        session = self.greeter.get_default_session_hint()
+        if not session:
+            sessions = self.L.get_sessions()
+            session = sessions[0].get_key() if sessions else None
+        self.greeter.start_session_sync(session)
+
+    def can(self, what):
+        return (self.L.get_can_shutdown() if what == "shutdown" else
+                self.L.get_can_restart())
+
+    def power(self, what):
+        if what == "shutdown":
+            self.L.shutdown()
+        else:
+            self.L.restart()
+
+
+class DemoBackend:
+    """Made-up people for trying the screen (sona-login greeter --demo).
+    Every password is "sona". SONA_LOGIN_DEMO_PEOPLE="ann:Ann Lee,bo:Bo"
+    chooses the people; empty means a user name has to be typed."""
+
+    def __init__(self, GLib):
+        self.GLib = GLib
+        self.ui = None
+        self.name = None
+
+    def connect(self, ui):
+        self.ui = ui
+
+    def people(self):
+        spec = os.environ.get("SONA_LOGIN_DEMO_PEOPLE", "sona:Sona")
+        found = []
+        for part in filter(None, spec.split(",")):
+            name, _, full = part.partition(":")
+            found.append((name, full or name, False))
+        return found, ""
+
+    def authenticate(self, name):
+        self.name = name
+        self.GLib.timeout_add(100, lambda: self.ui.on_prompt("Password: ", True) and False)
+
+    def respond(self, text):
+        ok = text == "sona"
+        self.GLib.timeout_add(800, lambda: self.ui.on_complete(ok) and False)
+
+    def cancel(self):
+        self.name = None
+
+    def start_session(self):
+        print(f"DEMO logged in as {self.name}", flush=True)
+        self.GLib.timeout_add(1500, lambda: os._exit(0))
+
+    def can(self, what):
+        return True
+
+    def power(self, what):
+        print(f"DEMO {what}", flush=True)
+        self.GLib.timeout_add(1500, lambda: os._exit(0))
+
+
+CSS = b"""
+window.sona-login { background-color: #102030; }
+.sona-login label { color: #ffffff; font-size: 20pt; }
+.sona-login label.title { font-size: 40pt; font-weight: bold; }
+.sona-login label.problem { color: #ffd060; font-weight: bold; }
+.sona-login entry { font-size: 22pt; min-height: 56px; }
+.sona-login button { font-size: 18pt; min-height: 56px; min-width: 180px; }
+.sona-login button label { color: #000000; font-size: 18pt; }
+.sona-login list { font-size: 22pt; }
+.sona-login list row { min-height: 56px; padding: 6px 16px; }
+.sona-login list row label { color: #000000; }
+"""
+
+
+class Screen:
+    def __init__(self, Gtk, Gdk, GLib, backend, voice, demo):
+        self.Gtk, self.Gdk, self.GLib = Gtk, Gdk, GLib
+        self.backend = backend
+        self.voice = voice
+        self.demo = demo
+        self.page = None          # "people", "name", "password", "confirm"
+        self.person = None        # (user name, name to say)
+        self.typed_name = False   # the user name was typed, not chosen
+        self.prompt = ""          # what was last asked, said again by Alt+W
+        self.after_wrong = False
+        self.checking = False
+        self.confirming = None    # "shutdown" or "restart"
+        self.caps = None
+        self.quiet_focus = False
+        self.silent_edit = False
+        self.before = {}
+        self.quiet_until = 0
+
+    # ----- building -----
+
+    def start(self):
+        Gtk, Gdk = self.Gtk, self.Gdk
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        w = self.window = Gtk.Window(title="Sona login")
+        w.get_style_context().add_class("sona-login")
+        w.connect("key-press-event", self.on_key)
+        w.connect("destroy", lambda *_: Gtk.main_quit())
+        if self.demo:
+            w.set_default_size(1024, 700)
+        else:
+            # No window manager is running: cover the whole first screen.
+            display = Gdk.Display.get_default()
+            monitor = display.get_primary_monitor() or display.get_monitor(0)
+            geo = monitor.get_geometry()
+            w.move(geo.x, geo.y)
+            w.set_default_size(geo.width, geo.height)
+            w.set_decorated(False)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        outer.set_halign(Gtk.Align.CENTER)
+        outer.set_valign(Gtk.Align.CENTER)
+        outer.set_size_request(640, -1)
+        w.add(outer)
+
+        title = Gtk.Label(label="Sona login")
+        title.get_style_context().add_class("title")
+        outer.pack_start(title, False, False, 0)
+
+        self.ask_label = Gtk.Label(label="")
+        self.ask_label.set_line_wrap(True)
+        outer.pack_start(self.ask_label, False, False, 0)
+
+        self.stack = Gtk.Stack()
+        outer.pack_start(self.stack, False, False, 0)
+
+        # Who is logging in: a list.
+        self.list = Gtk.ListBox()
+        self.list.set_selection_mode(Gtk.SelectionMode.BROWSE)
+        self.list.connect("row-activated", lambda _l, row: self.pick_row(row))
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_min_content_height(260)
+        scroller.add(self.list)
+        self.stack.add_named(scroller, "people")
+
+        # A user name to type.
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        label = Gtk.Label(label="_User name", use_underline=True, xalign=0)
+        self.name_entry = Gtk.Entry()
+        self.name_entry.set_activates_default(False)
+        label.set_mnemonic_widget(self.name_entry)
+        self.name_entry.connect("activate", lambda *_: self.name_done())
+        self.name_entry.connect("changed", self.on_name_changed)
+        self.name_entry.connect("focus-in-event", lambda *_: self.focus_said(self.prompt))
+        box.pack_start(label, False, False, 0)
+        box.pack_start(self.name_entry, False, False, 0)
+        self.stack.add_named(box, "name")
+
+        # The password.
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.pw_label = Gtk.Label(label="_Password", use_underline=True, xalign=0)
+        self.pw_entry = Gtk.Entry()
+        self.pw_entry.set_visibility(False)
+        self.pw_entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+        self.pw_label.set_mnemonic_widget(self.pw_entry)
+        self.pw_entry.connect("activate", lambda *_: self.password_done())
+        self.pw_entry.connect("changed", self.on_pw_changed)
+        self.pw_entry.connect("focus-in-event", lambda *_: self.focus_said(self.prompt))
+        box.pack_start(self.pw_label, False, False, 0)
+        box.pack_start(self.pw_entry, False, False, 0)
+        self.stack.add_named(box, "password")
+
+        # Are you sure? (shut down or restart)
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        box.set_halign(Gtk.Align.CENTER)
+        self.yes = self.button("_Yes", lambda *_: self.confirm_yes())
+        self.no = self.button("_No, go back", lambda *_: self.back())
+        box.pack_start(self.yes, False, False, 0)
+        box.pack_start(self.no, False, False, 0)
+        self.stack.add_named(box, "confirm")
+
+        self.problem = Gtk.Label(label="")
+        self.problem.get_style_context().add_class("problem")
+        self.problem.set_line_wrap(True)
+        outer.pack_start(self.problem, False, False, 0)
+
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        buttons.set_halign(Gtk.Align.CENTER)
+        self.login_button = self.button("_Log in", lambda *_: self.login_clicked())
+        self.other_button = self.button("Someone _else", lambda *_: self.ask_name())
+        buttons.pack_start(self.login_button, False, False, 0)
+        buttons.pack_start(self.other_button, False, False, 0)
+        outer.pack_start(buttons, False, False, 0)
+        power = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        power.set_halign(Gtk.Align.CENTER)
+        power.pack_start(self.button("_Help", lambda *_: self.help()), False, False, 0)
+        self.restart_button = self.button("_Restart", lambda *_: self.ask_power("restart"))
+        self.shutdown_button = self.button("_Shut down", lambda *_: self.ask_power("shutdown"))
+        power.pack_start(self.restart_button, False, False, 0)
+        power.pack_start(self.shutdown_button, False, False, 0)
+        outer.pack_start(power, False, False, 0)
+
+        keymap = Gdk.Keymap.get_for_display(Gdk.Display.get_default())
+        self.keymap = keymap
+        self.caps = keymap.get_caps_lock_state()
+        keymap.connect("state-changed", self.on_keymap)
+
+        self.backend.connect(self)
+        w.show_all()
+        w.present()
+        if not self.demo:
+            # Without a window manager nothing gives the window the keyboard.
+            self.GLib.timeout_add(300, self.take_focus)
+
+        self.people, hint = self.backend.people()
+        self.voice.sound("ready")
+        if len(self.people) == 1:
+            name, full, _ = self.people[0]
+            self.choose(name, full, first=True)
+        elif self.people:
+            self.show_people(hint, first=True)
+        else:
+            self.ask_name(first=True)
+
+    def take_focus(self):
+        gdkwin = self.window.get_window()
+        if gdkwin:
+            gdkwin.focus(self.Gtk.get_current_event_time())
+        return False
+
+    def button(self, label, action):
+        b = self.Gtk.Button.new_with_mnemonic(label)
+        b.connect("clicked", action)
+        b.connect("focus-in-event", lambda *_: self.focus_said(
+            b.get_label().replace("_", "") + ", button"))
+        return b
+
+    # ----- speaking -----
+
+    def say(self, text, interrupt=True):
+        self.voice.say(text, interrupt)
+
+    def focus_said(self, text):
+        if self.quiet_focus or time.monotonic() < self.quiet_until:
+            return False
+        if text:
+            self.say(text)
+        return False
+
+    def show(self, page, focus):
+        """Go to a page and give the keyboard to focus, without the focus
+        change itself being said (the caller says what is needed)."""
+        self.hush()
+        self.page = page
+        self.stack.set_visible_child_name(page)
+        self.login_button.set_visible(page in ("people", "name", "password"))
+        self.other_button.set_visible(page in ("people", "password") and bool(self.people))
+        focus.grab_focus()
+        self.GLib.idle_add(self.unquiet)
+
+    def hush(self):
+        """Focus changes from here until the page is shown are not said:
+        hiding a page moves the focus by itself, and that change can also
+        arrive a moment later."""
+        self.quiet_focus = True
+        self.quiet_until = time.monotonic() + 0.5
+
+    def unquiet(self):
+        self.quiet_focus = False
+        return False
+
+    def set_prompt(self, text, spoken=None, first=False, more="", quiet=False):
+        """Show what is asked, and say it. Alt+W and F1 say it again
+        (without "Sona login" and the rest that is only said at first)."""
+        self.prompt = spoken or text
+        self.ask_label.set_text(text)
+        if not quiet:
+            self.say(("Sona login. " if first else "") + self.prompt + more
+                     + (" F1 for help." if first else ""))
+
+    # ----- the pages -----
+
+    def show_people(self, hint="", first=False):
+        self.hush()
+        self.backend.cancel()
+        self.problem.set_text("")
+        for row in self.list.get_children():
+            self.list.remove(row)
+        start = 0
+        for i, (name, full, on) in enumerate(self.people):
+            label = self.Gtk.Label(label=full + (" (logged in)" if on else ""), xalign=0)
+            row = self.Gtk.ListBoxRow()
+            row.add(label)
+            row.person = (name, full, on)
+            row.connect("focus-in-event", self.on_row_focus)
+            self.list.add(row)
+            if name == hint:
+                start = i
+        self.list.show_all()
+        self.list.select_row(self.list.get_row_at_index(start))
+        self.show("people", self.list.get_row_at_index(start))
+        n = len(self.people)
+        self.set_prompt("Who is logging in? Choose with the arrow keys, then press Enter.",
+                        f"Who is logging in? {n} people. Choose with the up and "
+                        f"down arrows, then press Enter.", first=first)
+        self.say(self.row_words(self.list.get_selected_row()), interrupt=False)
+
+    def row_words(self, row):
+        if not row:
+            return ""
+        name, full, on = row.person
+        n = len(self.people)
+        return (f"{full}{', logged in' if on else ''}, "
+                f"{row.get_index() + 1} of {n}")
+
+    def on_row_focus(self, row, _event):
+        if (self.page == "people" and not self.quiet_focus
+                and time.monotonic() >= self.quiet_until):
+            self.say(self.row_words(row))
+        return False
+
+    def pick_row(self, row):
+        name, full, _ = row.person
+        self.choose(name, full)
+
+    def ask_name(self, first=False, quiet=False):
+        self.hush()
+        self.backend.cancel()
+        self.person = None
+        self.typed_name = True
+        self.problem.set_text("")
+        self.clear(self.name_entry)
+        self.show("name", self.name_entry)
+        self.set_prompt("Type your user name, then press Enter.",
+                        "User name. Type your user name, then press Enter.",
+                        first=first, quiet=quiet)
+
+    def name_done(self):
+        name = self.name_entry.get_text().strip()
+        if not name:
+            self.say("Type your user name first.")
+            return
+        match = [p for p in self.people if p[0] == name]
+        self.choose(name, match[0][1] if match else name, typed=True)
+
+    def choose(self, name, full, first=False, typed=False):
+        self.hush()
+        self.person = (name, full)
+        self.typed_name = typed
+        self.after_wrong = False
+        self.checking = False
+        self.clear(self.pw_entry)
+        self.problem.set_text("")
+        self.pw_label.set_text_with_mnemonic(f"_Password for {full}")
+        self.show("password", self.pw_entry)
+        self.set_prompt(f"Type the password for {full}, then press Enter.",
+                        f"Password for {full}.", first=first,
+                        more=(" Caps lock is on." if self.caps else "")
+                        + (" Type it and press Enter." if first else ""))
+        self.backend.authenticate(name)
+
+    # ----- LightDM -----
+
+    def on_prompt(self, text, secret):
+        """LightDM asks something: almost always the password."""
+        if self.page != "password" or not self.person:
+            return
+        self.checking = False
+        self.pw_entry.set_visibility(not secret)
+        plain = text.strip().rstrip(":").strip()
+        if plain.lower() not in ("password", "") and not self.after_wrong:
+            # Something else (a new password after the old one ran out).
+            self.pw_label.set_text(plain)
+            self.set_prompt(plain + ".", plain + ".", more=" Type it and press Enter.")
+        self.after_wrong = False
+        self.pw_entry.set_sensitive(True)
+        self.quiet_focus = True
+        self.pw_entry.grab_focus()
+        self.GLib.idle_add(self.unquiet)
+
+    def on_message(self, text, error):
+        text = text.strip()
+        if text:
+            self.problem.set_text(text)
+            self.say(text, interrupt=False)
+
+    def on_complete(self, ok):
+        self.checking = False
+        if ok:
+            self.say("Logging in.")
+            self.problem.set_text("Logging in...")
+            try:
+                self.backend.start_session()
+            except Exception as e:
+                log(f"The desktop could not be started: {e}")
+                self.problem.set_text("The desktop could not be started.")
+                self.say("The desktop could not be started. Try again, or restart "
+                         "the computer with Alt+R.")
+                self.choose(*self.person)
+            return
+        self.voice.sound("wrong")
+        self.clear(self.pw_entry)
+        if self.typed_name:
+            words = "Wrong user name or password. Try again."
+            self.ask_name(quiet=True)
+            self.problem.set_text(words)
+            self.say(words + " User name.")
+            return
+        words = "Wrong password, try again."
+        self.problem.set_text(words)
+        self.say(words + (" Caps lock is on." if self.caps else ""))
+        self.after_wrong = True
+        self.pw_entry.set_sensitive(True)
+        self.backend.authenticate(self.person[0])
+
+    def password_done(self):
+        if self.checking or not self.person:
+            return
+        self.checking = True
+        self.problem.set_text("Checking...")
+        self.say("Checking.")
+        text = self.pw_entry.get_text()
+        self.clear(self.pw_entry)
+        self.backend.respond(text)
+
+    def login_clicked(self):
+        if self.page == "people":
+            row = self.list.get_selected_row()
+            if row:
+                self.pick_row(row)
+        elif self.page == "name":
+            self.name_done()
+        elif self.page == "password":
+            self.password_done()
+
+    # ----- typing -----
+
+    def clear(self, entry):
+        """Empty a field without the deleting being said."""
+        self.silent_edit = True
+        entry.set_text("")
+        self.silent_edit = False
+        self.before[entry] = ""
+
+    def edit(self, entry):
+        """What was typed or deleted since the last change: (added, gone)."""
+        old, new = self.before.get(entry, ""), entry.get_text()
+        self.before[entry] = new
+        if self.silent_edit:
+            return "", ""
+        same = 0
+        while same < min(len(old), len(new)) and old[same] == new[same]:
+            same += 1
+        tail = 0
+        while (tail < min(len(old), len(new)) - same
+               and old[len(old) - 1 - tail] == new[len(new) - 1 - tail]):
+            tail += 1
+        return new[same:len(new) - tail], old[same:len(old) - tail]
+
+    def on_name_changed(self, entry):
+        added, gone = self.edit(entry)
+        said = added or gone
+        if len(said) == 1:
+            self.voice.char(said)
+        elif said:
+            self.say(said)
+
+    def on_pw_changed(self, entry):
+        # Never the letters of a password: "star" for each one typed.
+        added, gone = self.edit(entry)
+        if added:
+            self.say("star" if len(added) == 1 else f"{len(added)} stars")
+        elif gone:
+            self.say("deleted")
+
+    def on_keymap(self, keymap):
+        caps = keymap.get_caps_lock_state()
+        if caps != self.caps:
+            self.caps = caps
+            self.say("Caps lock on" if caps else "Caps lock off")
+
+    # ----- keys -----
+
+    def on_key(self, _w, event):
+        Gdk = self.Gdk
+        key = event.keyval
+        alt = bool(event.state & Gdk.ModifierType.MOD1_MASK)
+        if key in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
+            self.voice.stop()
+            return False
+        if key == Gdk.KEY_F1 or (alt and key in (Gdk.KEY_h, Gdk.KEY_H)):
+            self.help()
+            return True
+        if alt and key in (Gdk.KEY_w, Gdk.KEY_W):
+            self.where()
+            return True
+        if key == Gdk.KEY_Escape:
+            self.back()
+            return True
+        return False
+
+    def help(self):
+        self.say(self.prompt + " " + HELP if self.prompt else HELP)
+
+    def where(self):
+        if self.page == "people":
+            self.say(self.prompt + " " + self.row_words(self.list.get_selected_row()))
+        else:
+            self.say(self.prompt)
+
+    def back(self):
+        if self.page == "confirm":
+            self.confirming = None
+            self.return_to()
+        elif self.page == "password" and len(self.people) > 1:
+            self.show_people(self.person[0] if self.person else "")
+        elif self.page == "password":
+            self.ask_name()
+        elif self.page == "name" and self.people:
+            if len(self.people) == 1:
+                self.choose(self.people[0][0], self.people[0][1])
+            else:
+                self.show_people()
+        else:
+            self.where()
+
+    def ask_power(self, what):
+        if not self.backend.can(what):
+            self.say("This computer can't be shut down from here." if what == "shutdown"
+                     else "This computer can't be restarted from here.")
+            return
+        if self.page == "confirm" and self.confirming == what:
+            return
+        self.hush()
+        if self.page != "confirm":
+            self.before_confirm = (self.page, self.person, self.prompt)
+        self.confirming = what
+        word = "Shut down" if what == "shutdown" else "Restart"
+        self.yes.set_label(f"_Yes, {word.lower()}")
+        self.show("confirm", self.yes)
+        self.set_prompt(f"{word} the computer?",
+                        f"{word} the computer? Press Enter to {word.lower()}, or Escape "
+                        "to go back.")
+
+    def confirm_yes(self):
+        what = self.confirming
+        if not what:
+            return
+        self.say("Shutting down." if what == "shutdown" else "Restarting.")
+        self.problem.set_text("Shutting down..." if what == "shutdown" else "Restarting...")
+        try:
+            self.backend.power(what)
+        except Exception as e:
+            log(f"{what} didn't work: {e}")
+            self.say("That didn't work.")
+            self.back()
+
+    def return_to(self):
+        page, person, _prompt = getattr(self, "before_confirm", (None, None, ""))
+        if page == "password" and person:
+            self.choose(*person)
+        elif page == "name":
+            self.ask_name()
+        elif self.people and len(self.people) > 1:
+            self.show_people(person[0] if person else "")
+        elif self.people:
+            self.choose(self.people[0][0], self.people[0][1])
+        else:
+            self.ask_name()
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["voice"]:
+        return voice_main()
+    if args[:1] == ["greeter"]:
+        os.environ.setdefault("NO_AT_BRIDGE", "1")
+        return run_greeter("--demo" in args)
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

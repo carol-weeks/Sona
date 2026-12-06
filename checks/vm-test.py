@@ -24,8 +24,11 @@
 #     safely from the Desktop.
 #   - The Claude Code Window opens, and the screen reader reads it.
 #   - Log out logs straight back in. A log out that doesn't come back
-#     ends at the text console, where Fenrir talks, and start-sona there,
-#     or the next start of the computer, logs in by itself again.
+#     ends at Sona's login screen, which talks, and logging in there
+#     works; the next start of the computer logs in by itself again.
+#     (checks/login-test.py tries the login screen with automatic login
+#     off.)
+#   - Fenrir talks on the text consoles.
 #   - Fenrir, the screen reader for the text consoles, is running.
 #   - Sona Manager's commands work, and its window opens.
 #
@@ -420,8 +423,8 @@ with subtest("Nothing that matters failed to start"):
             "home-manager", "NetworkManager", "sona")), f"{unit} failed to start."
 
 with subtest("Logging out to finish an update logs straight back in"):
-    # The login screen doesn't talk, so Sona Manager's "Log out now" (after
-    # an update) must not leave anyone at it.
+    # With automatic login, Sona Manager's "Log out now" (after an
+    # update) logs straight back in, without a password.
     old = machine.succeed("pgrep -u sona -f 'bin/[.]?sona-session'").split()
     machine.succeed(person("sona-session relogin"))
     for pid in old:
@@ -433,43 +436,45 @@ with subtest("Logging out to finish an update logs straight back in"):
 SESSION = "pgrep -u sona -f 'bin/[.]?sona-session'"
 METACITY = "pgrep -u sona -f 'bin/[.]?metacity'"
 
-with subtest("A log out that doesn't come back ends at the text console, which talks"):
-    # The login screen doesn't talk and Linda can't read it, so a log out
-    # that doesn't log straight back in (here, one a program asks for)
-    # must end where Fenrir reads the login.
+with subtest("A log out that doesn't come back ends at the login screen, which talks"):
+    # Here, one a program asks for. The login screen (login-screen.nix)
+    # speaks through the person's sound server, which must still be there
+    # once logging out is long over.
+    greeted = "journalctl -b -u sona-login-voice --no-pager -o cat | grep -c 'Said: Sona login'"
+    before = int(machine.succeed(greeted + " || true").strip())
+    record("login-screen")
     machine.succeed(person("sona-session logout"))
     machine.wait_until_fails(SESSION, timeout=60)
     machine.wait_until_fails(METACITY, timeout=30)
-    machine.wait_until_fails("systemctl is-active display-manager.service", timeout=60)
-    machine.wait_for_unit("autovt@tty1.service", timeout=60)
-    machine.wait_until_tty_matches("1", "login: ", timeout=60)
-    # Fenrir's voice uses the person's sound server: it must still be
-    # there once logging out is long over.
-    machine.sleep(15)
+    machine.succeed("systemctl is-active display-manager.service")
+    machine.wait_until_succeeds("pgrep -u lightdm -f 'sona-login(-wrapped)? greeter'", timeout=120)
+    machine.wait_until_succeeds(f"[ $({greeted}) -gt {before} ]", timeout=120)
+    machine.sleep(8)
+    assert heard("login-screen") > HEARD, "The login screen said nothing after logging out."
     machine.succeed("systemctl is-active user@1000.service")
+
+with subtest("Fenrir talks on the text consoles"):
+    vt = machine.succeed("fgconsole").strip()
     machine.wait_for_unit("fenrir.service", timeout=60)
     record("console")
     machine.send_key("ctrl-alt-f2")
-    machine.sleep(4)
-    machine.send_key("ctrl-alt-f1")
-    machine.sleep(4)
-    assert heard("console") > HEARD, "Fenrir said nothing at the text console after logging out."
+    machine.sleep(6)
+    assert heard("console") > HEARD, "Fenrir said nothing at the text console."
+    machine.send_key(f"ctrl-alt-f{vt}")
+    machine.sleep(3)
 
-with subtest("start-sona at that console logs straight back in"):
+with subtest("Logging in at the login screen works"):
     machine.succeed("echo sona:sona | chpasswd")
     machine.send_chars("sona\n")
-    machine.wait_until_tty_matches("1", "Password: ", timeout=30)
-    machine.send_chars("sona\n")
-    machine.wait_until_tty_matches("1", "start-sona", timeout=30)
-    machine.send_chars("start-sona\n")
     machine.wait_until_succeeds(SESSION, timeout=120)
     machine.wait_until_succeeds(METACITY, timeout=120)
     machine.succeed("systemctl is-active display-manager.service")
 
-with subtest("After a log out to the console, the next start logs in by itself"):
+with subtest("After a log out, the next start logs in by itself"):
     machine.sleep(10)
     machine.succeed(person("sona-session logout"))
-    machine.wait_until_fails("systemctl is-active display-manager.service", timeout=60)
+    machine.wait_until_fails(SESSION, timeout=60)
+    machine.wait_until_succeeds("pgrep -u lightdm -f 'sona-login(-wrapped)? greeter'", timeout=120)
     # (Shut down and start again: the test's own restart presses
     # Control+Alt+Delete, which does nothing while Fenrir holds the keyboard.)
     machine.shutdown()

@@ -243,9 +243,23 @@ in
 
     # Thunar, the file manager, with its archive menu entries. xfconf is
     # where it keeps its own settings.
+    #
+    # The archive plugin only looks for its helper scripts (*.tap) in its
+    # own folder, which has ones for Ark, File Roller and Engrampa but not
+    # Xarchiver, Sona's archive manager. Without this, "Extract Here" and
+    # "Extract To" in the menu said "No suitable archive manager found".
+    # Xarchiver ships its own xarchiver.tap, so put it where the plugin
+    # looks.
     programs.thunar = {
       enable = true;
-      plugins = [ pkgs.thunar-archive-plugin ];
+      plugins = [
+        (pkgs.thunar-archive-plugin.overrideAttrs (old: {
+          postInstall = (old.postInstall or "") + ''
+            ln -s ${pkgs.xarchiver}/libexec/thunar-archive-plugin/xarchiver.tap \
+              $out/libexec/thunar-archive-plugin/xarchiver.tap
+          '';
+        }))
+      ];
     };
     programs.xfconf.enable = true;
     # "Open Terminal Here" in Thunar opens Terminator.

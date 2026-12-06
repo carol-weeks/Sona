@@ -1323,6 +1323,9 @@ def run():
         lb = Gtk.ListBox()
         lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
         lb.get_accessible().set_name(name)
+        # A click (or a tap) only selects, so the buttons can be used on
+        # that line; a double click does what Enter does.
+        lb.set_activate_on_single_click(False)
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sw.add(lb)
@@ -1694,6 +1697,14 @@ def run():
             self.loc.connect("changed", self.on_location)
             top.pack_start(labeled("_Location:", self.loc), True, True, 0)
             top.pack_start(button("_Refresh", self.refresh, "Refresh, F5"), False, False, 0)
+            # The settings menu (Alt or F10), for the mouse or a finger.
+            # It never takes the keyboard, so Tab goes on as before.
+            menu_button = Gtk.Button(label="Menu", can_focus=False)
+            # (Opened just after the click is over: opened from a tap
+            # itself, the end of the tap closed it again at once.)
+            menu_button.connect("clicked", lambda b: GLib.idle_add(
+                lambda: self.open_menu() and False))
+            top.pack_start(menu_button, False, False, 0)
             outer.pack_start(top, False, False, 0)
 
             # The section list on the left: Up and Down arrows pick a
@@ -2388,8 +2399,10 @@ def run():
             frame = Gtk.Frame()
             frame.add(self.map_box)
             box.pack_start(frame, False, False, 0)
-            row = Gtk.Box(spacing=4)
-            for text, fn in (("_North", lambda: self.map_move(0, -1)),
+            # In two rows, so the window fits a smaller screen. (Tab and
+            # the arrows go through them in the same order as before.)
+            rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            for n, (text, fn) in enumerate((("_North", lambda: self.map_move(0, -1)),
                              ("_South", lambda: self.map_move(0, 1)),
                              ("_East", lambda: self.map_move(1, 0)),
                              ("_West", lambda: self.map_move(-1, 0)),
@@ -2397,9 +2410,12 @@ def run():
                              ("Zoom _Out", lambda: self.map_zoom_by(-1)),
                              ("What's _Here", self.map_whats_here),
                              ("_Back to My Place", lambda: self.map_home(say=True)),
-                             ("_Find Places Here", self.map_find_here)):
+                             ("_Find Places Here", self.map_find_here))):
+                if n in (0, 6):
+                    row = Gtk.Box(spacing=4)
+                    rows.pack_start(row, False, False, 0)
                 row.pack_start(button(text, fn), False, False, 0)
-            box.pack_start(row, False, False, 0)
+            box.pack_start(rows, False, False, 0)
             self.map_view, sw = reader("About the map")
             box.pack_start(sw, True, True, 0)
             set_text(self.map_view, "Save a place to see a map.")

@@ -93,7 +93,8 @@ class Desktop(Gtk.Window):
         # name shown, what it is (HOME, TRASH or a path)
         self.store = Gtk.ListStore(str, str)
         self.view = Gtk.TreeView(model=self.store, headers_visible=False)
-        self.view.append_column(Gtk.TreeViewColumn("Name", Gtk.CellRendererText(), text=0))
+        # Lines tall enough to hit with a finger.
+        self.view.append_column(Gtk.TreeViewColumn("Name", Gtk.CellRendererText(ypad=8), text=0))
         self.view.set_enable_search(True)
         self.view.set_search_column(0)
         self.view.get_accessible().set_name("Desktop")
@@ -108,6 +109,10 @@ class Desktop(Gtk.Window):
         self.view.connect("key-press-event", self.key)
         self.view.connect("button-press-event", self.click)
         self.view.connect("popup-menu", lambda *_: self.menu() or True)
+        # On a touchscreen, holding a finger on a line is the right click.
+        self.hold = Gtk.GestureLongPress.new(self.view)
+        self.hold.set_touch_only(True)
+        self.hold.connect("pressed", self.held)
         # The Desktop is never closed. (Window managers don't offer to
         # close a desktop; if one ever does, it asks about leaving.)
         self.connect("delete-event", lambda *_: self.leave() or True)
@@ -419,6 +424,11 @@ class Desktop(Gtk.Window):
                        ("Move to the _trash", self.to_trash),
                        ("Read the Desktop _again", self.fill),
                        ("_Shut down, restart or log out", self.leave))
+        if event is not None:
+            # Opened by the mouse or a finger, which can't press Super:
+            # the Main Menu is here too. (The keyboard's menu, Menu key or
+            # Shift+F10, stays as it was.)
+            entries = entries[:1] + (("Open the Sona _Main Menu", self.main_menu),) + entries[1:]
         for label, action in entries:
             item = Gtk.MenuItem(label=label, use_underline=True)
             item.connect("activate", lambda _i, a=action: a())
@@ -429,6 +439,21 @@ class Desktop(Gtk.Window):
             menu.popup_at_pointer(event)
         else:
             menu.popup_at_widget(self.view, Gdk.Gravity.CENTER, Gdk.Gravity.CENTER, None)
+
+    def main_menu(self):
+        try:
+            subprocess.Popen(["sona-menu"], stdin=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            self.say(f"Couldn't open the Main Menu: {e.strerror}")
+
+    def held(self, gesture, x, y):
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        bx, by = self.view.convert_widget_to_bin_window_coords(int(x), int(y))
+        hit = self.view.get_path_at_pos(bx, by)
+        if hit:
+            self.view.set_cursor(hit[0], None, False)
+        event = gesture.get_last_event(gesture.get_current_sequence())
+        self.menu(event or Gtk.get_current_event())
 
     def click(self, _view, event):
         if event.button == 3:
