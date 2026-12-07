@@ -7,8 +7,51 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 7, 2026
+----------------
+
+- The Antigravity Window: Google's Antigravity, the AI helper for code,
+  in a window made like the Claude Code Window and the Codex Window,
+  with the same keys, the same dialogs, and replies read aloud the same
+  way. It is in the menu under Programming, or type sona-antigravity. It
+  uses your Google account; if Antigravity is not signed in yet, the
+  window says so and its Sign in button opens Google's sign-in page.
+  Antigravity's own things each have a button and a key: its commands
+  and skills such as /goal and /plan, reasoning effort, its permission
+  modes, your own agents, the sandbox, more workspace folders, tool
+  servers, plugins, attaching files and pictures, the changes it made,
+  and its release notes. F1 in the window reads them all.
+
+- The Codex Window: OpenAI's Codex, the AI helper for code, in a window
+  made like the Claude Code Window, with the same keys, the same
+  dialogs, and replies read aloud the same way. It is in the menu under
+  Programming, or type sona-codex. It uses your ChatGPT account. Codex's
+  own things each have a button and a key: a code review, the changes
+  Codex made, your usage limits, attaching files and pictures, web
+  search, skills, tool servers, reasoning effort, fast mode, and more.
+  F1 in the window reads them all. The Claude Code Window works exactly
+  as before.
+
+- Sona Studio can have about 8,000 recorded loops: real drums, bass,
+  keys, guitar, synths, pads, vocals and other sounds, made by people
+  and shared on Freesound. In Loop kinds, press Enter on "Get the loop
+  library". It is an 8.8 GB download from Zenodo, done once; about 4 GB
+  stays, and progress is said as it goes. Recorded loops follow your
+  song's tempo, and its key too (K turns that off). Search, Style,
+  Tempo, Key and Sort help you find them, and I says who made a loop.
+  When you export a song with them, a credits file is written next to
+  it: some loops ask to be credited when the song is shared. Your own
+  sound files in Music, Sona Studio, My loops are there too.
+
+
 December 6, 2026
 ----------------
+
+- GitHub Notifier counts everything unread, tells you when your pull
+  requests are merged, and in other people's repositories tells only
+  about your own pull requests. Notifications name the program properly.
+
+- Open Road Trucker is the new version (1.1), with new voices.
 
 - The TeamTalk Bot in Sona Media Center plays Apple Music, Amazon Music,
   Netflix, Disney Plus, Paramount Plus, Hulu and Tubi into the channel
