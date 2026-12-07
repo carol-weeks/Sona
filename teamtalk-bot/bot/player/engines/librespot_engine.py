@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -50,6 +51,14 @@ logger = logging.getLogger(__name__)
 STARTUP_TIMEOUT_SECONDS = 30
 POLL_INTERVAL_SECONDS = 0.5
 RESTART_BACKOFF_SECONDS = (1, 2, 5, 15, 30, 60)
+
+
+
+def _go_librespot() -> str:
+    """Where go-librespot is: /usr/local/bin in StreamerBot's Docker image;
+    on Sona, on the PATH (or SONA_GO_LIBRESPOT)."""
+    return (os.environ.get("SONA_GO_LIBRESPOT") or shutil.which("go-librespot")
+            or "/usr/local/bin/go-librespot")
 
 
 class LibrespotEngine(PlaybackEngine):
@@ -77,7 +86,7 @@ class LibrespotEngine(PlaybackEngine):
     # -- lifecycle ---------------------------------------------------------
 
     def initialize(self) -> None:
-        if not os.path.exists("/usr/local/bin/go-librespot"):
+        if not os.path.exists(_go_librespot()):
             raise errors.EngineUnavailableError(
                 "go-librespot is not installed in this image."
             )
@@ -105,7 +114,16 @@ class LibrespotEngine(PlaybackEngine):
             f"device_name: {self._device_name}\n"
             "device_type: speaker\n"
             "audio_backend: pulseaudio\n"
-            "zeroconf_enabled: false\n"
+            + (
+                # Sona: the bot's own sound outlet, named outright; go-librespot
+                # talks to PulseAudio itself and may not read PULSE_SINK.
+                f"audio_device: {json.dumps(os.environ['PULSE_SINK'])}\n"
+                if os.environ.get("PULSE_SINK") else ""
+            )
+            # Sona: on a desktop the keyboard's music keys belong to the
+            # person at it, not to the bot's Spotify.
+            + ("mpris_enabled: false\n" if os.environ.get("SONA_TEAMTALK_BOT") else "")
+            + "zeroconf_enabled: false\n"
             "server:\n"
             "  enabled: true\n"
             "  address: 127.0.0.1\n"
@@ -148,7 +166,7 @@ class LibrespotEngine(PlaybackEngine):
                 stderr_sink = subprocess.DEVNULL
 
             self._process = subprocess.Popen(
-                ["/usr/local/bin/go-librespot", "--config_dir", self._dir],
+                [_go_librespot(), "--config_dir", self._dir],
                 stdout=subprocess.DEVNULL,
                 stderr=stderr_sink,
                 stdin=subprocess.DEVNULL,

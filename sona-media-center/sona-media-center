@@ -337,15 +337,19 @@ Apple Music:
 
 TeamTalk Bot:
   A TeamTalk bot (made from StreamerBot) that plays YouTube, YouTube
-  Music and web addresses into a TeamTalk channel, running on this
-  computer. Open Bot settings, type the server's address and ports, the
+  Music, podcasts, Spotify, AudioVault and web addresses into a TeamTalk
+  channel, running on this computer. Open Bot settings, type the server's address and ports, the
   user name and password the bot logs in with, its nickname, the channel,
   and the user names of the bot's admins, then press Start the bot. You
   are told when it is in the channel. People in the channel control it
   with text commands (h lists them); so can you, with Send the bot a
   command. Find on YouTube for the channel searches, and Enter on a
   result plays it in the channel; Add to the bot's queue plays it next.
-  Play an address in the channel plays any web address. Pause or resume,
+  Play an address in the channel plays any web address. Connect Spotify
+  (a Spotify Premium account) and Connect AudioVault open their sign-in
+  page in your web browser; Spotify's says a code, which is also said
+  here. Which accounts are connected lists them. Podcasts are searched
+  with the command pc and a few words. Pause or resume,
   Stop, Previous, Next, Quieter, Louder and What's playing control it.
   The bot's answers are listed, and said. Its sound goes only to the
   channel; Hear the bot here too lets you hear it. Stop the bot, or
@@ -6476,8 +6480,12 @@ TTBOT_FIELDS = [
     ("license_name", "SDK licence na_me (optional):", "", False),
     ("license_key", "SDK licence _key (optional):", "", True),
 ]
-# The bot's services that come in later parts of this work: off for now.
-TTBOT_LATER = ("sp", "pc", "av", "nf", "dp", "am", "az", "pp", "hu", "tb")
+# The bot's services that come in a later part of this work (the ones
+# played in a web browser): off for now.
+TTBOT_LATER = ("nf", "dp", "am", "az", "pp", "hu", "tb")
+# Podcasts, Spotify and AudioVault are on. Spotify and AudioVault are signed
+# in to on the bot's account portal, which listens on this computer only.
+TTBOT_ON = ("yt", "ytm", "pc", "sp", "av")
 
 
 class TeamTalkBotError(Exception):
@@ -6516,7 +6524,7 @@ def ttbot_port(text, default=10333):
     return port if 0 < port < 65536 else default
 
 
-def ttbot_config(settings, proxy_port, old=None):
+def ttbot_config(settings, proxy_port, old=None, portal_port=4419, spotify_port=3678):
     """The bot's config.json: what was there (changes made with the bot's
     own cf menu stay), with the page's settings, its sound outlet, and the
     services of later phases switched off."""
@@ -6546,12 +6554,18 @@ def ttbot_config(settings, proxy_port, old=None):
                                 input_device_name=f"{TTBOT_SINK}.monitor")
     cfg["player"] = dict(cfg.get("player") or {}, stream_proxy_port=int(proxy_port))
     services = dict(cfg.get("services") or {})
-    services["yt"] = dict(services.get("yt") or {}, enabled=True, browser_sign_in=False)
-    services["ytm"] = dict(services.get("ytm") or {}, enabled=True)
+    for name in TTBOT_ON:
+        services[name] = dict(services.get(name) or {}, enabled=True)
+    services["yt"]["browser_sign_in"] = False
+    services["sp"].update(api_port=int(spotify_port), device_name=tt["nickname"])
     for name in TTBOT_LATER:
         services[name] = dict(services.get(name) or {}, enabled=False)
     cfg["services"] = services
-    cfg["auth_portal"] = dict(cfg.get("auth_portal") or {}, enabled=False)
+    # The sign-in pages for Spotify and AudioVault: on this computer only,
+    # opened from the page with a link the bot makes for each sign-in.
+    cfg["auth_portal"] = dict(cfg.get("auth_portal") or {}, enabled=True, host="127.0.0.1",
+                              port=int(portal_port),
+                              public_url=f"http://127.0.0.1:{int(portal_port)}")
     cfg["logger"] = dict(cfg.get("logger") or {}, log=True, mode="FILE")
     return cfg
 
@@ -6637,14 +6651,22 @@ class TeamTalkBot:
                 "sink_properties=device.description=Sona-TeamTalk-Bot")
         except (OSError, subprocess.SubprocessError, TeamTalkBotError) as e:
             raise TeamTalkBotError(f"The bot's sound outlet couldn't be made: {e}") from None
-        with socket.socket() as s:
+        # Three ports on this computer: the stream relay, the account portal
+        # and Spotify's player. Free ones each time, so nothing clashes.
+        held = []
+        for _ in range(3):
+            s = socket.socket()
             s.bind(("127.0.0.1", 0))
-            proxy = s.getsockname()[1]
+            held.append(s)
+        proxy, portal, spotify = (s.getsockname()[1] for s in held)
+        for s in held:
+            s.close()
+        self.portal = portal
         old = load_json(TTBOT_CONFIG, {})
         fd = os.open(TTBOT_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
-            json.dump(ttbot_config(settings, proxy, old if isinstance(old, dict) else {}),
-                      f, indent=2)
+            json.dump(ttbot_config(settings, proxy, old if isinstance(old, dict) else {},
+                                   portal, spotify), f, indent=2)
         self.folder = temp_folder("ttbot")
         self.path = os.path.join(self.folder, "control.sock")
         env = dict(os.environ, PULSE_SINK=TTBOT_SINK, SONA_TTBOT_CONTROL=self.path)
@@ -11895,8 +11917,10 @@ def run_gui():
             self.tb_seen = {}           # what was said of its status, so it is said once
             self.tb_started = 0.0
             self.tb_wanted = None       # the YouTube search being made
-            self.note(page, "A TeamTalk bot that plays YouTube, YouTube Music and web "
-                      "addresses into a TeamTalk channel, from this computer, with no "
+            self.tb_connecting = None   # (when, name): a sign-in link asked for
+            self.note(page, "A TeamTalk bot that plays YouTube, YouTube Music, podcasts, "
+                      "Spotify, AudioVault and web addresses into a TeamTalk channel, from "
+                      "this computer, with no "
                       "server of your own. It logs in with an account of its own; people in "
                       "the channel control it with text commands (h for help), and so can "
                       "you, from this page. Its sound goes only to the channel unless you "
@@ -11932,6 +11956,11 @@ def run_gui():
             run = self.buttons(page, [("Start the bot", self.ttbot_start),
                                       ("Stop the bot", self.ttbot_stop),
                                       ("Save settings", self.ttbot_save)])
+            accounts = self.buttons(page, [
+                ("Connect Spotify", lambda: self.ttbot_connect("sp", "Spotify")),
+                ("Connect AudioVault", lambda: self.ttbot_connect("av", "AudioVault")),
+                ("Which accounts are connected", lambda: self.ttbot_send("li"))])
+            run += accounts
             self.tb_state = Gtk.Label(xalign=0, label="The bot isn't running.")
             self.tb_state.set_line_wrap(True)
             page.pack_start(self.tb_state, False, False, 2)
@@ -12036,6 +12065,13 @@ def run_gui():
                 else:
                     self.say("The bot's sound couldn't be sent to your speakers.")
 
+        def ttbot_connect(self, code, name):
+            """Ask the bot for a sign-in link (li sp, li av); the link it
+            sends back is opened in the web browser (ttbot_answer)."""
+            if self.ttbot_send(f"li {code}"):
+                self.tb_connecting = (time.monotonic(), name)
+                self.say(f"Asking the bot for {name}'s sign-in page.")
+
         def ttbot_volume(self, step):
             bot = self.ttbot_running()
             if bot is None:
@@ -12118,6 +12154,21 @@ def run_gui():
         def ttbot_answer(self, text):
             rows = [{"name": line} for line in text.splitlines() if line.strip()]
             if not rows:
+                return
+            asked = getattr(self, "tb_connecting", None)
+            portal = getattr(self.ttbot, "portal", None)
+            # The bot's own sign-in page (AudioVault), or Spotify's page for
+            # pairing a player, whose code the bot says in its message.
+            link = re.search(rf"http://127\.0\.0\.1:{portal}/\S+|https://(?:www\.)?spotify\.com/pair\S*",
+                             text) if portal else None
+            if link and asked and time.monotonic() - asked[0] < 60:
+                # The sign-in link asked for with Connect: opened, not read out.
+                self.tb_connecting = None
+                try:
+                    Gio.AppInfo.launch_default_for_uri(link.group(0), None)
+                    self.say(f"{asked[1]}'s sign-in page is opening in your web browser.")
+                except GLib.Error as e:
+                    self.say(f"The web browser couldn't be opened: {e.message}")
                 return
             old = [getattr(r, "item", None) for r in self.tb_messages.get_children()]
             old = [o for o in old if o]

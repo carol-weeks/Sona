@@ -8,7 +8,7 @@
 # out of Sona's ready-built store too, and each computer builds it (a copy
 # of files, in seconds) and fetches the SDK from bearware.dk itself.
 { lib, stdenvNoCC, makeWrapper, python3, mpv-unwrapped, mpv, ffmpeg-headless, yt-dlp
-, pulseaudio, teamtalk-sdk }:
+, pulseaudio, go-librespot, teamtalk-sdk }:
 
 let
   python = python3.withPackages (ps: [
@@ -42,7 +42,7 @@ stdenvNoCC.mkDerivation {
       --set SONA_TEAMTALK_BOT 1 \
       --set SONA_LIBMPV ${mpv-unwrapped}/lib/libmpv.so \
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ teamtalk-sdk ]} \
-      --prefix PATH : ${lib.makeBinPath [ mpv ffmpeg-headless yt-dlp pulseaudio ]}
+      --prefix PATH : ${lib.makeBinPath [ mpv ffmpeg-headless yt-dlp pulseaudio go-librespot ]}
     runHook postInstall
   '';
 

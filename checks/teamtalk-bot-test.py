@@ -171,6 +171,25 @@ with mock.patch.object(yb.YouTubeBridge, "_extract", fake_extract):
     check("and a second resolve comes from memory", len(seen) == count)
 check("there is no sign-in to keep", bridge.auth_status()["state"] == "no_session")
 
+# ----- sign-in links and Spotify's player, on a Sona computer -----
+from bot.modules import public_address  # noqa: E402
+portal_cfg = types.SimpleNamespace(host="127.0.0.1", port=5001, public_url="http://127.0.0.1:5001")
+base, _how = public_address.resolve(portal_cfg)
+check("a sign-in link points at this computer", base == "http://127.0.0.1:5001")
+check("with no warning that it only works here (it is used here)",
+      public_address.reachability_warning(portal_cfg, base) is None)
+from bot.player.engines import librespot_engine as le  # noqa: E402
+os.environ["PULSE_SINK"] = "sona_ttbot_main"
+engine = le.LibrespotEngine.__new__(le.LibrespotEngine)
+engine._device_name, engine._port, engine._dir = "Sona Bot", 5002, scratch
+engine._write_config()
+with open(os.path.join(scratch, "config.yml")) as f:
+    yml = f.read()
+check("Spotify plays into the bot's own sound outlet", 'audio_device: "sona_ttbot_main"' in yml)
+check("and leaves the keyboard's music keys alone", "mpris_enabled: false" in yml)
+check("go-librespot is found on the PATH on Sona",
+      le._go_librespot().endswith("go-librespot"))
+
 # ----- Media Center's control socket -----
 from bot.modules import local_control as lc  # noqa: E402
 from bot.TeamTalk.structs import Channel, ChannelType, Flags  # noqa: E402
@@ -241,7 +260,7 @@ check("with a server and a user name it may start", mc.ttbot_problem(settings) i
 old = {"config_version": 3, "general": {"language": "pt"},
        "teamtalk": {"status": "Hi", "users": {"banned_users": ["x"]}},
        "services": {"yt": {"search_results": 3}, "sp": {"enabled": True}}}
-cfg = mc.ttbot_config(settings, 4567, old)
+cfg = mc.ttbot_config(settings, 4567, old, portal_port=5001, spotify_port=5002)
 tt = cfg["teamtalk"]
 check("the server, the ports (UDP as TCP when empty) and the account",
       tt["hostname"] == "tt.example.org" and tt["tcp_port"] == 1234 and tt["udp_port"] == 1234
@@ -257,9 +276,16 @@ check("and the bot sends that outlet's sound to the channel",
       cfg["sound_devices"]["input_device_name"] == f"{mc.TTBOT_SINK}.monitor")
 check("YouTube plays, with no browser sign-in",
       cfg["services"]["yt"]["enabled"] and not cfg["services"]["yt"]["browser_sign_in"])
-check("the services of later phases are off, the account portal too",
-      all(not cfg["services"][s]["enabled"] for s in mc.TTBOT_LATER)
-      and not cfg["auth_portal"]["enabled"])
+check("the services played in a browser are off until phase 3",
+      all(not cfg["services"][s]["enabled"] for s in ("nf", "dp", "am", "az", "pp", "hu", "tb")))
+check("YouTube, podcasts, Spotify and AudioVault are on",
+      all(cfg["services"][s]["enabled"] for s in ("yt", "ytm", "pc", "sp", "av")))
+check("Spotify's player gets the free port, and the bot's nickname",
+      cfg["services"]["sp"]["api_port"] == 5002 and cfg["services"]["sp"]["device_name"] == "Sona Bot")
+portal = cfg["auth_portal"]
+check("the account portal is on, on this computer only, with its links pointing here",
+      portal["enabled"] and portal["host"] == "127.0.0.1" and portal["port"] == 5001
+      and portal["public_url"] == "http://127.0.0.1:5001")
 check("the stream relay gets the free port given", cfg["player"]["stream_proxy_port"] == 4567)
 check("a refused password is said plainly",
       "user name or password" in (mc.ttbot_trouble("ERROR Invalid username or password") or ""))

@@ -41,13 +41,17 @@ aren't copied here by themselves, and changes here aren't sent back.
 - **libmpv** is found through `SONA_LIBMPV`; link shortening works only if
   pyshorteners is installed (it isn't packaged for NixOS).
 
-## In phase 1
+## What it plays
 
-YouTube, YouTube Music, web addresses, and the channel commands. Podcasts,
-Spotify and AudioVault come in phase 2. The browser services (Netflix,
-Disney+, Paramount+, Hulu, Tubi, Amazon Music, and Apple Music played into
-the channel) come in phase 3. Until then they are switched off in the
-settings Media Center writes.
+Phase 1: YouTube, YouTube Music, web addresses, and the channel commands.
+Phase 2: podcasts, Spotify (with go-librespot, from the PATH or
+`SONA_GO_LIBRESPOT`; its sound goes to the bot's outlet and it leaves the
+keyboard's music keys alone) and AudioVault. Their sign-ins use the bot's
+account portal, which Media Center runs on 127.0.0.1 only, with links
+pointing there (no "only works from this machine" warning on Sona). The
+browser services (Netflix, Disney+, Paramount+, Hulu, Tubi, Amazon Music,
+and Apple Music played into the channel) come in phase 3; until then they
+are switched off in the settings Media Center writes.
 
 ## The TeamTalk SDK
 

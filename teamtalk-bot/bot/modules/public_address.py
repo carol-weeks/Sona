@@ -133,6 +133,10 @@ def reachability_warning(config, base: str) -> Optional[str]:
     """
     host = (getattr(config, "host", "") or "").strip()
     port = getattr(config, "port", 4419)
+    if os.environ.get("SONA_TEAMTALK_BOT"):
+        # Sona: the bot runs on the computer of the person who signs in, so
+        # a link to this machine is the right one.
+        return None
 
     if host in ("127.0.0.1", "localhost", "::1") and "127.0.0.1" not in base:
         return (
