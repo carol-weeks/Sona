@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Sona works underneath</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1a1a1a;
+    --link: #0b5fff;
+    --link-visited: #6b3fa0;
+    --panel: #eef2ff;
+    --border: #c9d2e3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12131a;
+      --fg: #f0f0f3;
+      --link: #8ab4ff;
+      --link-visited: #c9a7ff;
+      --panel: #1d2030;
+      --border: #333a4d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font: 1.15rem/1.6 system-ui, "Segoe UI", Arial, sans-serif;
+    margin: 0 auto;
+    max-width: 44rem;
+    padding: 1rem 1.2rem 4rem;
+  }
+  a { color: var(--link); }
+  a:visited { color: var(--link-visited); }
+  a:focus { outline: 3px solid var(--link); outline-offset: 2px; }
+  h1 { font-size: 2.1rem; line-height: 1.2; margin: 1rem 0 0.2rem; }
+  h2 { font-size: 1.5rem; margin: 2.2rem 0 0.4rem; border-bottom: 2px solid var(--border); padding-bottom: 0.2rem; }
+  .tagline { font-size: 1.25rem; margin: 0 0 1rem; }
+  .skip { position: absolute; left: -999px; }
+  .skip:focus { left: 1rem; top: 1rem; position: fixed; background: var(--panel); padding: 0.6rem 1rem; border: 2px solid var(--link); }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.2rem; margin: 1rem 0; }
+  code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.95rem; word-break: break-word; }
+  pre { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem 1rem; overflow-x: auto; }
+  ul, ol { padding-left: 1.4rem; }
+  li { margin: 0.3rem 0; }
+  footer { margin-top: 3rem; border-top: 2px solid var(--border); padding-top: 1rem; font-size: 1rem; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the main content</a>
+<header>
+  <p><a href="index.html">Back to the Sona home page</a></p>
+  <h1>How Sona works underneath</h1>
+  <p class="tagline">What wraps NixOS, what is Sona's own, and how it all stays current.</p>
+</header>
+
+<main id="main">
+
+<section aria-labelledby="short">
+  <h2 id="short">The short answer</h2>
+  <p>Sona has two kinds of parts.</p>
+  <ol>
+    <li><strong>Anything that changes the system wraps NixOS.</strong> That means programs, services, settings, accounts and updates. Sona Manager never installs or changes anything itself. It writes your choice into a small file in <code>/etc/nixos</code> and asks NixOS to build a new system from it. Everything stays real NixOS: it is written down in files, and you can go back to an older version when the computer starts.</li>
+    <li><strong>Anything you use day to day is Sona's own program.</strong> That means the desktop, the Main Menu, notifications, Media Center, Studio, Talking Maps, the clock and the AI windows. They are ordinary Linux programs built for the screen reader. NixOS only installs them.</li>
+  </ol>
+  <p>Everything is current. Sona does not keep old copies of programs. It follows the newest NixOS release, and Linda and the other parts come straight from their own projects. A daily check moves them all forward, but only after a whole Sona has started and talked.</p>
+</section>
+
+<section aria-labelledby="together">
+  <h2 id="together">How a Sona computer is put together</h2>
+  <p>A computer's whole setup starts at <code>/etc/nixos/flake.nix</code>. It is very short. It says:</p>
+  <ul>
+    <li>get Sona from <code>github:chasecichorz/Sona</code></li>
+    <li>build a Sona system from it</li>
+    <li>add this computer's own files: <code>configuration.nix</code> and <code>hardware-configuration.nix</code>, written by the installer (accounts, disks, language)</li>
+  </ul>
+  <p>Sona itself is a NixOS flake: a set of NixOS modules plus Sona's own programs. NixOS reads all of it and makes one finished system. Nothing is installed by hand.</p>
+  <p>The exact version of everything (NixOS, Linda, Sona) is pinned in <code>/etc/nixos/flake.lock</code>. Two Sona computers with the same lock file are exactly the same.</p>
+  <p>To see it for yourself:</p>
+  <pre><code>cat /etc/nixos/flake.nix
+nixos-rebuild list-generations</code></pre>
+  <p>The second command lists every version of the system you can go back to.</p>
+</section>
+
+<section aria-labelledby="manager">
+  <h2 id="manager">Sona Manager: a talking front end on NixOS</h2>
+  <p>Each tab of Sona Manager writes a plain JSON file in <code>/etc/nixos</code>:</p>
+  <ul>
+    <li><code>sona-apps.json</code>: programs you added, a list of names like <code>["vlc", "audacity"]</code></li>
+    <li><code>sona-services.json</code>: Sona's own services, switched on or off</li>
+    <li><code>sona-extra-services.json</code>: NixOS services from the All Services tab, like <code>["services.jellyfin"]</code></li>
+    <li><code>sona-settings.json</code>: NixOS options changed in the System and Settings tabs, each one an option path and a value</li>
+    <li><code>sona-users.json</code>: people from the Accounts tab</li>
+    <li><code>sona-hardware.json</code>: hardware fixes, like the NVIDIA choice</li>
+  </ul>
+  <p>Sona's NixOS modules read those files when the system is built and turn them into real NixOS options. For example, <code>"services.jellyfin"</code> in <code>sona-extra-services.json</code> becomes <code>services.jellyfin.enable = true</code>, exactly as if it had been typed into <code>configuration.nix</code>.</p>
+  <p>Then Sona Manager runs NixOS's own command and reads its progress aloud:</p>
+  <pre><code>nixos-rebuild switch --flake /etc/nixos#sona</code></pre>
+  <p>If the build fails, Sona Manager puts the file back the way it was, so a broken choice never stays behind.</p>
+  <p>Other things Sona Manager does with NixOS's own tools:</p>
+  <ul>
+    <li><strong>Finding programs:</strong> it asks nixpkgs, for example <code>nix eval --raw nixpkgs#vlc.name</code>.</li>
+    <li><strong>Showing a setting's current value:</strong> it asks the finished configuration with <code>nix eval</code>.</li>
+    <li><strong>Update everything:</strong> <code>nix flake update</code> in <code>/etc/nixos</code>, which brings new Sona, NixOS and Linda, then <code>nixos-rebuild</code>. First it shows the new Sona's list of what is new.</li>
+    <li><strong>Failed services:</strong> <code>systemctl list-units --failed</code>.</li>
+    <li><strong>Cleaning:</strong> NixOS's own removal of old versions.</li>
+  </ul>
+  <p>So Sona Manager adds no system of its own. It is a talking, accessible way to edit NixOS's configuration and run NixOS's tools. Anyone can do the same by hand, and Sona Manager will see it.</p>
+</section>
+
+<section aria-labelledby="yours">
+  <h2 id="yours">Your own settings</h2>
+  <p>Per-person settings, like Linda's voice, the sound pack and the keys, use Home Manager, the standard NixOS tool for home folders. It is built together with the system.</p>
+  <p>Settings that change while you work, like the theme, keyboard repeat, mouse speed and screen lock time, don't need a rebuild. Sona keeps them in its own settings schema, <code>org.sona.desktop</code>, and the program <code>sona-settings</code> applies them at once. To read them:</p>
+  <pre><code>gsettings list-recursively org.sona.desktop</code></pre>
+</section>
+
+<section aria-labelledby="desktop">
+  <h2 id="desktop">The desktop and the Main Menu</h2>
+  <p>The Sona desktop is made of small standard parts, joined by Sona's own programs:</p>
+  <ul>
+    <li><strong>Metacity:</strong> the window manager</li>
+    <li><strong>sxhkd:</strong> the global keys, read from <code>/etc/sona/keys</code></li>
+    <li><strong>xsettingsd:</strong> hands the look to every program</li>
+    <li><strong>Thunar, Xed, Xreader, Xviewer, Xarchiver:</strong> files, text, PDFs, pictures and archives</li>
+    <li><strong>sona-session:</strong> starts and looks after all of the above, and is the shut down, restart, log out and sleep window</li>
+    <li><strong>sona-settings:</strong> applies your settings</li>
+    <li><strong>sona-desktop:</strong> the Desktop as a list, the Run window, and USB drives</li>
+    <li><strong>sona-notify:</strong> notifications, said aloud and kept</li>
+  </ul>
+  <p>The Main Menu (<code>sona-menu</code>) is Sona's own, but what it lists is not made up by Sona. It reads the standard <code>.desktop</code> files every Linux program installs, and each file's categories decide its group (Internet, Office, Games and so on). A program added in Sona Manager, or by hand, shows up in the menu by itself. Only Settings, Run, Help and Shut Down are Sona's own entries.</p>
+  <p>To see what the menu sees:</p>
+  <pre><code>sona-menu --tree
+sona-menu --list vlc</code></pre>
+</section>
+
+<section aria-labelledby="programs">
+  <h2 id="programs">Sona's own programs</h2>
+  <p>These were written for Sona, because no accessible ones existed:</p>
+  <ul>
+    <li>Sona Media Center</li>
+    <li>Sona Studio</li>
+    <li>Talking Maps</li>
+    <li>the Talking Clock</li>
+    <li>Virtual Cables</li>
+    <li>Sona Assist</li>
+    <li>the Wi-Fi tool</li>
+    <li>the sound card chooser</li>
+    <li>the Claude Code, Codex and Antigravity windows</li>
+  </ul>
+  <p>Most are Python with GTK 3, because GTK works well with the screen reader. Where they need software from the wider Linux world, they drive the real program instead of copying it:</p>
+  <ul>
+    <li>Media Center uses mpv and yt-dlp.</li>
+    <li>Studio uses Tracktion Engine and Surge XT.</li>
+    <li>The AI windows run the real <code>claude</code>, <code>codex</code> and <code>agy</code> programs, with your own sign-in.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="current">
+  <h2 id="current">How updates stay current</h2>
+  <ul>
+    <li>Each computer follows Sona's main branch. Update everything in Sona Manager moves <code>/etc/nixos/flake.lock</code> to the newest Sona, which carries the newest NixOS, Linda and the rest.</li>
+    <li>Every day, an automatic job moves NixOS, Linda and the other parts forward. It builds a whole Sona, starts it in a virtual machine, checks that it reaches the desktop and talks, and only then makes the newer versions Sona's.</li>
+    <li>Ready-built copies of Sona's own programs come from Sona's own store, so an update doesn't have to build them on your computer. Everything else comes ready-built from NixOS's server, <code>cache.nixos.org</code>.</li>
+    <li>An update never takes away a choice you made. Your files and settings stay; only Sona's own defaults change.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="sentence">
+  <h2 id="sentence">In one sentence</h2>
+  <div class="panel">
+    <p>The system side of Sona is NixOS with a talking front end that writes NixOS's own files and runs NixOS's own tools; the parts you use and hear are Sona's own programs, and NixOS just installs them and keeps them current.</p>
+  </div>
+  <p>On a Sona computer, this page is also at <code>/run/current-system/sw/share/doc/sona/how-sona-works.txt</code>.</p>
+</section>
+
+</main>
+
+<footer>
+  <p><a href="index.html">Back to the Sona home page</a>. Source code: <a href="https://github.com/chasecichorz/Sona">github.com/chasecichorz/Sona</a>.</p>
+  <p>Sona is built on NixOS. It is not an official NixOS project.</p>
+</footer>
+
+</body>
+</html>

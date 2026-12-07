@@ -10,6 +10,15 @@ says.
 December 7, 2026
 ----------------
 
+- New: "How Sona works underneath", a plain-English explanation of what
+  in Sona is NixOS and what is Sona's own: how Sona Manager's choices
+  become NixOS settings, how the Main Menu finds programs, and how
+  updates stay current. It is on the website,
+  https://sona-linux.sourceforge.io/how-sona-works.html , and on every
+  Sona computer in
+  /run/current-system/sw/share/doc/sona/how-sona-works.txt
+  Nothing changes on your computer except that one file being added.
+
 - The Antigravity Window: Google's Antigravity, the AI helper for code,
   in a window made like the Claude Code Window and the Codex Window,
   with the same keys, the same dialogs, and replies read aloud the same
