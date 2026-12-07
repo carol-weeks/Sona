@@ -44,6 +44,29 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 BROWSER_MARKER = "/etc/streamerbot-browser-available"
+SONA = bool(os.environ.get("SONA_TEAMTALK_BOT"))
+SONA_NO_CHROME = (
+    "This needs Google Chrome, which plays Netflix, Disney Plus, Apple Music and the "
+    "other video and music sites. Install Google Chrome in Sona Manager (Programs, Web "
+    "browsers), then start the bot again."
+)
+
+
+def sona_chrome() -> Optional[str]:
+    """Google Chrome, as Sona Manager installs it (or SONA_CHROME)."""
+    import shutil
+    return (os.environ.get("SONA_CHROME") or shutil.which("google-chrome-stable")
+            or shutil.which("google-chrome"))
+
+
+def _die_with_parent() -> None:
+    """In the private display's process: ended when the bot ends."""
+    try:
+        import ctypes
+        import signal
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+    except Exception:
+        pass
 
 # Generous: a cold Chrome start on a small VPS plus a Netflix page load.
 DEFAULT_JOB_TIMEOUT = 120
@@ -161,6 +184,9 @@ class BrowserEngine(PlaybackEngine):
     @staticmethod
     def is_supported() -> bool:
         """False on arm64, where Google publishes no Chrome and so no Widevine."""
+        if SONA:
+            # On a Sona computer: when Google Chrome is installed.
+            return sona_chrome() is not None
         try:
             with open(BROWSER_MARKER, encoding="utf-8") as f:
                 return f.read().strip() == "1"
@@ -175,6 +201,7 @@ class BrowserEngine(PlaybackEngine):
     def initialize(self) -> None:
         if not self.is_supported():
             raise errors.EngineUnavailableError(
+                SONA_NO_CHROME if SONA else
                 "Google Chrome is not available on this architecture, so Netflix, "
                 "Disney Plus, Apple Music and Amazon Music cannot play here."
             )
@@ -186,6 +213,8 @@ class BrowserEngine(PlaybackEngine):
             ) from error
 
         os.makedirs(self._dir, mode=0o700, exist_ok=True)
+        if SONA:
+            self._start_private_display()
         self._thread = threading.Thread(
             target=self._run, name="BrowserEngine", daemon=True
         )
@@ -195,6 +224,39 @@ class BrowserEngine(PlaybackEngine):
             raise errors.EngineUnavailableError("The browser did not start in time.")
         if self._start_error:
             raise errors.EngineUnavailableError(self._start_error)
+
+    def _start_private_display(self) -> None:
+        """Sona: Chrome plays on a display of its own that nobody sees (Xvfb),
+        so its windows never appear on the desktop of the person at the
+        computer. (Headless Chrome plays no sound, so a display it must have.)"""
+        import subprocess
+        read_end, write_end = os.pipe()
+        try:
+            self._xvfb = subprocess.Popen(
+                ["Xvfb", "-displayfd", str(write_end), "-screen", "0", "1280x720x24",
+                 "-nolisten", "tcp"],
+                pass_fds=(write_end,), stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True, preexec_fn=_die_with_parent)
+        except OSError as error:
+            os.close(read_end)
+            os.close(write_end)
+            raise errors.EngineUnavailableError(
+                f"The browser's private display could not start: {error}") from error
+        os.close(write_end)
+        number = b""
+        deadline = time.monotonic() + 15
+        with os.fdopen(read_end, "rb") as reader:
+            while time.monotonic() < deadline and not number.endswith(b"\n"):
+                chunk = reader.read(1)
+                if not chunk:
+                    break
+                number += chunk
+        if not number.strip().isdigit():
+            self._xvfb.terminate()
+            raise errors.EngineUnavailableError("The browser's private display did not start.")
+        self._display = f":{number.strip().decode()}"
+        logger.info(f"[browser] private display {self._display}")
 
     def _run(self) -> None:
         """The only thread that ever touches Playwright."""
@@ -271,6 +333,9 @@ class BrowserEngine(PlaybackEngine):
         self._queue.put(None)
         if self._thread is not None:
             self._thread.join(timeout=30)
+        xvfb = getattr(self, "_xvfb", None)
+        if xvfb is not None and xvfb.poll() is None:
+            xvfb.terminate()
 
     # -- the job channel ---------------------------------------------------
 
@@ -312,9 +377,14 @@ class BrowserEngine(PlaybackEngine):
         if proxy is not None:
             extra["proxy"] = proxy
             logger.info(f"The {service} browser goes out through the proxy at {proxy['server']}")
+        if SONA:
+            # The Chrome Sona Manager installed, with its sandbox kept on: on
+            # a desktop it runs as the person, not as a container's root.
+            extra["executable_path"] = sona_chrome()
+        else:
+            extra["channel"] = "chrome"
         context = self._playwright.chromium.launch_persistent_context(
             profile_dir,
-            channel="chrome",
             headless=False,
             args=[
                 "--autoplay-policy=no-user-gesture-required",
@@ -325,10 +395,11 @@ class BrowserEngine(PlaybackEngine):
                 # the first thing a streaming site checks. Measured: true
                 # without this flag, false with it.
                 "--disable-blink-features=AutomationControlled",
+            ] + ([] if SONA else [
                 # Chrome refuses to run as root without this, and the container
                 # user is unprivileged anyway.
                 "--no-sandbox",
-            ],
+            ]),
             # Merged onto the real environment, not passed on its own. Playwright
             # *replaces* the environment when given env=, so {"DISPLAY": ...}
             # alone launched Chrome with no HOME, no XDG_RUNTIME_DIR and no
@@ -559,17 +630,6 @@ class BrowserEngine(PlaybackEngine):
         return self.submit(
             lambda: adapter.now_playing(self._page_for(service)),
             timeout=30, name="now_playing",
-        )
-
-    def cookies(self, service: str) -> List[Dict[str, Any]]:
-        """The service profile's cookies, for a downloader acting as the same account.
-
-        Contains the sign-in. The caller must keep it inside the bot's data
-        directory and delete it when done, and nothing may log it.
-        """
-        return self.submit(
-            lambda: self._context_for(service).cookies(),
-            timeout=30, name="cookies",
         )
 
     def export_session(self, service: str) -> Dict[str, Any]:

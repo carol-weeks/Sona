@@ -48,10 +48,21 @@ Phase 2: podcasts, Spotify (with go-librespot, from the PATH or
 `SONA_GO_LIBRESPOT`; its sound goes to the bot's outlet and it leaves the
 keyboard's music keys alone) and AudioVault. Their sign-ins use the bot's
 account portal, which Media Center runs on 127.0.0.1 only, with links
-pointing there (no "only works from this machine" warning on Sona). The
-browser services (Netflix, Disney+, Paramount+, Hulu, Tubi, Amazon Music,
-and Apple Music played into the channel) come in phase 3; until then they
-are switched off in the settings Media Center writes.
+pointing there (no "only works from this machine" warning on Sona). 
+Phase 3: the browser services (Netflix, Disney+, Paramount+, Hulu, Tubi,
+Amazon Music and Apple Music, played into the channel; never downloaded).
+They need Google Chrome, which Sona Manager installs; the browser engine
+finds it on the PATH (or `SONA_CHROME`) instead of reading StreamerBot's
+Docker marker, launches it by path instead of `channel="chrome"`, keeps
+Chrome's sandbox (no `--no-sandbox` on a desktop), and starts a private
+Xvfb display of its own (`-displayfd`, ended with the bot) so Chrome's
+windows never reach the desktop. Without Chrome, each of these services
+says to install it from Sona Manager. The Apple Music service's `cookies`
+(for gamdl) and the engine's `cookies` are removed.
+
+Rebroadcasting these services into a channel is likely against their terms
+of service (StreamerBot's README says so too); that is the bot owner's
+decision.
 
 ## The TeamTalk SDK
 

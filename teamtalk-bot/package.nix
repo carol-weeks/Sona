@@ -8,12 +8,15 @@
 # out of Sona's ready-built store too, and each computer builds it (a copy
 # of files, in seconds) and fetches the SDK from bearware.dk itself.
 { lib, stdenvNoCC, makeWrapper, python3, mpv-unwrapped, mpv, ffmpeg-headless, yt-dlp
-, pulseaudio, go-librespot, teamtalk-sdk }:
+, pulseaudio, go-librespot, xvfb, teamtalk-sdk }:
 
 let
   python = python3.withPackages (ps: [
     ps.babel ps.beautifulsoup4 ps.cryptography ps.patool ps.portalocker ps.pydantic
     ps.requests ps.httpx ps.h2 ps.yt-dlp ps.websockets
+    # Drives Google Chrome for the video and music sites (when Chrome is
+    # installed, from Sona Manager); it uses that Chrome, not its own.
+    ps.playwright
   ]);
 in
 stdenvNoCC.mkDerivation {
@@ -42,7 +45,8 @@ stdenvNoCC.mkDerivation {
       --set SONA_TEAMTALK_BOT 1 \
       --set SONA_LIBMPV ${mpv-unwrapped}/lib/libmpv.so \
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ teamtalk-sdk ]} \
-      --prefix PATH : ${lib.makeBinPath [ mpv ffmpeg-headless yt-dlp pulseaudio go-librespot ]}
+      --prefix PATH : ${lib.makeBinPath [ mpv ffmpeg-headless yt-dlp pulseaudio go-librespot xvfb ]} \
+      --suffix PATH : /run/current-system/sw/bin
     runHook postInstall
   '';
 

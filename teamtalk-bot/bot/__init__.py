@@ -246,6 +246,9 @@ class Bot:
                 "This needs Google Chrome, which is not available on this machine's "
                 "processor architecture."
             )
+            if os.environ.get("SONA_TEAMTALK_BOT"):
+                from bot.player.engines.browser_engine import SONA_NO_CHROME
+                reason = SONA_NO_CHROME
             for name, service in browser_services.items():
                 service.is_enabled = False
                 service.error_message = reason

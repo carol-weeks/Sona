@@ -10,6 +10,14 @@ says.
 December 6, 2026
 ----------------
 
+- The TeamTalk Bot in Sona Media Center plays Apple Music, Amazon Music,
+  Netflix, Disney Plus, Paramount Plus, Hulu and Tubi into the channel
+  too, films with audio description where the site has it. These play in
+  Google Chrome, which you install in Sona Manager (Programs, Web
+  browsers); the bot uses it on a display of its own, so no Chrome window
+  appears on your screen. Connect an account on the TeamTalk Bot page with
+  Connect this account. Nothing from these sites can be downloaded.
+
 - The TeamTalk Bot in Sona Media Center plays podcasts, Spotify and
   AudioVault into the channel too. Podcasts need nothing: send the bot pc
   and a few words. For Spotify (Premium) and AudioVault, press Connect

@@ -229,18 +229,13 @@ class AppleMusicService(BrowserService):
         return self.translator.translate(
             "Apple Music plays songs, albums, artists and playlists. A search "
             "returns all four, each named by what it is, so an album and the "
-            "song on it are told apart. dl downloads what is playing and dlp "
-            "downloads the album it is from. dla with an artist's name downloads "
-            "all of that artist's albums, with nothing playing."
+            "song on it are told apart. Apple Music is copy protected, so it "
+            "plays but cannot be downloaded."
         )
 
     def now_playing(self) -> Optional[Dict[str, Any]]:
         """The song MusicKit is playing, which inside an album is not the queued Track."""
         return self._require_engine().now_playing(self.name)
-
-    def cookies(self) -> List[Dict[str, Any]]:
-        """The signed-in browser profile's cookies, which gamdl downloads with."""
-        return self._require_engine().cookies(self.name)
 
 
 class AmazonMusicService(BrowserService):
