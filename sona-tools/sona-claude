@@ -61,38 +61,43 @@ the many that other programs start in the background).
 """
 
 import collections
-import datetime
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import threading
-import time
-import warnings
+
+# The common part of Sona's agent windows (sonaagent/__init__.py): beside
+# this program in sona-tools, and in lib/sona-agent where it is installed.
+_here = os.path.dirname(os.path.realpath(__file__))
+for _folder in (_here, os.path.join(_here, "..", "lib", "sona-agent")):
+    if os.path.isdir(os.path.join(_folder, "sonaagent")):
+        sys.path.insert(0, _folder)
+        break
+
+from sonaagent.agent import Agent, Backend  # noqa: E402
+from sonaagent.common import (  # noqa: E402
+    SUGGEST, clip, command_start, command_words, file_words, for_speech, one_line, plain,
+    reap, save_json, short_path, started, suggest_request, suggestions_in, when_words,
+    wanted, Plain)
+from sonaagent import window as agent_window  # noqa: E402
+
+# What other programs (and the checks) use of this one, some of it from
+# the common part.
+__all__ = ["main", "window", "load_settings", "plain", "for_speech", "Plain", "save_json",
+           "request_words", "always_words", "past_sessions", "session_text", "when_words",
+           "tool_words", "command_words", "SETTINGS", "HISTORY", "SESSIONS", "HELP"]
 
 TITLE = "Claude Code Window"
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME")
                           or os.path.expanduser("~/.config"), "sona")
 SETTINGS = os.path.join(CONFIG_DIR, "claude.json")
 HISTORY = os.path.join(CONFIG_DIR, "claude-history.json")
-HISTORY_KEPT = 300
 # The conversations started in this window (their numbers), for Resume.
 SESSIONS = os.path.join(CONFIG_DIR, "claude-sessions.json")
-SESSIONS_KEPT = 1000
-# Sona Manager's switch "AI helpers read their replies aloud" (Speech).
-# sona-agent-speech looks for this same file.
-SPEECH_OFF = os.path.expanduser("~/.config/sona/agent-speech-off")
-
-# How much is read aloud. Until one is chosen in the window, Sona Manager's
-# switch decides: replies, or nothing when that is off.
-SPEAK = [("replies", "Replies", "Replies: each reply of Claude's, when it is finished"),
-         ("all", "Everything", "Everything: the replies, and each thing Claude does"),
-         ("off", "Nothing", "Nothing: I read the conversation myself")]
 
 # Claude Code's permission modes, in plain words. Left out on purpose:
 # bypassPermissions, which lets Claude do anything without asking.
@@ -113,381 +118,10 @@ COMMANDS = [("compact", "Shorten the conversation so far to a summary, to make r
             ("usage", "Say how much of your Claude plan you have used"),
             ("init", "Have Claude look through this folder and write a CLAUDE.md for it")]
 
-# What the small request for follow-ups is told. It is given the last
-# message and the reply, and is not part of the conversation.
-SUGGEST = ("You suggest what a person might say next to an AI assistant that helps with "
-           "their computer and their code. You are given the person's last message and "
-           "the assistant's reply. Write three short messages the person could send "
-           "next. Each must ask the assistant to do, check or explain one concrete thing "
-           "that fits this conversation, and the three must differ. If the assistant "
-           "asked a question, write three likely answers instead. Write them as the "
-           "person would type them: plain text, one per line, twelve words at most. No "
-           "thanks, no small talk, no numbering, no quotes, nothing else.")
 SUGGEST_MODEL = "haiku"
-
-HELP = """Claude Code Window
-
-Type what you want in the message box and press Enter. Claude's reply appears in the conversation and is read aloud when it is finished.
-
-In the message box:
-Enter sends the message, and "Message sent" is said with what it says. While Claude is working, Enter queues the message instead: "Message queued" is said with it. When Claude finishes, the first queued message is sent by itself, and "Queued message being sent" is said with it; the next goes when Claude has finished with that one, so each gets its own answer. Escape stops Claude, and puts queued messages back in the message box, so nothing is sent that you didn't mean.
-Shift+Enter starts a new line.
-Alt+Up Arrow and Alt+Down Arrow go back and forward through the messages you sent before, and read each one. Plain Up Arrow and Down Arrow do the same while the box is empty, or still shows an earlier message unchanged.
-
-In the conversation:
-The arrow keys read it like any text. It cannot be changed.
-Alt+Up Arrow and Alt+Down Arrow go to the message before or after, and read it aloud.
-Enter opens a link in your web browser, such as a GitHub page Claude names. Put the cursor on the line with the link and press Enter. If the cursor is on a link, that one opens. If the line has several links and the cursor is on none of them, a list asks which. Links are underlined.
-
-Anywhere in the window:
-F6 goes between the message box and the conversation. After a new reply it puts you at the start of that reply.
-Escape stops Claude while it is working.
-F2 says what Claude is doing now.
-F1 opens this help.
-Alt+1, Alt+2 and Alt+3 send one of the suggested follow-ups. They are the buttons right after the message box.
-Alt+M goes to the message box, Alt+C to the conversation.
-
-What Claude does:
-Each thing Claude does is a line in the conversation, such as "Claude is editing sona.nix, in ~/Projects/Sona", "Claude is deleting old.txt, in ~/Documents" or "Claude is running the command: git status". Files are said by name, then the folder they are in. With Read aloud on Everything, each is also said.
-When Claude runs tests, or waits on GitHub's checks, that is always said (unless Read aloud is on Nothing), and every minute until they finish the window says they are still running and for how long. When they finish it says whether they finished with no error, or with a failure or an error. F2 says it too. Tests Claude starts in the background are not followed: Claude reads them itself and says how they went.
-
-When Claude needs you:
-Before Claude runs a command or changes a file it asks, in a dialog that says what it wants to do. Allow lets it, this once. Allow always lets it and stops asking about the same kind of thing; the dialog says what that covers. For a long command that is often this exact command and no other, so a slightly different one asks again. Allow commands starting with lets it and stops asking about every command that starts with the words you choose, such as "git status" or "ssh root@example.net". Deny refuses, and Claude carries on another way or asks you. Deny and say why lets you tell Claude what to do instead.
-A question from Claude comes as a dialog with the choices. A plan comes as a dialog to approve it or keep planning.
-
-The buttons:
-Send, and Stop.
-New conversation starts afresh. The one you leave is kept.
-Resume lists earlier conversations, from this window and from the terminal, to carry on with one.
-My messages lists what you sent before, to put one back in the message box.
-Model, Permission mode and Folder show what is chosen, and change it. The folder is where Claude works: the files it sees first, and where commands run. Changing the folder starts a new conversation.
-Commands lists Claude Code's slash commands, such as compact and context.
-Copy last reply puts Claude's last reply on the clipboard.
-Save conversation writes the conversation to a text file.
-Read aloud chooses what is spoken: Claude's replies, also each thing Claude does, or nothing.
-Suggest follow-ups switches the suggested follow-ups on or off.
-Sign in is there when Claude Code is not signed in yet.
-
-Linda+Alt+A repeats the last reply. Claude Code in the terminal (type claude) is still there, and conversations can be carried on in either.
-"""
-
-
-# ---------- settings ----------
-
-def load_json(path, kind):
-    try:
-        with open(path) as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return kind()
-    return data if isinstance(data, kind) else kind()
-
-
-def save_json(path, data, private=False):
-    """Written under another name and given its own when it is whole, so a
-    write that is cut short never leaves half a file."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o644)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
-
-
-def names(choices):
-    """{key: the short name} of SPEAK or MODES."""
-    return {choice[0]: choice[1] for choice in choices}
-
-
-def lines_of(choices):
-    """[(key, the line for a list)] of SPEAK or MODES."""
-    return [(choice[0], choice[2]) for choice in choices]
-
-
-def load_settings():
-    data = load_json(SETTINGS, dict)
-    # Only what can be worked with is kept: one odd line in the file must
-    # not keep the window from opening.
-    out = {"folder": data.get("folder") if isinstance(data.get("folder"), str) else None,
-           "model": data.get("model") if isinstance(data.get("model"), str) else "default",
-           "mode": data.get("mode") if data.get("mode") in names(MODES) else "default",
-           "speak": data.get("speak") if data.get("speak") in names(SPEAK) else None,
-           "suggest": data.get("suggest") is not False}
-    return out
-
-
-def load_history():
-    return [p for p in load_json(HISTORY, list) if isinstance(p, str) and p.strip()]
-
-
-def short_path(path):
-    """A folder as it is said: ~ for the home folder."""
-    home = os.path.expanduser("~")
-    if path == home:
-        return "your home folder"
-    if path.startswith(home + os.sep):
-        return "~" + path[len(home):]
-    return path
-
-
-def one_line(text, limit=120):
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[:limit - 3].rstrip() + "..."
-
-
-# ---------- speech ----------
-
-def to_reader(text, kind):
-    """Hands the text to the screen reader to speak with its own voice
-    (Linda's agentSpeech add-on), the way sona-agent-speech does; keep the
-    two alike. False if no screen reader took it. No parent processes are
-    named: they are for telling whether a reply was already read in a
-    terminal, and this is no terminal."""
-    folder = os.environ.get("XDG_RUNTIME_DIR")
-    if not folder:
-        return False
-    request = json.dumps({"kind": kind, "text": text, "source": "Claude",
-                          "pids": []}).encode() + b"\n"
-    # The add-on takes a megabyte at most. A longer reply is in the window
-    # to read; cutting it off here would send half a line of JSON.
-    if len(request) > 1000000:
-        return False
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(1.0)
-            s.connect(os.path.join(folder, "sona-agent-speech.sock"))
-            s.sendall(request)
-            return s.recv(16) == b"ok\n"
-    except OSError:
-        return False
-
-
-def spd_say(text):
-    """Speech Dispatcher, when no screen reader can be handed the text.
-    "--": a text that starts with a dash is text, not an option."""
-    spd = shutil.which("spd-say")
-    if not spd:
-        return False
-    try:
-        subprocess.Popen([spd, "-P", "important", "--", text], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
-        return True
-    except OSError:
-        return False
-
-
-class Plain:
-    """Claude writes Markdown. This turns it into plain text to read, one
-    line at a time as the reply comes in: no stars, hashes or backticks,
-    which a screen reader says aloud. Code keeps every character, between
-    a line "Code:" and a line "End of code.".
-
-    spoken: for reading aloud, not for showing. Code is left out, as
-    sona-agent-speech leaves it out of replies in the terminal (it is in
-    the conversation to read), a link is only its words, and list lines
-    have no dash."""
-
-    def __init__(self, spoken=False):
-        self.spoken = spoken
-        self.code = False
-        self.rest = ""
-        self.blank = True      # the line before was empty (or none yet)
-
-    def feed(self, text, last=False):
-        """The whole lines in what has come so far, made plain. The last
-        piece of a line waits for its end, unless this is the end."""
-        self.rest += text
-        out = []
-        while "\n" in self.rest:
-            line, self.rest = self.rest.split("\n", 1)
-            out.append(self.line(line))
-        if last and self.rest:
-            out.append(self.line(self.rest))
-            self.rest = ""
-        return "".join(line + "\n" for line in out if line is not None)
-
-    def line(self, line):
-        line = line.rstrip()
-        bare = line.strip()
-        if bare.startswith("```"):
-            self.code = not self.code
-            if self.spoken:
-                return None
-            self.blank = False
-            if self.code:
-                kind = bare[3:].strip()
-                return f"Code, {kind}:" if kind else "Code:"
-            return "End of code."
-        if self.code:
-            return None if self.spoken else line
-        # A table: the line of dashes under its heading says nothing, and
-        # the bars between the cells become commas.
-        if "|" in bare and re.fullmatch(r"[\s|:-]+", bare) and "-" in bare:
-            return None
-        if len(bare) > 1 and bare.startswith("|") and bare.endswith("|"):
-            line = ", ".join(cell.strip() for cell in bare.strip("|").split("|"))
-        # A rule (---) is only a break.
-        if re.fullmatch(r"([-*_])(\s*\1){2,}", bare):
-            line = ""
-        line = re.sub(r"^(\s*)#{1,6}\s+", r"\1", line)
-        line = re.sub(r"^(\s*)(>\s?)+", r"\1", line)      # a quoted line
-        line = re.sub(r"^(\s*)[-*+]\s+", r"\1" if self.spoken else r"\1- ", line)
-        # Inside `backticks` every character stays: __init__ is a name,
-        # not bold. Outside them the marks for bold and italic go.
-        parts = re.split(r"(`[^`]+`)", line)
-        for i, part in enumerate(parts):
-            if len(part) > 2 and part.startswith("`") and part.endswith("`"):
-                parts[i] = part[1:-1]
-                continue
-            part = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)",
-                          lambda m: m.group(1) if self.spoken or m.group(1) == m.group(2)
-                          else f"{m.group(1)} ({m.group(2)})", part)
-            part = re.sub(r"\*\*(.+?)\*\*", r"\1", part)
-            part = re.sub(r"(?<!\w)__(.+?)__(?!\w)", r"\1", part)
-            part = re.sub(r"(?<![\w*])\*([^*\s](?:[^*]*[^*\s])?)\*(?![\w*])", r"\1", part)
-            parts[i] = part
-        line = "".join(parts)
-        # One empty line between paragraphs is enough.
-        if not line.strip():
-            if self.blank:
-                return None
-            self.blank = True
-            return ""
-        self.blank = False
-        return line
-
-
-def plain(text):
-    return Plain().feed(text, last=True).rstrip("\n")
-
-
-def for_speech(text):
-    """A reply as it is read aloud (see Plain)."""
-    return Plain(spoken=True).feed(text, last=True).strip()
 
 
 # ---------- what Claude does, in words ----------
-
-# A web address in the conversation: one that starts with http://, https://
-# or www. It ends at a space, or at a sign that can't be part of it.
-LINK = re.compile(r"(?:https?://|www\.)[^\s<>\"'`]+", re.IGNORECASE)
-
-
-def links_in(text):
-    """The web addresses in a text, as (start, end, address). A full stop,
-    comma or the like right after an address is the sentence's, not the
-    address's, and so is a closing bracket that has no opening one in it."""
-    found = []
-    for m in LINK.finditer(text):
-        url = m.group(0)
-        while url:
-            if url[-1] in ".,;:!?":
-                url = url[:-1]
-            elif url[-1] in ")]}" and url.count(url[-1]) > url.count("([{"[")]}".index(url[-1])]):
-                url = url[:-1]
-            else:
-                break
-        if len(url) > len("www."):
-            found.append((m.start(), m.start() + len(url), url))
-    return found
-
-
-def full_link(url):
-    return url if "://" in url else "https://" + url
-
-
-def clip(text, limit):
-    text = str(text)
-    return text if len(text) <= limit else text[:limit].rstrip() + " ... (more)"
-
-
-def file_words(path):
-    """A file as it is said: its name, then the folder it is in."""
-    path = str(path or "").rstrip("/") or str(path or "")
-    name, folder = os.path.basename(path) or path, os.path.dirname(path)
-    return f"{name}, in {short_path(folder)}" if folder else name
-
-
-def several(names):
-    names = list(names)
-    if len(names) <= 1:
-        return "".join(names)
-    if len(names) <= 4:
-        return "; ".join(names[:-1]) + "; and " + names[-1]
-    return f"{len(names)} files: " + "; ".join(names[:4]) + f"; and {len(names) - 4} more"
-
-
-# A command that runs tests or waits on checks: Claude is "running tests",
-# and the window says how they are going until they finish (see
-# Window.watch_tests).
-TESTS = re.compile(
-    r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|rspec|phpunit|ctest|bats)\b"
-    r"|\b(npm|yarn|pnpm|bun)\s+(run\s+)?test"
-    r"|\b(cargo|go|mvn|gradle|dotnet|mix|deno|zig)\s+test\b"
-    r"|\bmake\s+(test|check)\b"
-    r"|\bnix\s+flake\s+check\b"
-    r"|\bnix(-build|\s+build)\b[^|;&]*\b(checks?|tests?)\b"
-    r"|\bgh\s+(pr\s+checks|run\s+watch)\b"
-    r"|[\w./-]*\btests?[\w-]*\.(sh|py)\b")
-
-
-TEST_UPDATE = 60       # seconds between "the tests are still running"
-
-
-def is_test_command(command):
-    return bool(TESTS.search(str(command or "")))
-
-
-def command_words(given):
-    """A command in words, to follow "Claude is ": what it does, for the
-    things whose words are plainer than the command (deleting, moving,
-    copying, making a folder, running tests), else the command itself."""
-    command = str(given.get("command", ""))
-    what = str(given.get("description") or "").strip()
-    if is_test_command(command):
-        checks = re.search(r"\bgh\s+(pr\s+checks|run\s+watch)\b", command)
-        head = "waiting on GitHub's checks" if checks else "running tests"
-        return f"{head}: " + one_line(what or command, 300)
-    first = re.split(r"&&|\|\||;|\|", command, maxsplit=1)[0]
-    try:
-        words = shlex.split(first)
-    except ValueError:
-        words = first.split()
-    while words and (words[0] in ("sudo", "command", "env") or "=" in words[0]):
-        words = words[1:]
-    if words:
-        verb = os.path.basename(words[0])
-        names = [w for w in words[1:] if not w.startswith("-")]
-        files = [file_words(n) for n in names]
-        if verb in ("rm", "rmdir", "trash", "trash-put", "gio") and files:
-            if verb == "gio" and (not names or names[0] != "trash"):
-                pass
-            else:
-                files = files[1:] if verb == "gio" else files
-                if files:
-                    return "deleting " + several(files)
-        if verb == "mv" and len(files) >= 2:
-            return f"moving {several(files[:-1])} to {files[-1]}"
-        if verb == "cp" and len(files) >= 2:
-            return f"copying {several(files[:-1])} to {files[-1]}"
-        if verb == "mkdir" and files:
-            return "making the folder " + several(files)
-    return "running the command: " + one_line(command, 300)
-
-
-def wanted(doing):
-    """command_words' words after "Claude wants to ": deleting X, delete X."""
-    if doing.startswith("running the command"):
-        return "run a command"
-    for ing, to in (("running tests", "run tests"), ("waiting on", "wait on"),
-                    ("deleting", "delete"), ("moving", "move"), ("copying", "copy"),
-                    ("making", "make")):
-        if doing.startswith(ing):
-            return to + doing[len(ing):]
-    return doing
-
 
 def tool_words(name, given):
     """What Claude is doing with a tool, to follow "Claude is ": for the
@@ -599,20 +233,6 @@ def rule_start(what):
         if what.endswith(end):
             return what[:-len(end)].strip()
     return None
-
-
-def command_start(command):
-    """A start to offer for "Allow commands starting with": the program,
-    and the next word too when it is a plain word, such as "git status"
-    or "ssh root@example.net". The person can change it."""
-    words = command.strip().split()
-    if not words:
-        return ""
-    start = [words[0]]
-    if len(words) > 1 and not words[1].startswith("-") and \
-            not any(c in words[1] for c in "|;&<>'\"`$()\\*?"):
-        start.append(words[1])
-    return " ".join(start)
 
 
 def always_words(suggestions):
@@ -813,50 +433,7 @@ def session_text(path, most=400):
     return said[-most:]
 
 
-def when_words(stamp):
-    then, now = datetime.datetime.fromtimestamp(stamp), datetime.datetime.now()
-    clock = f"{then.hour % 12 or 12}:{then.minute:02d} {'AM' if then.hour < 12 else 'PM'}"
-    days = (now.date() - then.date()).days
-    if days == 0:
-        return f"Today {clock}"
-    if days == 1:
-        return f"Yesterday {clock}"
-    return f"{then:%B} {then.day}{'' if then.year == now.year else f', {then.year}'}, {clock}"
-
-
 # ---------- the claude program ----------
-
-# Every claude program this window started, to make sure none is left
-# running when the window closes.
-STARTED = []
-STARTED_LOCK = threading.Lock()
-
-
-def started(proc):
-    # (Called from more than one thread: the follow-ups have their own.)
-    with STARTED_LOCK:
-        STARTED[:] = [p for p in STARTED if p.poll() is None] + [proc]
-
-
-def end_all():
-    """Ends what is still running of this window's own programs, by their
-    numbers: asked first, and made to after three seconds."""
-    for proc in STARTED:
-        if proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except OSError:
-                pass
-    limit = time.monotonic() + 3
-    for proc in STARTED:
-        try:
-            proc.wait(max(0, limit - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-
 
 class Claude:
     """One running claude program, for one conversation. Messages go in on
@@ -974,15 +551,7 @@ class Claude:
                 pass
             threading.Thread(target=self.reap, args=(proc,), daemon=True).start()
 
-    @staticmethod
-    def reap(proc, patience=4):
-        try:
-            proc.wait(patience)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
+    reap = staticmethod(reap)
 
 
 def suggestions_for(prompt, reply, holder):
@@ -994,8 +563,7 @@ def suggestions_for(prompt, reply, holder):
     program = claude_program()
     if not program:
         return []
-    asked = (f"The person's last message:\n{clip(prompt, 2000)}\n\n"
-             f"The assistant's reply:\n{reply[-6000:]}\n")
+    asked = suggest_request(prompt, reply)
     try:
         proc = subprocess.Popen(
             [program, "-p", "--model", SUGGEST_MODEL, "--safe-mode", "--tools", "",
@@ -1015,1727 +583,431 @@ def suggestions_for(prompt, reply, holder):
     if (not isinstance(data, dict) or data.get("is_error")
             or not isinstance(data.get("result"), str)):
         return []
-    found = []
-    for line in data["result"].splitlines():
-        line = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", line).strip()
-        if len(line) > 1 and line[0] == line[-1] == '"':
-            line = line[1:-1].strip()       # quotes round all of it, not inside it
-        # Short enough to stand on its button whole: what is sent is
-        # exactly what the button says, never more.
-        if 3 <= len(line) <= 100 and line not in found:
-            found.append(line)
-    return found[:3]
+    return suggestions_in(data["result"])
 
 
 # ---------- the window ----------
 
-def window(folder):
-    import gi
-    gi.require_version("Gtk", "3.0")
-    gi.require_version("Gdk", "3.0")
-    gi.require_version("Pango", "1.0")
-    from gi.repository import Gtk, Gdk, Gio, GLib, GObject, Pango
+class ClaudeBackend(Backend):
+    """Claude Code for the window (sonaagent.agent.Backend): a claude
+    program for each conversation (class Claude), and what it says, turned
+    into what the window shows and says."""
 
-    GLib.set_prgname("sona-claude")
-    GLib.set_application_name(TITLE)
+    def __init__(self, ui):
+        self.ui = ui
+        self.claude = None
+        self.waiting = {}          # our requests to Claude Code not yet answered
+        self.commands = []         # Claude Code's commands: (name, what it does)
+        self.slash = []            # their names, as each turn reports them
+        self.terminal_only = set()
+        self.problem = None        # what Claude Code said went wrong, this message
 
-    # Whether this computer's ATK can hand a line to the screen reader as
-    # an announcement, which it says in its own voice whichever window has
-    # the focus (as Sona Manager does).
-    try:
-        gi.require_version("Atk", "1.0")
-        from gi.repository import Atk
-        can_announce = "announcement" in GObject.signal_list_names(Atk.Object)
-    except (ImportError, ValueError):
-        can_announce = False
-
-    def post(function, *args):
-        GLib.idle_add(lambda: function(*args) and False)
-
-    def mods(event):
-        return event.state & Gtk.accelerator_get_default_mod_mask()
-
-    class Window(Gtk.Window):
-        def __init__(self):
-            super().__init__(title=TITLE)
-            self.set_default_size(900, 720)
-            self.settings = load_settings()
-            self.history = load_history()
-            self.own = [x for x in load_json(SESSIONS, list) if isinstance(x, str)]
-            self.folder = folder or self.settings["folder"] or os.path.expanduser("~")
-            if not os.path.isdir(self.folder):
-                self.folder = os.path.expanduser("~")
+    # ----- what the window asks -----
+    def start(self, folder, resume=None):
+        self.claude = Claude(self.ui.post, self.on_line, self.on_exit)
+        wrong = self.claude.start(folder, self.ui.settings["model"],
+                                  self.ui.settings["mode"], resume)
+        if wrong:
             self.claude = None
-            # The permission mode right now. Claude Code changes it itself
-            # at times, for this conversation only (a plan was approved,
-            # "Allow always" for file changes). What is kept for next time
-            # is only what was chosen with the button.
-            self.mode_now = self.settings["mode"]
-            self.requests = collections.deque()    # permission requests waiting their turn
-            self.asking = False
-            self.polling = False
-            self.polls = 0
-            self.only_control = False
-            self.status_text = ""
-            self.session = None        # the conversation's number, for Resume
-            self.busy = False          # Claude is working on a message
-            self.queued = []           # messages sent while Claude works, sent after
-            self.tests = {}            # tests Claude is running: tool id -> what, when, timer
-            self.stopping = False      # Stop was pressed for this message
-            self.started = 0.0
-            self.doing = ""            # the last thing Claude did, for F2
-            self.waiting = {}          # our requests to Claude Code not yet answered
-            self.dialogs = {}          # open permission dialogs, by request
-            self.entries = []          # where each message starts in the conversation
-            self.stream = None         # the reply coming in: [Plain, raw text, shown up to]
-            self.unread = None         # where the newest reply starts, until it is visited
-            self.last_prompt = ""
-            self.last_reply = ""       # Claude's last reply, as written (for Copy)
-            self.turn_reply = ""       # the reply to the message being worked on
-            self.loading = False       # an earlier conversation is being fetched
-            self.spoke = False         # a reply was read aloud for this message
-            self.problem = None        # what Claude Code said went wrong, this message
-            self.hist_at = None        # which earlier message the box shows, if any
-            self.draft = ""
-            self.filling = False       # the box is being filled by the window itself
-            self.models = list(MODELS)
-            self.commands = []         # Claude Code's commands: (name, what it does)
-            self.slash = []            # their names, as each turn reports them
-            self.terminal_only = set()
-            self.signed_in = None
-            self.projects = os.path.expanduser("~/.claude/projects")
-            self.suggest_turn = 0      # which message the follow-ups are for
-            self.suggesting = [None]   # the running request for follow-ups
-            self.spd_used = False
-            self.closed = False
-            self.build()
-            self.connect("delete-event", self.on_close)
-            self.connect("key-press-event", self.on_key)
-            self.connect("key-release-event", self.on_key_release)
-            self.show_all()
-            self.sign_in_button.hide()
-            self.suggest_box.hide()
-            self.box.grab_focus()
-            self.note("This is the Claude Code Window. Type a message below and press "
-                      "Enter. F1 reads the keys.", speak=False)
-            self.begin()
-            threading.Thread(target=self.check_sign_in, daemon=True).start()
+            return wrong
+        # The first question to it: what it has (models, commands).
+        number = self.claude.ask({"subtype": "initialize", "hooks": None})
+        if number:
+            self.waiting[number] = ("hello", None)
+        return None
 
-        # ----- building -----
-        def build(self):
-            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            outer.set_border_width(8)
-            self.add(outer)
-            panes = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
-            outer.pack_start(panes, True, True, 0)
+    def running(self):
+        return self.claude is not None and self.claude.alive()
 
-            # The conversation: one plain text, read with the arrow keys
-            # line by line, word by word, like a document. (A list with a
-            # row for each message would read a long reply in one piece,
-            # with no way to go through it slowly or copy a part.)
-            top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            self.out = Gtk.TextView()
-            self.out.set_editable(False)
-            self.out.set_cursor_visible(True)   # so the arrow keys move through it
-            self.out.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-            self.out.set_accepts_tab(False)     # Tab leaves the text
-            self.out.set_left_margin(6)
-            self.out.set_right_margin(6)
-            self.buf = self.out.get_buffer()
-            # Links are underlined, so they can be seen; Enter opens them.
-            self.link_tag = self.buf.create_tag("link", underline=Pango.Underline.SINGLE)
-            self.out.get_accessible().set_name("Conversation")
-            self.out.get_accessible().set_description(
-                "Read only. Alt+Up and Alt+Down go from message to message. "
-                "Enter opens the link on the line.")
-            self.out.connect("key-press-event", self.on_out_key)
-            # A click (or a tap) on a link opens it, as Enter does.
-            self.out.connect("event-after", self.on_out_click)
-            self.out.connect("focus-in-event", self.on_out_focus)
-            top.pack_start(self.labelled("_Conversation", self.out), False, False, 0)
-            self.out_scroll = Gtk.ScrolledWindow()
-            self.out_scroll.set_shadow_type(Gtk.ShadowType.IN)
-            self.out_scroll.add(self.out)
-            top.pack_start(self.out_scroll, True, True, 0)
-            panes.pack1(top, True, False)
+    def token(self):
+        return self.claude
 
-            bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            self.box = Gtk.TextView()
-            self.box.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-            self.box.set_accepts_tab(False)
-            self.box.set_left_margin(6)
-            self.box.set_right_margin(6)
-            self.box.get_accessible().set_name("Message to Claude")
-            self.box.get_accessible().set_description(
-                "Enter sends. Shift+Enter starts a new line.")
-            self.box.connect("key-press-event", self.on_box_key)
-            self.box.get_buffer().connect("changed", self.on_box_changed)
-            bottom.pack_start(self.labelled(
-                "_Message to Claude (Enter sends, Shift+Enter starts a new line)", self.box),
-                False, False, 0)
-            scroll = Gtk.ScrolledWindow()
-            scroll.set_shadow_type(Gtk.ShadowType.IN)
-            scroll.set_min_content_height(70)
-            scroll.add(self.box)
-            bottom.pack_start(scroll, True, True, 0)
-            panes.pack2(bottom, False, False)
-            panes.set_position(430)
-            # Tab goes conversation, message box, buttons. Left to itself,
-            # GTK puts whichever of the two parts is smaller first, so the
-            # order would change with the size of the window.
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")     # (an old call, and the only one for this)
-                panes.set_focus_chain([top, bottom])
+    def send(self, text):
+        self.problem = None
+        return self.claude.say(text)
 
-            # Suggested follow-ups: right after the message box, so one Tab
-            # from there reaches the first. One under the other, so each
-            # has room for all of its words.
-            self.suggest_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            self.suggest_box.pack_start(Gtk.Label(label="Suggested follow-ups:", xalign=0),
-                                        False, False, 0)
-            self.suggest_buttons = []
-            for n in range(3):
-                b = Gtk.Button.new_with_mnemonic("")
-                b.connect("clicked", self.on_suggestion, n)
-                self.suggest_box.pack_start(b, False, False, 0)
-                self.suggest_buttons.append(b)
-            outer.pack_start(self.suggest_box, False, False, 0)
+    def interrupt(self):
+        number = self.claude.ask({"subtype": "interrupt"})
+        if number:
+            self.waiting[number] = ("stop", None)
 
-            def row(*buttons):
-                line = Gtk.Box(spacing=6)
-                for b in buttons:
-                    line.pack_start(b, True, True, 0)
-                outer.pack_start(line, False, False, 0)
+    def end(self):
+        if self.claude is not None:
+            self.claude.stop()
+            self.claude = None
+        self.waiting = {}
 
-            def button(label, action):
-                b = Gtk.Button.new_with_mnemonic(label)
-                b.connect("clicked", lambda w: action())
-                return b
-            self.sign_in_button = button("Sign _in to Claude Code", self.sign_in)
-            self.model_button = button("", self.choose_model)
-            self.mode_button = button("", self.choose_mode)
-            self.folder_button = button("", self.choose_folder)
-            self.speak_button = button("", self.choose_speak)
-            self.suggest_check = Gtk.CheckButton.new_with_mnemonic("S_uggest follow-ups")
-            self.suggest_check.set_active(self.settings["suggest"])
-            self.suggest_check.connect("toggled", self.on_suggest_toggled)
-            row(button("_Send", self.send), button("S_top", self.stop),
-                button("_New conversation", self.new_conversation),
-                button("_Resume...", self.resume), button("My messa_ges...", self.pick_history),
-                self.sign_in_button)
-            row(self.model_button, self.mode_button, self.folder_button)
-            row(button("Comman_ds...", self.pick_command),
-                button("Cop_y last reply", self.copy_reply),
-                button("Sa_ve conversation...", self.save_conversation),
-                self.speak_button, self.suggest_check, button("_Help", self.help))
-            self.status = Gtk.Statusbar()
-            outer.pack_start(self.status, False, False, 0)
-            self.relabel()
-            self.set_status("Starting Claude Code.")
+    def change(self, kind, value):
+        request = ({"subtype": "set_model", "model": value} if kind == "model"
+                   else {"subtype": "set_permission_mode", "mode": value})
+        number = self.claude.ask(request) if self.claude is not None else None
+        if number:
+            self.waiting[number] = (kind, value)
+            return "asked"
+        return None
 
-        def labelled(self, text, widget):
-            label = Gtk.Label.new_with_mnemonic(text)
-            label.set_xalign(0)
-            label.set_mnemonic_widget(widget)
-            return label
+    def request_id(self, request):
+        return request.get("request_id")
 
-        def relabel(self):
-            """The buttons that show a choice say what is chosen."""
-            self.model_button.set_label("M_odel: " + self.model_name().replace("_", "__"))
-            self.mode_button.set_label("_Permission mode: " + self.mode_name())
-            self.folder_button.set_label("_Folder: " + short_path(self.folder).replace("_", "__"))
-            self.speak_button.set_label("Read _aloud: " + names(SPEAK)[self.speaking()])
+    def list_conversations(self, done):
+        done(past_sessions(self.ui.agent.projects, set(self.ui.own)))
 
-        def model_name(self):
-            model = self.settings["model"]
-            return dict(self.models).get(model, model).split(":")[0]
+    def conversation_text(self, conversation, done):
+        threading.Thread(target=lambda: self.ui.post(done, session_text(conversation["path"])),
+                         daemon=True).start()
 
-        def mode_name(self):
-            return names(MODES).get(self.mode_now, self.mode_now)
+    def command_rows(self):
+        known = dict(COMMANDS)
+        # What Claude Code said it has when it started, and the names
+        # each turn reports since (skills and add-ons load later).
+        said = dict(self.commands)
+        commands = self.commands + [(name, "") for name in self.slash if name not in said]
+        have = {name for name, _ in commands}
+        rows = [(name, f"{name}: {text}") for name, text in COMMANDS
+                if not commands or name in have]
+        for name, text in sorted(commands):
+            # Left out: ones that need a terminal, and Claude Code's
+            # own inner ones.
+            if name in known or name in self.terminal_only or name.startswith("_"):
+                continue
+            rows.append((name, f"{name}: {one_line(text, 160)}" if text else name))
+        return rows
 
-        def speaking(self):
-            return self.settings["speak"] or ("off" if os.path.exists(SPEECH_OFF) else "replies")
+    def command_chosen(self, name):
+        self.ui.put_command(f"/{name} ", f"Slash {name} is in the message box. Add what it "
+                            "needs, and press Enter.")
 
-        def save(self):
-            try:
-                save_json(SETTINGS, {**self.settings, "folder": self.folder})
-            except OSError as e:
-                self.note(f"Your choice could not be saved: {e.strerror or e}.")
+    # ----- what Claude Code says -----
+    def on_line(self, claude, m):
+        """One line from Claude Code."""
+        if claude is not self.claude:
+            return
+        ui = self.ui
+        kind = m.get("type")
+        if kind == "stream_event":
+            self.on_stream(m)
+        elif kind == "assistant":
+            self.on_assistant(m)
+        elif kind == "result":
+            self.on_result(m)
+        elif kind == "user":
+            self.on_tool_results(m)
+        elif kind == "system":
+            self.on_system(m)
+        elif kind == "control_request":
+            ui.request(m)
+        elif kind == "control_response":
+            self.on_answer(m.get("response") if isinstance(m.get("response"), dict) else {})
+        elif kind == "control_cancel_request":
+            # Claude Code no longer needs an answer (it was stopped,
+            # say): the dialog for it closes.
+            ui.withdraw(m.get("request_id"))
+        elif kind == "rate_limit_event":
+            info = m.get("rate_limit_info")
+            info = info if isinstance(info, dict) else {}
+            if (info.get("status") == "rejected"
+                    and isinstance(info.get("resetsAt"), (int, float))):
+                ui.note("You have used up your Claude plan for now. It starts again "
+                        f"{when_words(info['resetsAt']).lower()}.")
+        # Anything else (a tool's answer, a kind this window doesn't
+        # know yet) needs nothing done.
 
-        # ----- saying things -----
-        def announce(self, text):
-            """A short line for the screen reader to say now, whichever
-            window has the focus."""
-            if can_announce:
-                try:
-                    self.get_accessible().emit("announcement", text)
-                    return
-                except Exception:  # noqa: BLE001
-                    pass
-            self.spd_used = spd_say(text) or self.spd_used
+    def on_stream(self, m):
+        """A piece of a reply as it is written."""
+        if m.get("parent_tool_use_id"):
+            return      # a helper's own text is not part of the reply
+        event = m.get("event") if isinstance(m.get("event"), dict) else {}
+        delta = event.get("delta") if isinstance(event.get("delta"), dict) else {}
+        if event.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
+            self.ui.reply_piece(str(delta.get("text", "")))
 
-        def speak_reply(self, text):
-            """Claude's reply, to the screen reader: Linda's add-on first
-            (it can repeat the reply), then an announcement, then Speech
-            Dispatcher."""
-            if not text.strip():
-                return
-            if not to_reader(text, "reply"):
-                self.announce(text)
+    def on_assistant(self, m):
+        if m.get("parent_tool_use_id"):
+            return
+        content = content_of(m)
+        if not isinstance(content, list):
+            return
+        texts = [str(b.get("text", "")) for b in content
+                 if isinstance(b, dict) and b.get("type") == "text"]
+        if m.get("error") or m.get("is_api_error_message"):
+            # Not a reply: Claude Code's words for what went wrong
+            # ("Not logged in"). The end of the turn brings them again.
+            self.problem = "\n".join(texts).strip() or str(m.get("error"))
+            if m.get("error") == "authentication_failed":
+                self.ui.signed_in = False
+            return
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "text" and str(block.get("text", "")).strip():
+                self.ui.finish_reply(str(block["text"]), bool(m.get("aborted")))
+            elif block.get("type") == "tool_use":
+                given = block.get("input") if isinstance(block.get("input"), dict) else {}
+                self.ui.tool_line(tool_words(str(block.get("name", "")), block.get("input")),
+                                  str(block.get("id", "")),
+                                  bool(given.get("run_in_background")))
 
-        def set_status(self, text):
-            self.status_text = text
-            self.status.pop(0)
-            self.status.push(0, text)
+    def on_tool_results(self, m):
+        """What a tool gave back (the window follows tests by it)."""
+        content = content_of(m)
+        if not isinstance(content, list) or not self.ui.tests:
+            return
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                self.ui.tool_finished(str(block.get("tool_use_id", "")),
+                                      bool(block.get("is_error")))
 
-        def note(self, text, speak=True):
-            """A line of the window's own in the conversation, also said."""
-            self.entry(text + "\n")
-            if speak:
-                self.announce(text)
+    def on_result(self, m):
+        """The end of the work on one message."""
+        if m.get("is_error") or self.problem:
+            words = self.problem or (m.get("result") if isinstance(m.get("result"), str)
+                                     else None) \
+                or "; ".join(str(e) for e in m.get("errors") or []) or "It did not say what."
+            self.ui.turn_done(words, signed_out=self.ui.signed_in is False or "/login" in words)
+        else:
+            self.ui.turn_done()
 
-        # ----- the conversation text -----
-        def append(self, text):
-            """Adds to the end without moving the place someone is reading
-            at. (The cursor sits at the end to begin with, and text put in
-            there would carry it along.)"""
-            buf = self.buf
-            at = buf.get_iter_at_mark(buf.get_insert())
-            keep = at.get_offset() if at.is_end() else None
-            adj = self.out_scroll.get_vadjustment()
-            at_bottom = adj.get_value() + adj.get_page_size() >= adj.get_upper() - 40
-            begin = buf.get_end_iter().get_offset()
-            buf.insert(buf.get_end_iter(), text)
-            for start, end, _url in links_in(text):
-                buf.apply_tag(self.link_tag, buf.get_iter_at_offset(begin + start),
-                              buf.get_iter_at_offset(begin + end))
-            if keep is not None:
-                buf.place_cursor(buf.get_iter_at_offset(keep))
-            # For someone watching: follow the newest text, unless they
-            # have scrolled back or are reading in it.
-            if at_bottom and not self.out.is_focus():
-                GLib.idle_add(self.scroll_to_end)
+    def on_system(self, m):
+        ui = self.ui
+        sub = m.get("subtype")
+        if sub == "init":
+            if isinstance(m.get("session_id"), str):
+                ui.session_started(m["session_id"])
+            if isinstance(m.get("slash_commands"), list):
+                self.slash = [str(c) for c in m["slash_commands"]]
+            if isinstance(m.get("terminal_slash_commands"), list):
+                self.terminal_only = {str(c) for c in m["terminal_slash_commands"]}
+        if sub in ("init", "status"):
+            # Claude Code says which permission mode it is in. It may
+            # have changed it itself (see the window's mode_now).
+            ui.mode_changed(m.get("permissionMode"))
+        if sub == "compact_boundary":
+            ui.note("The conversation so far was shortened to a summary, to make room.",
+                    speak=False)
+        elif sub == "api_retry":
+            ui.set_status("Claude is not answering. Trying again.")
 
-        def scroll_to_end(self):
-            adj = self.out_scroll.get_vadjustment()
-            adj.set_value(adj.get_upper() - adj.get_page_size())
-            return False
+    def on_answer(self, response):
+        """Claude Code's answer to something this window asked it."""
+        kind, extra = self.waiting.pop(response.get("request_id"), (None, None))
+        ok = response.get("subtype") == "success"
+        body = response.get("response") if isinstance(response.get("response"), dict) else {}
+        if kind == "hello" and ok:
+            models = [(str(x["value"]), f"{x.get('displayName') or x['value']}: "
+                       f"{x.get('description') or ''}".rstrip(": "))
+                      for x in body.get("models") or []
+                      if isinstance(x, dict) and isinstance(x.get("value"), str)]
+            if models:
+                self.ui.models = models
+            self.commands = [(str(c["name"]), str(c.get("description") or ""))
+                             for c in body.get("commands") or []
+                             if isinstance(c, dict) and isinstance(c.get("name"), str)]
+            self.ui.relabel()
+        elif kind in ("model", "mode"):
+            self.ui.changed(kind, extra, ok, response.get("error"))
 
-        def entry(self, text):
-            """A new message in the conversation: an empty line before it,
-            and its start remembered, for Alt+Up and Alt+Down."""
-            if self.buf.get_char_count():
-                self.append("\n")
-            mark = self.buf.create_mark(None, self.buf.get_end_iter(), True)
-            self.entries.append(mark)
-            self.append(text)
-            return mark
+    def on_exit(self, claude, code):
+        """Claude Code ended."""
+        if claude is not self.claude:
+            return
+        self.claude = None
+        self.waiting = {}
+        if claude.closing:
+            return
+        said = " ".join(claude.errors)[-600:]
+        self.ui.exited(code, said, "No conversation found" in said)
 
-        def entry_text(self, index):
-            start = self.buf.get_iter_at_mark(self.entries[index])
-            end = (self.buf.get_iter_at_mark(self.entries[index + 1])
-                   if index + 1 < len(self.entries) else self.buf.get_end_iter())
-            return self.buf.get_text(start, end, False).strip()
+    # ----- permission, questions, plans -----
+    def handle_request(self, m):
+        number = m.get("request_id")
+        request = m.get("request") if isinstance(m.get("request"), dict) else {}
+        if request.get("subtype") != "can_use_tool":
+            # Something this window has no part in. An answer must
+            # come all the same, or Claude Code waits for ever.
+            self.claude.refuse(number, "This program can't do that.")
+            return
+        tool = request.get("tool_name")
+        given = request.get("input") if isinstance(request.get("input"), dict) else {}
+        if tool == "AskUserQuestion" and isinstance(given.get("questions"), list):
+            self.ask_questions(number, given)
+        elif tool == "ExitPlanMode":
+            self.ask_permission(number, request, "Claude has a plan, and asks to start on it.",
+                                plain(str(given.get("plan", ""))), "_Approve the plan",
+                                "_Keep planning", "Say what to _change...",
+                                "Claude's plan")
+        else:
+            head, details = request_words(request)
+            self.ask_permission(number, request, head, details, "_Allow", "_Deny",
+                                "Deny and say wh_y...", "Claude asks for permission")
 
-        def move_entry(self, step):
-            """Alt+Up and Alt+Down in the conversation."""
-            if not self.entries:
-                self.announce("The conversation is empty.")
-                return
-            here = self.buf.get_iter_at_mark(self.buf.get_insert()).get_offset()
-            starts = [self.buf.get_iter_at_mark(m).get_offset() for m in self.entries]
-            now = max([i for i, s in enumerate(starts) if s <= here] or [0])
-            # Up from the middle of a message goes to its start first.
-            if step < 0 and here > starts[now]:
-                to = now
-            else:
-                to = now + step
-            if to < 0:
-                self.announce("That is the first message.")
-                return
-            if to >= len(self.entries):
-                self.announce("That is the last message.")
-                return
-            self.buf.place_cursor(self.buf.get_iter_at_mark(self.entries[to]))
-            self.out.scroll_to_mark(self.buf.get_insert(), 0.05, True, 0, 0)
-            # The screen reader reads a line when an arrow key moved to it,
-            # but knows nothing of this key, so the message is said here.
-            self.announce(clip(self.entry_text(to), 20000))
-
-        def on_out_key(self, widget, event):
-            name = Gdk.keyval_name(event.keyval) or ""
-            if (mods(event) == Gdk.ModifierType.MOD1_MASK
-                    and name in ("Up", "Down", "KP_Up", "KP_Down")):
-                self.move_entry(-1 if name.endswith("Up") else 1)
-                return True
-            if not mods(event) and name in ("Return", "KP_Enter", "ISO_Enter"):
-                self.open_link_here()
-                return True
-            return False
-
-        def on_out_click(self, view, event):
-            if event.type == Gdk.EventType.BUTTON_RELEASE:
-                if event.get_button()[1] != 1:
-                    return
-            elif event.type != Gdk.EventType.TOUCH_END:
-                return
-            if self.buf.get_has_selection():
-                return      # text was being selected, not a link clicked
-            _ok, x, y = event.get_coords()
-            kind = view.get_window_type(event.window)
-            if kind != Gtk.TextWindowType.TEXT:
-                return
-            bx, by = view.window_to_buffer_coords(kind, int(x), int(y))
-            found = view.get_iter_at_location(bx, by)
-            here = found[1] if isinstance(found, tuple) else found
-            if here is not None and here.has_tag(self.link_tag):
-                self.buf.place_cursor(here)
-                self.open_link_here()
-
-        def open_link_here(self):
-            """Enter in the conversation: open the link on the cursor's line.
-            The one the cursor is on, the only one there, or, with several,
-            the one chosen from a list."""
-            here = self.buf.get_iter_at_mark(self.buf.get_insert())
-            start = here.copy()
-            start.set_line_offset(0)
-            end = here.copy()
-            if not end.ends_line():
-                end.forward_to_line_end()
-            text = self.buf.get_text(start, end, False)
-            at = here.get_line_offset()
-            links = links_in(text)
-            if not links:
-                self.announce("There is no link on this line.")
-                return
-            url = next((u for s, e, u in links if s <= at <= e), None)
-            if url is None and len(links) == 1:
-                url = links[0][2]
-            if url is None:
-                urls = list(dict.fromkeys(u for _s, _e, u in links))
-                url = self.choose("Open which link?", [(u, u) for u in urls], ok="_Open")
-                if url is None:
-                    return
-            self.open_link(full_link(url))
-
-        def open_link(self, url):
-            self.announce("Opening " + re.sub(r"^https?://(www\.)?", "", url).rstrip("/"))
-            try:
-                Gio.AppInfo.launch_default_for_uri(url, None)
-                return
-            except GLib.Error:
-                pass
-            try:
-                subprocess.Popen(["xdg-open", url], start_new_session=True,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
-            except OSError:
-                self.tell("The link could not be opened: no web browser was found. "
-                          "Copy it from the conversation instead.")
-
-        def on_out_focus(self, widget, event):
-            # Coming to the conversation after a new reply: start at that
-            # reply, not where the cursor was left.
-            if self.unread is not None:
-                self.buf.place_cursor(self.buf.get_iter_at_mark(self.unread))
-                self.out.scroll_to_mark(self.buf.get_insert(), 0.05, True, 0, 0)
-                self.unread = None
-            return False
-
-        # ----- the message box -----
-        def box_text(self):
-            b = self.box.get_buffer()
-            return b.get_text(b.get_start_iter(), b.get_end_iter(), False)
-
-        def fill_box(self, text):
-            self.filling = True
-            b = self.box.get_buffer()
-            b.set_text(text)
-            b.place_cursor(b.get_end_iter())
-            self.filling = False
-
-        def on_box_changed(self, buf):
-            # Typing in an earlier message makes it a new one: the arrow
-            # keys are for moving in it again.
-            if not self.filling and self.hist_at is not None:
-                self.hist_at = None
-
-        def on_box_key(self, widget, event):
-            name = Gdk.keyval_name(event.keyval) or ""
-            held = mods(event)
-            if name in ("Return", "KP_Enter", "ISO_Enter"):
-                if held in (Gdk.ModifierType.SHIFT_MASK, Gdk.ModifierType.CONTROL_MASK):
-                    self.box.get_buffer().insert_at_cursor("\n")
-                    self.box.scroll_mark_onscreen(self.box.get_buffer().get_insert())
-                elif held == 0:
-                    self.send()
-                else:
-                    return False
-                return True
-            if name in ("Up", "Down", "KP_Up", "KP_Down"):
-                step = -1 if name.endswith("Up") else 1
-                if held == Gdk.ModifierType.MOD1_MASK:
-                    self.history_move(step, True)
-                    return True
-                if held == 0 and self.history_key(step):
-                    return True
-            return False
-
-        def history_key(self, step):
-            """Plain Up or Down: an earlier message, but only while the
-            box is empty or still shows one unchanged, and the cursor is
-            on the first line (Up) or the last (Down). A message being
-            written is never replaced by an arrow key. Returns whether the
-            key was used. Nothing is said here: the screen reader reads
-            the line the cursor is on after an arrow key, as in any text
-            box."""
-            text = self.box_text()
-            showing = self.hist_at is not None and text == self.history[self.hist_at]
-            if text and not showing:
-                return False
-            if not text and (step > 0 or not self.history):
-                return False
-            b = self.box.get_buffer()
-            line = b.get_iter_at_mark(b.get_insert()).get_line()
-            if (step < 0 and line != 0) or (step > 0 and line != b.get_line_count() - 1):
-                return False
-            if step < 0 and self.hist_at == 0:
-                return False
-            self.history_move(step, False)
-            return True
-
-        def history_move(self, step, say):
-            if not self.history:
-                self.announce("You have not sent a message yet.")
-                return
-            if self.hist_at is None:
-                if step > 0:
-                    self.announce("This is the newest. Alt+Up goes back.")
-                    return
-                self.draft = self.box_text()
-                to = len(self.history) - 1
-            else:
-                to = self.hist_at + step
-            if to < 0:
-                self.announce("That is the oldest message.")
-                return
-            if to >= len(self.history):
-                # Past the newest: back to what was being written.
-                self.hist_at = None
-                self.fill_box(self.draft)
-                if say:
-                    self.announce(self.draft or "Empty. A new message.")
-                return
-            self.hist_at = to
-            self.fill_box(self.history[to])
-            if say:
-                self.announce(self.history[to])
-
-        def remember(self, text):
-            if self.history and self.history[-1] == text:
-                return
-            self.history.append(text)
-            del self.history[:-HISTORY_KEPT]
-            try:
-                save_json(HISTORY, self.history, private=True)
-            except OSError:
-                pass        # Up and Down still work until the window closes
-
-        # ----- the conversation with Claude Code -----
-        def begin(self, resume=None):
-            """Starts Claude Code for a conversation (a new one, or resume)."""
-            self.end()
-            self.claude = Claude(post, self.on_line, self.on_exit)
-            self.mode_now = self.settings["mode"]
-            self.relabel()
-            wrong = self.claude.start(self.folder, self.settings["model"],
-                                      self.settings["mode"], resume)
-            if wrong:
-                self.claude = None
-                self.set_status("Claude Code is not running.")
-                self.note(wrong)
-                return False
-            # The first question to it: what it has (models, commands).
-            number = self.claude.ask({"subtype": "initialize", "hooks": None})
-            if number:
-                self.waiting[number] = ("hello", None)
-            self.set_status("Ready.")
-            return True
-
-        def end(self):
-            """Stops Claude Code and forgets what was open with it."""
-            if self.claude is not None:
-                self.claude.stop()
-                self.claude = None
-            self.requests.clear()
-            for dialog in list(self.dialogs.values()):
-                dialog.response(Gtk.ResponseType.NONE)
-            self.waiting = {}
-            self.busy = self.stopping = False
-            self.stream = None
-            self.clear_suggestions()
-            self.forget_tests()
-            self.unqueue()
-
-        def send(self, text=None, from_queue=False):
-            if text is None:
-                text = self.box_text().strip()
-            if not text:
-                self.announce("Type a message first.")
-                self.box.grab_focus()
-                return
-            if self.busy:
-                # Like Claude Code in the terminal: a message written while
-                # Claude works waits, and is sent when it has finished.
-                self.queued.append(text)
-                self.remember(text)
-                self.hist_at = None
-                self.draft = ""
-                if text == self.box_text().strip():
-                    self.fill_box("")
-                self.set_status(self.working_words())
-                self.say_sent("Message queued: ", text)
-                return
-            if self.loading:
-                self.announce("One moment. The earlier conversation is being fetched.")
-                return
-            if self.claude is None or not self.claude.alive():
-                # It ended (or never started): carry on the same
-                # conversation in a new one.
-                if not self.begin(self.session):
-                    return
-            if not self.claude.say(text):
-                self.note("The message could not be handed to Claude Code. Try again.")
-                if from_queue:
-                    self.queued.insert(0, text)
-                    self.unqueue()
-                return
-            if not from_queue:
-                self.remember(text)
-                self.hist_at = None
-                self.draft = ""
-                if text == self.box_text().strip():
-                    self.fill_box("")
-            self.say_sent("Queued message being sent: " if from_queue else "Message sent: ",
-                          text)
-            self.clear_suggestions()
-            self.entry("You: " + text + "\n")
-            self.last_prompt = text
-            self.busy, self.stopping, self.spoke = True, False, False
-            self.problem = None
-            self.turn_reply = ""
-            self.unread = None
-            self.started = time.monotonic()
-            self.doing = ""
-            self.set_status(self.working_words())
-
-        def working_words(self):
-            n = len(self.queued)
-            waiting = ("" if not n else " 1 message is queued." if n == 1
-                       else f" {n} messages are queued.")
-            return "Claude is working." + waiting + " Escape stops it."
-
-        def say_sent(self, head, text):
-            """Says that a message went, or waits, and what it says, so it
-            is plain which of the two happened. Not with Read aloud on
-            Nothing."""
-            if self.speaking() == "off":
-                return
-            words = head + clip(for_speech(text) or text, 2000)
-            # As an alert to Linda: a reply being read is cut in on and
-            # then carries on, instead of being cut off.
-            if not to_reader(words, "alert"):
-                self.announce(words)
-
-        def send_queued(self):
-            """Claude has finished: the next message that waited goes now,
-            and the one after it when Claude has finished with that, so each
-            gets its own answer."""
-            if self.queued and not self.busy and not self.closed:
-                self.send(self.queued.pop(0), from_queue=True)
-            return False
-
-        def unqueue(self):
-            """The messages that waited are not sent after all (Claude was
-            stopped, or could not finish): they go back in the message box,
-            before anything typed there since, to send again or change."""
-            if not self.queued:
-                return
-            n, text, self.queued = len(self.queued), "\n\n".join(self.queued), []
-            now = self.box_text().strip()
-            self.fill_box(text + ("\n\n" + now if now else ""))
-            self.announce("Your queued message was not sent. It is back in the message box."
-                          if n == 1 else f"Your {n} queued messages were not sent. They are "
-                          "back in the message box.")
-
-        # ----- tests Claude runs -----
-        def watch_tests(self, ident, words, background):
-            """Claude started tests (or waits on GitHub's checks): say how
-            they are going every minute until they finish, as they can take
-            many minutes, and say how they ended."""
-            what = words.split(": ", 1)[-1]
-            kind = "GitHub's checks" if words.startswith("waiting on GitHub") else "The tests"
-            if background:
-                # Claude Code gives no word of their end here: Claude reads
-                # them itself, and says how they went.
-                return
-            timer = GLib.timeout_add_seconds(TEST_UPDATE, self.tests_update, ident)
-            self.tests[ident] = {"what": what, "kind": kind, "started": time.monotonic(),
-                                 "timer": timer}
-            self.set_status(f"{kind} are running: {one_line(what, 80)}. Escape stops Claude.")
-
-        def test_progress(self, test):
-            minutes = int((time.monotonic() - test["started"]) // 60)
-            long = ("less than a minute" if minutes < 1 else "1 minute" if minutes == 1
-                    else f"{minutes} minutes")
-            return f"{test['kind']} are still running, {long} in: {one_line(test['what'], 120)}."
-
-        def tests_update(self, ident):
-            test = self.tests.get(ident)
-            if test is None or not self.busy:
-                self.tests.pop(ident, None)
-                return False
-            words = self.test_progress(test)
-            self.set_status(words)
-            if self.speaking() != "off" and not self.stopping:
-                self.announce(words)
-            return True
-
-        def on_tool_results(self, m):
-            """What a tool gave back. Only tests watched above need it: they
-            have finished, and how they ended is said."""
-            content = content_of(m)
-            if not isinstance(content, list) or not self.tests:
-                return
-            for block in content:
-                if not isinstance(block, dict) or block.get("type") != "tool_result":
-                    continue
-                test = self.tests.pop(str(block.get("tool_use_id", "")), None)
-                if test is None:
-                    continue
-                GLib.source_remove(test["timer"])
-                minutes = int((time.monotonic() - test["started"]) // 60)
-                took = ("" if minutes < 1 else " after 1 minute" if minutes == 1
-                        else f" after {minutes} minutes")
-                verdict = ("finished with a failure or an error" if block.get("is_error")
-                           else "finished with no error")
-                words = f"{test['kind']} {verdict}{took}: {one_line(test['what'], 120)}."
-                self.entry(words + "\n")
-                if self.speaking() != "off" and not self.stopping:
-                    self.announce(words)
-                self.set_status(self.working_words())
-
-        def forget_tests(self):
-            for test in self.tests.values():
-                GLib.source_remove(test["timer"])
-            self.tests = {}
-
-        def stop(self):
-            if not self.busy or self.claude is None:
-                self.announce("Claude is not working.")
-                return
-            if self.stopping:
-                return
-            self.stopping = True
-            self.set_status("Stopping.")
-            number = self.claude.ask({"subtype": "interrupt"})
-            if number:
-                self.waiting[number] = ("stop", None)
-            # If it does not answer, it is ended; the conversation is kept
-            # and the next message carries on with it.
-            GLib.timeout_add_seconds(6, self.stop_hard, self.claude)
-
-        def stop_hard(self, claude):
-            if claude is self.claude and self.busy and self.stopping:
-                self.end()
-                self.set_status("Ready.")
-                self.note("Stopped. Claude Code did not answer, so it was ended. Your next "
-                          "message carries on the conversation.")
-            return False
-
-        def on_line(self, claude, m):
-            """One line from Claude Code."""
+    def ask_permission(self, number, request, head, details, yes, no, other, title):
+        ui = self.ui
+        suggestions = [s for s in request.get("permission_suggestions") or []
+                       if isinstance(s, dict)]
+        always = always_words(suggestions)
+        given = request.get("input") if isinstance(request.get("input"), dict) else {}
+        command = given.get("command") if request.get("tool_name") == "Bash" else None
+        command = command if isinstance(command, str) and command.strip() else None
+        claude = self.claude
+        while True:
+            answer = ui.permission_dialog(number, head, details, yes, no, other, title,
+                                          always, command)
+            if claude is not self.claude or claude is None or \
+                    answer == ui.Gtk.ResponseType.NONE:
+                return      # it was stopped or ended meanwhile
+            if answer != 5:
+                break
+            rule = ui.ask_command_start(command, command_start(command))
             if claude is not self.claude:
                 return
-            kind = m.get("type")
-            if kind == "stream_event":
-                self.on_stream(m)
-            elif kind == "assistant":
-                self.on_assistant(m)
-            elif kind == "result":
-                self.on_result(m)
-            elif kind == "user":
-                self.on_tool_results(m)
-            elif kind == "system":
-                self.on_system(m)
-            elif kind == "control_request":
-                self.on_request(m)
-            elif kind == "control_response":
-                self.on_answer(m.get("response") if isinstance(m.get("response"), dict) else {})
-            elif kind == "control_cancel_request":
-                # Claude Code no longer needs an answer (it was stopped,
-                # say): the dialog for it closes.
-                dialog = self.dialogs.get(m.get("request_id"))
-                if dialog is not None:
-                    dialog.response(Gtk.ResponseType.NONE)
-                for waiting in [r for r in self.requests
-                                if r.get("request_id") == m.get("request_id")]:
-                    self.requests.remove(waiting)
-            elif kind == "rate_limit_event":
-                info = m.get("rate_limit_info")
-                info = info if isinstance(info, dict) else {}
-                if (info.get("status") == "rejected"
-                        and isinstance(info.get("resetsAt"), (int, float))):
-                    self.note("You have used up your Claude plan for now. It starts again "
-                              f"{when_words(info['resetsAt']).lower()}.")
-            # Anything else (a tool's answer, a kind this window doesn't
-            # know yet) needs nothing done.
-
-        def on_stream(self, m):
-            """A piece of a reply as it is written."""
-            if m.get("parent_tool_use_id"):
-                return      # a helper's own text is not part of the reply
-            event = m.get("event") if isinstance(m.get("event"), dict) else {}
-            delta = event.get("delta") if isinstance(event.get("delta"), dict) else {}
-            if event.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
-                if self.stream is None:
-                    self.start_reply()
-                self.stream[1] += str(delta.get("text", ""))
-                # Whole lines only: the marks of a line (a heading, a
-                # list, bold) are taken out when all of it is there.
-                raw = self.stream[1]
-                upto = raw.rfind("\n") + 1
-                if upto > self.stream[2]:
-                    self.append(self.stream[0].feed(raw[self.stream[2]:upto]))
-                    self.stream[2] = upto
-
-        def start_reply(self):
-            self.stream = [Plain(), "", 0]
-            mark = self.entry("Claude: ")
-            if self.unread is None:
-                self.unread = mark
-
-        def finish_reply(self, text, aborted):
-            """A whole reply has come. What was not shown yet is shown,
-            and it is read aloud."""
-            if self.stream is None:
-                self.start_reply()
-            shown = self.stream[1][:self.stream[2]]
-            rest = text[len(shown):] if text.startswith(shown) else self.stream[1][self.stream[2]:]
-            self.append(self.stream[0].feed(rest, last=True))
-            self.stream = None
-            self.last_reply = text
-            if aborted or self.stopping:
+            if rule:
+                # Kept where Claude Code itself would have kept it.
+                where = next((s.get("destination") for s in suggestions
+                              if s.get("destination") in WHERE), "localSettings")
+                claude.answer(number, {"behavior": "allow", "updatedInput": given,
+                                       "updatedPermissions": [{
+                                           "type": "addRules", "behavior": "allow",
+                                           "destination": where,
+                                           "rules": [{"toolName": "Bash",
+                                                      "ruleContent": rule + ":*"}]}]})
                 return
-            self.turn_reply = text
-            if self.speaking() == "off":
-                return
-            self.spoke = True
-            self.speak_reply(for_speech(text) or "The reply is only code.")
-
-        def on_assistant(self, m):
-            if m.get("parent_tool_use_id"):
-                return
-            content = content_of(m)
-            if not isinstance(content, list):
-                return
-            texts = [str(b.get("text", "")) for b in content
-                     if isinstance(b, dict) and b.get("type") == "text"]
-            if m.get("error") or m.get("is_api_error_message"):
-                # Not a reply: Claude Code's words for what went wrong
-                # ("Not logged in"). The end of the turn brings them again.
-                self.problem = "\n".join(texts).strip() or str(m.get("error"))
-                if m.get("error") == "authentication_failed":
-                    self.signed_in = False
-                return
-            for block in content:
-                if not isinstance(block, dict):
-                    continue
-                if block.get("type") == "text" and str(block.get("text", "")).strip():
-                    self.finish_reply(str(block["text"]), bool(m.get("aborted")))
-                elif block.get("type") == "tool_use":
-                    words = tool_words(str(block.get("name", "")), block.get("input"))
-                    if words:
-                        self.doing = words
-                        self.entry("Claude is " + words + "\n")
-                        tests = words.startswith(("running tests", "waiting on GitHub"))
-                        if (self.speaking() == "all" or tests and self.speaking() != "off") \
-                                and not self.stopping:
-                            self.announce("Claude is " + words)
-                        if tests:
-                            given = block.get("input") if isinstance(block.get("input"), dict) else {}
-                            self.watch_tests(str(block.get("id", "")), words,
-                                             bool(given.get("run_in_background")))
-
-        def on_result(self, m):
-            """The end of the work on one message."""
-            was_stopping = self.stopping
-            self.busy = self.stopping = False
-            self.forget_tests()
-            if self.stream is not None:     # cut off in the middle
-                self.finish_reply(self.stream[1], True)
-            self.set_status("Ready.")
-            if was_stopping:
-                self.note("Stopped.")
-                self.unqueue()
-                return
-            if m.get("is_error") or self.problem:
-                words = self.problem or (m.get("result") if isinstance(m.get("result"), str)
-                                         else None) \
-                    or "; ".join(str(e) for e in m.get("errors") or []) or "It did not say what."
-                if self.signed_in is False or "/login" in words:
-                    self.session = None     # nothing was said in it yet
-                    self.not_signed_in()
-                else:
-                    self.note("Claude Code could not finish: " + plain(words))
-                self.unqueue()
-                return
-            if self.queued:
-                # A message waited for this: it goes now, and follow-ups
-                # for a reply that is already answered would be no use.
-                GLib.idle_add(self.send_queued)
-                return
-            if not self.spoke and self.speaking() != "off":
-                # The work ended without a reply to read aloud: say so,
-                # or nothing would tell that it is over.
-                self.announce("Claude has finished.")
-            if self.settings["suggest"] and self.turn_reply:
-                self.suggest_turn += 1
-                threading.Thread(target=self.fetch_suggestions, daemon=True, args=(
-                    self.suggest_turn, self.last_prompt, self.turn_reply)).start()
-
-        def on_system(self, m):
-            sub = m.get("subtype")
-            if sub == "init":
-                if isinstance(m.get("session_id"), str):
-                    self.session = m["session_id"]
-                    if self.session not in self.own:
-                        # Remembered as one of this window's, for Resume.
-                        self.own = (self.own + [self.session])[-SESSIONS_KEPT:]
-                        try:
-                            save_json(SESSIONS, self.own, private=True)
-                        except OSError:
-                            pass
-                if isinstance(m.get("slash_commands"), list):
-                    self.slash = [str(c) for c in m["slash_commands"]]
-                if isinstance(m.get("terminal_slash_commands"), list):
-                    self.terminal_only = {str(c) for c in m["terminal_slash_commands"]}
-            if sub in ("init", "status"):
-                # Claude Code says which permission mode it is in. It may
-                # have changed it itself (see mode_now).
-                mode = m.get("permissionMode")
-                if isinstance(mode, str) and mode != self.mode_now:
-                    self.mode_now = mode
-                    self.relabel()
-            if sub == "compact_boundary":
-                self.note("The conversation so far was shortened to a summary, to make room.",
-                          speak=False)
-            elif sub == "api_retry":
-                self.set_status("Claude is not answering. Trying again.")
-
-        def on_answer(self, response):
-            """Claude Code's answer to something this window asked it."""
-            kind, extra = self.waiting.pop(response.get("request_id"), (None, None))
-            ok = response.get("subtype") == "success"
-            body = response.get("response") if isinstance(response.get("response"), dict) else {}
-            if kind == "hello" and ok:
-                models = [(str(x["value"]), f"{x.get('displayName') or x['value']}: "
-                           f"{x.get('description') or ''}".rstrip(": "))
-                          for x in body.get("models") or []
-                          if isinstance(x, dict) and isinstance(x.get("value"), str)]
-                if models:
-                    self.models = models
-                self.commands = [(str(c["name"]), str(c.get("description") or ""))
-                                 for c in body.get("commands") or []
-                                 if isinstance(c, dict) and isinstance(c.get("name"), str)]
-                self.relabel()
-            elif kind in ("model", "mode"):
-                if ok:
-                    self.settings[kind] = extra
-                    if kind == "mode":
-                        self.mode_now = extra
-                    self.save()
-                    self.relabel()
-                    self.announce("Model: " + self.model_name() if kind == "model"
-                                  else "Permission mode: " + self.mode_name())
-                else:
-                    self.note("Claude Code did not take that: "
-                              + str(response.get("error") or "it did not say why") + ".")
-
-        def on_exit(self, claude, code):
-            """Claude Code ended."""
-            if claude is not self.claude:
-                return
-            self.claude = None
-            was_busy = self.busy
-            self.requests.clear()
-            for dialog in list(self.dialogs.values()):
-                dialog.response(Gtk.ResponseType.NONE)
-            self.waiting = {}
-            self.busy = self.stopping = False
-            if self.stream is not None:
-                self.finish_reply(self.stream[1], True)
-            self.set_status("Claude Code is not running. Your next message starts it again.")
-            self.forget_tests()
-            self.unqueue()
-            if claude.closing:
-                return
-            said = " ".join(claude.errors)[-600:]
-            if "No conversation found" in said:
-                self.session = None
-                self.note("That conversation could not be found any more, so this is a "
-                          "new one. Send your message again: Alt+Up brings it back.")
-            elif was_busy or code != 0:
-                self.note("Claude Code stopped by itself"
-                          + (f" (error {code})" if code else "")
-                          + (": " + said if said else ".")
-                          + " Your next message starts it again, in the same conversation.")
-
-        # ----- permission, questions, plans -----
-        def on_request(self, m):
-            """Claude Code asks for something. One at a time: when Claude
-            wants to do two things at once, the second dialog opens when
-            the first is answered, not on top of it."""
-            self.requests.append(m)
-            if self.asking:
-                return
-            self.asking = True
-            try:
-                while self.requests:
-                    self.handle_request(self.requests.popleft())
-            finally:
-                self.asking = False
-
-        def handle_request(self, m):
-            if self.claude is None:
-                return
-            number = m.get("request_id")
-            request = m.get("request") if isinstance(m.get("request"), dict) else {}
-            if request.get("subtype") != "can_use_tool":
-                # Something this window has no part in. An answer must
-                # come all the same, or Claude Code waits for ever.
-                self.claude.refuse(number, "This program can't do that.")
-                return
-            tool = request.get("tool_name")
-            given = request.get("input") if isinstance(request.get("input"), dict) else {}
-            if tool == "AskUserQuestion" and isinstance(given.get("questions"), list):
-                self.ask_questions(number, given)
-            elif tool == "ExitPlanMode":
-                self.ask_permission(number, request, "Claude has a plan, and asks to start on it.",
-                                    plain(str(given.get("plan", ""))), "_Approve the plan",
-                                    "_Keep planning", "Say what to _change...",
-                                    "Claude's plan")
-            else:
-                head, details = request_words(request)
-                self.ask_permission(number, request, head, details, "_Allow", "_Deny",
-                                    "Deny and say wh_y...", "Claude asks for permission")
-
-        def attention(self, dialog, text):
-            """A dialog that came by itself. If the person is in another
-            program, the desktop opens it behind that one and nothing
-            reads it; so then its words are said as an announcement, and
-            it asks for attention. The keyboard is not taken away from
-            the other program: a key meant for that one would press a
-            button here."""
-            def check():
-                if dialog.get_visible() and not dialog.is_active():
-                    self.announce(f"{TITLE}: {text}")
-                    dialog.set_urgency_hint(True)
-                return False
-            GLib.timeout_add(700, check)
-
-        def guard(self, dialog):
-            """For its first second a dialog that came by itself takes no
-            key: an Enter or Space meant for the message being typed must
-            not allow a command that has not been heard yet."""
-            opened = time.monotonic()
-            dialog.connect("key-press-event",
-                           lambda w, e: time.monotonic() - opened < 1.0)
-
-        def ask_permission(self, number, request, head, details, yes, no, other, title):
-            suggestions = [s for s in request.get("permission_suggestions") or []
-                           if isinstance(s, dict)]
-            always = always_words(suggestions)
-            given = request.get("input") if isinstance(request.get("input"), dict) else {}
-            command = given.get("command") if request.get("tool_name") == "Bash" else None
-            command = command if isinstance(command, str) and command.strip() else None
-            claude = self.claude
-            while True:
-                answer = self.permission_dialog(number, head, details, yes, no, other, title,
-                                                always, command)
-                if claude is not self.claude or claude is None or \
-                        answer == Gtk.ResponseType.NONE:
-                    return      # it was stopped or ended meanwhile
-                if answer != 5:
-                    break
-                rule = self.ask_command_start(command)
+            # Cancelled: the same question again.
+        if answer == 1:
+            claude.answer(number, {"behavior": "allow", "updatedInput": given})
+        elif answer == 2:
+            claude.answer(number, {"behavior": "allow", "updatedInput": given,
+                                   "updatedPermissions": suggestions})
+        else:
+            why = ""
+            if answer == 4:
+                why = (ui.ask_text(title, "_What should Claude do instead?") or "").strip()
                 if claude is not self.claude:
                     return
-                if rule:
-                    # Kept where Claude Code itself would have kept it.
-                    where = next((s.get("destination") for s in suggestions
-                                  if s.get("destination") in WHERE), "localSettings")
-                    claude.answer(number, {"behavior": "allow", "updatedInput": given,
-                                           "updatedPermissions": [{
-                                               "type": "addRules", "behavior": "allow",
-                                               "destination": where,
-                                               "rules": [{"toolName": "Bash",
-                                                          "ruleContent": rule + ":*"}]}]})
-                    return
-                # Cancelled: the same question again.
-            if answer == 1:
-                claude.answer(number, {"behavior": "allow", "updatedInput": given})
-            elif answer == 2:
-                claude.answer(number, {"behavior": "allow", "updatedInput": given,
-                                       "updatedPermissions": suggestions})
-            else:
-                why = ""
-                if answer == 4:
-                    why = (self.ask_text(title, "_What should Claude do instead?")
-                           or "").strip()
-                    if claude is not self.claude:
-                        return
+            claude.answer(number, {"behavior": "deny", "message":
+                                   "The user said no to this." + (
+                                       " They say: " + why if why else "")})
+
+    def ask_questions(self, number, given):
+        """Claude's own questions with choices (its AskUserQuestion),
+        one dialog each. The answers go back in the form Claude Code
+        asks for: {question: the chosen label, or labels with commas}."""
+        claude = self.claude
+        questions = [q for q in given["questions"] if isinstance(q, dict)]
+        answers = {}
+        for n, q in enumerate(questions):
+            options = [(str(o.get("label", "")), str(o["description"])
+                        if o.get("description") else "")
+                       for o in q.get("options") or [] if isinstance(o, dict)]
+            got = self.ui.ask_question(number, str(q.get("question", "Claude has a question.")),
+                                       options, bool(q.get("multiSelect")), n + 1,
+                                       len(questions), heard=str(q.get("question", "")))
+            if claude is not self.claude or claude is None:
+                return
+            if got is None:
                 claude.answer(number, {"behavior": "deny", "message":
-                                       "The user said no to this." + (
-                                           " They say: " + why if why else "")})
-
-        def ask_command_start(self, command):
-            """The start of the commands to allow from now on, or None."""
-            start = command_start(command)
-            got = self.ask_text(
-                "Allow commands starting with",
-                "_Commands that start with this run without asking:",
-                text=start,
-                note=("Claude can then run any command that starts with these words, "
-                      "whatever comes after them. For example, allowing \"ssh "
-                      "root@example.net\" lets it do anything on that computer without "
-                      "asking. Make it as long as you need: \"git status\" allows less "
-                      "than \"git\"."))
-            got = (got or "").strip()
-            for end in (":*", " *", "*"):
-                if got.endswith(end):
-                    got = got[:-len(end)].strip()
-            return got or None
-
-        def permission_dialog(self, number, head, details, yes, no, other, title, always,
-                              command):
-            d = self.message_dialog(title, head)
-            shown = clip(details, 700)
-            if always:
-                shown += "\n\nAllow always would also " + always + ", without asking again."
-            d.format_secondary_text(shown)
-            if len(details) > 700:
-                # All of it, to go through with the arrow keys.
-                view = Gtk.TextView()
-                view.set_editable(False)
-                view.set_cursor_visible(True)
-                view.set_accepts_tab(False)
-                view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-                view.get_buffer().set_text(details)
-                view.get_accessible().set_name("All of it")
-                sw = Gtk.ScrolledWindow()
-                sw.set_min_content_height(200)
-                sw.set_min_content_width(560)
-                sw.add(view)
-                d.get_message_area().pack_start(sw, True, True, 0)
-            first = d.add_button(yes, 1)
-            if always:
-                d.add_button("Allow al_ways", 2)
-            if command:
-                d.add_button("Allow commands _starting with...", 5)
-            d.add_button(no, 3)
-            d.add_button(other, 4)
-            d.set_default_response(1)
-            self.guard(d)
-            self.dialogs[number] = d
-            d.show_all()
-            # Always on the first button, also when there is a text above
-            # it to read: the same key does the same thing every time.
-            first.grab_focus()
-            self.attention(d, head)
-            answer = d.run()
-            d.destroy()
-            self.dialogs.pop(number, None)
-            return answer
-
-        def ask_questions(self, number, given):
-            """Claude's own questions with choices (its AskUserQuestion),
-            one dialog each. The answers go back in the form Claude Code
-            asks for: {question: the chosen label, or labels with commas}."""
-            claude = self.claude
-            questions = [q for q in given["questions"] if isinstance(q, dict)]
-            answers = {}
-            for n, q in enumerate(questions):
-                got = self.ask_question(number, q, n + 1, len(questions))
-                if claude is not self.claude or claude is None:
-                    return
-                if got is None:
-                    claude.answer(number, {"behavior": "deny", "message":
-                                           "The user closed the question without answering."})
-                    return
-                answers[str(q.get("question", ""))] = got
-            claude.answer(number, {"behavior": "allow", "updatedInput": {
-                "questions": given["questions"], "answers": answers}})
-
-        def ask_question(self, number, q, n, total):
-            d = self.message_dialog(
-                "Claude has a question" + (f" ({n} of {total})" if total > 1 else ""),
-                str(q.get("question", "Claude has a question.")))
-            many = bool(q.get("multiSelect"))
-            d.format_secondary_text(
-                ("Check every one that fits" if many else "Choose one with the arrow keys")
-                + ", or type your own answer in the box below. Enter answers.")
-            area = d.get_message_area()
-            choices, first = [], None
-            for option in q.get("options") or []:
-                if not isinstance(option, dict):
-                    continue
-                label = str(option.get("label", ""))
-                text = label + (": " + str(option["description"])
-                                if option.get("description") else "")
-                if many:
-                    b = Gtk.CheckButton.new_with_label(text)
-                else:
-                    b = Gtk.RadioButton.new_with_label_from_widget(first, text)
-                    first = first or b
-                b.get_child().set_line_wrap(True)
-                area.pack_start(b, False, False, 0)
-                choices.append((label, b))
-            own = Gtk.Entry()
-            own.set_activates_default(True)
-            own.get_accessible().set_name("Your own answer")
-            area.pack_start(self.labelled("Your _own answer (leave empty to use a choice):", own),
-                            False, False, 0)
-            area.pack_start(own, False, False, 0)
-            d.add_button("_Don't answer", Gtk.ResponseType.CANCEL)
-            d.add_button("_Answer", Gtk.ResponseType.OK)
-            d.set_default_response(Gtk.ResponseType.OK)
-            self.guard(d)
-            self.dialogs[number] = d
-            d.show_all()
-            (choices[0][1] if choices else own).grab_focus()
-            self.attention(d, "Claude has a question. " + str(q.get("question", "")))
-            got = None
-            while True:
-                answer = d.run()
-                if answer != Gtk.ResponseType.OK:
-                    break
-                typed = own.get_text().strip()
-                picked = [label for label, b in choices if b.get_active()]
-                if many:
-                    got = ", ".join(picked + ([typed] if typed else []))
-                else:
-                    got = typed or (picked[0] if picked else "")
-                if got:
-                    break
-                got = None
-                self.announce("Choose an answer, or type one.")
-            d.destroy()
-            self.dialogs.pop(number, None)
-            return got
-
-        # ----- suggested follow-ups -----
-        def fetch_suggestions(self, turn, prompt, reply):
-            found = suggestions_for(prompt, reply, self.suggesting)
-            post(self.show_suggestions, turn, found)
-
-        def show_suggestions(self, turn, found):
-            # Too late (another message was sent meanwhile), or none.
-            if turn != self.suggest_turn or self.busy or not found or self.closed:
+                                       "The user closed the question without answering."})
                 return
-            for n, b in enumerate(self.suggest_buttons):
-                if n < len(found):
-                    b.text = found[n]
-                    b.set_label(f"_{n + 1} " + found[n].replace("_", "__"))
-                    b.get_child().set_xalign(0)
-                    b.get_child().set_line_wrap(True)
-                    b.show()
-                else:
-                    b.hide()
-            self.suggest_box.show()
+            answers[str(q.get("question", ""))] = got
+        claude.answer(number, {"behavior": "allow", "updatedInput": {
+            "questions": given["questions"], "answers": answers}})
 
-        def clear_suggestions(self):
-            self.suggest_turn += 1      # an answer still on its way is dropped
-            proc, self.suggesting[0] = self.suggesting[0], None
-            if proc is not None and proc.poll() is None:
-                Claude.reap(proc, 0)
-            # The keyboard must not be left on a button that goes away.
-            if any(b.is_focus() for b in self.suggest_buttons):
-                self.box.grab_focus()
-            self.suggest_box.hide()
 
-        def on_suggestion(self, button, n):
-            self.send(button.text)
+class ClaudeAgent(Agent):
+    """The Claude Code Window's words and files (sonaagent.agent.Agent)."""
 
-        def on_suggest_toggled(self, check):
-            self.settings["suggest"] = check.get_active()
-            self.save()
-            if not check.get_active():
-                self.clear_suggestions()
+    title = TITLE
+    prgname = "sona-claude"
+    name = "Claude"
+    program = "Claude Code"
+    command = "claude"
+    source = "Claude"
+    settings_file, history_file, sessions_file = SETTINGS, HISTORY, SESSIONS
+    modes = MODES
+    models = MODELS
+    sign_in_label = "Sign _in to Claude Code"
+    welcome = ("This is the Claude Code Window. Type a message below and press Enter. "
+               "F1 reads the keys.")
+    not_signed_in_words = (
+        "Claude Code is not signed in for your account on this computer, so it cannot "
+        "answer yet. Press Alt+I, the Sign in button: a terminal opens where Claude Code "
+        "asks you to sign in with your Claude account. When that is done, come back to "
+        "this window.")
+    commands_title = "Claude Code's commands"
+    commands_ok = "_Put in the message box"
+    help_does = (
+        "Each thing Claude does is a line in the conversation, such as \"Claude is editing "
+        "sona.nix, in ~/Projects/Sona\", \"Claude is deleting old.txt, in ~/Documents\" or "
+        "\"Claude is running the command: git status\". Files are said by name, then the "
+        "folder they are in. With Read aloud on Everything, each is also said.\n")
+    help_needs = (
+        "Before Claude runs a command or changes a file it asks, in a dialog that says what "
+        "it wants to do. Allow lets it, this once. Allow always lets it and stops asking "
+        "about the same kind of thing; the dialog says what that covers. For a long command "
+        "that is often this exact command and no other, so a slightly different one asks "
+        "again. Allow commands starting with lets it and stops asking about every command "
+        "that starts with the words you choose, such as \"git status\" or \"ssh "
+        "root@example.net\". Deny refuses, and Claude carries on another way or asks you. "
+        "Deny and say why lets you tell Claude what to do instead.\n"
+        "A question from Claude comes as a dialog with the choices. A plan comes as a "
+        "dialog to approve it or keep planning.")
+    help_buttons = (
+        "Send, and Stop.\n"
+        "New conversation starts afresh. The one you leave is kept.\n"
+        "Resume lists earlier conversations, from this window and from the terminal, to "
+        "carry on with one.\n"
+        "My messages lists what you sent before, to put one back in the message box.\n"
+        "Model, Permission mode and Folder show what is chosen, and change it. The folder "
+        "is where Claude works: the files it sees first, and where commands run. Changing "
+        "the folder starts a new conversation.\n"
+        "Commands lists Claude Code's slash commands, such as compact and context.\n"
+        "Copy last reply puts Claude's last reply on the clipboard.\n"
+        "Save conversation writes the conversation to a text file.\n"
+        "Read aloud chooses what is spoken: Claude's replies, also each thing Claude does, "
+        "or nothing.\n"
+        "Suggest follow-ups switches the suggested follow-ups on or off.\n"
+        "Sign in is there when Claude Code is not signed in yet.")
 
-        # ----- signing in -----
-        def check_sign_in(self):
-            state, projects = sign_in_state()
-            post(self.sign_in_known, state, projects)
+    def __init__(self):
+        self.projects = os.path.expanduser("~/.claude/projects")
 
-        def sign_in_known(self, state, projects):
-            self.projects = projects
-            before, self.signed_in = self.signed_in, state
-            if state is False and before is not False:
-                self.not_signed_in()
-            elif state and before is False:
-                if self.sign_in_button.is_focus():
-                    self.box.grab_focus()
-                self.sign_in_button.hide()
-                self.note("Claude Code is signed in. Type a message and press Enter.")
-                self.begin(self.session)
+    def backend(self, ui):
+        return ClaudeBackend(ui)
 
-        def not_signed_in(self):
-            self.signed_in = False
-            self.sign_in_button.show()
-            self.note("Claude Code is not signed in for your account on this computer, so "
-                      "it cannot answer yet. Press Alt+I, the Sign in button: a terminal "
-                      "opens where Claude Code asks you to sign in with your Claude "
-                      "account. When that is done, come back to this window.")
+    def sign_in_state(self):
+        state, self.projects = sign_in_state()
+        return state
 
-        def sign_in(self):
-            term, program = shutil.which("terminator"), claude_program()
-            if not term or not program:
-                self.note("Open a terminal and type: claude auth login")
-                return
-            subprocess.Popen(
-                [term, "--title", "Sign in to Claude Code", "-x", "sh", "-c",
-                 'claude auth login; echo; echo "Press Enter to close this window."; '
-                 'read -r _'], start_new_session=True, env=claude_env())
-            self.announce("A terminal opened where Claude Code asks you to sign in.")
-            if not self.polling:
-                self.polling, self.polls = True, 0
-                GLib.timeout_add_seconds(4, self.sign_in_poll)
-
-        def sign_in_poll(self):
-            # Looked at again every few seconds until it is signed in, the
-            # window closes, or ten minutes have gone by.
-            self.polls += 1
-            if self.closed or self.signed_in or self.polls > 150:
-                self.polling = False
-                return False
-            threading.Thread(target=self.check_sign_in, daemon=True).start()
-            return True
-
-        # ----- the buttons -----
-        def new_conversation(self):
-            if self.busy and not self.confirm("Claude is still working. Stop it and start a "
-                                              "new conversation?"):
-                return
-            self.session = None
-            self.clear_conversation()
-            if self.begin():
-                self.note(f"New conversation, in {short_path(self.folder)}. The one before "
-                          "is kept: Resume lists it.")
-            self.box.grab_focus()
-
-        def clear_conversation(self):
-            self.end()
-            self.loading = False
-            for mark in self.entries:
-                self.buf.delete_mark(mark)
-            self.entries = []
-            self.buf.set_text("")
-            self.unread = None
-            self.last_reply = self.last_prompt = ""
-
-        def resume(self):
-            if self.busy and not self.confirm("Claude is still working. Stop it and go to "
-                                              "another conversation?"):
-                return
-            sessions = [s for s in past_sessions(self.projects, set(self.own))
-                        if s["id"] != self.session]
-            if not sessions:
-                self.tell("There are no earlier conversations yet.")
-                return
-            labels = []
-            for s in sessions:
-                where = ("" if s["folder"] in (None, self.folder)
-                         else f", in {short_path(s['folder'])}")
-                labels.append((s["id"], f"{when_words(s['time'])}{where}: {s['title']}"))
-            got = self.choose("Resume a conversation", labels, ok="_Resume")
-            if not got:
-                return
-            chosen = next(s for s in sessions if s["id"] == got)
-            if chosen["folder"] and os.path.isdir(chosen["folder"]):
-                self.folder = chosen["folder"]
-                self.save()
-                self.relabel()
-            self.session = got
-            self.clear_conversation()
-            self.loading = True
-            self.note("Getting the earlier conversation.", speak=False)
-            threading.Thread(target=lambda: post(self.resumed, got, session_text(chosen["path"])),
-                             daemon=True).start()
-
-        def resumed(self, session, said):
-            if session != self.session or self.closed:
-                return
-            self.loading = False
-            self.clear_conversation()
-            for who, text in said:
-                if who == "you":
-                    self.entry("You: " + text + "\n")
-                else:
-                    self.entry("Claude: " + plain(text) + "\n")
-                    self.last_reply = text
-            if self.begin(session):
-                self.note(f"This conversation is resumed, in {short_path(self.folder)}. "
-                          + ("What was said before is above. " if said else "")
-                          + "Type a message to carry on.")
-            self.box.grab_focus()
-
-        def pick_history(self):
-            if not self.history:
-                self.tell("You have not sent a message yet.")
-                return
-            rows = [(i, one_line(p, 200)) for i, p in reversed(list(enumerate(self.history)))]
-            got = self.choose("Messages you sent, newest first", rows, ok="_Put in the message box")
-            if got is not None:
-                self.hist_at = None
-                self.fill_box(self.history[got])
-                self.box.grab_focus()
-
-        def choose_model(self):
-            got = self.choose("Model", self.models, self.settings["model"])
-            if got is None or got == self.settings["model"]:
-                return
-            self.change("model", got, {"subtype": "set_model", "model": got})
-
-        def choose_mode(self):
-            got = self.choose("Permission mode", lines_of(MODES), self.mode_now)
-            if got is None:
-                return
-            if got == self.mode_now:
-                # Claude Code is in it already (it switched by itself, for
-                # this conversation). Chosen here, it is kept for next time.
-                if got != self.settings["mode"]:
-                    self.settings["mode"] = got
-                    self.save()
-                    self.announce("Permission mode: " + self.mode_name())
-                return
-            self.change("mode", got, {"subtype": "set_permission_mode", "mode": got})
-
-        def change(self, kind, value, request):
-            """The model or the permission mode: Claude Code is told now,
-            in the middle of the conversation, and it is kept for next
-            time when Claude Code took it."""
-            number = self.claude.ask(request) if self.claude is not None else None
-            if number:
-                self.waiting[number] = (kind, value)
-                return
-            # Not running: it is used when it starts.
-            self.settings[kind] = value
-            if kind == "mode":
-                self.mode_now = value
-            self.save()
-            self.relabel()
-
-        def choose_folder(self):
-            d = Gtk.FileChooserDialog(title="The folder Claude works in", transient_for=self,
-                                      action=Gtk.FileChooserAction.SELECT_FOLDER)
-            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-            d.add_button("_Use this folder", Gtk.ResponseType.OK)
-            d.set_current_folder(self.folder)
-            got = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
-            d.destroy()
-            if not got or got == self.folder or not os.path.isdir(got):
-                return
-            if (self.busy or len(self.entries) > 1) and not self.confirm(
-                    f"Work in {short_path(got)}? This starts a new conversation there. "
-                    "The one you are in is kept: Resume lists it."):
-                return
-            self.folder = got
-            self.save()
-            self.relabel()
-            self.session = None
-            self.clear_conversation()
-            if self.begin():
-                self.note(f"New conversation, in {short_path(self.folder)}.")
-            self.box.grab_focus()
-
-        def choose_speak(self):
-            got = self.choose("Read aloud", lines_of(SPEAK), self.speaking())
-            if got is None:
-                return
-            self.settings["speak"] = got
-            self.save()
-            self.relabel()
-            self.announce("Read aloud: " + names(SPEAK)[got])
-
-        def pick_command(self):
-            known = dict(COMMANDS)
-            # What Claude Code said it has when it started, and the names
-            # each turn reports since (skills and add-ons load later).
-            said = dict(self.commands)
-            commands = self.commands + [(name, "") for name in self.slash if name not in said]
-            have = {name for name, _ in commands}
-            rows = [(name, f"{name}: {text}") for name, text in COMMANDS
-                    if not commands or name in have]
-            for name, text in sorted(commands):
-                # Left out: ones that need a terminal, and Claude Code's
-                # own inner ones.
-                if name in known or name in self.terminal_only or name.startswith("_"):
-                    continue
-                rows.append((name, f"{name}: {one_line(text, 160)}" if text else name))
-            got = self.choose("Claude Code's commands", rows, ok="_Put in the message box")
-            if got:
-                self.hist_at = None
-                self.fill_box(f"/{got} ")
-                self.box.grab_focus()
-                self.announce(f"Slash {got} is in the message box. Add what it needs, "
-                              "and press Enter.")
-
-        def copy_reply(self):
-            if not self.last_reply:
-                self.announce("There is no reply yet.")
-                return
-            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-            clipboard.set_text(self.last_reply, -1)
-            clipboard.store()       # so it is still there when this window is closed
-            self.announce("Copied.")
-
-        def save_conversation(self):
-            text = self.buf.get_text(self.buf.get_start_iter(), self.buf.get_end_iter(), False)
-            if not self.entries:
-                self.announce("The conversation is empty.")
-                return
-            d = Gtk.FileChooserDialog(title="Save the conversation", transient_for=self,
-                                      action=Gtk.FileChooserAction.SAVE)
-            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-            d.add_button("_Save", Gtk.ResponseType.OK)
-            d.set_do_overwrite_confirmation(True)
-            documents = os.path.expanduser("~/Documents")
-            d.set_current_folder(documents if os.path.isdir(documents) else os.path.expanduser("~"))
-            d.set_current_name(f"Claude conversation {datetime.datetime.now():%Y-%m-%d %H-%M}.txt")
-            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
-            d.destroy()
-            if not path:
-                return
-            try:
-                with open(path, "w") as f:
-                    f.write(text if text.endswith("\n") else text + "\n")
-            except OSError as e:
-                self.tell(f"The conversation could not be saved: {e.strerror or e}.")
-                return
-            self.announce(f"Saved as {os.path.basename(path)}.")
-
-        def help(self):
-            d = Gtk.Dialog(title="Claude Code Window help", transient_for=self, modal=True)
-            d.add_button("_Close", Gtk.ResponseType.CLOSE)
-            d.set_default_size(640, 560)
-            view = Gtk.TextView()
-            view.set_editable(False)
-            view.set_cursor_visible(True)
-            view.set_accepts_tab(False)
-            view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-            view.set_left_margin(8)
-            view.set_right_margin(8)
-            view.get_buffer().set_text(HELP)
-            view.get_buffer().place_cursor(view.get_buffer().get_start_iter())
-            view.get_accessible().set_name("Help")
-            sw = Gtk.ScrolledWindow()
-            sw.add(view)
-            d.get_content_area().pack_start(sw, True, True, 0)
-            d.show_all()
-            view.grab_focus()
-            d.run()
-            d.destroy()
-
-        # ----- small dialogs -----
-        def message_dialog(self, title, text):
-            """A dialog that a screen reader reads out when it opens: its
-            name, then its words. (Of the kind "other": for the other
-            kinds GTK gives the dialog the name "Question" or
-            "Information" whatever its title is.)"""
-            d = Gtk.MessageDialog(transient_for=self, modal=True,
-                                  message_type=Gtk.MessageType.OTHER,
-                                  buttons=Gtk.ButtonsType.NONE, text=text)
-            d.set_title(title)
-            d.get_accessible().set_name(title)
-            # A long word (a path, a web address) is broken where the line
-            # ends. Left whole, it made the dialog wider than the screen.
-            for label in d.get_message_area().get_children():
-                if isinstance(label, Gtk.Label):
-                    label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-            return d
-
-        def confirm(self, text):
-            d = Gtk.MessageDialog(transient_for=self, modal=True,
-                                  message_type=Gtk.MessageType.QUESTION,
-                                  buttons=Gtk.ButtonsType.YES_NO, text=text)
-            answer = d.run()
-            d.destroy()
-            return answer == Gtk.ResponseType.YES
-
-        def tell(self, text):
-            d = Gtk.MessageDialog(transient_for=self, modal=True,
-                                  message_type=Gtk.MessageType.INFO,
-                                  buttons=Gtk.ButtonsType.OK, text=text)
-            d.run()
-            d.destroy()
-
-        def ask_text(self, title, label, text="", note=None):
-            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
-            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-            d.add_button("_OK", Gtk.ResponseType.OK)
-            d.set_default_response(Gtk.ResponseType.OK)
-            area = d.get_content_area()
-            area.set_border_width(8)
-            entry = Gtk.Entry()
-            entry.set_activates_default(True)
-            entry.set_width_chars(50)
-            entry.set_text(text)
-            entry.get_accessible().set_name(label.replace("_", ""))
-            if note:
-                # Read with the field: its description, and shown above it.
-                entry.get_accessible().set_description(note)
-                words = Gtk.Label(label=note, xalign=0)
-                words.set_line_wrap(True)
-                words.set_max_width_chars(60)
-                area.pack_start(words, False, False, 4)
-            area.pack_start(self.labelled(label, entry), False, False, 0)
-            area.pack_start(entry, False, False, 4)
-            d.show_all()
-            entry.grab_focus()
-            got = entry.get_text() if d.run() == Gtk.ResponseType.OK else None
-            d.destroy()
-            return got
-
-        def choose(self, title, options, current=None, ok="_Choose"):
-            """A list to pick one line from. A letter goes to the next
-            line that starts with it. Returns the line's key, or None."""
-            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
-            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-            d.add_button(ok, Gtk.ResponseType.OK)
-            d.set_default_size(620, 420)
-            lb = Gtk.ListBox()
-            lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
-            lb.get_accessible().set_name(title)
-            for key, text in options:
-                row = Gtk.ListBoxRow()
-                row.key, row.text = key, text
-                label = Gtk.Label(label=text, xalign=0)
-                label.set_line_wrap(True)
-                label.set_margin_start(6)
-                row.add(label)
-                row.get_accessible().set_name(text)
-                lb.add(row)
-            sw = Gtk.ScrolledWindow()
-            sw.add(lb)
-            d.get_content_area().pack_start(sw, True, True, 0)
-            lb.connect("row-activated", lambda *_: d.response(Gtk.ResponseType.OK))
-
-            def on_key(widget, event):
-                # Only letters, digits and signs: Escape, Enter and the
-                # like are keys with a "letter" of their own too, and must
-                # go on to close or answer the dialog.
-                letter = chr(Gdk.keyval_to_unicode(event.keyval) or 0).lower()
-                if mods(event) or not letter.isprintable() or letter.isspace():
-                    return False
-                rows = lb.get_children()
-                now = lb.get_selected_row()
-                start = rows.index(now) + 1 if now in rows else 0
-                for row in rows[start:] + rows[:start]:
-                    if row.text.lower().startswith(letter):
-                        lb.select_row(row)
-                        row.grab_focus()
-                        return True
-                return False
-            lb.connect("key-press-event", on_key)
-            d.show_all()
-            rows = lb.get_children()
-            first = next((r for r in rows if r.key == current), rows[0] if rows else None)
-            if first is not None:
-                lb.select_row(first)
-                first.grab_focus()
-            got = None
-            if d.run() == Gtk.ResponseType.OK and lb.get_selected_row() is not None:
-                got = lb.get_selected_row().key
-            d.destroy()
-            return got
-
-        # ----- keys for the whole window -----
-        def on_key(self, widget, event):
-            name = Gdk.keyval_name(event.keyval) or ""
-            self.only_control = name in ("Control_L", "Control_R")
-            if mods(event):
-                return False
-            if name == "F6":
-                (self.out if self.box.is_focus() else self.box).grab_focus()
-                return True
-            if name == "F1":
-                self.help()
-                return True
-            if name == "F2":
-                self.say_status()
-                return True
-            if name == "Escape" and self.busy:
-                self.stop()
-                return True
+    def sign_in(self, ui):
+        term, program = shutil.which("terminator"), claude_program()
+        if not term or not program:
+            ui.note("Open a terminal and type: claude auth login")
             return False
+        subprocess.Popen(
+            [term, "--title", "Sign in to Claude Code", "-x", "sh", "-c",
+             'claude auth login; echo; echo "Press Enter to close this window."; '
+             'read -r _'], start_new_session=True, env=claude_env())
+        ui.announce("A terminal opened where Claude Code asks you to sign in.")
+        return True
 
-        def on_key_release(self, widget, event):
-            # Control by itself stops the screen reader's own speech. What
-            # Speech Dispatcher is saying for this window (when there was
-            # no screen reader to hand it to) is stopped the same way.
-            name = Gdk.keyval_name(event.keyval) or ""
-            if name in ("Control_L", "Control_R") and self.only_control and self.spd_used:
-                spd = shutil.which("spd-say")
-                if spd:
-                    subprocess.Popen([spd, "-C"], stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL)
-            return False
+    def suggest(self, prompt, reply, holder):
+        return suggestions_for(prompt, reply, holder)
 
-        def say_status(self):
-            if self.busy:
-                seconds = int(time.monotonic() - self.started)
-                long = (f"{seconds} seconds" if seconds < 120
-                        else f"{seconds // 60} minutes")
-                n = len(self.queued)
-                self.announce(f"Claude is working, for {long} now."
-                              + (f" Most recently, Claude is {self.doing}." if self.doing else "")
-                              + "".join(f" {self.test_progress(t)}" for t in self.tests.values())
-                              + ("" if not n else " 1 message is queued." if n == 1
-                                 else f" {n} messages are queued."))
-            else:
-                self.announce(f"{self.status_text} Model: {self.model_name()}. Permission "
-                              f"mode: {self.mode_name()}. Folder: {short_path(self.folder)}.")
+    def status_extra(self, ui):
+        return f"Permission mode: {ui.mode_name()}. "
 
-        def on_close(self, *_):
-            if self.busy and not self.confirm("Claude is still working. Close the window and "
-                                              "stop it?"):
-                return True
-            self.closed = True
-            self.end()
-            Gtk.main_quit()
-            return False
 
-    Window()
-    # Asked to end (logging out, or "kill"): close down in order, so that
-    # Claude Code is not left running behind.
-    try:
-        gi.require_version("GLibUnix", "2.0")
-        from gi.repository import GLibUnix
-        on_signal = GLibUnix.signal_add
-    except (ImportError, ValueError):
-        on_signal = GLib.unix_signal_add        # its name in older GLib
-    def told_to_end():
-        # Not Gtk.main_quit: with a dialog open, that waits for the dialog
-        # to be answered. Everything worth keeping is saved as it changes.
-        end_all()
-        os._exit(0)
-    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        on_signal(GLib.PRIORITY_HIGH, number, told_to_end)
-    try:
-        Gtk.main()
-    finally:
-        end_all()
+CLAUDE = ClaudeAgent()
+HELP = agent_window.help_text(CLAUDE)
+SPEAK = agent_window.speak_choices(CLAUDE.name)
+SPEECH_OFF = agent_window.SPEECH_OFF
+
+
+def load_settings():
+    return agent_window.load_settings(CLAUDE)
+
+
+def window(folder):
+    agent_window.run(CLAUDE, folder)
 
 
 def main():

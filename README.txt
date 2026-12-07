@@ -58,8 +58,10 @@ What you get
   it lists every key), Talking Maps (weather, places
   nearby, directions and weather alerts), the Talking Clock (chimes,
   alarms and timers), Postroom (email, made for screen readers), Virtual
-  Cables, the Claude Code Window (the AI helper Claude Code in a window,
-  see below), and Sona Assist (help from a person, see below).
+  Cables, the Claude Code Window, the Codex Window and the Antigravity
+  Window (the AI helpers Claude Code, Codex and Antigravity, each in a
+  window, see below), and Sona Assist
+  (help from a person, see below).
 - More programs: Brave (web browser), Evolution (email, contacts and
   calendar), Thunderbird (email), Spotify, TeamTalk 5, RS Games
   (accessible online games, under Games in the menu), two audio games by
@@ -517,6 +519,106 @@ Resume lists the ones from the window and from the terminal, not the
 ones other programs start in the background.
 
 
+The Codex Window
+----------------
+
+Codex is OpenAI's AI helper for code, used with your ChatGPT account. In
+a terminal (type codex) it has Sona's Codex keys and overlay. The Codex
+Window is the same Codex in a window made like the Claude Code Window:
+the same two parts, the same keys, the same dialogs, and replies read
+aloud the same way. It is in the menu under Programming, or type
+sona-codex.
+
+Everything above for the Claude Code Window is true of the Codex Window
+too, with Codex in place of Claude. What is Codex's own:
+
+- Permission mode: Read only, Ask before commands, Auto (Codex's own
+  choice, where it changes files and runs commands in the folder and
+  asks before anything else), or Full access (it never asks; the window
+  asks you first whether you mean it).
+- Reasoning effort, next to Model: how long Codex thinks before it
+  answers.
+- Control+Shift+Enter sends a message at once while Codex works, to
+  change what it is doing, instead of queuing it.
+- Its own buttons, each with a key: Review (Control+Shift+R; a code
+  review of the changes not committed, against a branch, of a commit, or
+  of what you describe), Show changes (Control+Shift+D; what Codex
+  changed, to read, copy or save), Shorten conversation
+  (Control+Shift+K), Usage and limits (Control+Shift+L; how much of your
+  plan's Codex limits is used, and when they start again), Attach files
+  (Control+Shift+A; files and pictures for your next message), Web
+  search (Control+Shift+W), Skills (Control+Shift+S), Tool servers
+  (Control+Shift+M), Copy conversation (Control+Shift+F; try another
+  way and keep this one), Take back (Control+Shift+Z; Codex forgets your
+  last message, files stay as they are), Run a command (Control+Shift+X;
+  you run it, and Codex sees what it wrote) and Fast mode
+  (Control+Shift+T). Write AGENTS.md (Control+Shift+I), Name
+  conversation (Control+Shift+N), Archive conversation and Sign out are
+  in Commands, which lists all of them with their keys.
+- If Codex is not signed in, its Sign in button opens ChatGPT's sign-in
+  page in your web browser.
+
+The window and Sona's Codex overlay for the terminal don't get in each
+other's way, and a reply is never read twice. What you chose is kept in
+codex.json in .config/sona, next to codex-history.json and
+codex-sessions.json. Conversations are kept by Codex, so one started in
+the window can be carried on in the terminal (codex resume) and the other
+way round.
+
+
+The Antigravity Window
+----------------------
+
+Antigravity is Google's AI helper for code, used with your Google
+account. In a terminal, type agy. The Antigravity Window is the same
+Antigravity in a window made like the Claude Code Window: the same two
+parts, the same keys, the same dialogs, and replies read aloud the same
+way. It is in the menu under Programming, or type sona-antigravity.
+
+Everything above for the Claude Code Window is true of the Antigravity
+Window too, with Antigravity in place of Claude. What is Antigravity's
+own:
+
+- Permission mode: Ask first (Antigravity's own choice, following your
+  permission settings), Accept edits (it changes files in the folder
+  without asking), Plan (it plans carefully and shows you the plan
+  first), Auto (it works in its sandbox by itself; not every account has
+  it yet, and the window says so if yours does not), or Full access (it
+  never asks; the window asks you first whether you mean it).
+- Reasoning effort, next to Model: how long Antigravity thinks before it
+  answers. Which efforts there are depends on the model.
+- Its own buttons, each with a key; where the Codex Window has the same
+  thing, the key is the same: Show changes (Control+Shift+D), Shorten
+  conversation (Control+Shift+K), Usage and account (Control+Shift+L),
+  Attach files (Control+Shift+A; files and pictures for your next
+  message), Reasoning effort (Control+Shift+E), Commands and skills
+  (Control+Shift+S; Antigravity's own, such as /goal, /plan, /browser
+  and /grill-me, put in the message box), Tool servers (Control+Shift+M;
+  switch on or off, add, remove), Plugins (Control+Shift+P; install,
+  switch on or off, uninstall, or bring in Claude Code's), Agent
+  (Control+Shift+G; Antigravity's own, or one of yours, from the next
+  new conversation), Sandbox (Control+Shift+B; the commands Antigravity
+  runs are held in its terminal sandbox), Workspace folders
+  (Control+Shift+O; more folders it may work in), Continue last
+  conversation (Control+Shift+C), What's new in Antigravity
+  (Control+Shift+H) and Open in a terminal (Control+Shift+Y; for what
+  only works there: remote agents and projects, /usage, /rewind, /fork).
+  Remote control and Sign out are in Commands, which lists all of them
+  with their keys, and Antigravity's slash commands after them.
+- If Antigravity is not signed in, its Sign in button offers the ways it
+  has: your Google account in your web browser (the usual one), Gemini
+  Enterprise, or a terminal with a code to paste.
+- Suggested follow-ups are off at first in this window, because
+  Antigravity keeps each request for them as a conversation of its own.
+  "Suggest follow-ups" switches them on; Resume leaves those
+  conversations out.
+
+What you chose is kept in antigravity.json in .config/sona, next to
+antigravity-history.json and antigravity-sessions.json. Conversations
+are kept by Antigravity, so one started in the window can be carried on
+in the terminal (/resume, or Open in a terminal) and the other way round.
+
+
 Sona Media Center
 -----------------
 
@@ -557,8 +659,9 @@ song's tempo, and every loop but the drums follows its key, so loops
 always fit together. Loops with the same name at the start ("Pop
 chords", "Pop bass", "Pop pad") are made to be played together.
 
-Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages. F1
-lists every key. The main ones:
+Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages
+(and Search and the filters, for recorded loops). F1 lists every key.
+The main ones:
 
 - In Loops: Up and Down play each loop, at the song's tempo and key;
   Space or Escape stops it. Control+C copies the loop.
@@ -584,6 +687,52 @@ lists every key. The main ones:
 - Control+S saves the song, Control+O opens one, Control+N starts a new
   one, and Control+E makes a sound file (WAV) of the whole song. Songs
   and sound files go in Music, Sona Studio.
+
+The loop library: about 8,000 recorded loops
+
+Besides its own loops, Sona Studio can have about 8,000 loops recorded
+by people (drums, bass, keys, guitar, synths, pads, vocals and other
+sounds), from the Freesound Loop Dataset. They are not part of Sona: in
+Loop kinds, the last line is "Get the loop library"; press Enter on it.
+It is downloaded once from Zenodo, a research archive: 8.8 GB. Then the
+loops are unpacked and made ready, which takes a few minutes, and the
+download is removed; about 4 GB stays. While it is made it needs about
+13 GB free; Sona Studio says so first if there is not enough room.
+Progress is said every 5 percent, and you can go on making music
+meanwhile. Enter on that line again stops it; if Sona Studio is closed
+while it downloads, it goes on from where it was the next time.
+
+Only loops that anyone may use in songs are kept: those given to
+everyone (CC0) and those that ask to be credited (CC BY). When you export
+a song that uses loops of the second kind, Sona Studio also writes NAME
+credits.txt next to the sound file. If you share the song, put those
+credits with it, for example in its description.
+
+- In Loop kinds, the recorded loops come after Sona Studio's own, one
+  line for each kind of instrument, and "All recorded loops".
+- Then come Search, Style, Tempo, Key and Sort. Type words in Search (a
+  name, an instrument, a style, who made it); Down or Enter goes to the
+  loops found. Tempo can be "Near the song's tempo".
+- Each line says the name, the instrument, the tempo, the key and the
+  length, for example "Funky guitar riff, Guitar, 96 beats a minute, A
+  minor, 2 bars". A long list shows 200 at a time; Enter on the last
+  line, "More loops", shows the next ones.
+- Up and Down play each loop at the song's tempo, and in the song's key
+  (never moved more than 6 semitones, and drums never). K, anywhere,
+  turns that off and on: then recorded loops keep their own key.
+- I says who made the loop, its licence, its style and its Freesound
+  page. In Song, I says it for the loop at the playhead.
+- Control+C and Control+V copy and paste them like any loop; they go on
+  tracks called Recorded drums, Recorded bass and so on.
+- A song that uses a recorded loop that is not on this computer (for
+  example a song from someone else) says which loops are missing when it
+  is opened; the rest plays, and nothing is lost when it is saved.
+
+Your own loops: put .wav, .flac, .ogg or .mp3 files in Music, Sona
+Studio, My loops (the folder is there already), and they are in Loop
+kinds under My loops. A tempo in the file name, like "Funk 95 bpm.wav"
+or "120BPM beat.flac", makes a loop follow the song's tempo. Without one
+it plays once, as it is.
 
 Not there yet: recording, playing notes on a keyboard, changing the
 sounds, other instruments, and effects.

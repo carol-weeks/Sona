@@ -415,8 +415,12 @@
           postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
           station = pkgs.sona-station;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
+          audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
-          open-road-trucker = pkgs.callPackage "${open-road-trucker}/package.nix" { };
+          open-road-trucker =
+            if builtins.pathExists "${open-road-trucker}/package.nix"
+            then pkgs.callPackage "${open-road-trucker}/package.nix" { }
+            else import "${open-road-trucker}/default.nix" { inherit pkgs; };
           road-ready = pkgs.callPackage "${road-ready}/sona/package.nix" { };
           talking-maps = pkgs.callPackage ./talking-maps/package.nix { };
           # Sona's own parts that GitHub builds, signs and puts in the store
@@ -490,6 +494,11 @@
               # and every loop in every key (checks/studio-test.py; the
               # part with the sound engine is the "studio" check).
               python3 ${./checks/studio-test.py} --model ${self}
+              # The Claude Code Window, the Codex Window and the Antigravity
+              # Window: what Codex and Antigravity say, against a stand-in
+              # Codex app server and a stand-in agy (ACP), turned into what is
+              # shown, said and asked (checks/agent-windows-test.py).
+              python3 ${./checks/agent-windows-test.py} ${self}
               # Play an Address: only web addresses (checks/play-address-test.py).
               python3 ${./checks/play-address-test.py} ${self}
               # Apple Music search against a stand-in for Apple's search,
@@ -505,12 +514,14 @@
           # Sona Studio with its real sound engine and Surge XT, and no sound
           # card: songs made by pasting loops are rendered and each loop must
           # start on its bar to the millisecond; every sound must be heard
-          # and not too loud; hearing a loop, playing, looping and stopping
-          # (checks/studio-test.py). Builds the engine, so it is not part of
+          # and not too loud; hearing a loop, playing, looping and stopping;
+          # the loop library made from a tiny made-up dataset, and recorded
+          # loops stretched to the song's tempo on the beat and moved to its
+          # key (checks/studio-test.py). Builds the engine, so it is not part of
           # the quick checks GitHub runs on every pull request.
           studio =
             let studio = self.packages.x86_64-linux.sona-studio; in
-            pkgs.runCommand "sona-studio-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+            pkgs.runCommand "sona-studio-check" { nativeBuildInputs = [ pkgs.python3 studio.passthru.ffmpeg-headless ]; } ''
               export HOME=$TMPDIR
               python3 ${./checks/studio-test.py} ${studio} ${studio.passthru.surge-xt}
               touch $out

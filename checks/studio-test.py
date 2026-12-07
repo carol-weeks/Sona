@@ -22,16 +22,37 @@ sound away), and is the "studio" check in flake.nix. It:
 --demo FOLDER also leaves a 16-bar example song there, made by pasting
 loops, as a song file and as a WAV.
 
+The loop library (sonastudio/library.py) is tried on a tiny made-up copy
+of the Freesound Loop Dataset, made here: a few short generated loops, one
+under a licence that must be left out (CC BY-NC) and one under Sampling+.
+--model tries choosing the tempo, key, kind and style of each loop, the
+download from a local web server (stopped half way and gone on with, a
+damaged one refused, a server error ridden out), finding loops, songs
+with recorded loops (saved, opened, a missing loop kept) and the credits.
+The engine part also makes the library with ffmpeg and checks that a 2-bar
+loop at 90 beats a minute lasts 2 bars in a song at 120, that a loop in A
+minor sounds in C minor in a song in C minor, and how loud loops are.
+
+    python3 checks/studio-test.py --library FOLDER [--real FSL10K.zip annotations.zip]
+
+makes the library from the made-up dataset (or the real one) in FOLDER
+and says how long it took and how many loops of each kind there are.
+
 Nothing is played out loud.
 """
 
+import http.server
+import json
 import math
 import os
+import shutil
 import struct
 import sys
 import tempfile
+import threading
 import time
 import wave
+import zipfile
 
 failures = []
 
@@ -149,6 +170,422 @@ def model_tests(loops, song_mod, scratch):
           "places are said as bars and beats")
 
 
+# ----- the loop library -----
+
+RATE = 44100
+
+
+def tone_wav(path, seconds, clicks_every=None, freq=None, level=0.5):
+    """A short mono WAV: a click every clicks_every seconds (a 1 kHz blip
+    of 9 ms), or a steady sine at freq."""
+    n = int(round(seconds * RATE))
+    data = bytearray(n * 2)
+    if clicks_every:
+        k = 0
+        while k * clicks_every < seconds - 0.001:
+            s0 = int(round(k * clicks_every * RATE))
+            for i in range(400):
+                if s0 + i < n:
+                    v = int(32767 * level * math.sin(2 * math.pi * 1000 * i / RATE) * (1 - i / 400))
+                    struct.pack_into("<h", data, (s0 + i) * 2, v)
+            k += 1
+    elif freq:
+        for i in range(n):
+            struct.pack_into("<h", data, i * 2, int(32767 * level * math.sin(2 * math.pi * freq * i / RATE)))
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(bytes(data))
+
+
+CC0 = "http://creativecommons.org/publicdomain/zero/1.0/"
+BY = "http://creativecommons.org/licenses/by/3.0/"
+
+# id: (name, user, licence, metadata bpm, seconds, what it sounds like,
+#      tags, AudioCommons key and confidence, expert annotations)
+FIXTURE = {
+    "100001": ("Funky_Drums_90bpm.wav", "drummer", CC0, 90, 8 * 60 / 90, ("clicks", 60 / 90),
+               ["drums", "funk", "loop"], ("C major", 0.9),
+               [{"bpm": "90", "key": "none", "mode": "none", "genres": ["live sounds"],
+                 "instrumentation": {"percussion": True}}]),
+    "100002": ("Deep Bass Loop - (120 BPM)", "bassist", BY, 120, 2.0, ("sine", 220.0),
+               ["bass", "dubstep"], ("A minor", 0.8), []),
+    "100003": ("Nice Pad", "padder", "http://creativecommons.org/licenses/by-nc/3.0/", 100, 2.4, ("sine", 330.0),
+               ["pad"], ("C major", 0.9), []),
+    "100004": ("Sampled thing", "sampler", "http://creativecommons.org/licenses/sampling+/1.0/", 100, 2.4,
+               ("sine", 330.0), ["synth"], ("C major", 0.9), []),
+    "100005": ("Synth Arp", "synthy", CC0, 100, 4 * 60 / 100, ("sine", 261.63),
+               ["electronic"], ("G major", 0.9),
+               [{"bpm": "100", "key": "c", "mode": "maj", "genres": ["electronic"]},
+                {"bpm": "100", "key": "c", "mode": "maj", "genres": ["electronic", "house / techno"]}]),
+    "100006": ("strange_noise_128bpm_take2", "noisy", BY, 128, 8 * 60 / 128, ("clicks", 60 / 128),
+               ["noise", "experimental"], ("D minor", 0.2),
+               [{"bpm": "64", "defined_tempo": False, "key": "none", "mode": "none", "genres": []}]),
+    "100007": ("Lost loop", "nobody", CC0, 120, 2.0, None, ["loop"], ("C major", 0.5), []),
+}
+
+
+def make_dataset(folder):
+    """A tiny made-up Freesound Loop Dataset, laid out like the real one:
+    (FSL10K.zip, annotations.zip)."""
+    os.makedirs(folder, exist_ok=True)
+    zpath = os.path.join(folder, "FSL10K.zip")
+    apath = os.path.join(folder, "annotations.zip")
+    meta = {}
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z, zipfile.ZipFile(apath, "w") as a:
+        for sid, (name, user, lic, bpm, seconds, sound, tags, (tonality, conf), expert) in FIXTURE.items():
+            meta[sid] = {"username": user, "name": name, "license": lic, "tags": tags, "num_ratings": 1,
+                         "avg_rating": 4.0, "num_downloads": int(sid) - 100000, "id": int(sid),
+                         "pack_name": "Test pack", "annotations": {"bpm": bpm}}
+            if sound:
+                wav = os.path.join(folder, f"{sid}.wav")
+                if sound[0] == "clicks":
+                    tone_wav(wav, seconds, clicks_every=sound[1])
+                else:
+                    tone_wav(wav, seconds, freq=sound[1], level=0.3)
+                z.write(wav, f"audio/wav/{sid}_{user}.wav.wav")
+                os.remove(wav)
+            z.writestr(f"ac_analysis/{sid}_{user}_analysis.json",
+                       json.dumps({"tempo": bpm, "tonality": tonality, "tonality_confidence": conf}))
+            for n, ann in enumerate(expert):
+                a.writestr(f"annotations/{n + 1}/sound-{sid}.json", json.dumps(ann))
+        z.writestr("metadata.json", json.dumps(meta))
+        z.writestr("parent_genres.json", json.dumps({"100002": ["bass music", "electronic"]}))
+    return zpath, apath
+
+
+class RangeServer:
+    """A local web server for the download tests: serves files with HTTP
+    ranges, slowly if asked, and fails the first request with 500 if asked."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.ranges = []
+        self.fail_next = 0
+        self.slow = 0.0
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                outer.ranges.append(self.headers.get("Range"))
+                if outer.fail_next:
+                    outer.fail_next -= 1
+                    self.send_error(500)
+                    return
+                path = os.path.join(outer.folder, self.path.split("?")[0].lstrip("/"))
+                if not os.path.isfile(path):
+                    self.send_error(404)
+                    return
+                size = os.path.getsize(path)
+                start = 0
+                rng = self.headers.get("Range")
+                if rng and rng.startswith("bytes="):
+                    start = int(rng[6:].split("-")[0] or 0)
+                if start >= size:
+                    self.send_response(416)
+                    self.end_headers()
+                    return
+                self.send_response(206 if rng else 200)
+                self.send_header("Content-Length", str(size - start))
+                if rng:
+                    self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
+                self.end_headers()
+                with open(path, "rb") as f:
+                    f.seek(start)
+                    while True:
+                        block = f.read(16384)
+                        if not block:
+                            break
+                        try:
+                            self.wfile.write(block)
+                        except OSError:
+                            return
+                        if outer.slow:
+                            time.sleep(outer.slow)
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def md5_file(path):
+    import hashlib
+    with open(path, "rb") as f:
+        return hashlib.md5(f.read()).hexdigest()
+
+
+def library_model_tests(library, song_mod, scratch):
+    """The library without ffmpeg or the engine."""
+    data = os.path.join(scratch, "dataset")
+    zpath, apath = make_dataset(data)
+
+    # Choosing a tempo, key, kind and style, and leaving out what may not be used.
+    entries, left_out = library.plan(zpath, apath)
+    by = {e["fs_id"]: e for e, _m in entries}
+    check(sorted(by) == [100001, 100002, 100005, 100006],
+          f"only CC0 and CC BY loops are kept: {sorted(by)}")
+    check(left_out == {"licence": 2, "no sound": 1}, f"  left out: {left_out} (NC and Sampling+; one with no sound)")
+    d, b, a, n = by[100001], by[100002], by[100005], by[100006]
+    check(d["name"] == "Funky Drums" and d["category"] == "Drums" and d["bpm"] == 90 and d["bpm_from"] == "expert",
+          f"a drum loop: {d['name']!r}, {d['category']}, {d['bpm']} from {d['bpm_from']}")
+    check(d["key"] is None and d["key_from"] == "expert",
+          f"  the experts heard no key, so it has none (not the analysis's C major): {d['key']}")
+    check(d["license"] == "CC0" and d["url"] == "https://freesound.org/s/100001/" and d["creator"] == "drummer",
+          f"  licence, creator and address: {d['license']}, {d['creator']}, {d['url']}")
+    check(d["styles"] == ["Live sounds"], f"  style from the experts: {d['styles']}")
+    check(b["name"] == "Deep Bass Loop" and b["category"] == "Bass" and b["bpm"] == 120 and b["bpm_from"] == "creator",
+          f"a bass loop: {b['name']!r}, {b['category']}, {b['bpm']} from {b['bpm_from']}")
+    check(b["key"] == {"root": 9, "mode": "minor"} and b["key_from"] == "analysis" and b["key_sure"],
+          f"  key from the analysis, sure enough: {b['key']} {b['key_sure']}")
+    check(b["styles"] == ["Bass music", "Electronic"] and b["license"] == "CC BY 3.0",
+          f"  style from the dataset, CC BY: {b['styles']}, {b['license']}")
+    check(a["key"] == {"root": 0, "mode": "major"} and a["key_from"] == "expert" and a["category"] == "Synths",
+          f"the experts' key comes before the analysis's: {a['key']} ({a['key_from']}), {a['category']}")
+    check(n["bpm"] == 128 and n["bpm_from"] == "creator" and n["key"] is None and n["name"] == "Strange noise take2",
+          f"no steady tempo heard by the experts: the maker's {n['bpm']}; name {n['name']!r}; key {n['key']}")
+    check(n["category"] == "Other", f"  a noise is Other: {n['category']}")
+    check(library.choose_key([], "D minor", 0.2)[2] is False, "a key the analysis is unsure of is not used to move a loop")
+
+    check(library.beats_and_fit(8 * 60 / 90, 90) == (8, 90.0, True), "2 bars at 90: 8 beats, cut cleanly")
+    beats, file_bpm, clean = library.beats_and_fit(5.40, 90)
+    check(beats == 8 and abs(file_bpm - 8 * 60 / 5.40) < 0.01 and clean,
+          f"a loop a little long is fitted exactly: {beats} beats at {file_bpm}")
+    check(library.beats_and_fit(6.2, 90)[2] is False, "a loop cut off the beat is marked")
+    check(library.clean_name("Song7_DRUMS_Fa_3:4_120bpms.wav", 120) == "Song7 DRUMS Fa 3:4"
+          and library.clean_name("120.wav", 120) == "",
+          "names lose file endings and tempo words")
+    check(library.bpm_from_name("my beat 120bpm") == 120 and library.bpm_from_name("Funk 95 BPM take 2") == 95
+          and library.bpm_from_name("guitar take 3") is None, "a tempo is found in a file name")
+
+    # Moving to the song's key: the nearer way, never more than 6.
+    am, cmaj, emaj = {"root": 9, "mode": "minor"}, {"root": 0, "mode": "major"}, {"root": 4, "mode": "major"}
+    check(library.shift_to(am, 0, "major") == 0 and library.shift_to(am, 0, "minor") == 3
+          and library.shift_to(cmaj, 9, "major") == -3 and library.shift_to(emaj, 10, "major") == 6,
+          "keys: A minor in C major 0, in C minor +3; C major to A major -3; E to B flat +6")
+    assert all(abs(library.shift_to({"root": r, "mode": m}, s, sm)) <= 6
+               for r in range(12) for s in range(12) for m in ("major", "minor") for sm in ("major", "minor"))
+
+    # The download: stopped half way, gone on with, a damaged one, a server error.
+    served = os.path.join(scratch, "served")
+    os.makedirs(served)
+    big = os.path.join(served, "FSL10K.zip")
+    shutil.copy(zpath, big)
+    with open(big, "ab") as f:
+        f.write(os.urandom(2_000_000))   # bigger, so stopping part way is easy
+    size, md5 = os.path.getsize(big), md5_file(big)
+    server = RangeServer(served)
+    dest = os.path.join(scratch, "dl", "FSL10K.zip")
+    try:
+        cancel = threading.Event()
+        server.slow = 0.01
+        seen = []
+
+        def progress(have, total):
+            seen.append(have)
+            if have > total // 3:
+                cancel.set()
+        try:
+            library.download(server.url + "FSL10K.zip?download=1", dest, size, md5, progress, cancel)
+            check(False, "a stopped download raises Cancelled")
+        except library.Cancelled:
+            part = os.path.getsize(dest + ".part")
+            check(size // 3 < part < size and not os.path.exists(dest),
+                  f"stopped a third of the way: {part:,} of {size:,} bytes kept in .part")
+        server.slow = 0
+        server.ranges.clear()
+        server.fail_next = 1
+        library.download(server.url + "FSL10K.zip?download=1", dest, size, md5, None, None, wait=0.05)
+        check(server.ranges[-1] == f"bytes={part}-" and len(server.ranges) == 2,
+              f"it goes on from where it stopped, after a server error: {server.ranges}")
+        check(os.path.exists(dest) and not os.path.exists(dest + ".part") and md5_file(dest) == md5,
+              "  the whole file is there and checked")
+        bad = os.path.join(scratch, "dl", "bad.zip")
+        try:
+            library.download(server.url + "FSL10K.zip", bad, size, "0" * 32, None, None)
+            check(False, "a damaged download is refused")
+        except library.LibraryError as e:
+            check("damaged" in str(e) and not os.path.exists(bad) and not os.path.exists(bad + ".part"),
+                  f"a damaged download is refused and removed: {e}")
+        try:
+            library.download(server.url + "nothing.zip", bad, size, md5, None, None, attempts=2, wait=0.01)
+            check(False, "a missing file is said")
+        except library.LibraryError as e:
+            check("try again later" in str(e), f"a download that can't be had is said plainly: {e}")
+    finally:
+        server.close()
+
+    # Room on the disk, said in plain words.
+    job = library.Job(lambda w: None, files=[{"name": "x.zip", "url": "", "size": 10 ** 15, "md5": ""}],
+                      folder=os.path.join(scratch, "dl2"), library=os.path.join(scratch, "lib2"))
+    words = job.check_space()
+    check(words is not None and "not enough room" in words and "GB free" in words,
+          f"not enough room is said: {words}")
+    need, keep = library.space_needed(library.SOURCE, os.path.join(scratch, "nothing"))
+    check(12e9 < need < 14e9 and 3e9 < keep < 5e9,
+          f"the real library: {library.gigabytes(need)} needed at the peak, {library.gigabytes(keep)} kept")
+
+    # Finding loops.
+    lib = []
+    for e, _m in entries:
+        seconds = FIXTURE[str(e["fs_id"])][4]
+        beats, file_bpm, clean = library.beats_and_fit(seconds, e["bpm"])
+        lib.append(library._ready(dict(e, seconds=seconds, lufs=-20.0, beats=beats, file_bpm=file_bpm,
+                                       clean_cut=clean, gain_db=0.0), "library"))
+    check([lp["name"] for lp in library.find(lib, category="Drums")] == ["Funky Drums"], "find by kind")
+    check([lp["fs_id"] for lp in library.find(lib, words="bass")] == [100002], "find by words")
+    check([lp["fs_id"] for lp in library.find(lib, tempo="near", song_tempo=118)] == [100002, 100006],
+          "find near the song's tempo (118: 120 and 128)")
+    check([lp["fs_id"] for lp in library.find(lib, key="song", song_key=(0, "major"))] == [100002, 100005],
+          "find loops in the song's key as they are (C major: A minor and C major)")
+    check([lp["fs_id"] for lp in library.find(lib, sort="popular")] == [100006, 100005, 100002, 100001],
+          "most downloaded first")
+    many = [dict(lib[0], name=f"Loop {i}", fs_id=i, _hay=None) for i in range(8000)]
+    t = time.monotonic()
+    library.find(many, words="loop 7", sort="tempo")
+    check(time.monotonic() - t < 1.0, f"finding among 8,000 loops is quick: {time.monotonic() - t:.3f} s")
+    words = library.describe(by_id(lib, 100002))
+    check(words == "Deep Bass Loop, Bass, 120 beats a minute, A minor, 1 bar",
+          f"a recorded loop is said: {words!r}")
+
+    # Songs with recorded loops.
+    Song = song_mod.Song
+    libdir = os.path.join(scratch, "lib")
+    os.makedirs(libdir, exist_ok=True)
+    for lp in lib:
+        open(os.path.join(libdir, lp["file"]), "wb").close()
+    mine_dir = os.path.join(scratch, "mine")
+    os.makedirs(mine_dir)
+    open(os.path.join(mine_dir, "hit.wav"), "wb").close()
+    resolve = library.resolver(libdir, mine_dir)
+    song = Song()
+    song.tempo = 120
+    i, said = song.paste(by_id(lib, 100001), 0, 0, times=2)
+    check(said == "Pasted Funky Drums 2 times on Recorded drums, a new track, bars 1 to 4.", f"paste: {said!r}")
+    check(song.end() == 16 and "_hay" not in song.tracks[0]["items"][0]["loop"]
+          and "tags" not in song.tracks[0]["items"][0]["loop"], "  2 bars each; the song keeps no search words")
+    song.paste(by_id(lib, 100002), 0, 0)
+    song.root, song.mode = 0, "minor"
+    oneshot = library._ready({"id": "mine:hit.wav", "name": "Hit", "file": "hit.wav", "category": "My loops",
+                              "seconds": 2.6, "bpm": None, "beats": None, "stretch": False, "key": None}, "mine")
+    _i, said = song.paste(oneshot, 16, 0)
+    check(song.tracks[2]["name"] == "My loops" and song.tracks[2]["items"][0]["loop"]["beats"] == 6,
+          f"a loop of your own with no tempo plays as it is: 2.6 s at 120 takes 6 beats ({said})")
+    sent = song.engine_tracks("/drums", "", resolve)
+    drums_clip, bass_clip, mine_clip = sent[0]["clips"][0], sent[1]["clips"][0], sent[2]["clips"][0]
+    check(sent[0]["sound"] == {"kind": "audio"} and drums_clip["audio"]["stretch"] and drums_clip["audio"]["bpm"] == 90
+          and drums_clip["audio"]["beats"] == 8 and drums_clip["audio"]["semitones"] == 0
+          and drums_clip["audio"]["file"] == os.path.join(libdir, "100001.flac"),
+          f"what is sent for a recorded loop: {drums_clip['audio']}")
+    check(bass_clip["audio"]["semitones"] == 3, f"  A minor in a C minor song goes up 3: {bass_clip['audio']['semitones']}")
+    check(not mine_clip["audio"]["stretch"] and mine_clip["length"] == 6, f"  your own loop is not stretched: {mine_clip}")
+    said = song.toggle_follow_key()
+    check(song.engine_tracks("/drums", "", resolve)[1]["clips"][0]["audio"]["semitones"] == 0
+          and said == "Recorded loops keep their own key.", f"K: {said}")
+    song.toggle_follow_key()
+    words = song.what_is_at(1)
+    check(words == "Bar 1 beat 2: Recorded drums, Funky Drums; Recorded bass, Deep Bass Loop.", f"what is here: {words!r}")
+
+    path = os.path.join(scratch, "With loops" + song_mod.EXTENSION)
+    song.name = "With loops"
+    song.save(path)
+    again = Song.load(path)
+    check(again.to_json() == song.to_json(), "a song with recorded loops is saved and opened again the same")
+    check(again.missing(resolve) == [], "  nothing missing")
+    os.remove(os.path.join(libdir, "100002.flac"))
+    again = Song.load(path)
+    missing = again.missing(resolve)
+    check([lp["name"] for lp in missing] == ["Deep Bass Loop"] and len(again.tracks) == 3,
+          f"a missing loop is found and kept in the song: {[lp['name'] for lp in missing]}")
+    check(len(again.engine_tracks("/drums", "", resolve)[1]["clips"]) == 0, "  and not sent to the engine")
+    again.save(path)
+    check("Deep Bass Loop" in open(path).read(), "  saving keeps it")
+
+    # Credits.
+    text = song.credits()
+    check(text is not None and '"Deep Bass Loop" by bassist, https://freesound.org/s/100002/, licensed CC BY 3.0.' in text,
+          "the credits name the CC BY loop, its maker, its address and licence")
+    check("With thanks" in text and '"Funky Drums" by drummer' in text and text.index("Deep Bass") < text.index("With thanks"),
+          "  and thank the CC0 one after")
+    check("Nice Pad" not in text and "Hit" not in text, "  nothing else")
+    check(Song().credits() is None, "a song with no recorded loops has no credits")
+
+
+def by_id(loops_list, fs_id):
+    return next(lp for lp in loops_list if lp.get("fs_id") == fs_id)
+
+
+def library_build_tests(library, scratch, ffmpeg="ffmpeg"):
+    """Makes the library from the made-up dataset with ffmpeg."""
+    data = os.path.join(scratch, "dataset-build")
+    zpath, apath = make_dataset(data)
+    out = os.path.join(scratch, "library")
+    said = []
+    index = library.build(zpath, apath, out, lambda n, of: said.append((n, of)), ffmpeg=ffmpeg)
+    files = sorted(f for f in os.listdir(out))
+    check(files == ["100001.flac", "100002.flac", "100005.flac", "100006.flac", "index.json"],
+          f"the library is made: {files}")
+    check(said[-1] == (4, 4) and not index["failed"], f"  progress said: {said[-1]}; failed {index['failed']}")
+    loops_ = library.load_index(out)
+    d = by_id(loops_, 100001)
+    check(d["beats"] == 8 and abs(d["seconds"] - 8 * 60 / 90) < 0.01 and d["clean_cut"] and d["sound"] == "audio-drums",
+          f"  measured: {d['beats']} beats, {d['seconds']} s")
+    check(all(isinstance(lp["lufs"], float) for lp in loops_) and all(-20 <= lp["gain_db"] <= 15 for lp in loops_),
+          f"  loudness: {[lp['lufs'] for lp in loops_]}, gain {[lp['gain_db'] for lp in loops_]}")
+    with open(os.path.join(out, "100001.flac"), "rb") as f:
+        check(f.read(4) == b"fLaC", "  the sounds are FLAC")
+    # Stopped part way and made again: what was made is kept.
+    os.remove(os.path.join(out, "index.json"))
+    index = library.build(zpath, apath, out, ffmpeg=ffmpeg)
+    check(len(index["loops"]) == 4, "made again from where it was")
+    return out, loops_
+
+
+def library_job_test(library, scratch, ffmpeg="ffmpeg"):
+    """Get the loop library from start to end, from a local web server."""
+    data = os.path.join(scratch, "dataset-job")
+    zpath, apath = make_dataset(data)
+    with zipfile.ZipFile(zpath, "a") as z:      # big enough to stop part way
+        z.writestr("padding.bin", os.urandom(2_000_000), compress_type=zipfile.ZIP_STORED)
+    files = [{"name": "FSL10K.zip", "url": None, "size": os.path.getsize(zpath), "md5": md5_file(zpath)},
+             {"name": "annotations.zip", "url": None, "size": os.path.getsize(apath), "md5": md5_file(apath)}]
+    server = RangeServer(data)
+    for f in files:
+        f["url"] = server.url + f["name"] + "?download=1"
+    said, done = [], []
+    folder, lib = os.path.join(scratch, "job-dl"), os.path.join(scratch, "job-lib")
+    try:
+        # Sona Studio closed while it downloads: it is to go on next time.
+        server.slow = 0.05
+        job = library.Job(said.append, None, done.append, ffmpeg=ffmpeg, files=files, library=lib, folder=folder)
+        job.start()
+        time.sleep(0.6)
+        job.stop(closing=True)
+        job.thread.join(10)
+        part = os.path.join(folder, "FSL10K.zip.part")
+        check(library.Job.unfinished(folder) and os.path.exists(part) and done == [False] and not said,
+              f"closed while downloading: it goes on next time ({os.path.getsize(part) if os.path.exists(part) else 0}"
+              " bytes kept, nothing said)")
+        server.slow = 0
+        server.ranges.clear()
+        job = library.Job(said.append, None, done.append, ffmpeg=ffmpeg, files=files, library=lib, folder=folder)
+        job.run()
+        check(server.ranges[0] not in (None, "bytes=0-"), f"  and it went on from there: {server.ranges[0]}")
+        done.remove(False)
+    finally:
+        server.close()
+    check(done == [True] and "ready: 4 recorded loops" in said[-1], f"Get the loop library: {said[-1]}")
+    check(not os.path.exists(os.path.join(folder, "FSL10K.zip")) and library.installed(lib)
+          and not library.Job.unfinished(folder), "  the download is removed, the library is there")
+
+
 # ----- the engine -----
 
 def read_wav(path):
@@ -173,12 +610,15 @@ def first_sound(w, threshold=0.02):
 
 def engine_tests(studio, surge, demo):
     sys.path.insert(0, os.path.join(studio, "share", "sona-studio"))
-    from sonastudio import loops, song as song_mod
+    from sonastudio import library, loops, song as song_mod
     from sonastudio.engine import Engine
     drums = os.path.join(studio, "share", "sona-studio", "drums")
     patches = os.path.join(surge, "share", "surge-xt", "patches_factory")
     scratch = tempfile.mkdtemp(prefix="studio-test-")
     model_tests(loops, song_mod, scratch)
+    library_model_tests(library, song_mod, scratch)
+    library_build_tests(library, scratch)
+    library_job_test(library, scratch)
     check(len([f for f in os.listdir(drums) if f.endswith(".wav")]) == len(loops.drums.KIT),
           f"the drum kit was made: {sorted(os.listdir(drums))}")
 
@@ -312,6 +752,8 @@ def engine_tests(studio, surge, demo):
     s = engine.call("state")
     check(not s.get("playing") and s.get("null_peak", 1) < 0.001, f"stop: silent (peak {s.get('null_peak', 0):.4f})")
 
+    recorded_loop_tests(engine, song_mod, scratch, read_wav)
+
     if demo:
         make_demo(engine, loops, song_mod, drums, patches, demo)
 
@@ -322,6 +764,121 @@ def engine_tests(studio, surge, demo):
         with open(os.path.join(scratch, "engine.log")) as f:
             print("engine's own messages:\n  " + "\n  ".join(f.read().splitlines()[-30:]))
     print(f"took {time.monotonic() - started:.1f} s")
+
+
+def onsets(w, level=None, gap=0.2):
+    """When each click starts, in seconds."""
+    level = level or w["peak"] / 3
+    hits, quiet = [], True
+    for i, s in enumerate(w["mono"]):
+        if s > level and quiet and (not hits or i / w["rate"] - hits[-1] > gap):
+            hits.append(i / w["rate"])
+        quiet = s < level
+    return hits
+
+
+def frequency(w, start, seconds):
+    """The pitch of a steady tone, from where it crosses zero going up."""
+    rate = w["rate"]
+    a, b = int(start * rate), int((start + seconds) * rate)
+    sig = w["signed"][a:b]
+    ups = [i for i in range(1, len(sig)) if sig[i - 1] < 0 <= sig[i]]
+    if len(ups) < 3:
+        return 0.0
+    return (len(ups) - 1) * rate / (ups[-1] - ups[0])
+
+
+def recorded_loop_tests(engine, song_mod, scratch, read_wav):
+    """Recorded loops through the engine: stretched to the song's tempo,
+    moved to its key, about as loud as the other sounds."""
+    from sonastudio import library
+    libdir = os.path.join(scratch, "library")
+    loops_ = library.load_index(libdir)
+    resolve = library.resolver(libdir, None)
+    Song = song_mod.Song
+    drums = by_id(loops_, 100001)        # 2 bars at 90: a click on every beat
+    bass = by_id(loops_, 100002)         # 1 bar at 120, a 220 Hz tone, A minor
+
+    def render(song, name, end=None, tail=0):
+        r = engine.call("song", timeout=120, bpm=song.tempo, tracks=song.engine_tracks("", "", resolve))
+        path = os.path.join(scratch, name)
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=end or song.end(), tail=tail)
+        if not (r.get("ok") and r2.get("ok") and os.path.exists(path)):
+            check(False, f"{name}: {r} {r2}")
+            return None
+        w = read_wav(path)
+        with wave.open(path, "rb") as f:
+            data = f.readframes(f.getnframes())
+        w["signed"] = struct.unpack(f"<{len(data) // 2}h", data)[::2]
+        return w
+
+    # A 2-bar loop at 90 in a song at 120 lasts 2 bars at 120: 4 seconds.
+    song = Song()
+    song.tempo = 120
+    song.paste(drums, 4, 0)                       # at bar 2, 2 seconds in
+    w = render(song, "stretched.wav", end=16, tail=1)
+    if w:
+        hits = onsets(w)
+        expected = [2 + 0.5 * k for k in range(8)]
+        late = [round(h - e, 3) for h, e in zip(hits, expected)]
+        check(len(hits) == 8 and max(abs(x) for x in late) < 0.012,
+              f"a 2-bar loop at 90 in a song at 120: 8 beats, 0.5 s apart, from bar 2: off by {late} s")
+        last = max(i for i, s in enumerate(w["mono"]) if s > 0.01) / w["rate"]
+        check(5.4 < last < 6.05, f"  and it ends after 2 bars at 120 (6.0 s), not at 90 (7.33 s): last sound {last:.3f} s")
+        check(max(w["mono"][:int(1.99 * w["rate"])], default=0) < 0.01, "  nothing before bar 2")
+
+    # Pasted twice in a row: 16 clicks, in time across the join.
+    song = Song()
+    song.tempo = 120
+    song.paste(drums, 0, 0, times=2)
+    w = render(song, "twice.wav")
+    if w:
+        hits = onsets(w)
+        off = [round(h - 0.5 * k, 3) for k, h in enumerate(hits)]
+        check(len(hits) == 16 and max(abs(x) for x in off) < 0.012, f"pasted twice: 16 beats in time: off by {off}")
+
+    # Slower than the loop: 90 in a song at 60.
+    song = Song()
+    song.tempo = 60
+    song.paste(drums, 0, 0)
+    w = render(song, "slower.wav")
+    if w:
+        # (The last few samples may hold the start of the next time round.)
+        hits = [h for h in onsets(w) if h < w["seconds"] - 0.01]
+        off = [round(h - k, 3) for k, h in enumerate(hits)]
+        check(len(hits) == 8 and max(abs(x) for x in off) < 0.012, f"slowed from 90 to 60: off by {off}")
+
+    # The key: a tone loop in A minor (220 Hz) in a song in C minor goes
+    # up 3 semitones, to C (261.6 Hz); with K off it stays at 220.
+    song = Song()
+    song.tempo = 120
+    song.root, song.mode = 0, "minor"
+    song.paste(bass, 0, 0, times=2)
+    w = render(song, "key.wav")
+    if w:
+        f = frequency(w, 0.5, 2.5)
+        check(abs(f - 261.63) < 3, f"a loop in A minor in a song in C minor sounds in C: {f:.1f} Hz (261.6)")
+        rms = math.sqrt(sum(x * x for x in w["signed"][int(0.5 * 44100):int(3.5 * 44100)]) / (3 * 44100)) / 32768
+        check(0.015 < rms < 0.2 and w["peak"] < 0.6, f"  about as loud as the other sounds: RMS {rms:.3f}, peak {w['peak']:.2f}")
+    song.toggle_follow_key()
+    w = render(song, "own-key.wav")
+    if w:
+        f = frequency(w, 0.5, 2.5)
+        check(abs(f - 220) < 3, f"  with K off it keeps its own key: {f:.1f} Hz (220)")
+
+    # Hearing a recorded loop on its own.
+    audio = library.engine_audio(drums, resolve(drums), 0, "major")
+    a = engine.call("audition", sound={"kind": "audio"}, gain_db=0.0, length=8, name=drums["name"], audio=audio,
+                    notes=[])
+    check(a.get("ok") and a.get("playing"), f"a recorded loop is heard on its own {a.get('error', '')}")
+    time.sleep(1.5)
+    s = engine.call("state")
+    check(s.get("null_peak", 0) > 0.02, f"  it sounds: peak {s.get('null_peak', 0):.3f}")
+    engine.call("audition_stop")
+    a = engine.call("audition", sound={"kind": "audio"}, gain_db=0.0, length=8, name="gone",
+                    audio=dict(audio, file="/nowhere/gone.flac"), notes=[])
+    check(not a.get("ok") and "missing" in a.get("error", ""), f"  a missing one is said: {a.get('error')}")
+    engine.call("audition_stop")
 
 
 def make_demo(engine, loops, song_mod, drums, patches, folder):
@@ -356,13 +913,49 @@ def make_demo(engine, loops, song_mod, drums, patches, folder):
         print("     " + song.what_is_at((bar - 1) * 4))
 
 
+def library_report(args):
+    """Makes a library and says what is in it."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sona-studio"))
+    from sonastudio import library
+    folder = args[0]
+    if args[1:2] == ["--real"]:
+        zpath, apath = args[2], args[3]
+    else:
+        zpath, apath = make_dataset(os.path.join(folder, "dataset"))
+    started = time.monotonic()
+    index = library.build(zpath, apath, os.path.join(folder, "loops"), ffmpeg=os.environ.get("FFMPEG", "ffmpeg"))
+    took = time.monotonic() - started
+    loops_ = index["loops"]
+    size = sum(os.path.getsize(os.path.join(folder, "loops", f)) for f in os.listdir(os.path.join(folder, "loops")))
+    print(f"{len(loops_)} loops in {took:.0f} s, {size / 1e9:.2f} GB; left out: {index['left_out']}; "
+          f"failed: {len(index['failed'])}")
+    for what, key in (("kind", "category"), ("licence", "license"), ("tempo from", "bpm_from"),
+                      ("key from", "key_from")):
+        counts = {}
+        for lp in loops_:
+            counts[lp.get(key)] = counts.get(lp.get(key), 0) + 1
+        print(f"{what}: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1])))
+    counts = {}
+    for lp in loops_:
+        for st in lp["styles"] or ["no style"]:
+            counts[st] = counts.get(st, 0) + 1
+    print("style: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1])))
+    print(f"cut cleanly on a beat: {sum(1 for lp in loops_ if lp['clean_cut'])}; "
+          f"key sure enough to move: {sum(1 for lp in loops_ if library.follows_key(dict(lp)))}")
+    return 0
+
+
 def main():
     args = [a for a in sys.argv[1:]]
     if args[:1] == ["--model"] and len(args) == 2:
         sys.path.insert(0, os.path.join(args[1], "sona-studio"))
-        from sonastudio import loops, song
-        model_tests(loops, song, tempfile.mkdtemp(prefix="studio-model-"))
+        from sonastudio import library, loops, song
+        scratch = tempfile.mkdtemp(prefix="studio-model-")
+        model_tests(loops, song, scratch)
+        library_model_tests(library, song, scratch)
         return finish()
+    if args[:1] == ["--library"]:
+        return library_report(args[1:])
     demo = None
     if "--demo" in args:
         i = args.index("--demo")

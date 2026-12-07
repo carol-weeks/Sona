@@ -190,6 +190,7 @@ let
   # audiobooks and CDs. Its code lives in Sona, in the sona-media-center
   # folder; package.nix there says how it is built.
   sona-media-center-app = pkgs.callPackage ./sona-media-center/package.nix { };
+  audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
   # The TeamTalk bot that Media Center's TeamTalk Bot page runs: StreamerBot
   # (by kcrpine), made to run on a Sona computer (the teamtalk-bot folder),
   # with BearWare's TeamTalk SDK, which each computer fetches from
@@ -232,7 +233,13 @@ let
   });
   # Josh's audio games, from their own GitHub. To bring new versions in:
   #     nix flake update open-road-trucker road-ready
-  open-road-trucker-game = pkgs.callPackage "${open-road-trucker}/package.nix" { };
+  # Open Road Trucker's recipe was package.nix and is default.nix since
+  # Carol's version (December 6); either is taken, so a rename there does
+  # not stop Sona's daily refresh again.
+  open-road-trucker-game =
+    if builtins.pathExists "${open-road-trucker}/package.nix"
+    then pkgs.callPackage "${open-road-trucker}/package.nix" { }
+    else import "${open-road-trucker}/default.nix" { inherit pkgs; };
   road-ready-game = pkgs.callPackage "${road-ready}/sona/package.nix" { };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
@@ -715,6 +722,7 @@ in
     virtual-cables
     postroom-mail
     sona-media-center-app
+    audiovault-desktop
     talking-maps-app
     sona-jukebox-app
     sona-studio-app
@@ -758,6 +766,7 @@ in
     # window, laid out like Sona Manager (the sona-media-center folder).
     # Its sona-radio command still works.
     sona-media-center-app
+    audiovault-desktop
     # Its TeamTalk Bot page runs this (teamtalk-bot/package.nix).
     sona-teamtalk-bot
     # Talking Maps: weather, maps, nearby places, directions, and alerts for
@@ -842,9 +851,10 @@ in
     # Claude Code (claude), OpenAI's Codex (codex) and Google's Antigravity
     # (agy). Claude Code and Codex read their replies aloud (sona-tools.nix).
     # Antigravity's graphical editor isn't usable with a screen reader, so
-    # it's the terminal version. Claude Code also has a window of Sona's
-    # own, the Claude Code Window (sona-claude, in sona-tools.nix), which
-    # runs this same claude program.
+    # it's the terminal version. All three also have windows of Sona's
+    # own, the Claude Code Window (sona-claude), the Codex Window
+    # (sona-codex) and the Antigravity Window (sona-antigravity), in
+    # sona-tools.nix, which run these same claude, codex and agy programs.
     gh
     claude-code
     codex
