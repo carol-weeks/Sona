@@ -7,6 +7,21 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 7, 2026
+----------------
+
+- Sona Studio can have about 8,000 recorded loops: real drums, bass,
+  keys, guitar, synths, pads, vocals and other sounds, made by people
+  and shared on Freesound. In Loop kinds, press Enter on "Get the loop
+  library". It is an 8.8 GB download from Zenodo, done once; about 4 GB
+  stays, and progress is said as it goes. Recorded loops follow your
+  song's tempo, and its key too (K turns that off). Search, Style,
+  Tempo, Key and Sort help you find them, and I says who made a loop.
+  When you export a song with them, a credits file is written next to
+  it: some loops ask to be credited when the song is shared. Your own
+  sound files in Music, Sona Studio, My loops are there too.
+
+
 December 6, 2026
 ----------------
 

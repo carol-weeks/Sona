@@ -511,12 +511,14 @@
           # Sona Studio with its real sound engine and Surge XT, and no sound
           # card: songs made by pasting loops are rendered and each loop must
           # start on its bar to the millisecond; every sound must be heard
-          # and not too loud; hearing a loop, playing, looping and stopping
-          # (checks/studio-test.py). Builds the engine, so it is not part of
+          # and not too loud; hearing a loop, playing, looping and stopping;
+          # the loop library made from a tiny made-up dataset, and recorded
+          # loops stretched to the song's tempo on the beat and moved to its
+          # key (checks/studio-test.py). Builds the engine, so it is not part of
           # the quick checks GitHub runs on every pull request.
           studio =
             let studio = self.packages.x86_64-linux.sona-studio; in
-            pkgs.runCommand "sona-studio-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+            pkgs.runCommand "sona-studio-check" { nativeBuildInputs = [ pkgs.python3 studio.passthru.ffmpeg-headless ]; } ''
               export HOME=$TMPDIR
               python3 ${./checks/studio-test.py} ${studio} ${studio.passthru.surge-xt}
               touch $out

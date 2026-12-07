@@ -557,8 +557,9 @@ song's tempo, and every loop but the drums follows its key, so loops
 always fit together. Loops with the same name at the start ("Pop
 chords", "Pop bass", "Pop pad") are made to be played together.
 
-Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages. F1
-lists every key. The main ones:
+Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages
+(and Search and the filters, for recorded loops). F1 lists every key.
+The main ones:
 
 - In Loops: Up and Down play each loop, at the song's tempo and key;
   Space or Escape stops it. Control+C copies the loop.
@@ -584,6 +585,52 @@ lists every key. The main ones:
 - Control+S saves the song, Control+O opens one, Control+N starts a new
   one, and Control+E makes a sound file (WAV) of the whole song. Songs
   and sound files go in Music, Sona Studio.
+
+The loop library: about 8,000 recorded loops
+
+Besides its own loops, Sona Studio can have about 8,000 loops recorded
+by people (drums, bass, keys, guitar, synths, pads, vocals and other
+sounds), from the Freesound Loop Dataset. They are not part of Sona: in
+Loop kinds, the last line is "Get the loop library"; press Enter on it.
+It is downloaded once from Zenodo, a research archive: 8.8 GB. Then the
+loops are unpacked and made ready, which takes a few minutes, and the
+download is removed; about 4 GB stays. While it is made it needs about
+13 GB free; Sona Studio says so first if there is not enough room.
+Progress is said every 5 percent, and you can go on making music
+meanwhile. Enter on that line again stops it; if Sona Studio is closed
+while it downloads, it goes on from where it was the next time.
+
+Only loops that anyone may use in songs are kept: those given to
+everyone (CC0) and those that ask to be credited (CC BY). When you export
+a song that uses loops of the second kind, Sona Studio also writes NAME
+credits.txt next to the sound file. If you share the song, put those
+credits with it, for example in its description.
+
+- In Loop kinds, the recorded loops come after Sona Studio's own, one
+  line for each kind of instrument, and "All recorded loops".
+- Then come Search, Style, Tempo, Key and Sort. Type words in Search (a
+  name, an instrument, a style, who made it); Down or Enter goes to the
+  loops found. Tempo can be "Near the song's tempo".
+- Each line says the name, the instrument, the tempo, the key and the
+  length, for example "Funky guitar riff, Guitar, 96 beats a minute, A
+  minor, 2 bars". A long list shows 200 at a time; Enter on the last
+  line, "More loops", shows the next ones.
+- Up and Down play each loop at the song's tempo, and in the song's key
+  (never moved more than 6 semitones, and drums never). K, anywhere,
+  turns that off and on: then recorded loops keep their own key.
+- I says who made the loop, its licence, its style and its Freesound
+  page. In Song, I says it for the loop at the playhead.
+- Control+C and Control+V copy and paste them like any loop; they go on
+  tracks called Recorded drums, Recorded bass and so on.
+- A song that uses a recorded loop that is not on this computer (for
+  example a song from someone else) says which loops are missing when it
+  is opened; the rest plays, and nothing is lost when it is saved.
+
+Your own loops: put .wav, .flac, .ogg or .mp3 files in Music, Sona
+Studio, My loops (the folder is there already), and they are in Loop
+kinds under My loops. A tempo in the file name, like "Funk 95 bpm.wav"
+or "120BPM beat.flac", makes a loop follow the song's tempo. Without one
+it plays once, as it is.
 
 Not there yet: recording, playing notes on a keyboard, changing the
 sounds, other instruments, and effects.
