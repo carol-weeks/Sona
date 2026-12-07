@@ -56,6 +56,8 @@ let
       glib-compile-schemas --strict $out/share/gsettings-schemas/$name/glib-2.0/schemas
       install -Dm755 sona-agent-speech $out/bin/sona-agent-speech
       install -Dm755 sona-claude $out/bin/sona-claude
+      # The common part of the agent windows (sona-claude): it finds it in ../lib/sona-agent beside its own bin folder.
+      install -Dm644 -t $out/lib/sona-agent/sonaagent sonaagent/*.py
       install -Dm755 sona-clock $out/bin/sona-clock
       install -Dm755 sona-menu $out/bin/sona-menu
       install -Dm755 sona-sound $out/bin/sona-sound
