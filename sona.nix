@@ -760,6 +760,9 @@ in
   ];
 
   environment.systemPackages = [
+    # "How Sona works underneath" (HOW-SONA-WORKS.txt), for the curious:
+    # /run/current-system/sw/share/doc/sona/how-sona-works.txt
+    (pkgs.writeTextDir "share/doc/sona/how-sona-works.txt" (builtins.readFile ./HOW-SONA-WORKS.txt))
     # Linda, from its own flake.
     linda.packages.x86_64-linux.default
     # Wine, winetricks and Wine Access.
