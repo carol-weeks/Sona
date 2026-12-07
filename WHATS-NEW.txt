@@ -56,6 +56,10 @@ December 7, 2026
 December 6, 2026
 ----------------
 
+- Wine Access is no longer part of Sona. Linda now reads Windows
+  programs and audio games in Wine by itself, so it was no longer used.
+  Nothing changes for your games: they keep talking through Linda.
+
 - Setting up a Windows audio game no longer gets stuck. Wine used to open
   a window asking to download Mono in every new game's Windows folder,
   and the game setup waited behind it for ten minutes and then gave up.
