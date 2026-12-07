@@ -1,6 +1,8 @@
 # checks/agent-windows-test.py: tests the agent windows' parts that need
 # no screen: the Codex Window's backend (sona-tools/sona-codex) against a
-# stand-in Codex app server (checks/codex-standin.py), the Claude Code
+# stand-in Codex app server (checks/codex-standin.py), the Antigravity
+# Window's backend (sona-tools/sona-antigravity) against a stand-in agy
+# that speaks the Agent Client Protocol (checks/agy-standin.py), the Claude Code
 # Window's backend (sona-tools/sona-claude) with lines in Claude Code's
 # stream-json, and that the Claude Code Window's help and words did not
 # change when its common part moved to sona-tools/sonaagent.
@@ -13,7 +15,7 @@
 # dialogs as told. Nothing outside a scratch folder is read or written,
 # and nothing is spoken.
 #
-# Why it matters: what Codex says is turned into what a blind person hears
+# Why it matters: what Codex (or Antigravity) says is turned into what a blind person hears
 # and the buttons they press. A permission answered wrong lets Codex do
 # what the person refused, and a reply lost or read twice is a reply not
 # heard.
@@ -51,6 +53,22 @@ with open(codex, "w") as f:
             f"runpy.run_path({os.path.join(ROOT, 'checks', 'codex-standin.py')!r}, "
             "run_name='__main__')\n")
 os.chmod(codex, stat.S_IRWXU)
+# And the stand-in agy, and a stand-in terminal that opens nothing (the
+# Antigravity Window opens one to sign in, or for remote agents).
+agy = os.path.join(BIN, "agy")
+with open(agy, "w") as f:
+    f.write(f"#!{sys.executable}\nimport runpy, sys\nsys.argv[0] = 'agy'\n"
+            f"runpy.run_path({os.path.join(ROOT, 'checks', 'agy-standin.py')!r}, "
+            "run_name='__main__')\n")
+os.chmod(agy, stat.S_IRWXU)
+terminal = os.path.join(BIN, "terminator")
+with open(terminal, "w") as f:
+    f.write(f"#!{sys.executable}\nimport json, os, sys\n"
+            f"open({os.path.join(SCRATCH, 'terminal.log')!r}, 'a').write("
+            "json.dumps(sys.argv[1:]) + '\\n')\n")
+os.chmod(terminal, stat.S_IRWXU)
+os.environ["STANDIN_STATE"] = os.path.join(SCRATCH, "agy-state.json")
+os.environ.pop("GEMINI_API_KEY", None)
 os.environ["PATH"] = BIN + os.pathsep + os.environ.get("PATH", "")
 sys.dont_write_bytecode = True
 
@@ -97,6 +115,7 @@ def sent(method):
 
 cx = load("sona_codex", os.path.join(ROOT, "sona-tools", "sona-codex"))
 cl = load("sona_claude", os.path.join(ROOT, "sona-tools", "sona-claude"))
+ag = load("sona_antigravity", os.path.join(ROOT, "sona-tools", "sona-antigravity"))
 
 
 class NONE:
@@ -128,6 +147,7 @@ class FakeWindow:
         self.own, self.session, self.busy, self.stream = [], None, False, None
         self.tests, self.last_reply, self.last_prompt, self.loading = {}, "", "", False
         self.models, self.signed_in, self.stopping = list(agent.models), None, False
+        self.mode_now = self.settings["mode"]
         self.box = FakeWidget()
         self.calls = []
         self.answers = []          # what the dialogs answer, in turn
@@ -511,6 +531,425 @@ args = standin("suggest")[-1]["args"]
 check("read only, nothing saved, no web", "--ephemeral" in args and "read-only" in args and
       'web_search="disabled"' in args, str(args))
 check("Codex's help names every key", all(k in cx.HELP for k in keys if not k.endswith("Enter")))
+
+# ---------- Antigravity ----------
+os.environ["STANDIN_LOG"] = os.path.join(SCRATCH, "agy.jsonl")
+
+
+def acp(method):
+    return [e["message"] for e in standin("in") if e["message"].get("method") == method]
+
+
+def wait_answer(n):
+    return w.pump(lambda: len(standin("answer")) > n, 5)
+
+
+print("== Antigravity: starting, and the program it runs")
+scene("")
+w = fresh(ag.ANTIGRAVITY)
+check("it starts with no error", w.backend.start(w.folder) is None)
+check("a conversation is started and its number kept",
+      w.pump(lambda: w.session is not None) and w.session == "ses-new-1", str(w.session))
+start = standin("start")[-1]
+check("agy acp is run, with no flags when none are chosen", start["args"] == ["acp"],
+      str(start["args"]))
+check("with SONA_AGENT_SPEECH_OFF=1 (nothing is read twice)", start["speech_off"] == "1")
+check("it works in the folder chosen", start["cwd"] == w.folder)
+hello = acp("initialize")
+check("it says hello first, as an ACP client, with its name", len(hello) == 1 and
+      hello[0]["params"]["clientInfo"]["title"] == "Antigravity Window" and
+      hello[0]["params"]["protocolVersion"] == 1, str(hello))
+params = acp("session/new")[-1]["params"]
+check("the new conversation is in the folder, with no more folders and no tool servers of "
+      "the window's own", (params["cwd"], params["mcpServers"], params["additionalDirectories"])
+      == (w.folder, [], []), str(params))
+check("no permission mode is set when it is Ask first, Antigravity's own", not acp(
+    "session/set_mode"))
+check("Antigravity's models are listed", [m[0] for m in w.models] ==
+      ["default", "gemini-3.1-pro", "gemini-3.8-flash"], str(w.models))
+check("and the reasoning efforts of the model in use", w.backend.efforts() ==
+      [("low", "Low"), ("high", "High")], str(w.backend.efforts()))
+check("its commands and skills are known", [c[0] for c in w.backend.commands] ==
+      ["goal", "compact", "plan", "grill-me"], str(w.backend.commands))
+
+print("== Antigravity: a message and its reply")
+w.send_and_wait("hello there")
+check("the reply comes in pieces", "".join(a[0] for a in w.called("reply_piece")) ==
+      "Hello from the stand-in. You said: hello there")
+check("and whole, once", w.called("finish_reply") ==
+      [("Hello from the stand-in. You said: hello there", False)], str(w.called("finish_reply")))
+check("the end of the work is told, with no trouble", w.called("turn_done")[-1] == (None, False))
+check("the message goes as text", acp("session/prompt")[-1]["params"]["prompt"] ==
+      [{"type": "text", "text": "hello there"}])
+
+print("== Antigravity: what it does, in words")
+w.send_and_wait("use tools")
+lines = [a[0] for a in w.called("tool_line")]
+check("a command", "running the command: ls -la" in lines, str(lines))
+check("a file it edits, by name then folder", any(
+    line.startswith("editing notes.txt, in ") for line in lines), str(lines))
+check("a search", "searching the web for sona linux" in lines, str(lines))
+check("its changes are kept for Show changes", "+new" in ag.diff_text(w.backend.diffs))
+check("the reply after the tools", w.called("finish_reply")[-1][0] == "All done with the tools.")
+w.send_and_wait("please run tests")
+check("tests are named as tests", any(a[0] == "running tests: pytest -q"
+                                      for a in w.called("tool_line")))
+check("and their failure is told", ("t4", True) in w.called("tool_finished"),
+      str(w.called("tool_finished")))
+w.send_and_wait("commentary")
+check("a note on the way and the answer are both replies",
+      [a[0] for a in w.called("finish_reply")[-2:]] == ["I will look first.", "Here is the answer."],
+      str(w.called("finish_reply")[-2:]))
+check("a file it reads", any(a[0] == "reading README.txt, in /src" for a in w.called("tool_line")))
+w.send_and_wait("make a plan")
+plan = [a for n, a in w.calls if n == "entry" and "Antigravity's plan" in a[0]]
+check("its plan is written in the conversation, each step with how far it is",
+      plan and "1. Read the code (done)" in plan[-1][0] and "2. Fix it (doing now)" in plan[-1][0],
+      str(plan))
+
+print("== Antigravity: when it goes wrong")
+n = len(w.called("finish_reply"))
+w.send_and_wait("fail please")
+check("its report of trouble is told in plain words, not read as a reply",
+      w.called("turn_done")[-1] == ("The model is overloaded.", False) and
+      len(w.called("finish_reply")) == n, str(w.called("turn_done")[-1]))
+w.send_and_wait("unauthorized")
+check("not signed in is told as such", w.called("turn_done")[-1][1] is True)
+w.send_and_wait("refuse")
+check("a refusal is told", w.called("turn_done")[-1][0] == "Antigravity refused to do this.")
+
+print("== Antigravity: permission")
+n = len(standin("answer"))
+w.answers = [1]
+w.send_and_wait("ask command")
+head, details, always, command = w.called("permission_dialog")[-1]
+check("it asks in words what the command does", head == "Antigravity wants to run a command.",
+      head)
+check("with the command", "Command: echo hi > note.txt" in details, details)
+check("Allow always is there, as Antigravity offers it", bool(always), always)
+check("Allow: allow once", standin("answer")[-1]["got"] == {
+    "outcome": {"outcome": "selected", "optionId": "allow"}}, str(standin("answer")[-1:]))
+for answer, option in ((2, "always"), (3, "deny")):
+    w.answers = [answer]
+    w.send_and_wait("ask command")
+    check(f"{'Allow always' if answer == 2 else 'Deny'}: its option",
+          standin("answer")[-1]["got"]["outcome"]["optionId"] == option)
+w.answers = [4, "use printf instead"]
+w.send_and_wait("ask command")
+check("Deny and say why: denied, and the why goes as the next message",
+      standin("answer")[-1]["got"]["outcome"]["optionId"] == "deny" and
+      w.called("send")[-1] == ("I said no to that. use printf instead",), str(w.called("send")))
+w.answers = [NONE]
+w.send_and_wait("ask command")
+check("a dialog that went away answers cancelled", standin("answer")[-1]["got"] ==
+      {"outcome": {"outcome": "cancelled"}}, str(standin("answer")[-1:]))
+w.answers = [1]
+w.send_and_wait("ask edit")
+head, details, always, command = w.called("permission_dialog")[-1]
+check("a new file: what and where", head.startswith("Antigravity wants to create new.txt, in "),
+      head)
+check("with the change itself", "+hello" in details, details)
+w.answers = ["Blue"]
+n = len(w.called("ask_question"))
+w.send_and_wait("ask question")
+question, options, kwargs = w.called("ask_question")[-1]
+check("a question with its choices, and room for an answer of one's own, in one dialog",
+      len(w.called("ask_question")) == n + 1 and "Which colour?" in question and
+      options == [("Red", ""), ("Blue", "")] and kwargs.get("other") is True,
+      str(w.called("ask_question")[-1]))
+check("the choice goes back as its value", standin("answer")[-1]["got"] ==
+      {"action": "accept", "content": {"colour": "blue"}}, str(standin("answer")[-1:]))
+w.answers = ["purple"]
+w.send_and_wait("ask question")
+check("an answer of one's own goes in its own field", standin("answer")[-1]["got"] ==
+      {"action": "accept", "content": {"colour_write_in": "purple"}}, str(standin("answer")[-1:]))
+
+print("== Antigravity: stopping, ending, resuming")
+w.busy = True
+w.backend.send("slow work")
+w.pump(lambda: w.backend.turn is not None and w.called("reply_piece")[-1:] == [(".",)])
+w.backend.interrupt()
+check("Stop ends the work", w.pump(lambda: w.called("turn_done")[-1:] == [(None, False)] and
+                                   not w.busy, 5))
+check("by telling Antigravity to", acp("session/cancel"))
+w.busy = True
+w.backend.send("slow again")
+w.pump(lambda: w.backend.turn is not None)
+server = w.backend.server
+w.backend.end()
+check("ending while it works ends its program", w.pump(lambda: server.proc.poll() is not None, 5))
+n = len(w.calls)
+w.pump(lambda: False, 1)
+check("and nothing more comes from it", not [c for c in w.calls[n:] if c[0] in (
+    "exited", "turn_done", "finish_reply")], str(w.calls[n:]))
+got = []
+w.backend.list_conversations(got.append)
+w.pump(lambda: got)
+check("Resume lists earlier conversations, newest first",
+      got and [c["id"] for c in got[0]] == ["ses-old-1", "ses-old-2"] and
+      got[0][0]["title"] == "fix the build", str(got))
+check("but not the requests for follow-ups", got and "ses-suggest" not in
+      [c["id"] for c in got[0]])
+said = []
+w.backend.conversation_text({"id": "ses-old-1", "folder": None}, said.append)
+w.pump(lambda: said)
+check("what was said in one, as Antigravity says it again", said == [[
+    ("you", "fix the build"), ("antigravity", "The build is **fixed**.")]], str(said))
+n = len(acp("session/resume"))
+w.backend.start(w.folder, "ses-old-1")
+check("it is carried on in the conversation it opened, not opened twice",
+      w.pump(lambda: w.session == "ses-old-1") and len(acp("session/resume")) == n)
+w.backend.start(w.folder, "ses-old-2")
+check("one not opened yet is resumed by its number",
+      w.pump(lambda: w.session == "ses-old-2") and
+      acp("session/resume")[-1]["params"]["sessionId"] == "ses-old-2")
+w.backend.start(w.folder, "ses-gone")
+check("one that is gone is told as lost, after trying to load it too",
+      w.pump(lambda: w.called("exited")) and w.called("exited")[-1][2] is True and
+      acp("session/load")[-1]["params"]["sessionId"] == "ses-gone", str(w.called("exited")))
+scene("slowload")
+said = []
+w.backend.conversation_text({"id": "ses-old-2", "folder": "/"}, said.append)
+check("when agy is slow to answer, what was said is shown all the same",
+      w.pump(lambda: said, 8) and said[0] == [("you", "write a poem"),
+                                              ("antigravity", "Roses are red.")], str(said))
+scene("slowresume")
+ag.OPEN_LIMIT, limit = 1, ag.OPEN_LIMIT
+n = len(w.called("exited"))
+w.backend.start(w.folder, "ses-new-77")
+check("when agy does not open an earlier conversation in time, the window goes on in a new "
+      "one", w.pump(lambda: len(w.called("exited")) > n, 5) and
+      w.called("exited")[-1][2] is True and not w.backend.running(), str(w.called("exited")))
+ag.OPEN_LIMIT = limit
+scene("")
+
+w = fresh(ag.ANTIGRAVITY)
+w.backend.start(w.folder)
+w.pump(lambda: w.session is not None)
+w.busy = True
+w.backend.send("crash now")
+check("when Antigravity itself ends, it is told, with its last words",
+      w.pump(lambda: w.called("exited"), 5) and w.called("exited")[-1][0] == 3 and
+      "fell over" in w.called("exited")[-1][1], str(w.called("exited")))
+check("and it is not running", not w.backend.running())
+
+print("== Antigravity: settings during a conversation")
+w = fresh(ag.ANTIGRAVITY)
+w.backend.start(w.folder)
+w.pump(lambda: w.session is not None)
+check("the model is changed in the conversation", w.backend.change(
+    "model", "gemini-3.8-flash") == "asked" and w.pump(lambda: w.called("changed")) and
+    w.called("changed")[-1][:3] == ("model", "gemini-3.8-flash", True), str(w.called("changed")))
+check("and the efforts of that model are known", [e for e, _ in w.backend.efforts()] ==
+      ["low", "medium", "high"])
+w.backend.change("effort", "medium")
+check("the reasoning effort", w.pump(lambda: w.called("changed")[-1][:3] ==
+                                     ("effort", "medium", True)) and
+      acp("session/set_config_option")[-1]["params"] == {
+          "sessionId": w.session, "configId": "thought_level", "value": "medium"})
+w.backend.change("effort", "max")
+check("an effort it does not have is told, with its words", w.pump(
+    lambda: w.called("changed")[-1][:3] == ("effort", "max", False)) and
+    "max" in str(w.called("changed")[-1][3]), str(w.called("changed")[-1]))
+w.backend.change("mode", "plan")
+check("the permission mode", w.pump(lambda: w.called("changed")[-1][:3] == ("mode", "plan", True))
+      and w.pump(lambda: ("plan",) in w.called("mode_changed")), str(w.called("mode_changed")))
+w.backend.change("mode", "auto")
+check("Auto, where it can't be had, is told why", w.pump(
+    lambda: w.called("changed")[-1][:3] == ("mode", "auto", False)) and
+    "not available" in str(w.called("changed")[-1][3]), str(w.called("changed")[-1]))
+
+w = fresh(ag.ANTIGRAVITY)
+w.settings.update(mode="plan", model="gemini-3.8-flash", effort="high")
+w.backend.start(w.folder)
+w.pump(lambda: w.session is not None)
+w.send_and_wait("hello")
+order = [e["message"]["method"] for e in standin("in")
+         if e["pid"] == w.backend.server.proc.pid and e["message"]["method"] not in
+         ("initialize", "session/update")]
+check("what was chosen is set when a conversation starts, before the first message",
+      order[:5] == ["session/new", "session/set_mode", "session/set_config_option",
+                    "session/set_config_option", "session/prompt"], str(order))
+check("the effort after the model", [m["params"]["configId"] for m in
+                                     acp("session/set_config_option")[-2:]] ==
+      ["model", "thought_level"])
+
+for settings, flags in (({"mode": "full"}, ["acp", "--dangerously-skip-permissions"]),
+                        ({"sandbox": True, "agent": "tidy"},
+                         ["acp", "--sandbox", "--agent", "tidy"])):
+    w = fresh(ag.ANTIGRAVITY)
+    w.settings.update(settings)
+    w.mode_now = w.settings["mode"]
+    w.backend.start(w.folder)
+    w.pump(lambda: w.session is not None)
+    check(f"{', '.join(settings)}: agy is started with {' '.join(flags[1:])}",
+          standin("start")[-1]["args"] == flags, str(standin("start")[-1]))
+check("Full access sets no mode of Antigravity's", not [
+    m for m in acp("session/set_mode") if m["params"]["modeId"] == "full"])
+extra = os.path.join(SCRATCH, "extra")
+os.makedirs(extra, exist_ok=True)
+w = fresh(ag.ANTIGRAVITY)
+w.settings["dirs"] = [extra, os.path.join(SCRATCH, "gone")]
+w.backend.start(w.folder)
+w.pump(lambda: w.session is not None)
+check("more workspace folders go with the conversation (those that are there)",
+      acp("session/new")[-1]["params"]["additionalDirectories"] == [extra])
+server = w.backend.server
+check("Full access needs agy started again", w.backend.change("mode", "full") == "done" and
+      w.backend.restart)
+w.settings["mode"] = w.mode_now = "full"
+w.pump(lambda: w.called("begin"), 2)
+check("which happens at once, in the same conversation", w.called("begin")[-1:] == [(w.session,)],
+      str(w.called("begin")))
+w.backend.start(w.folder, w.session)
+w.pump(lambda: w.backend.server is not server and w.session)
+check("with the new flag", standin("start")[-1]["args"] == ["acp", "--dangerously-skip-permissions"]
+      and server.proc.poll() is not None or w.pump(lambda: server.proc.poll() is not None, 5))
+
+print("== Antigravity: its own buttons")
+w = fresh(ag.ANTIGRAVITY)
+w.backend.start(w.folder)
+w.pump(lambda: w.session is not None)
+w.backend.compact()
+w.busy = True
+w.pump(lambda: w.called("turn_done"), 5)
+check("Shorten conversation sends /compact", acp("session/prompt")[-1]["params"]["prompt"] ==
+      [{"type": "text", "text": "/compact"}] and w.called("work"))
+shown = []
+w.show_text = lambda title, text, name, buttons=(): shown.append((title, text))
+w.backend.usage_and_account()
+check("Usage and account says how full its memory is, and what is chosen", shown and
+      "0 percent full" in shown[-1][1] and "Model: Default." in shown[-1][1], str(shown))
+w.backend.diffs = []
+git_work = os.path.join(SCRATCH, "gitwork")
+os.makedirs(git_work, exist_ok=True)
+w.folder = git_work
+w.tell = lambda text: shown.append(("tell", text))
+w.backend.show_changes()
+w.pump(lambda: len(shown) > 1, 25)
+check("Show changes with none from Antigravity says so, or shows Git's",
+      len(shown) > 1 and (shown[-1][0] == "tell" or "diff" in shown[-1][1]), str(shown[-1:]))
+w.folder = os.path.join(SCRATCH, "work")
+picture = os.path.join(SCRATCH, "work", "a.png")
+open(picture, "wb").write(b"\x89PNG fake")
+paper = os.path.join(SCRATCH, "work", "notes.txt")
+open(paper, "w").write("notes")
+w.backend.add_files([picture, paper])
+w.send_and_wait("look at these")
+blocks = acp("session/prompt")[-1]["params"]["prompt"]
+check("attached pictures go as pictures, other files as links to them", blocks[1:] == [
+    {"type": "image", "mimeType": "image/png", "data": "iVBORyBmYWtl", "uri": "file://" + picture},
+    {"type": "resource_link", "uri": "file://" + paper, "name": "notes.txt"}], str(blocks))
+w.choose = lambda *a, **k: w.answer()
+w.answers = ["goal"]
+w.backend.skills()
+check("Commands and skills puts one in the message box", w.called("put_command")[-1][0] ==
+      "/goal ", str(w.called("put_command")))
+rows = w.backend.command_rows()
+check("Commands lists every one of Antigravity's own things, with its key, then its slash "
+      "commands", len(rows) == len(ag.ACTIONS) + 4 and rows[0][1].endswith("(Control+Shift+D)")
+      and rows[-4][0] == "/goal", str(rows[:2]))
+w.backend.command_chosen("/plan")
+check("a slash command chosen there goes in the box", w.called("put_command")[-1][0] == "/plan ")
+keys = [k for _a, _n, _w, k, _f in ag.ACTIONS if k]
+check("no two have the same key", len(keys) == len(set(keys)), str(keys))
+codex_keys = {name: k for _a, name, _w, k, _f in cx.ACTIONS}
+check("the same key as in the Codex Window where the thing is the same", all(
+    codex_keys.get(name) in (None, k) for _a, name, _w, k, _f in ag.ACTIONS), str(keys))
+check("Antigravity's help names every key", all(k in ag.HELP for k in keys))
+
+w.answers = [("add",), "fs", "npx -y server /tmp"]
+w.ask_text = lambda *a, **k: w.answer()
+w.backend.tool_servers()
+w.pump(lambda: [n for n, a in w.calls if n == "note" and "MCP server" in a[0]], 10)
+check("Tool servers: one is added with agy mcp add", standin("mcp")[-1]["args"] ==
+      ["add", "fs", "--", "npx", "-y", "server", "/tmp"], str(standin("mcp")[-1:]))
+check("and that is said", any('Added MCP server "fs"' in a[0] for n, a in w.calls
+                              if n == "note"))
+w.answers = [("server", "fs", True), "toggle"]
+w.backend.tool_servers()
+w.pump(lambda: standin("mcp")[-1]["args"][:1] == ["disable"], 10)
+check("and switched off", standin("mcp")[-1]["args"] == ["disable", "fs"])
+listed = ag.mcp_servers(ag.run_agy(["mcp", "list"])[1])
+check("agy mcp list is read", listed == [("fs", "stdio", False, "npx -y server /tmp")], str(listed))
+w.answers = [("install",), "/somewhere/demo"]
+w.backend.plugins()
+w.pump(lambda: standin("plugin")[-1:] and standin("plugin")[-1]["args"][0] == "install", 10)
+check("Plugins: one is installed with agy plugin install", standin("plugin")[-1]["args"] ==
+      ["install", "/somewhere/demo"])
+check("agy plugin list is read", ag.plugins(ag.run_agy(["plugin", "list", "--json"])[1]) ==
+      [("demo", True, "antigravity")])
+offered = []
+w.choose = lambda title, rows, *a, **k: offered.append(rows) or "tidy"
+w.backend.choose_agent()
+w.pump(lambda: w.called("change"), 10)
+check("Agent lists Antigravity's own and yours", offered and [r[0] for r in offered[-1]] ==
+      ["", "code-auditor", "tidy"], str(offered))
+check("and the one chosen is set", w.called("change")[-1] == ("agent", "tidy"))
+w.backend.whats_new()
+w.pump(lambda: shown[-1][0] == "What's new in Antigravity", 10)
+check("What's new in Antigravity shows its release notes", "stand-in's release notes" in
+      shown[-1][1])
+w.choose = lambda *a, **k: "remote"
+w.backend.open_terminal()
+TERM_LOG = os.path.join(SCRATCH, "terminal.log")
+
+
+def terminal_lines(n=1):
+    w.pump(lambda: os.path.exists(TERM_LOG) and len(open(TERM_LOG).readlines()) >= n, 5)
+    return [json.loads(line) for line in open(TERM_LOG)] if os.path.exists(TERM_LOG) else []
+
+
+term = terminal_lines()
+check("Open in a terminal, with remote agents", term and "agy --remote-agent" in term[-1][-1],
+      str(term))
+w.backend.continue_last()
+w.pump(lambda: w.called("carry_on"), 10)
+check("Continue last conversation carries on the newest", w.called("carry_on") and
+      w.called("carry_on")[-1][0]["id"] == "ses-old-1", str(w.called("carry_on")))
+w.confirm = lambda text: True
+w.backend.sign_out()
+w.pump(lambda: w.called("sign_in_known"), 5)
+check("Sign out signs out in agy", acp("logout") and w.called("sign_in_known")[-1] == (False,))
+
+print("== Antigravity: signing in, and follow-ups")
+check("signed in", ag.sign_in_state() is True)
+scene("notsignedin")
+check("not signed in", ag.sign_in_state() is False)
+w = fresh(ag.ANTIGRAVITY)
+w.backend.start(w.folder)
+check("a window that opens signed out says so", w.pump(lambda: w.called("sign_in_known"), 5) and
+      w.called("sign_in_known")[-1] == (False,))
+w.choose = lambda title, rows, *a, **k: offered.append(rows) or "oauth-personal"
+check("Sign in offers the ways Antigravity has, the API key only when there is one",
+      ag.ANTIGRAVITY.sign_in(w) is False and [r[0] for r in offered[-1]] ==
+      ["oauth-personal", "terminal-login"], str(offered[-1]))
+check("and signs in through agy itself, in the web browser",
+      w.pump(lambda: w.called("sign_in_known")[-1:] == [(True,)], 5) and
+      acp("authenticate")[-1]["params"] == {"methodId": "oauth-personal"})
+w.choose = lambda *a, **k: "terminal-login"
+check("or in a terminal, and then looks every few seconds", ag.ANTIGRAVITY.sign_in(w) is True
+      and terminal_lines(2)[-1][-1].startswith("agy acp --login"))
+w = fresh(ag.ANTIGRAVITY)
+w.backend.start(w.folder)
+w.pump(lambda: w.called("sign_in_known"), 5)
+check("and is not running then", not w.backend.running())
+w.backend.start(w.folder)       # as the window does when a message is sent then
+w.send_and_wait("hello")
+check("a message while signed out says so", w.called("turn_done")[-1:] and
+      w.called("turn_done")[-1][1] is True, str(w.called("turn_done")))
+scene("")
+holder = [None]
+check("follow-ups are made by agy -p", ag.suggestions_for(
+    "what now", "Do this.", holder) == ["Show me the file_names", "Run the tests",
+                                        "Explain the last step"])
+args = standin("suggest")[-1]["args"]
+check("as JSON, with low effort, away from the folder", "json" in args and "low" in args and
+      standin("suggest")[-1]["cwd"] == tempfile.gettempdir(), str(standin("suggest")[-1]))
+check("and are off until switched on", ag.ANTIGRAVITY.load_settings({})["suggest"] is False
+      and ag.ANTIGRAVITY.load_settings({"suggest": True})["suggest"] is True)
+check("the files it keeps", [os.path.basename(p) for p in (ag.SETTINGS, ag.HISTORY, ag.SESSIONS)]
+      == ["antigravity.json", "antigravity-history.json", "antigravity-sessions.json"])
 
 # ---------- Claude ----------
 print("== Claude Code Window: unchanged by the move to sonaagent")

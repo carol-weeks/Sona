@@ -852,10 +852,10 @@ in
     # Claude Code (claude), OpenAI's Codex (codex) and Google's Antigravity
     # (agy). Claude Code and Codex read their replies aloud (sona-tools.nix).
     # Antigravity's graphical editor isn't usable with a screen reader, so
-    # it's the terminal version. Claude Code and Codex also have windows
-    # of Sona's own, the Claude Code Window (sona-claude) and the Codex
-    # Window (sona-codex), both in sona-tools.nix, which run these same
-    # claude and codex programs.
+    # it's the terminal version. All three also have windows of Sona's
+    # own, the Claude Code Window (sona-claude), the Codex Window
+    # (sona-codex) and the Antigravity Window (sona-antigravity), in
+    # sona-tools.nix, which run these same claude, codex and agy programs.
     gh
     claude-code
     codex

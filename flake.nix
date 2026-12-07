@@ -496,8 +496,9 @@
               # and every loop in every key (checks/studio-test.py; the
               # part with the sound engine is the "studio" check).
               python3 ${./checks/studio-test.py} --model ${self}
-              # The Claude Code Window and the Codex Window: what Codex says,
-              # against a stand-in Codex app server, turned into what is
+              # The Claude Code Window, the Codex Window and the Antigravity
+              # Window: what Codex and Antigravity say, against a stand-in
+              # Codex app server and a stand-in agy (ACP), turned into what is
               # shown, said and asked (checks/agent-windows-test.py).
               python3 ${./checks/agent-windows-test.py} ${self}
               # Play an Address: only web addresses (checks/play-address-test.py).

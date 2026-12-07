@@ -58,8 +58,9 @@ What you get
   it lists every key), Talking Maps (weather, places
   nearby, directions and weather alerts), the Talking Clock (chimes,
   alarms and timers), Postroom (email, made for screen readers), Virtual
-  Cables, the Claude Code Window and the Codex Window (the AI helpers
-  Claude Code and Codex, each in a window, see below), and Sona Assist
+  Cables, the Claude Code Window, the Codex Window and the Antigravity
+  Window (the AI helpers Claude Code, Codex and Antigravity, each in a
+  window, see below), and Sona Assist
   (help from a person, see below).
 - More programs: Brave (web browser), Evolution (email, contacts and
   calendar), Thunderbird (email), Spotify, TeamTalk 5, RS Games
@@ -563,6 +564,59 @@ codex.json in .config/sona, next to codex-history.json and
 codex-sessions.json. Conversations are kept by Codex, so one started in
 the window can be carried on in the terminal (codex resume) and the other
 way round.
+
+
+The Antigravity Window
+----------------------
+
+Antigravity is Google's AI helper for code, used with your Google
+account. In a terminal, type agy. The Antigravity Window is the same
+Antigravity in a window made like the Claude Code Window: the same two
+parts, the same keys, the same dialogs, and replies read aloud the same
+way. It is in the menu under Programming, or type sona-antigravity.
+
+Everything above for the Claude Code Window is true of the Antigravity
+Window too, with Antigravity in place of Claude. What is Antigravity's
+own:
+
+- Permission mode: Ask first (Antigravity's own choice, following your
+  permission settings), Accept edits (it changes files in the folder
+  without asking), Plan (it plans carefully and shows you the plan
+  first), Auto (it works in its sandbox by itself; not every account has
+  it yet, and the window says so if yours does not), or Full access (it
+  never asks; the window asks you first whether you mean it).
+- Reasoning effort, next to Model: how long Antigravity thinks before it
+  answers. Which efforts there are depends on the model.
+- Its own buttons, each with a key; where the Codex Window has the same
+  thing, the key is the same: Show changes (Control+Shift+D), Shorten
+  conversation (Control+Shift+K), Usage and account (Control+Shift+L),
+  Attach files (Control+Shift+A; files and pictures for your next
+  message), Reasoning effort (Control+Shift+E), Commands and skills
+  (Control+Shift+S; Antigravity's own, such as /goal, /plan, /browser
+  and /grill-me, put in the message box), Tool servers (Control+Shift+M;
+  switch on or off, add, remove), Plugins (Control+Shift+P; install,
+  switch on or off, uninstall, or bring in Claude Code's), Agent
+  (Control+Shift+G; Antigravity's own, or one of yours, from the next
+  new conversation), Sandbox (Control+Shift+B; the commands Antigravity
+  runs are held in its terminal sandbox), Workspace folders
+  (Control+Shift+O; more folders it may work in), Continue last
+  conversation (Control+Shift+C), What's new in Antigravity
+  (Control+Shift+H) and Open in a terminal (Control+Shift+Y; for what
+  only works there: remote agents and projects, /usage, /rewind, /fork).
+  Remote control and Sign out are in Commands, which lists all of them
+  with their keys, and Antigravity's slash commands after them.
+- If Antigravity is not signed in, its Sign in button offers the ways it
+  has: your Google account in your web browser (the usual one), Gemini
+  Enterprise, or a terminal with a code to paste.
+- Suggested follow-ups are off at first in this window, because
+  Antigravity keeps each request for them as a conversation of its own.
+  "Suggest follow-ups" switches them on; Resume leaves those
+  conversations out.
+
+What you chose is kept in antigravity.json in .config/sona, next to
+antigravity-history.json and antigravity-sessions.json. Conversations
+are kept by Antigravity, so one started in the window can be carried on
+in the terminal (/resume, or Open in a terminal) and the other way round.
 
 
 Sona Media Center
