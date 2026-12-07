@@ -193,6 +193,7 @@ let
       tab speech "Speech" "Linda's voice, speed and other speech settings" preferences-desktop-accessibility "Settings;DesktopSettings;"
       tab startup "Startup Programs" "Programs that start when you log in" system-run "Settings;DesktopSettings;"
       tab accounts "Accounts" "Add and change the people who use this computer" system-users "Settings;System;"
+      tab family "Family" "Sona Kids: a safe, locked, touch-friendly mode for children" applications-education "Settings;System;"
       tab recommended "Services" "Switch services such as Bluetooth, SSH and printing on and off" preferences-system "Settings;System;"
       tab bluetooth "Bluetooth" "Pair and connect headphones, speakers, keyboards and other devices" bluetooth "Settings;HardwareSettings;"
       tab braille "Braille Display" "Use a braille display over USB or Bluetooth" preferences-desktop-accessibility "Settings;HardwareSettings;"

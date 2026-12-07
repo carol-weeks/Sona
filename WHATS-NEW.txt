@@ -10,6 +10,26 @@ says.
 December 6, 2026
 ----------------
 
+- Sona Kids: a safe, locked mode for a small child. A kids account logs
+  in to a full-screen grid of big, colourful tiles, each one a program
+  you chose (Learn and Play, Draw, Stickers, Memory Match, Music). Tap a
+  tile to open that program; it fills the screen, and closing it comes
+  back to the grid. There is no way from Sona Kids to the terminal, the
+  web, the file manager or anyone else's files, and a child cannot quit
+  to the normal desktop. It is made for the touchpad and touchscreen.
+  To make one: Sona Manager, Family, "Make a new kids account" (or turn
+  Sona Kids on for an account that is already there). The child's files
+  (drawings, game progress) are kept, like any account's.
+  Leaving Sona Kids needs a grown-up: press and hold the top-left corner
+  for two seconds (or Control+Alt+Shift+Q), then type the parent's
+  password; a small window then offers the settings, the screen reader,
+  or logging out. The screen reader is off (the child can see), but a
+  parent can turn it on for a kids account (Sona Manager, Family), from
+  that window, or with Control+Alt+N at any time, so a blind parent can
+  use Sona Kids too. There is also a dedicated "Sona Kids" image that
+  boots straight into kids mode. Nothing changes for accounts you don't
+  make kids accounts.
+
 - Three programs by Carol, a Sona user, come with Sona. Find them in the
   Main Menu:
   - LifePulse Atlas (Games): live a life anywhere in the world. Start as

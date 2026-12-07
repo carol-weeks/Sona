@@ -2660,6 +2660,76 @@ def do_user_admin(name, on, log):
                        f"Made {name} {'an administrator' if on else 'not an administrator'}.")
 
 
+def kids_accounts():
+    """{name: {"kids": bool, "accessibility": bool}} from sona-users.json,
+    for the Family tab."""
+    out = {}
+    for name, info in load_json(USERS_FILE, {}).items():
+        out[name] = {"kids": bool(info.get("kids")),
+                     "accessibility": bool(info.get("accessibility"))}
+    return out
+
+
+def do_kids(name, on, log):
+    """Turn Sona Kids on or off for an account. A kids account logs in to
+    the locked, child-safe kids launcher instead of the normal desktop
+    (kids.nix). Its home folder is kept like any account's."""
+    if not any(n == name for n, *_ in people()):
+        raise RuntimeError(f"There is nobody called {name}.")
+    users = load_json(USERS_FILE, {})
+    info = dict(users.get(name, {}))
+    if bool(info.get("kids")) == on:
+        return (f"{name} is already a kids account." if on else
+                f"{name} is already not a kids account.")
+    info["kids"] = on
+    if not on:
+        info["accessibility"] = False
+    new = dict(users, **{name: info})
+    done = (f"{name} is now a Sona Kids account. The next time they log in they "
+            "get the locked kids launcher." if on else
+            f"{name} is a normal account again. The next time they log in they "
+            "get the usual desktop.")
+    return json_change(USERS_FILE, new, log, done)
+
+
+def do_kids_reader(name, on, log):
+    """Turn the screen reader on or off for a kids account, so a blind
+    parent can use Sona Kids too. Off by default."""
+    users = load_json(USERS_FILE, {})
+    info = dict(users.get(name, {}))
+    if not info.get("kids"):
+        raise RuntimeError(f"{name} is not a kids account. Make it one first.")
+    if bool(info.get("accessibility")) == on:
+        return (f"The screen reader is already on for {name}." if on else
+                f"The screen reader is already off for {name}.")
+    info["accessibility"] = on
+    new = dict(users, **{name: info})
+    done = (f"The screen reader will start in {name}'s kids session." if on else
+            f"The screen reader will not start in {name}'s kids session.")
+    return json_change(USERS_FILE, new, log, done)
+
+
+def do_kids_add(name, full, password, accessibility, log):
+    """Make a new account that logs in to Sona Kids, in one step."""
+    import re
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", name):
+        raise RuntimeError("A user name has to start with a small letter and have only "
+                           "small letters, numbers, - and _.")
+    if any(n == name for n, *_ in people()):
+        raise RuntimeError(f"There is already someone called {name}.")
+    if login_change_waiting():
+        raise RuntimeError("A change to how this computer logs in is waiting for a "
+                           "restart. Restart the computer first, then add the child.")
+    users = load_json(USERS_FILE, {})
+    new = dict(users)
+    new[name] = {"new": True, "description": full, "admin": False,
+                 "kids": True, "accessibility": accessibility}
+    result = json_change(USERS_FILE, new, log,
+                         f"Added {full} ({name}) as a Sona Kids account.")
+    set_password(name, password)
+    return result + " They can log in to Sona Kids now."
+
+
 ADMIN_PASSWORD = "security.sudo.wheelNeedsPassword"
 
 
@@ -7368,6 +7438,41 @@ def cli(argv):
                 result_out(do_admin_password(args[0] == "on", log))
             else:
                 result_out(do_autologin(None if args[0] == "off" else args[0], log))
+        elif cmd == "kids":
+            sub = args[0] if args else "list"
+            if sub == "list":
+                state = kids_accounts()
+                any_kid = False
+                for name, full, _admin, _added in people():
+                    info = state.get(name, {})
+                    if info.get("kids"):
+                        any_kid = True
+                        reader = " (screen reader on)" if info.get("accessibility") else ""
+                        print(f"{full} ({name}): Sona Kids account{reader}")
+                if not any_kid:
+                    print("No kids accounts yet. To make one: "
+                          "sona kids add USERNAME \"FULL NAME\" [reader], then a password; "
+                          "or: sona kids on USERNAME for an account that is already there.")
+            elif sub in ("on", "off") and len(args) == 2:
+                code = as_root(argv)
+                if code is not None:
+                    return code
+                result_out(do_kids(args[1], sub == "on", log))
+            elif sub == "reader" and len(args) == 3 and args[2] in ("on", "off"):
+                code = as_root(argv)
+                if code is not None:
+                    return code
+                result_out(do_kids_reader(args[1], args[2] == "on", log))
+            elif sub == "add" and len(args) in (3, 4):
+                code = as_root(argv)
+                if code is not None:
+                    return code
+                reader = len(args) == 4 and args[3] == "reader"
+                result_out(do_kids_add(args[1], args[2], read_password(), reader, log))
+            else:
+                print("sona kids list | add USERNAME \"FULL NAME\" [reader] | "
+                      "on USERNAME | off USERNAME | reader USERNAME on (or off)")
+                return 2
         elif cmd == "restore-system":
             code = as_root(argv)
             if code is not None:
@@ -8083,6 +8188,32 @@ def run_gui(update=False, tab=None):
             page.pack_start(pbox, False, False, 0)
             self.add_tab(page, "Acco_unts", stops, "accounts")
 
+            # Family category: Sona Kids, a locked, safe mode for children.
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            page.pack_start(Gtk.Label(
+                xalign=0, wrap=True,
+                label="A kids account logs in to Sona Kids: a locked, full-screen "
+                      "grid of big colourful tiles, each one a program a child may "
+                      "use. There is no way from there to the terminal, the web, "
+                      "files or another person's account. Its home folder is kept, "
+                      "like any account, so drawings and game progress last. "
+                      "Leaving Sona Kids needs a grown-up's password."), False, False, 4)
+            self.family = self.make_list("Accounts", None, "Nobody found.")
+            page.pack_start(self.titled("Accounts and their mode", self.family), True, True, 0)
+            fbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            fstops = [self.family]
+            for label, cb in (("Make a new _kids account...", self.kids_add),
+                              ("_Turn Sona Kids on or off for the selected account",
+                               self.kids_toggle),
+                              ("Screen _reader in Sona Kids on or off (for a blind parent)",
+                               self.kids_reader_toggle)):
+                b = Gtk.Button.new_with_label(nm(label))
+                b.connect("clicked", lambda w, f=cb: f())
+                fbox.pack_start(b, False, False, 0)
+                fstops.append(b)
+            page.pack_start(fbox, False, False, 0)
+            self.add_tab(page, "_Family", fstops, "family")
+
             # System category: computer name, time zone, language, keyboard.
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             hint = Gtk.Label(xalign=0, label="The Change the selected setting button, or "
@@ -8232,6 +8363,7 @@ def run_gui(update=False, tab=None):
             self.refresh_services()
             self.refill_all()
             self.refresh_people()
+            self.refresh_family()
             self.refresh_system()
             self.refill_settings()
             self.refresh_summary()
@@ -9650,6 +9782,96 @@ def run_gui(update=False, tab=None):
                         "home folder and files stay on the computer."):
                 self.work(f"Removing {name}. You may be asked for your password.",
                           self.as_root(["user-remove", name]), self.after_people)
+
+        # ----- the Family category: Sona Kids -----
+        def refresh_family(self):
+            state = kids_accounts()
+            keep = self.selected(self.family)
+            rows = []
+            for name, full, _admin, _added in people():
+                info = state.get(name, {})
+                if info.get("kids"):
+                    reader = ", screen reader on" if info.get("accessibility") else \
+                        ", screen reader off"
+                    words = f"{full} ({name}): Sona Kids account{reader}"
+                else:
+                    words = f"{full} ({name}): normal account"
+                rows.append((name, words))
+            self.fill(self.family, rows)
+            self.reselect(self.family, keep)
+
+        def after_family(self, result, error):
+            self.refresh_family()
+            self.refresh_people()
+            self.tell(result, error)
+
+        def kids_person(self):
+            name = self.selected(self.family)
+            if not name:
+                self.say("Pick an account in the list first.")
+            return name
+
+        def kids_add(self):
+            if not self.free() or not self.need_installed():
+                return
+            import re
+
+            def check(v):
+                if not v[0].strip():
+                    return "Type the child's name."
+                if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", v[1]):
+                    return ("The user name has to start with a small letter, and have "
+                            "only small letters, numbers, - and _.")
+                if not v[2]:
+                    return "Type a password."
+                if v[2] != v[3]:
+                    return "The two passwords are different. Type them again."
+                return None
+            v = self.form("Make a new kids account", [
+                ("The child's _name:", "text", ""),
+                ("_User name (small letters, for logging in):", "text", ""),
+                ("_Password:", "password", ""),
+                ("Password a_gain:", "password", ""),
+                ("Start the screen _reader (for a blind parent)", "check", False),
+            ], "_Add", check)
+            if not v:
+                return
+            self.work(f"Adding {v[0]} as a Sona Kids account. You may be asked for your "
+                      "password.",
+                      self.as_root(["kids", "add", v[1], v[0].strip(),
+                                    "reader" if v[4] else "noreader"], v[2] + "\n"),
+                      self.after_family)
+
+        def kids_toggle(self):
+            name = self.kids_person()
+            if not name or not self.free() or not self.need_installed():
+                return
+            is_kid = kids_accounts().get(name, {}).get("kids")
+            text = (f"Turn Sona Kids off for {name}? The next time they log in they get "
+                    "the usual desktop. Their files stay." if is_kid else
+                    f"Turn Sona Kids on for {name}? The next time they log in they get "
+                    "the locked kids launcher instead of the usual desktop.")
+            if self.ask(text):
+                self.work("Changing it. You may be asked for your password.",
+                          self.as_root(["kids", "off" if is_kid else "on", name]),
+                          self.after_family)
+
+        def kids_reader_toggle(self):
+            name = self.kids_person()
+            if not name or not self.free() or not self.need_installed():
+                return
+            info = kids_accounts().get(name, {})
+            if not info.get("kids"):
+                self.say(f"{name} is not a kids account. Make it one first.")
+                return
+            on = info.get("accessibility")
+            text = (f"Turn the screen reader off in {name}'s kids session?" if on else
+                    f"Turn the screen reader on in {name}'s kids session, so a blind "
+                    "parent can use Sona Kids too?")
+            if self.ask(text):
+                self.work("Changing it. You may be asked for your password.",
+                          self.as_root(["kids", "reader", name, "off" if on else "on"]),
+                          self.after_family)
 
         # ----- the System category and the Settings category -----
         def refresh_system(self):

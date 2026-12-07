@@ -82,6 +82,48 @@ What you get
   beep on).
 
 
+Sona Kids
+---------
+
+Sona Kids is a safe, locked mode for a small, sighted child. A kids
+account logs in to a full-screen grid of big, colourful tiles instead of
+the normal desktop. Each tile opens one program you chose, full-screen;
+closing the program comes back to the grid. There is no way from Sona Kids
+to the terminal, a web browser, the file manager or anyone else's files,
+and the child cannot quit to the normal desktop. It is made for the
+touchpad and touchscreen.
+
+The tiles Sona ships with are Learn and Play (GCompris), Draw (Tux Paint),
+Stickers (KTuberling), Memory Match (Carol's Purple Place) and Music (a
+simple offline player for songs in the child's Music folder). The list is
+a plain file a parent can edit: the child's own
+~/.config/sona/kids-tiles.json, or /etc/sona/kids.json for the whole
+computer. Each tile is a label, a command, and an icon and colour.
+
+To make a kids account: Sona Manager, Family, "Make a new kids account".
+Or, for an account that already exists, select it there and "Turn Sona
+Kids on". The child's files (drawings, game progress) are kept, like any
+account's. In a terminal:
+
+  sona kids add conner "Conner" then a password
+  sona kids on USERNAME        (or off)
+  sona kids list
+
+Leaving Sona Kids needs a grown-up: press and hold the top-left corner for
+two seconds (or Control+Alt+Shift+Q), then type the parent's password. A
+small window then offers the settings (Sona Manager), the screen reader,
+or logging out.
+
+The screen reader is off in Sona Kids, because the child can see. A parent
+can turn it on for a kids account (Sona Manager, Family, "Screen reader in
+Sona Kids on or off"; in a terminal, sona kids reader USERNAME on), from
+the grown-up window, or with Control+Alt+N at any time, so a blind parent
+can use Sona Kids too.
+
+There is also a dedicated "Sona Kids" image that boots straight into kids
+mode. Build it in the Sona folder with: nix build .#sona-kids-iso
+
+
 Keys worth knowing
 ------------------
 

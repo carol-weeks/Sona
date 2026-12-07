@@ -38,6 +38,7 @@ Programs talk to it the way they talked to MATE's and GNOME's session
 (org.gnome.SessionManager on the session bus), so they need no changes.
 """
 
+import getpass
 import os
 import shlex
 import shutil
@@ -432,7 +433,52 @@ class Session:
             time.sleep(0.1)
         log("The window manager did not report in. Carrying on.")
 
+    def who(self):
+        return self.env.get("USER") or os.environ.get("USER") or getpass.getuser()
+
+    def kid_session(self):
+        """Whether the person logging in is a Sona Kids account (kids.nix
+        writes the list). Such an account gets the locked kids launcher
+        instead of the whole desktop."""
+        try:
+            with open("/etc/sona/kids-users") as f:
+                kids = set(f.read().split())
+        except OSError:
+            return False
+        return self.who() in kids
+
+    def kid_wants_reader(self):
+        """Whether this kids account starts the screen reader (so a blind
+        parent can use Sona Kids too). Off unless a parent turned it on."""
+        try:
+            with open("/etc/sona/kids-reader-users") as f:
+                return self.who() in set(f.read().split())
+        except OSError:
+            return False
+
+    def bring_up_kids(self):
+        """A locked, child-safe session: the window manager, a short safe
+        set of keys, Sona Kids itself, and the screen reader only if a
+        parent turned it on. None of the normal desktop (no menu, no Run
+        window, no file manager, no autostart programs) is started."""
+        self.add("the window manager", ["metacity"], restart=True)
+        self.window_manager_ready()
+        # The look, keyboard, mouse, touchpad and power still apply.
+        self.add("settings", ["sona-settings", "daemon"], restart=True)
+        kids_keys = "/etc/sona/kids-keys"
+        if os.path.isfile(kids_keys):
+            self.add("the keys", ["sxhkd", "-c", kids_keys], restart=True)
+        if self.kid_wants_reader():
+            self.add("the screen reader", ["sona-reader", "start"])
+        self.add("Sona Kids", ["sona-kids"], restart=True)
+        self.running = True
+        self.emit("SessionRunning", None)
+        log(f"Sona Kids is up for {self.who()}: {len(self.parts)} programs started.")
+        return False
+
     def bring_up(self):
+        if self.kid_session():
+            return self.bring_up_kids()
         entries = startup_entries(self.path_dirs)
         early = [(n, e) for n, e in entries if phase_of(e) == "early"]
         early.sort(key=lambda item: early_rank(item[1]))
