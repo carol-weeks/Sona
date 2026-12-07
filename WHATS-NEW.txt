@@ -10,6 +10,16 @@ says.
 December 7, 2026
 ----------------
 
+- The Codex Window: OpenAI's Codex, the AI helper for code, in a window
+  made like the Claude Code Window, with the same keys, the same
+  dialogs, and replies read aloud the same way. It is in the menu under
+  Programming, or type sona-codex. It uses your ChatGPT account. Codex's
+  own things each have a button and a key: a code review, the changes
+  Codex made, your usage limits, attaching files and pictures, web
+  search, skills, tool servers, reasoning effort, fast mode, and more.
+  F1 in the window reads them all. The Claude Code Window works exactly
+  as before.
+
 - Sona Studio can have about 8,000 recorded loops: real drums, bass,
   keys, guitar, synths, pads, vocals and other sounds, made by people
   and shared on Freesound. In Loop kinds, press Enter on "Get the loop
