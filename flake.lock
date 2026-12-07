@@ -3,11 +3,11 @@
     "github-notifier": {
       "flake": false,
       "locked": {
-        "lastModified": 1796442896,
-        "narHash": "sha256-g0zh+L0xsjJ8L9vacTK1nn3BhLthk6WM14rOP6QBX8Q=",
+        "lastModified": 1796587624,
+        "narHash": "sha256-GxU/KPAMRU24UrSm0KV1c2f+0fxQEpBO0ggpvqF7gz8=",
         "owner": "chasecichorz",
         "repo": "github-notifier",
-        "rev": "e5831067a790f66a738a71e86067b59c6a483ac8",
+        "rev": "856f70396dac371251d8a5e2f12734ad3187072c",
         "type": "github"
       },
       "original": {
@@ -142,11 +142,11 @@
     "open-road-trucker": {
       "flake": false,
       "locked": {
-        "lastModified": 1796550487,
-        "narHash": "sha256-oNmwgLWjlTLIs1W+hHgCnSOMzCu5AFmHSlv/SWz9Rco=",
+        "lastModified": 1796585646,
+        "narHash": "sha256-mELp8QVftEZ1ukdgO/C0nRDZsCSutrwB+Ri0J7Rhkas=",
         "owner": "jhdrummer3",
         "repo": "open-road-trucker",
-        "rev": "61a8b673e883a0b1c6d8c0dcd8548d015f2dba1a",
+        "rev": "f9daef68e0e7cc163f6d4befef4d342f1fa753de",
         "type": "github"
       },
       "original": {
