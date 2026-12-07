@@ -161,6 +161,17 @@ def tool_words(name, given):
     return f"using the tool {name}"
 
 
+def answered_words(answers):
+    """What you answered Claude's questions, said back: "You answered
+    Claude's question: Which colour? Blue." (one), or each question and
+    answer in turn (several)."""
+    pairs = [(" ".join(str(q).split()), " ".join(str(a).split())) for q, a in answers.items()]
+    head = "You answered Claude's question" + ("s" if len(pairs) != 1 else "") + ": "
+    return head + " ".join(f"{q.rstrip()}{'' if q.rstrip().endswith(('?', '.', ':')) else ':'} "
+                           f"{a}{'' if a.endswith(('.', '!', '?')) else '.'}"
+                           for q, a in pairs)
+
+
 def request_words(request):
     """A permission request in words: (what Claude wants, the details)."""
     name = str(request.get("tool_name") or "a tool")
@@ -840,6 +851,14 @@ class ClaudeBackend(Backend):
             self.ask_permission(number, request, head, details, "_Allow", "_Deny",
                                 "Deny and say wh_y...", "Claude asks for permission")
 
+    def told(self, words):
+        """What you answered in one of Claude's dialogs (its questions, a
+        permission, its plan): a line in the conversation, so it can be
+        read back later, and said like "Message sent", as an alert, so a
+        reply being read is cut in on and then carries on."""
+        self.ui.entry(words + "\n")
+        self.ui.say_sent("", words)
+
     def ask_permission(self, number, request, head, details, yes, no, other, title):
         ui = self.ui
         suggestions = [s for s in request.get("permission_suggestions") or []
@@ -861,6 +880,8 @@ class ClaudeBackend(Backend):
             if claude is not self.claude:
                 return
             if rule:
+                self.told(f"You allowed it, and commands starting with {rule} from now "
+                          f"on: {head}")
                 # Kept where Claude Code itself would have kept it.
                 where = next((s.get("destination") for s in suggestions
                               if s.get("destination") in WHERE), "localSettings")
@@ -872,11 +893,14 @@ class ClaudeBackend(Backend):
                                                       "ruleContent": rule + ":*"}]}]})
                 return
             # Cancelled: the same question again.
+        plan = request.get("tool_name") == "ExitPlanMode"
         if answer == 1:
             claude.answer(number, {"behavior": "allow", "updatedInput": given})
+            self.told("You approved Claude's plan." if plan else f"You allowed it: {head}")
         elif answer == 2:
             claude.answer(number, {"behavior": "allow", "updatedInput": given,
                                    "updatedPermissions": suggestions})
+            self.told(f"You allowed it, from now on without asking: {head}")
         else:
             why = ""
             if answer == 4:
@@ -886,6 +910,10 @@ class ClaudeBackend(Backend):
             claude.answer(number, {"behavior": "deny", "message":
                                    "The user said no to this." + (
                                        " They say: " + why if why else "")})
+            if plan:
+                self.told("You kept Claude planning." + (f" You said: {why}" if why else ""))
+            else:
+                self.told(f"You said no: {head}" + (f" You said: {why}" if why else ""))
 
     def ask_questions(self, number, given):
         """Claude's own questions with choices (its AskUserQuestion),
@@ -906,10 +934,12 @@ class ClaudeBackend(Backend):
             if got is None:
                 claude.answer(number, {"behavior": "deny", "message":
                                        "The user closed the question without answering."})
+                self.told("You closed Claude's question without answering.")
                 return
             answers[str(q.get("question", ""))] = got
         claude.answer(number, {"behavior": "allow", "updatedInput": {
             "questions": given["questions"], "answers": answers}})
+        self.told(answered_words(answers))
 
 
 class ClaudeAgent(Agent):
@@ -949,7 +979,10 @@ class ClaudeAgent(Agent):
         "root@example.net\". Deny refuses, and Claude carries on another way or asks you. "
         "Deny and say why lets you tell Claude what to do instead.\n"
         "A question from Claude comes as a dialog with the choices. A plan comes as a "
-        "dialog to approve it or keep planning.")
+        "dialog to approve it or keep planning.\n"
+        "After each of these dialogs, what you answered is said, and written in the "
+        "conversation, so you can read it back: \"You answered Claude's question: ...\", "
+        "\"You allowed it: ...\", \"You said no: ...\", \"You approved Claude's plan.\"")
     help_buttons = (
         "Send, and Stop.\n"
         "New conversation starts afresh. The one you leave is kept.\n"

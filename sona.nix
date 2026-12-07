@@ -20,9 +20,28 @@ let
   textLogin = config.sona.textConsoleLogin && !config.services.displayManager.autoLogin.enable;
 
   # The packages NixOS doesn't have, built from the recipe files next to
-  # this one. Wine Access is built against the same Wine you run, below.
+  # this one, and the Wine Sona uses.
   wine = pkgs.wineWow64Packages.unstable;
-  wine-access = pkgs.callPackage ./wine-access.nix { inherit wine; };
+  # Wine's Mono (its stand-in for Microsoft .NET) and Gecko (its web
+  # engine), in the versions this Wine asks for. Without them Wine opens
+  # an "install Mono" window in every new Windows folder, and Sona
+  # Manager's game setup waited behind it until it gave up. The files and
+  # their versions come from NixOS's own Wine recipe, so they follow every
+  # Wine update by themselves.
+  wineSources = (import "${pkgs.path}/pkgs/applications/emulators/wine/sources.nix" {
+    inherit pkgs;
+  }).unstable;
+  wine-addons =
+    assert lib.assertMsg (wineSources.version == wine.version)
+      "Wine ${wine.version} and its Mono and Gecko recipe (${wineSources.version}) differ.";
+    pkgs.linkFarm "sona-wine-addons" (map (f: {
+      name = "${f.dir}/${baseNameOf f.file.url}";
+      path = f.file;
+    }) [
+      { dir = "mono"; file = wineSources.mono; }
+      { dir = "gecko"; file = wineSources.gecko32; }
+      { dir = "gecko"; file = wineSources.gecko64; }
+    ]);
   virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
   teamtalk = pkgs.callPackage ./teamtalk.nix { };
   rsgames = pkgs.callPackage ./rsgames.nix { };
@@ -272,7 +291,7 @@ let
   wine-open = pkgs.makeDesktopItem {
     name = "sona-wine";
     desktopName = "Wine (Windows program)";
-    comment = "Run a Windows program; Linda reads it through Wine Access";
+    comment = "Run a Windows program; Linda reads it";
     exec = "wine start /unix %f";
     icon = "wine";
     noDisplay = true;
@@ -688,11 +707,13 @@ in
   # system, run on NixOS anyway.
   programs.nix-ld.enable = true;
 
-  # ===== Wine and Wine Access =====
+  # ===== Wine =====
 
-  # Linda's Wine Access add-on looks for the helper in
-  # /run/current-system/sw/libexec. NixOS doesn't put libexec folders there
-  # unless asked, so this asks.
+  # Linda reads Windows programs in Wine by itself (its own Wine bridge,
+  # since December 2026), so Wine Access is no longer part of Sona.
+
+  # Programs' helper folders in /run/current-system/sw/libexec. Added for
+  # Wine Access once; kept, as other programs' helpers are found there now.
   environment.pathsToLink = [ "/libexec" ];
 
   # ===== Virtual Cables =====
@@ -718,7 +739,6 @@ in
     rhvoice-english
     fenrir
     barnard
-    wine-access
     virtual-cables
     postroom-mail
     sona-media-center-app
@@ -740,12 +760,14 @@ in
   ];
 
   environment.systemPackages = [
+    # "How Sona works underneath" (HOW-SONA-WORKS.txt), for the curious:
+    # /run/current-system/sw/share/doc/sona/how-sona-works.txt
+    (pkgs.writeTextDir "share/doc/sona/how-sona-works.txt" (builtins.readFile ./HOW-SONA-WORKS.txt))
     # Linda, from its own flake.
     linda.packages.x86_64-linux.default
-    # Wine, winetricks and Wine Access.
+    # Wine and winetricks.
     wine
     pkgs.winetricks
-    wine-access
     # Virtual Cables.
     virtual-cables
     # TeamTalk 5, from BearWare's official Linux download (teamtalk.nix).
@@ -893,6 +915,14 @@ in
   });
   systemd.tmpfiles.rules = lib.mkMerge [
     (lib.mkIf on.vmware [ "d /var/lib/sona/vmware-tools 0755 root root -" ])
+    # Wine looks for its Mono and Gecko installers in /usr/share/wine, so a
+    # new Windows folder gets them at once, with no download and no window
+    # to answer. One link per folder, so an update replaces both.
+    [
+      "d /usr/share/wine 0755 root root -"
+      "L+ /usr/share/wine/mono - - - - ${wine-addons}/mono"
+      "L+ /usr/share/wine/gecko - - - - ${wine-addons}/gecko"
+    ]
     # The Claude desktop app is no longer part of Sona (December 2026: it
     # was unstable). While it was, Sona made /opt/claude-desktop with two
     # links into the app, because the app wrote that location into its

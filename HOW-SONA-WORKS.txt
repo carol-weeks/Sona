@@ -1,0 +1,184 @@
+How Sona works underneath
+Written December 7, 2026. Also on the web at
+https://sona-linux.sourceforge.io/how-sona-works.html
+
+Short answer
+
+There are two kinds of thing in Sona.
+
+1. Anything that changes the system (programs, services, settings, accounts,
+   updates) wraps NixOS. Sona Manager never installs or changes anything
+   itself. It writes your choice into a small file in /etc/nixos and then
+   asks NixOS to build a new system from it, with nixos-rebuild. So
+   everything stays real NixOS: undo by picking an older version at start
+   up, and it is all written down in files.
+
+2. Anything you use day to day (the desktop, the Main Menu, the session,
+   notifications, the AI windows, Media Center, Studio, Talking Maps, the
+   clock) is Sona's own program. These don't wrap NixOS. They are ordinary
+   Linux programs, mostly Python with GTK 3, built for the screen reader.
+   NixOS only installs them.
+
+Everything is current. Sona doesn't keep its own copies of programs. It
+follows NixOS's newest release (26.11) and Home Manager for the same
+release, and Linda, Postroom and the rest come straight from their own
+repositories. A daily job on GitHub moves all of them forward and checks
+that Sona still builds and talks before it does.
+
+
+Part 1: how a Sona computer is put together
+
+Your computer's whole setup starts at /etc/nixos/flake.nix. It is very
+short. It says:
+
+  - get Sona from github:chasecichorz/Sona
+  - build "a Sona system" from it (sona.lib.sonaSystem)
+  - add this computer's own files: configuration.nix and
+    hardware-configuration.nix, written by the installer (accounts, disks,
+    language). Anything you add by hand goes in configuration.nix or a
+    file of your own named there.
+
+Sona itself is a NixOS "flake": a set of NixOS modules (sona.nix,
+sona-desktop.nix, reader.nix, braille.nix and so on) plus Sona's own
+programs. NixOS reads all of it and makes one finished system. Nothing is
+installed by hand.
+
+The exact version of everything (NixOS, Linda, Sona) is pinned in
+/etc/nixos/flake.lock. That is why two Sona computers on the same lock are
+exactly the same.
+
+To see it for yourself:
+  cat /etc/nixos/flake.nix
+  nixos-rebuild list-generations      (every version you can go back to)
+
+
+Part 2: Sona Manager, a front end on NixOS
+
+Sona Manager (the program "sona", sona-tools/sona in Sona's
+source, a large Python program) is the big wrapper. Each tab writes a plain JSON file in
+/etc/nixos:
+
+  sona-apps.json           programs you added, a list of names like
+                           ["vlc", "audacity"]
+  sona-services.json       Sona's own services switched on or off
+  sona-extra-services.json NixOS services from the All Services tab, like
+                           ["services.jellyfin"]
+  sona-settings.json       NixOS options changed in the System and Settings
+                           tabs, each one an option path and a value
+  sona-users.json          people from the Accounts tab
+  sona-hardware.json       hardware fixes, like the NVIDIA choice
+
+Sona's NixOS modules read those files at build time (sona-extra.nix and
+sona-tools.nix) and turn them into real NixOS options. Example: putting
+"services.jellyfin" in sona-extra-services.json becomes
+services.jellyfin.enable = true, exactly as if it were typed into
+configuration.nix.
+
+Then Sona Manager runs:
+  nixos-rebuild switch --flake /etc/nixos#sona
+and reads its output aloud as progress. If the build fails, Sona Manager
+puts the file back the way it was, so a broken choice never stays behind.
+
+Other things Sona Manager does by calling NixOS's own tools:
+  - Searching and adding programs: asks nixpkgs, for example
+      nix eval --raw nixpkgs#vlc.name
+  - Showing a setting's current value: asks the finished configuration,
+      nix eval --json (getFlake /etc/nixos).nixosConfigurations.sona.config...
+  - Update everything: nix flake update in /etc/nixos (new Sona, NixOS and
+    Linda), then nixos-rebuild. Before that it shows WHATS-NEW.txt from the
+    new Sona, read with nix flake prefetch.
+  - Failed services: systemctl list-units --failed.
+  - Cleaning: NixOS's own garbage collection of old versions.
+
+So the "manager" adds no system of its own. It is a talking, accessible
+way to edit NixOS's configuration and run NixOS's tools. Anyone can do the
+same by hand, and Sona Manager will see it.
+
+
+Part 3: settings for you, as opposed to the whole computer
+
+Per-person settings (Linda's voice, sound pack, keys, the look) use Home
+Manager, the standard NixOS tool for home folders (home.nix in Sona). It is
+built together with the system in the same nixos-rebuild.
+
+Settings that change while you work (the theme, the keyboard repeat, mouse
+speed, the screen lock time) are not rebuilds. Sona keeps them in its own
+dconf schema, org.sona.desktop (the same names and values MATE had). The
+program sona-settings applies them live: xsettingsd for the look, xset and
+the X keyboard for repeat and screen blanking, Metacity's settings for
+window themes. You can read them yourself with:
+  gsettings list-recursively org.sona.desktop
+
+
+Part 4: the desktop and the Main Menu, Sona's own
+
+Since December 5 there is no MATE. The desktop is made of small standard
+parts, plus Sona's own programs to join them:
+
+  Metacity        the window manager (moves and draws windows)
+  sxhkd           the global keys, read from /etc/sona/keys
+  xsettingsd      hands the look to every program
+  Thunar, Xed, Xreader, Xviewer, Xarchiver   files, text, PDFs, pictures,
+                  archives
+  sona-session    starts and looks after all of the above; also the shut
+                  down, restart, log out and sleep window
+  sona-settings   applies your settings (Part 3)
+  sona-desktop    the Desktop as a list, the Run window, USB drives
+  sona-notify     notifications, said aloud and kept
+
+The Main Menu (sona-menu) is Sona's own too, but what it lists isn't made
+up by Sona. It reads the standard .desktop files every Linux program
+installs, the same ones any desktop uses (in
+/run/current-system/sw/share/applications and
+~/.local/share/applications). Each file's categories decide the group
+(Internet, Office, Games ...). So a program added in Sona Manager, or by
+hand, shows up in the menu by itself, with no list kept anywhere. Only the
+Settings, Run, Help and Shut Down entries are Sona's own.
+
+To see what the menu sees:
+  sona-menu --tree       the classic menu, printed
+  sona-menu --list vlc   what search finds for "vlc"
+
+
+Part 5: the programs
+
+These are written for Sona from scratch, because no accessible one
+existed: Sona Media Center, Sona Studio, Talking Maps, the Talking Clock,
+Virtual Cables, Sona Assist, the Wi-Fi tool, the sound card chooser, and
+the Claude Code, Codex and Antigravity windows.
+
+Each one is an ordinary program. Most are Python with GTK 3, because GTK
+works well with Linda through the accessibility bus. Where they need a
+program from the wider Linux world, they drive it instead of copying it:
+  - Media Center uses mpv, yt-dlp and streaming services' own interfaces.
+  - Studio uses Tracktion Engine and Surge XT.
+  - The AI windows run the real claude, codex and agy programs, with your
+    own sign-in and settings.
+
+So these wrap programs, not NixOS. NixOS just installs them and keeps them
+up to date like everything else.
+
+
+Part 6: how updates stay current
+
+- Your computer follows Sona's main branch on GitHub. "Update everything"
+  in Sona Manager moves /etc/nixos/flake.lock to the newest Sona, which
+  carries the newest NixOS 26.11, Linda and the rest.
+- On GitHub, a job runs every day (refresh-versions). It moves NixOS,
+  Linda, Postroom, the games and so on forward, builds a whole Sona, starts
+  it in a virtual machine, checks that it reaches the desktop and talks,
+  and only then puts the newer versions on main.
+- Ready-built parts of Sona's own programs come from Sona's own store
+  (paralleledition.xyz/sona-cache), so an update doesn't have to
+  build them on your computer. Everything else comes ready-built from
+  NixOS's own server, cache.nixos.org.
+- An update never takes away a choice you made. Your JSON files and
+  settings stay; only Sona's own defaults change.
+
+
+In one sentence
+
+The system side of Sona is NixOS with a talking front end that writes
+NixOS's own files and runs NixOS's own tools; the parts you use and hear
+are Sona's own programs, and NixOS just installs them and keeps them
+current.

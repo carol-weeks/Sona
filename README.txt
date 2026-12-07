@@ -69,8 +69,8 @@ What you get
   programs by Carol (LifePulse Atlas, a life simulation game, and
   Purple Desserts, three games for all ages, both under Games; Story Shelf,
   to write, read aloud and publish stories, poems and novels, under
-  Office; see carol/README.txt), VLC, Wine with Wine
-  Access (so Windows programs talk with Linda), Steam, VMware
+  Office; see carol/README.txt), VLC, Wine (Windows
+  programs talk with Linda), Steam, VMware
   Workstation, Syncthing, the Terminator terminal, the Onboard on-screen
   keyboard, the AI coding helpers Claude Code and Codex for the terminal,
   which read their replies aloud, and many command line tools (git,
@@ -1212,3 +1212,12 @@ Good to know
   the two before it are kept, so the boot menu has those three. Other old
   versions, such as per-person installs and desktop settings, are deleted
   after 30 days.
+
+How Sona works underneath
+-------------------------
+
+For the technically curious: what in Sona is NixOS and what is Sona's
+own, how Sona Manager's choices become NixOS settings, how the Main Menu
+finds programs, and how updates stay current. It is in HOW-SONA-WORKS.txt
+(on a Sona computer: /run/current-system/sw/share/doc/sona/how-sona-works.txt)
+and on the website: https://sona-linux.sourceforge.io/how-sona-works.html

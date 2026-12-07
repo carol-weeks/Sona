@@ -10,6 +10,15 @@ says.
 December 7, 2026
 ----------------
 
+- New: "How Sona works underneath", a plain-English explanation of what
+  in Sona is NixOS and what is Sona's own: how Sona Manager's choices
+  become NixOS settings, how the Main Menu finds programs, and how
+  updates stay current. It is on the website,
+  https://sona-linux.sourceforge.io/how-sona-works.html , and on every
+  Sona computer in
+  /run/current-system/sw/share/doc/sona/how-sona-works.txt
+  Nothing changes on your computer except that one file being added.
+
 - The Antigravity Window: Google's Antigravity, the AI helper for code,
   in a window made like the Claude Code Window and the Codex Window,
   with the same keys, the same dialogs, and replies read aloud the same
@@ -67,6 +76,17 @@ December 6, 2026
   boots straight into kids mode. Nothing changes for accounts you don't
   make kids accounts.
 
+- Wine Access is no longer part of Sona. Linda now reads Windows
+  programs and audio games in Wine by itself, so it was no longer used.
+  Nothing changes for your games: they keep talking through Linda.
+
+- Setting up a Windows audio game no longer gets stuck. Wine used to open
+  a window asking to download Mono in every new game's Windows folder,
+  and the game setup waited behind it for ten minutes and then gave up.
+  Sona now comes with Mono and Gecko, the parts Wine wanted to download,
+  in the versions your Wine needs, so a new game is set up in about a
+  minute with no question.
+
 - GitHub Notifier counts everything unread, tells you when your pull
   requests are merged, and in other people's repositories tells only
   about your own pull requests. Notifications name the program properly.
@@ -83,9 +103,16 @@ December 6, 2026
 
 - The TeamTalk Bot in Sona Media Center plays podcasts, Spotify and
   AudioVault into the channel too. Podcasts need nothing: send the bot pc
-  and a few words. For Spotify (Premium) and AudioVault, press Connect
-  Spotify or Connect AudioVault on the TeamTalk Bot page; the sign-in page
-  opens in your web browser, and for Spotify the code to type is said.
+  and a few words. For Spotify (Premium) and AudioVault, choose the
+  account on the TeamTalk Bot page and press Connect this account; the
+  sign-in page opens in your web browser, and for Spotify the code to
+  type is said.
+
+- In the Claude Code Window, after you answer one of Claude's dialogs,
+  what you answered is said and written in the conversation: "You
+  answered Claude's question: Which colour? Blue.", "You allowed it:
+  ...", "You said no: ...", "You approved Claude's plan." So you can tell
+  your answer went, and read back later what you chose.
 
 - Sona Studio is new: an early first version of Sona's own music
   program, to try and to say what you think. It makes songs from loops
