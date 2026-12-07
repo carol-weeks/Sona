@@ -191,6 +191,14 @@ let
   # audiobooks and CDs. Its code lives in Sona, in the sona-media-center
   # folder; package.nix there says how it is built.
   sona-media-center-app = pkgs.callPackage ./sona-media-center/package.nix { };
+  # The TeamTalk bot that Media Center's TeamTalk Bot page runs: StreamerBot
+  # (by kcrpine), made to run on a Sona computer (the teamtalk-bot folder),
+  # with BearWare's TeamTalk SDK, which each computer fetches from
+  # bearware.dk itself (teamtalk-sdk.nix). Media Center finds it on the
+  # PATH, so Media Center itself stays in the ready-built store and these
+  # never are.
+  teamtalk-sdk = pkgs.callPackage ./teamtalk-sdk.nix { };
+  sona-teamtalk-bot = pkgs.callPackage ./teamtalk-bot/package.nix { inherit teamtalk-sdk; };
   # Talking Maps: weather, maps, places nearby, directions and alerts. Its
   # code lives in Sona, in the talking-maps folder; package.nix there says
   # how it is built.
@@ -751,6 +759,8 @@ in
     # window, laid out like Sona Manager (the sona-media-center folder).
     # Its sona-radio command still works.
     sona-media-center-app
+    # Its TeamTalk Bot page runs this (teamtalk-bot/package.nix).
+    sona-teamtalk-bot
     # Talking Maps: weather, maps, nearby places, directions, and alerts for
     # rain, sunny days, severe weather and traffic
     # (the talking-maps folder).

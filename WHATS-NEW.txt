@@ -38,6 +38,20 @@ December 6, 2026
     your network until you press Control+H again or close Story Shelf;
     it is never on by itself, and only your published works are shared.
 
+- Sona Media Center has a TeamTalk Bot: StreamerBot, built in. It plays
+  YouTube, YouTube Music and web addresses into a TeamTalk channel from
+  this computer, with no Docker and no server of your own. Open TeamTalk
+  Bot in Media Center's list of categories, fill in Bot settings (the
+  server, the account the bot logs in with, the channel and the bot's
+  admins) and press Start the bot. People in the channel control it with
+  StreamerBot's text commands (h for help), and you can from the page:
+  search YouTube and play a result in the channel, pause, skip, change
+  the volume, or send any command. Its sound goes only to the channel,
+  unless you check Hear the bot here too. It uses BearWare's TeamTalk
+  SDK, which runs as a 30-day trial unless you enter a licence from
+  BearWare. Podcasts, Spotify and AudioVault come next, then the video
+  services.
+
 - Sona Media Center has two new categories. Apple Music searches Apple
   Music for songs, albums and artists, with no account needed: Enter
   plays a 30-second preview, Copy link (or Control+C in the list)

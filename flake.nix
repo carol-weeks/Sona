@@ -517,6 +517,30 @@
               python3 ${./checks/studio-test.py} ${studio} ${studio.passthru.surge-xt}
               touch $out
             '';
+          # Sona's TeamTalk bot (the teamtalk-bot folder: StreamerBot, run by
+          # Media Center's TeamTalk Bot page): every file compiles, nothing
+          # copy protected can be downloaded, YouTube through yt-dlp, Media
+          # Center's control socket and the settings it writes
+          # (checks/teamtalk-bot-test.py). It needs BearWare's TeamTalk SDK,
+          # which isn't free software: this fetches it from bearware.dk, as a
+          # Sona computer does, and it goes nowhere else.
+          teamtalk-bot =
+            let
+              unfree = import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; };
+              sdk = unfree.callPackage ./teamtalk-sdk.nix { };
+              bot = unfree.callPackage ./teamtalk-bot/package.nix { teamtalk-sdk = sdk; };
+            in
+            unfree.runCommand "sona-teamtalk-bot-check" { } ''
+              export HOME=$TMPDIR
+              export LD_LIBRARY_PATH=${sdk}/lib
+              export SONA_LIBMPV=${unfree.mpv-unwrapped}/lib/libmpv.so
+              cp -r ${./teamtalk-bot} $TMPDIR/teamtalk-bot
+              chmod -R u+w $TMPDIR/teamtalk-bot
+              ${bot.passthru.python}/bin/python3 -m compileall -q $TMPDIR/teamtalk-bot > /dev/null
+              ${bot.passthru.python}/bin/python3 ${./checks/teamtalk-bot-test.py} \
+                ${bot}/share/sona-teamtalk-bot ${self}
+              touch $out
+            '';
           # The installer's hardware detection, tried on made-up computers:
           # laptops and desktops with one or two graphics chips, old and
           # new NVIDIA cards, virtual machines. What it writes for each

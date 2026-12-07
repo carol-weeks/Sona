@@ -96,8 +96,9 @@ Alt and a category's underlined letter goes straight to it:
   Alt+Z SiriusXM, Alt+K Bandcamp.
   (Spotify is Alt+Q, SiriusXM Alt+Z and Bandcamp Alt+K because every
   letter of their names is taken.)
-  Apple Music and Convert Music have no Alt key, as every letter is
-  taken: choose them in the list of categories, or with Control+Page Down.
+  Apple Music, Convert Music and TeamTalk Bot have no Alt key, as every
+  letter is taken: choose them in the list of categories, or with
+  Control+Page Down.
 F10: the menus.
 Control+O: play an address: a radio station's stream, or a YouTube,
 SoundCloud or other page whose sound can be played. Keep it in
@@ -333,6 +334,24 @@ Apple Music:
   away, without Apple's player. Copy link, or Control+C in the list,
   copies the Apple Music address; Control+Shift+C copies the song
   playing. Nothing from Apple Music is downloaded or saved.
+
+TeamTalk Bot:
+  A TeamTalk bot (made from StreamerBot) that plays YouTube, YouTube
+  Music and web addresses into a TeamTalk channel, running on this
+  computer. Open Bot settings, type the server's address and ports, the
+  user name and password the bot logs in with, its nickname, the channel,
+  and the user names of the bot's admins, then press Start the bot. You
+  are told when it is in the channel. People in the channel control it
+  with text commands (h lists them); so can you, with Send the bot a
+  command. Find on YouTube for the channel searches, and Enter on a
+  result plays it in the channel; Add to the bot's queue plays it next.
+  Play an address in the channel plays any web address. Pause or resume,
+  Stop, Previous, Next, Quieter, Louder and What's playing control it.
+  The bot's answers are listed, and said. Its sound goes only to the
+  channel; Hear the bot here too lets you hear it. Stop the bot, or
+  closing Sona Media Center, stops it. It uses BearWare's TeamTalk SDK,
+  which runs as a 30-day trial unless an SDK licence name and key from
+  BearWare are entered. Nothing copy protected can be downloaded with it.
 
 Convert Music:
   Change your own music files to another kind: MP3, M4A, FLAC, Opus, Ogg
@@ -6423,6 +6442,355 @@ def convert_file(path, target, fmt, quality, should_stop=lambda: False):
                 pass
 
 
+# ---------- TeamTalk Bot: StreamerBot, in Sona ----------
+#
+# The TeamTalk Bot page runs Sona's TeamTalk bot (the sona-teamtalk-bot
+# package: StreamerBot, by kcrpine, made to run on a Sona computer; see
+# teamtalk-bot/README.md in Sona). It logs in to a TeamTalk server with an
+# account of its own and plays YouTube, YouTube Music and web addresses into
+# a channel, where people control it with StreamerBot's text commands; the
+# page controls it too, through a private socket.
+#
+# Its sound never mixes with yours: it gets an outlet of its own (a
+# PulseAudio "null sink" on PipeWire), mpv plays into that, and the bot
+# sends what is in it to the channel. "Hear the bot here too" adds a
+# loopback from that outlet to your own speakers.
+
+TTBOT_DIR = os.path.join(CONFIG_DIR, "teamtalk-bot")
+TTBOT_SETTINGS = os.path.join(TTBOT_DIR, "settings.json")   # the page's boxes (0600)
+TTBOT_CONFIG = os.path.join(TTBOT_DIR, "config.json")       # the bot's own settings (0600)
+TTBOT_LOG = os.path.join(TTBOT_DIR, "bot.log")
+TTBOT_OUTPUT = os.path.join(TTBOT_DIR, "output.log")
+TTBOT_SINK = os.environ.get("SONA_TTBOT_SINK") or "sona_ttbot_main"
+# The page's boxes: (key, label, default, secret).
+TTBOT_FIELDS = [
+    ("hostname", "Server _address:", "", False),
+    ("tcp_port", "_TCP port:", "10333", False),
+    ("udp_port", "_UDP port:", "10333", False),
+    ("username", "User_name:", "", False),
+    ("password", "Pass_word:", "", True),
+    ("nickname", "_Nickname:", "Sona Bot", False),
+    ("channel", "_Channel:", "/", False),
+    ("channel_password", "Channel pass_word:", "", True),
+    ("admins", "Bot ad_mins (usernames, with commas):", "", False),
+    ("license_name", "SDK licence na_me (optional):", "", False),
+    ("license_key", "SDK licence _key (optional):", "", True),
+]
+# The bot's services that come in later parts of this work: off for now.
+TTBOT_LATER = ("sp", "pc", "av", "nf", "dp", "am", "az", "pp", "hu", "tb")
+
+
+class TeamTalkBotError(Exception):
+    pass
+
+
+def ttbot_program():
+    return os.environ.get("SONA_TEAMTALK_BOT") or shutil.which("sona-teamtalk-bot")
+
+
+def ttbot_private(path):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    os.chmod(os.path.dirname(path), 0o700)
+
+
+def ttbot_settings():
+    data = load_json(TTBOT_SETTINGS, {})
+    out = {key: str(data.get(key, default)) for key, _label, default, _secret in TTBOT_FIELDS}
+    out["encrypted"] = bool(data.get("encrypted"))
+    out["listen"] = bool(data.get("listen"))
+    return out
+
+
+def ttbot_save_settings(settings):
+    ttbot_private(TTBOT_SETTINGS)
+    fd = os.open(TTBOT_SETTINGS, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(settings, f, indent=2)
+
+
+def ttbot_port(text, default=10333):
+    try:
+        port = int(str(text).strip())
+    except ValueError:
+        return default
+    return port if 0 < port < 65536 else default
+
+
+def ttbot_config(settings, proxy_port, old=None):
+    """The bot's config.json: what was there (changes made with the bot's
+    own cf menu stay), with the page's settings, its sound outlet, and the
+    services of later phases switched off."""
+    cfg = dict(old or {})
+    cfg.setdefault("config_version", 3)
+    tt = dict(cfg.get("teamtalk") or {})
+    tcp = ttbot_port(settings.get("tcp_port"))
+    tt.update({
+        "hostname": settings.get("hostname", "").strip(),
+        "tcp_port": tcp,
+        "udp_port": ttbot_port(settings.get("udp_port"), tcp),
+        "encrypted": bool(settings.get("encrypted")),
+        "username": settings.get("username", "").strip(),
+        "password": settings.get("password", ""),
+        "nickname": settings.get("nickname", "").strip() or "Sona Bot",
+        "channel": settings.get("channel", "").strip() or "/",
+        "channel_password": settings.get("channel_password", ""),
+        "license_name": settings.get("license_name", "").strip(),
+        "license_key": settings.get("license_key", "").strip(),
+    })
+    users = dict(tt.get("users") or {})
+    users["admins"] = [a.strip() for a in settings.get("admins", "").split(",") if a.strip()]
+    tt["users"] = users
+    cfg["teamtalk"] = tt
+    cfg["sound_devices"] = dict(cfg.get("sound_devices") or {},
+                                output_device_name=f"pulse/{TTBOT_SINK}",
+                                input_device_name=f"{TTBOT_SINK}.monitor")
+    cfg["player"] = dict(cfg.get("player") or {}, stream_proxy_port=int(proxy_port))
+    services = dict(cfg.get("services") or {})
+    services["yt"] = dict(services.get("yt") or {}, enabled=True, browser_sign_in=False)
+    services["ytm"] = dict(services.get("ytm") or {}, enabled=True)
+    for name in TTBOT_LATER:
+        services[name] = dict(services.get(name) or {}, enabled=False)
+    cfg["services"] = services
+    cfg["auth_portal"] = dict(cfg.get("auth_portal") or {}, enabled=False)
+    cfg["logger"] = dict(cfg.get("logger") or {}, log=True, mode="FILE")
+    return cfg
+
+
+def ttbot_problem(settings):
+    """What must be filled in before the bot can start; None if nothing."""
+    if not settings.get("hostname", "").strip():
+        return "Type the TeamTalk server's address first."
+    if not settings.get("username", "").strip():
+        return "Type the user name the bot logs in with first."
+    return None
+
+
+def pactl(*args, timeout=10):
+    done = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=timeout)
+    if done.returncode != 0:
+        raise TeamTalkBotError(done.stderr.strip() or f"pactl {args[0]} failed")
+    return done.stdout.strip()
+
+
+def ttbot_unload_leftovers():
+    """Outlets and loopbacks a bot left behind (its window was killed)."""
+    try:
+        listing = pactl("list", "short", "modules")
+    except (TeamTalkBotError, OSError, subprocess.SubprocessError):
+        return
+    for line in listing.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 3 and (f"sink_name={TTBOT_SINK}" in parts[2]
+                                or f"source={TTBOT_SINK}.monitor" in parts[2]):
+            try:
+                pactl("unload-module", parts[0])
+            except (TeamTalkBotError, OSError, subprocess.SubprocessError):
+                pass
+
+
+def ttbot_trouble(text):
+    """Words for what the bot's log says went wrong, or None."""
+    low = (text or "").lower()
+    for marker, words in (
+            ("incorrect configuration", "The bot's settings file couldn't be read."),
+            ("already used by another instance", "The bot is already running."),
+            ("invalid username or password", "The server refused the bot's user name or password."),
+            ("incorrect username or password", "The server refused the bot's user name or password."),
+            # (Not "license": the SDK's start-up banner always says that.)
+            ("expired", "BearWare's TeamTalk SDK has stopped working; its 30-day trial "
+                        "may have ended. A licence name and key from BearWare can be "
+                        "entered on the TeamTalk Bot page."),
+            ("libteamtalk5.so", "BearWare's TeamTalk SDK is missing."),
+            ("libmpv", "mpv's library is missing.")):
+        if marker in low:
+            return words
+    return None
+
+
+class TeamTalkBot:
+    """Sona's TeamTalk bot, running in the background.
+
+    on_event(self, kind, data) is called in the window's own loop with
+    ("ready", None) once its socket answers, ("status", dict) every two
+    seconds (connected, logged_in, channel, state, track, volume),
+    ("reply", text) for each of its replies, and ("ended", words or None)
+    when it has stopped."""
+
+    def __init__(self, glib, on_event, settings, program=None):
+        self.glib = glib
+        self.on_event = on_event
+        self.stopping = False
+        self.gone = False
+        self.sock = None
+        self.lock = threading.Lock()
+        self.sink_module = None
+        self.loop_module = None
+        self.status = {}
+        program = program or ttbot_program()
+        if not program:
+            raise TeamTalkBotError("Sona's TeamTalk bot isn't installed.")
+        ttbot_private(TTBOT_CONFIG)
+        ttbot_unload_leftovers()
+        try:
+            self.sink_module = pactl(
+                "load-module", "module-null-sink", f"sink_name={TTBOT_SINK}",
+                "sink_properties=device.description=Sona-TeamTalk-Bot")
+        except (OSError, subprocess.SubprocessError, TeamTalkBotError) as e:
+            raise TeamTalkBotError(f"The bot's sound outlet couldn't be made: {e}") from None
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            proxy = s.getsockname()[1]
+        old = load_json(TTBOT_CONFIG, {})
+        fd = os.open(TTBOT_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(ttbot_config(settings, proxy, old if isinstance(old, dict) else {}),
+                      f, indent=2)
+        self.folder = temp_folder("ttbot")
+        self.path = os.path.join(self.folder, "control.sock")
+        env = dict(os.environ, PULSE_SINK=TTBOT_SINK, SONA_TTBOT_CONTROL=self.path)
+        out = os.open(TTBOT_OUTPUT, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        parent = os.getpid()
+        try:
+            self.proc = subprocess.Popen(
+                [program, "-c", TTBOT_CONFIG, "-l", TTBOT_LOG,
+                 "-C", os.path.join(TTBOT_DIR, "cache.dat")],
+                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env,
+                cwd=TTBOT_DIR, start_new_session=True,
+                preexec_fn=lambda: die_with_us(parent))
+        except OSError as e:
+            self.unload()
+            raise TeamTalkBotError(f"The bot couldn't start: {e.strerror or e}") from None
+        finally:
+            os.close(out)
+        glib.child_watch_add(glib.PRIORITY_DEFAULT, self.proc.pid, self.exited)
+        if settings.get("listen"):
+            self.listen(True)
+        threading.Thread(target=self.talk, daemon=True).start()
+
+    def post(self, kind, data=None):
+        self.glib.idle_add(lambda: self.on_event(self, kind, data) and False)
+
+    # --- the socket (its own threads) ---
+    def talk(self):
+        end = time.monotonic() + 60
+        while not self.gone:
+            try:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.connect(self.path)
+                break
+            except OSError:
+                s.close()
+                if time.monotonic() > end:
+                    return
+                time.sleep(0.5)
+        else:
+            return
+        self.sock = s
+        self.post("ready")
+        threading.Thread(target=self.poll, daemon=True).start()
+        buffer = b""
+        while not self.gone:
+            try:
+                chunk = s.recv(65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buffer += chunk
+            while b"\n" in buffer:
+                line, buffer = buffer.split(b"\n", 1)
+                try:
+                    msg = json.loads(line.decode(errors="replace"))
+                except ValueError:
+                    continue
+                if isinstance(msg.get("status"), dict):
+                    self.status = msg["status"]
+                    self.post("status", self.status)
+                elif "reply" in msg:
+                    self.post("reply", str(msg["reply"]))
+
+    def poll(self):
+        while not self.gone and self.sock is not None:
+            self.send({"status": True})
+            time.sleep(2)
+
+    def send(self, obj):
+        with self.lock:
+            if self.sock is None:
+                return False
+            try:
+                self.sock.sendall((json.dumps(obj) + "\n").encode())
+                return True
+            except OSError:
+                return False
+
+    # --- what the window asks for ---
+    def command(self, text):
+        return self.send({"cmd": text})
+
+    def listen(self, on):
+        if on and self.loop_module is None:
+            try:
+                self.loop_module = pactl("load-module", "module-loopback",
+                                         f"source={TTBOT_SINK}.monitor", "latency_msec=60")
+            except (OSError, subprocess.SubprocessError, TeamTalkBotError):
+                self.loop_module = None
+                return False
+        elif not on and self.loop_module is not None:
+            try:
+                pactl("unload-module", self.loop_module)
+            except (OSError, subprocess.SubprocessError, TeamTalkBotError):
+                pass
+            self.loop_module = None
+        return True
+
+    def stop(self, now=False):
+        self.stopping = True
+        if self.proc.poll() is None:
+            try:
+                self.proc.terminate()
+            except OSError:
+                pass
+        if now:
+            try:
+                self.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+            self.unload()
+
+    def unload(self):
+        self.listen(False)
+        if self.sink_module is not None:
+            try:
+                pactl("unload-module", self.sink_module)
+            except (OSError, subprocess.SubprocessError, TeamTalkBotError):
+                pass
+            self.sink_module = None
+
+    def exited(self, pid, status):
+        self.gone = True
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+        self.unload()
+        shutil.rmtree(self.folder, ignore_errors=True)
+        words = None
+        if not self.stopping:
+            text = ""
+            for name in (TTBOT_OUTPUT, TTBOT_LOG):
+                try:
+                    with open(name, errors="replace") as f:
+                        text += f.read()[-20000:]
+                except OSError:
+                    pass
+            words = ttbot_trouble(text) or (
+                f"The bot stopped (code {exit_code(self.proc, status)}). What it said is in "
+                f"{TTBOT_LOG.replace(os.path.expanduser('~'), 'your home folder', 1)}.")
+        self.on_event(self, "ended", words)
+
+
 def nm(text):
     return text.replace("_", "")
 
@@ -6585,6 +6953,7 @@ def run_gui():
             self.build_episodes()
             self.build_podsearch()
             self.build_youtube()
+            self.build_ttbot()
             self.build_library()
             self.build_convert()
             self.build_audiobooks()
@@ -8015,7 +8384,8 @@ def run_gui():
                     "siriusxm": getattr(self, "sxm_list", None),
                     "bandcamp": getattr(self, "bc_list", None),
                     "applemusic": getattr(self, "am_list", None),
-                    "convert": getattr(self, "cv_list", None)}.get(self.current_id())
+                    "convert": getattr(self, "cv_list", None),
+                    "ttbot": getattr(self, "tb_list", None)}.get(self.current_id())
 
         def selected_item(self):
             lb = self.page_list()
@@ -8221,6 +8591,8 @@ def run_gui():
                 return self.free_enter(page)
             if page == "convert":
                 return self.convert_start()
+            if page == "ttbot":
+                return self.ttbot_enter()
             if page == "podcasts":
                 self.podcast_open()
                 return
@@ -11510,6 +11882,296 @@ def run_gui():
                 return
             self.free_get("archive", item)
 
+        # ----- TeamTalk Bot: StreamerBot, in Sona -----
+        def build_ttbot(self):
+            # A long page: it scrolls, following the focus, so it fits a
+            # small screen too.
+            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            scroller = self.scrolled(page)
+            page.set_focus_vadjustment(scroller.get_vadjustment())
+            outer.pack_start(scroller, True, True, 0)
+            self.ttbot = None           # TeamTalkBot while it runs
+            self.tb_seen = {}           # what was said of its status, so it is said once
+            self.tb_started = 0.0
+            self.tb_wanted = None       # the YouTube search being made
+            self.note(page, "A TeamTalk bot that plays YouTube, YouTube Music and web "
+                      "addresses into a TeamTalk channel, from this computer, with no "
+                      "server of your own. It logs in with an account of its own; people in "
+                      "the channel control it with text commands (h for help), and so can "
+                      "you, from this page. Its sound goes only to the channel unless you "
+                      "check Hear the bot here too. It uses BearWare's TeamTalk SDK, which "
+                      "runs as a 30-day trial unless you enter a licence from BearWare.")
+            settings = ttbot_settings()
+            expander = Gtk.Expander.new_with_mnemonic("Bot _settings")
+            expander.set_expanded(not settings.get("hostname"))
+            grid = Gtk.Grid(column_spacing=8, row_spacing=4)
+            grid.set_margin_start(6)
+            self.tb_entries = {}
+            for row, (key, label, _default, secret) in enumerate(TTBOT_FIELDS):
+                lab = Gtk.Label.new_with_mnemonic(label)
+                lab.set_xalign(0)
+                entry = Gtk.Entry(hexpand=True)
+                entry.set_text(settings.get(key, ""))
+                if secret:
+                    entry.set_visibility(False)
+                lab.set_mnemonic_widget(entry)
+                entry.get_accessible().set_name(nm(label).rstrip(":"))
+                grid.attach(lab, 0, row, 1, 1)
+                grid.attach(entry, 1, row, 1, 1)
+                self.tb_entries[key] = entry
+            self.tb_encrypted = Gtk.CheckButton.new_with_mnemonic("_Encrypted connection")
+            self.tb_encrypted.set_active(settings.get("encrypted", False))
+            grid.attach(self.tb_encrypted, 1, len(TTBOT_FIELDS), 1, 1)
+            expander.add(grid)
+            page.pack_start(expander, False, False, 0)
+            self.tb_listen = Gtk.CheckButton.new_with_mnemonic("_Hear the bot here too")
+            self.tb_listen.set_active(settings.get("listen", False))
+            self.tb_listen.connect("toggled", self.on_ttbot_listen)
+            page.pack_start(self.tb_listen, False, False, 0)
+            run = self.buttons(page, [("Start the bot", self.ttbot_start),
+                                      ("Stop the bot", self.ttbot_stop),
+                                      ("Save settings", self.ttbot_save)])
+            self.tb_state = Gtk.Label(xalign=0, label="The bot isn't running.")
+            self.tb_state.set_line_wrap(True)
+            page.pack_start(self.tb_state, False, False, 2)
+            self.tb_find = self.search_box(page, "Find on YouTube for the channel:",
+                                           "Find on YouTube for the channel", self.ttbot_search)
+            self.tb_list = self.make_list("YouTube results for the channel",
+                                          "Search, and Enter plays the result in the channel.")
+            results = self.titled("YouTube results for the channel", self.tb_list)
+            results.set_size_request(-1, 160)
+            page.pack_start(results, True, True, 0)
+            play = self.buttons(page, [("Play in the channel", self.ttbot_enter),
+                                       ("Add to the bot's queue", self.ttbot_queue)])
+            self.tb_address = self.search_box(page, "Play an address in the channel:",
+                                              "Play an address in the channel", self.ttbot_address)
+            self.tb_address.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
+                                                    "media-playback-start-symbolic")
+            control = self.buttons(page, [("Pause or resume", lambda: self.ttbot_send("p")),
+                                          ("Stop", lambda: self.ttbot_send("s")),
+                                          ("Previous", lambda: self.ttbot_send("b")),
+                                          ("Next", lambda: self.ttbot_send("n")),
+                                          ("Quieter", lambda: self.ttbot_volume(-10)),
+                                          ("Louder", lambda: self.ttbot_volume(10)),
+                                          ("What's playing", self.ttbot_whats)])
+            self.tb_command = self.search_box(page, "Send the bot a command:",
+                                              "Send the bot a command", self.ttbot_command)
+            self.tb_command.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
+                                                    "mail-send-symbolic")
+            self.tb_messages = self.make_list("The bot's answers", "Nothing yet.")
+            answers = self.titled("The bot's answers", self.tb_messages)
+            answers.set_size_request(-1, 160)
+            page.pack_start(answers, True, True, 0)
+            self.add_tab(outer, "TeamTalk Bot",
+                         [expander] + list(self.tb_entries.values())
+                         + [self.tb_encrypted, self.tb_listen] + run
+                         + [self.tb_find, self.tb_list] + play + [self.tb_address] + control
+                         + [self.tb_command, self.tb_messages], "ttbot")
+            outer.search_widget = self.tb_find
+
+        def ttbot_read(self):
+            settings = {key: self.tb_entries[key].get_text() for key, *_ in TTBOT_FIELDS}
+            settings["encrypted"] = self.tb_encrypted.get_active()
+            settings["listen"] = self.tb_listen.get_active()
+            return settings
+
+        def ttbot_save(self, quiet=False):
+            ttbot_save_settings(self.ttbot_read())
+            if not quiet:
+                self.say("Saved. A running bot uses them from its next start."
+                         if self.ttbot else "Saved.")
+
+        def ttbot_start(self):
+            if self.ttbot is not None:
+                self.say("The bot is running already.")
+                return
+            settings = self.ttbot_read()
+            ttbot_save_settings(settings)
+            problem = ttbot_problem(settings)
+            if problem:
+                self.say(problem)
+                return
+            try:
+                self.ttbot = TeamTalkBot(GLib, self.on_ttbot, settings)
+            except (TeamTalkBotError, OSError) as e:
+                self.ttbot = None
+                self.say(str(e))
+                return
+            self.tb_seen = {"server": settings["hostname"].strip()}
+            self.tb_started = time.monotonic()
+            self.tb_state.set_text(f"Starting; logging in to {self.tb_seen['server']}.")
+            self.say(f"Starting the bot. It logs in to {self.tb_seen['server']} as "
+                     f"{settings['username'].strip()}.")
+
+        def ttbot_stop(self):
+            if self.ttbot is None:
+                self.say("The bot isn't running.")
+                return
+            self.say("Stopping the bot.")
+            self.ttbot.stop()
+
+        def ttbot_running(self):
+            if self.ttbot is None:
+                self.say("Start the bot first.")
+                return None
+            if self.ttbot.sock is None:
+                self.say("The bot is still starting.")
+                return None
+            return self.ttbot
+
+        def ttbot_send(self, text):
+            bot = self.ttbot_running()
+            if bot is not None and not bot.command(text):
+                self.say("The bot didn't take that. Is it still running?")
+            return bot is not None
+
+        def on_ttbot_listen(self, check):
+            on = check.get_active()
+            self.ttbot_save(quiet=True)
+            if self.ttbot is not None:
+                if self.ttbot.listen(on):
+                    self.say("You hear the bot here too." if on
+                             else "The bot's sound goes only to the channel.")
+                else:
+                    self.say("The bot's sound couldn't be sent to your speakers.")
+
+        def ttbot_volume(self, step):
+            bot = self.ttbot_running()
+            if bot is None:
+                return
+            now = int((bot.status or {}).get("volume") or 50)
+            bot.command(f"v {max(0, min(100, now + step))}")
+
+        def ttbot_whats(self):
+            bot = self.ttbot_running()
+            if bot is None:
+                return
+            st = bot.status or {}
+            if st.get("state", "Stopped") == "Stopped" or not st.get("track"):
+                self.say(f"The bot isn't playing anything. Volume {st.get('volume', 50)}.")
+            else:
+                self.say(f"The bot is {'paused on' if st['state'] == 'Paused' else 'playing'} "
+                         f"{st['track']}. Volume {st.get('volume', 50)}.")
+
+        def ttbot_command(self):
+            text = self.tb_command.get_text().strip()
+            if not text:
+                self.say("Type a command first; h lists them.")
+                return
+            if self.ttbot_send(text):
+                self.tb_command.set_text("")
+
+        def ttbot_address(self):
+            text = self.tb_address.get_text().strip()
+            if not text.lower().startswith(("http://", "https://")):
+                self.say("Type a web address, starting with https.")
+                return
+            if self.ttbot_send(f"u {text}"):
+                self.tb_address.set_text("")
+
+        def ttbot_search(self):
+            words = self.tb_find.get_text().strip()
+            if not words:
+                self.say("Type what to find first.")
+                return
+            target, _search = youtube_target(words, "videos")
+            self.say(f"Searching YouTube for {words}.")
+            self.fill(self.tb_list, [], "Searching.")
+            self.tb_wanted = wanted = object()
+
+            def work():
+                try:
+                    rows, error = youtube_list(target)[1], None
+                except Exception as e:  # noqa: BLE001  (said, not lost)
+                    rows, error = [], youtube_error(str(e)) if isinstance(e, RuntimeError) \
+                        else plain_error(e)
+                GLib.idle_add(done, rows, error)
+
+            def done(rows, error):
+                if self.tb_wanted is not wanted:
+                    return False
+                rows = [r for r in rows if not r.get("folder")]
+                self.tb_list.want_focus = True
+                self.fill(self.tb_list, rows, "Nothing found.")
+                self.say(error or (f"{free_count(len(rows), 'result')}. Enter plays one in "
+                                   "the channel." if rows else "Nothing found."))
+                return False
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def ttbot_enter(self, queue=False):
+            item = self.selected_on(self.tb_list)
+            if item is None or not item.get("url"):
+                self.say("Search, then select a result first.")
+                return
+            url = item["url"]
+            if not url.startswith("http"):
+                url = f"https://www.youtube.com/watch?v={url}"
+            if self.ttbot_send(f"{'qa' if queue else 'u'} {url}"):
+                self.say(f"{'Adding' if queue else 'Playing'} {item['name']} "
+                         f"{'to the queue' if queue else 'in the channel'}.")
+
+        def ttbot_queue(self):
+            self.ttbot_enter(queue=True)
+
+        def ttbot_answer(self, text):
+            rows = [{"name": line} for line in text.splitlines() if line.strip()]
+            if not rows:
+                return
+            old = [getattr(r, "item", None) for r in self.tb_messages.get_children()]
+            old = [o for o in old if o]
+            self.fill(self.tb_messages, (old + rows)[-200:], "Nothing yet.")
+            if len(text) > 320:
+                self.say(f"{rows[0]['name']} The rest is in The bot's answers.")
+            else:
+                self.say(text.replace("\n", " "))
+
+        def on_ttbot(self, bot, kind, data):
+            if bot is not self.ttbot:
+                return
+            seen = self.tb_seen
+            if kind == "ended":
+                self.ttbot = None
+                self.tb_state.set_text("The bot isn't running.")
+                self.say(data or "The bot has stopped.")
+                return
+            if kind == "reply":
+                self.ttbot_answer(data)
+                return
+            if kind != "status":
+                return
+            st, server = data, seen.get("server", "the server")
+            waited = time.monotonic() - self.tb_started
+            if st.get("logged_in"):
+                where = f"in {server}, channel {st.get('channel') or '/'}"
+                if not seen.get("in"):
+                    seen["in"] = True
+                    self.say(f"The bot is {where}.")
+                state, track = st.get("state", "Stopped"), st.get("track") or ""
+                if state != "Stopped" and track and track != seen.get("track"):
+                    seen["track"] = track
+                    self.say(f"Bot playing: {track}", speak=self.say_songs_item.get_active())
+                elif state == "Stopped":
+                    seen["track"] = ""
+                doing = ("playing " + track if state == "Playing" else
+                         "paused on " + track if state == "Paused" else "not playing")
+                self.tb_state.set_text(f"The bot is {where}, {doing}. Volume "
+                                       f"{st.get('volume', 50)}.")
+            else:
+                if seen.get("in"):
+                    seen["in"] = False
+                    self.say(f"The bot lost its connection to {server}. It keeps trying.")
+                if st.get("connected") and waited > 15 and not seen.get("login_warned"):
+                    seen["login_warned"] = True
+                    self.say(f"{server} hasn't let the bot log in. Check its user name and "
+                             "password in Bot settings.")
+                elif not st.get("connected") and waited > 20 and not seen.get("reach_warned"):
+                    seen["reach_warned"] = True
+                    self.say(f"The bot can't reach {server} yet. Check the address and port "
+                             "in Bot settings. It keeps trying.")
+                self.tb_state.set_text(f"The bot is {'logging in to' if st.get('connected') else 'connecting to'} {server}.")
+
         # ----- Apple Music: search, previews and links -----
         def build_applemusic(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -13379,6 +14041,9 @@ def run_gui():
                 shutil.rmtree(job["partial"], ignore_errors=True)
             for player in {self.player, self.pandora, self.spotify, self.apple} - {None}:
                 player.stop(now=True)
+            if self.ttbot is not None:
+                self.ttbot.stop(now=True)
+                self.ttbot = None
             self.player = self.pandora = self.spotify = self.apple = None
             Gtk.main_quit()
 

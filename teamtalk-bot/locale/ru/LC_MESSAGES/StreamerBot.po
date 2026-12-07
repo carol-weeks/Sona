@@ -1,0 +1,3979 @@
+# Russian translations for StreamerBot.
+# Copyright (C) 2026 StreamerBot-team
+# This file is distributed under the same license as the StreamerBot
+# project.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version:  StreamerBot\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-10-31 23:07+0000\n"
+"PO-Revision-Date: 2023-05-01 20:58+0500\n"
+"Last-Translator: Гумеров Амир Эдуардович <gumerov.amir.e@gmail.com>\n"
+"Language: ru\n"
+"Language-Team: StreamerBot's developers\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
+"n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+#: bot/__init__.py:223 bot/__init__.py:289
+msgid ""
+"This needs Google Chrome, which is not available on this machine's "
+"processor architecture."
+msgstr ""
+"Для этого нужен Google Chrome, а он недоступен для архитектуры процессора"
+" этой машины."
+
+#: bot/__init__.py:268
+msgid "Spotify is unavailable: the player could not start."
+msgstr "Spotify недоступен: проигрыватель не удалось запустить."
+
+#: bot/__init__.py:304 bot/__init__.py:307 bot/__init__.py:327
+#: bot/__init__.py:330 bot/modules/portal_pages.py:548
+msgid "The sign-in did not complete."
+msgstr "Вход не завершился."
+
+# | msgid "Audio description is not available in this bot."
+#: bot/__init__.py:315 bot/commands/audiovault_commands.py:206
+#: bot/modules/audiovault_jobs.py:63
+msgid "AudioVault is not available on this bot."
+msgstr "AudioVault недоступен в этом боте."
+
+#: bot/__init__.py:343
+msgid ""
+"The account portal is switched off in this bot's configuration, so "
+"Netflix, Disney Plus, Apple Music and Amazon Music cannot be connected. "
+"Set auth_portal.enabled to true in this bot's config.json and restart it."
+" If the manager switched it off for a port clash, there is a file named "
+"PORT_CONFLICT.txt in the bot's folder explaining it, and Repair Account "
+"Portal and Spotify Ports in the manager turns it back on."
+msgstr ""
+"Портал аккаунтов выключен в настройках этого бота, поэтому Netflix, "
+"Disney Plus, Apple Music и Amazon Music подключить нельзя. Установите "
+"auth_portal.enabled в true в config.json этого бота и перезапустите его. "
+"Если менеджер выключил портал из-за конфликта портов, в папке бота есть "
+"файл PORT_CONFLICT.txt с объяснением, а пункт Repair Account Portal and "
+"Spotify Ports в менеджере снова его включит."
+
+#: bot/__init__.py:401
+#, python-format
+msgid ""
+"The account portal could not start because port %(port)s is already in "
+"use, most likely by another bot on this machine. Netflix, Disney Plus, "
+"Apple Music and Amazon Music cannot be connected until that is fixed. Run"
+" the manager, choose Manage Bots, then Repair Account Portal and Spotify "
+"Ports, and restart this bot. YouTube and Spotify are unaffected, because "
+"they sign in with a code in the channel."
+msgstr ""
+"Портал аккаунтов не запустился, потому что порт %(port)s уже занят, "
+"скорее всего другим ботом на этой машине. Netflix, Disney Plus, Apple "
+"Music и Amazon Music нельзя подключить, пока это не исправлено. Запустите"
+" менеджер, выберите Manage Bots, затем Repair Account Portal and Spotify "
+"Ports, и перезапустите этого бота. YouTube и Spotify это не затрагивает: "
+"они входят по коду в канале."
+
+#: bot/__init__.py:411
+#, python-format
+msgid ""
+"The account portal could not start, so Netflix, Disney Plus, Apple Music "
+"and Amazon Music cannot be connected. The reason is in this bot's log "
+"file: %(reason)s"
+msgstr ""
+"Портал аккаунтов не запустился, поэтому Netflix, Disney Plus, Apple Music"
+" и Amazon Music подключить нельзя. Причина записана в журнале этого бота:"
+" %(reason)s"
+
+#: bot/__init__.py:443
+msgid ""
+"Hello! I'm back and ready for you to stream again. Thank you for your "
+"patience!"
+msgstr "Привет! Я вернулся и готов снова транслировать. Спасибо за терпение!"
+
+#: bot/__init__.py:483
+msgid ""
+"Hello there! It's me, the Streamer Bot, just coming in here to let you "
+"know that an update is in progress and I will restart in a few moments to"
+" apply it. Thank you!"
+msgstr ""
+"Привет! Это я, Streamer Bot. Сообщаю, что идёт обновление, и через "
+"несколько мгновений я перезапущусь, чтобы его применить. Спасибо!"
+
+#: bot/__init__.py:528
+msgid "Restarted. The new settings are in use."
+msgstr "Перезапуск выполнен. Новые настройки действуют."
+
+#: bot/__init__.py:568
+msgid "The bot is restarting now to apply the update. See you in a moment!"
+msgstr "Бот сейчас перезагружается для установки обновления. До скорой встречи!"
+
+#: bot/app_vars.py:44
+#, python-brace-format
+msgid ""
+"StreamerBot for TeamTalk 5.\n"
+"Streams YouTube, YouTube Music, Spotify, Apple Music, Amazon Music, "
+"Netflix,\n"
+"Disney Plus and direct links into a channel, with audio description "
+"support.\n"
+"Repository: {repo}\n"
+"TeamTalk SDK {sdk}.\n"
+"Based on TTMediaBot by Amir Gumerov, Vladislav Kopylov, Beqa Gozalishvili"
+" and\n"
+"Kirill Belousov, and on the fork by Joao Almeida.\n"
+msgstr ""
+"StreamerBot для TeamTalk 5.\n"
+"Транслирует YouTube, YouTube Music, Spotify, Apple Music, Amazon Music, "
+"Netflix,\n"
+"Disney Plus и прямые ссылки в канал, с поддержкой тифлокомментария.\n"
+"Репозиторий: {repo}\n"
+"TeamTalk SDK {sdk}.\n"
+"Основан на TTMediaBot Амира Гумерова, Владислава Копылова, Беки "
+"Гозалишвили и\n"
+"Кирилла Белоусова, а также на форке Жоао Алмейды.\n"
+
+#: bot/TeamTalk/__init__.py:180
+msgid "Send \"h\" for help"
+msgstr "Отправьте \"h\" для справки"
+
+#: bot/commands/__init__.py:214
+msgid "That question has expired. To ask again, send: dlp"
+msgstr "Срок ответа на этот вопрос истёк. Чтобы спросить снова, отправьте: dlp"
+
+# | msgid "That question has expired. To ask again, send: dlp"
+#: bot/commands/__init__.py:216
+msgid "That question has expired. To ask again, send: dla"
+msgstr "Срок этого вопроса истёк. Чтобы спросить снова, отправьте: dla"
+
+#: bot/commands/__init__.py:220
+msgid "That menu has expired. To open it again, send: cf"
+msgstr "Срок действия меню истёк. Чтобы открыть его снова, отправьте: cf"
+
+# | msgid "Cache cleared"
+#: bot/commands/__init__.py:246 bot/commands/artist_choice.py:68
+#: bot/commands/audiovault_commands.py:95
+#: bot/commands/audiovault_commands.py:122
+#: bot/commands/audiovault_commands.py:178 bot/commands/format_choice.py:75
+#: bot/commands/playlist_choice.py:119 bot/modules/auth_portal.py:651
+msgid "Cancelled."
+msgstr "Отменено."
+
+#: bot/commands/__init__.py:303
+msgid "Unknown command. Send \"h\" for help."
+msgstr "Неизвестная команда. Отправьте \"h\" для справки."
+
+#: bot/commands/__init__.py:309 bot/commands/user_commands.py:976
+#: bot/commands/user_commands.py:982 bot/commands/user_commands.py:1477
+#: bot/commands/user_commands.py:1559 bot/commands/user_commands.py:1631
+#: bot/commands/user_commands.py:1705 bot/modules/uploader.py:140
+#, python-brace-format
+msgid "Error: {}"
+msgstr "Ошибка: {}"
+
+#: bot/commands/__init__.py:321
+msgid "You are banned"
+msgstr "Вы заблокированы"
+
+#: bot/commands/__init__.py:325
+msgid "You are not in bot's channel"
+msgstr "Вы не в канале бота"
+
+#: bot/commands/__init__.py:329
+msgid "Bot is locked"
+msgstr "Бот заблокирован"
+
+#: bot/commands/__init__.py:333
+msgid "This command is blocked"
+msgstr "Эта команда заблокирована"
+
+#: bot/commands/__init__.py:357
+msgid "Unknown command"
+msgstr "Неизвестная команда"
+
+#: bot/commands/admin_commands.py:21
+msgid ""
+"+/-COMMAND Blocks or unblocks commands. +COMMAND adds command to the "
+"blocklist. -COMMAND removes from it. Without a command shows the "
+"blocklist"
+msgstr ""
+"+/-КОМАНДА Блокирует или разблокирует команды. +КОМАНДА добавляет команду"
+" в список заблокированных команд. -КОМАНДА удаляет из него. Без команды "
+"показывает список заблокированных команд"
+
+#: bot/commands/admin_commands.py:32 bot/commands/admin_commands.py:379
+#: bot/commands/admin_commands.py:409 bot/commands/user_commands.py:643
+#: bot/commands/user_commands.py:655 bot/commands/user_commands.py:711
+#: bot/commands/user_commands.py:1407 bot/commands/user_commands.py:1429
+#: bot/commands/user_commands.py:1492
+msgid "The list is empty"
+msgstr "Список пуст"
+
+#: bot/commands/admin_commands.py:37 bot/commands/admin_commands.py:361
+#: bot/commands/admin_commands.py:393 bot/commands/user_commands.py:606
+msgid "Added"
+msgstr "Добавлен"
+
+#: bot/commands/admin_commands.py:39
+msgid "This command is already added"
+msgstr "Эта команда уже добавлена"
+
+#: bot/commands/admin_commands.py:45 bot/commands/admin_commands.py:367
+#: bot/commands/admin_commands.py:399 bot/commands/user_commands.py:618
+msgid "Deleted"
+msgstr "Удалено"
+
+#: bot/commands/admin_commands.py:47
+msgid "This command is not blocked"
+msgstr "Эта команда не заблокирована"
+
+#: bot/commands/admin_commands.py:56
+msgid "GENDER Changes bot's gender. n neutral, m male, f female"
+msgstr "ПОЛ Меняет пол бота. n нейтральный, m мужской, f женский"
+
+#: bot/commands/admin_commands.py:70
+msgid "LANGUAGE Changes bot's language"
+msgstr "ЯЗЫК Меняет язык бота"
+
+#: bot/commands/admin_commands.py:78
+msgid "The language has been changed"
+msgstr "Язык изменен"
+
+#: bot/commands/admin_commands.py:80
+msgid "Incorrect language"
+msgstr "Неправильный язык"
+
+#: bot/commands/admin_commands.py:83
+#, python-brace-format
+msgid ""
+"Current language: {current_language}. Available languages: "
+"{available_languages}"
+msgstr "Текущий язык: {current_language}. Доступные языки: {available_languages}"
+
+#: bot/commands/admin_commands.py:93
+msgid "NICKNAME Changes bot's nickname"
+msgstr "НИК Меняет ник бота"
+
+#: bot/commands/admin_commands.py:104
+msgid ""
+"r/f Clears bot's cache. r clears recents, f clears favorites, without an "
+"option clears the entire cache"
+msgstr ""
+"r/f Очищает кеш бота. r очищает кеш недавно воспроизведенных треков, f "
+"очищает избранное, без опции очищает весь кеш"
+
+#: bot/commands/admin_commands.py:112
+msgid "Cache cleared"
+msgstr "Кеш очищен"
+
+#: bot/commands/admin_commands.py:116
+msgid "Recents cleared"
+msgstr "Недавние очищены"
+
+#: bot/commands/admin_commands.py:120
+msgid "Favorites cleared"
+msgstr "Избранное очищено"
+
+#: bot/commands/admin_commands.py:127
+msgid ""
+"Join channel. first argument is channel name or id, second argument is "
+"password, split argument \" | \", if password is undefined, don't type "
+"second argument"
+msgstr ""
+"Присоединиться к каналу.\n"
+"Первый аргумент это имя канала или его ID, второй аргумент это пароль "
+"канала, соединитель между аргументами \" | \".\n"
+"Если пароля в канале нет, не пишите второй аргумент"
+
+#: bot/commands/admin_commands.py:146
+msgid "This channel does not exist"
+msgstr "Нет такого канала"
+
+#: bot/commands/admin_commands.py:160
+#, python-brace-format
+msgid "Error joining channel: {error}"
+msgstr "Ошибка при присоединении к каналу: {error}"
+
+#: bot/commands/admin_commands.py:208
+msgid "Enables or disables voice transmission"
+msgstr "Включает или отключает передачу речи"
+
+#: bot/commands/admin_commands.py:215 bot/commands/admin_commands.py:217
+msgid "Voice transmission enabled"
+msgstr "Передача речи включена"
+
+#: bot/commands/admin_commands.py:222
+msgid "Voice transmission disabled"
+msgstr "Передача речи отключена"
+
+#: bot/commands/admin_commands.py:228
+msgid "Locks or unlocks the bot"
+msgstr "Блокирует или разблокирует бота"
+
+#: bot/commands/admin_commands.py:233
+msgid "Locked"
+msgstr "Заблокирован"
+
+#: bot/commands/admin_commands.py:235
+msgid "Unlocked"
+msgstr "Разблокирован"
+
+#: bot/commands/admin_commands.py:242
+msgid "STATUS Changes bot's status"
+msgstr "СТАТУС Меняет статус бота"
+
+#: bot/commands/admin_commands.py:252
+msgid "Enables or disables event handling"
+msgstr "Включает или отключает обработку событий"
+
+#: bot/commands/admin_commands.py:259
+msgid "Event handling is enabled"
+msgstr "Обработка событий включена"
+
+#: bot/commands/admin_commands.py:261
+msgid "Event handling is disabled"
+msgstr "Обработка событий отключена"
+
+#: bot/commands/admin_commands.py:269
+msgid "Enables or disables sending of channel messages"
+msgstr "Включает или отключает отправку сообщений канала"
+
+#: bot/commands/admin_commands.py:277
+msgid "Channel messages enabled"
+msgstr "Сообщения канала включены"
+
+#: bot/commands/admin_commands.py:279
+msgid "Channel messages disabled"
+msgstr "Сообщения канала отключены"
+
+#: bot/commands/admin_commands.py:289
+msgid ""
+"Opens a menu of the bot's settings, such as the server, nickname, startup"
+" commands and services. Each change is saved at once, and the bot offers "
+"to restart when a change needs it"
+msgstr ""
+"Открывает меню настроек бота: сервер, ник, команды запуска, сервисы и "
+"другое. Каждое изменение сохраняется сразу, а если для изменения нужен "
+"перезапуск, бот предложит его выполнить"
+
+#: bot/commands/admin_commands.py:319
+msgid "Restarting now. I will be back in a few seconds."
+msgstr "Перезапускаюсь. Вернусь через несколько секунд."
+
+#: bot/commands/admin_commands.py:343
+msgid "Saves bot's configuration"
+msgstr "Сохраняет конфигурацию бота"
+
+#: bot/commands/admin_commands.py:347
+msgid "Configuration saved"
+msgstr "Конфигурация сохранена"
+
+#: bot/commands/admin_commands.py:354
+msgid ""
+"+/-USERNAME Manages a list of administrators. +USERNAME adds a user. "
+"-USERNAME removes it. Without an option shows the list"
+msgstr ""
+"+/-ИМЯ ПОЛЬЗОВАТЕЛЯ Управляет списком администраторов. +ИМЯ ПОЛЬЗОВАТЕЛЯ "
+"добавляет пользователя. -ИМЯ ПОЛЬЗОВАТЕЛЯ удаляет пользователя. Без опции"
+" показывает список"
+
+#: bot/commands/admin_commands.py:370
+msgid "This user is not in the admin list"
+msgstr "Этого пользователя нет в списке администраторов"
+
+#: bot/commands/admin_commands.py:376 bot/commands/admin_commands.py:406
+msgid "<Anonymous>"
+msgstr "<Аноним>"
+
+#: bot/commands/admin_commands.py:386
+msgid ""
+"+/-USERNAME Manages a list of banned users. +USERNAME adds a user. "
+"-USERNAME removes it. Without an option shows the list"
+msgstr ""
+"+/-ИМЯ ПОЛЬЗОВАТЕЛЯ Управляет списком заблокированных пользователей. +ИМЯ"
+" ПОЛЬЗОВАТЕЛЯ добавляет пользователя. -ИМЯ ПОЛЬЗОВАТЕЛЯ удаляет "
+"пользователя. Без опции показывает список"
+
+#: bot/commands/admin_commands.py:401
+msgid "This user is not banned"
+msgstr "Этот пользователь не забанен"
+
+#: bot/commands/admin_commands.py:415
+msgid "Quits the bot"
+msgstr "Закрывает бота"
+
+#: bot/commands/admin_commands.py:424
+msgid "Restarts the bot"
+msgstr "Перезапускает бота"
+
+#: bot/commands/admin_commands.py:439
+msgid "Returns current channel's ID"
+msgstr "Выводит id текущего канала"
+
+#: bot/commands/admin_commands.py:458
+msgid ""
+"[status|out] Shows whether this bot is signed in to YouTube, or signs it "
+"out. To sign in, send li yt"
+msgstr ""
+"[status|out] Показывает, вошёл ли этот бот в YouTube, или выходит из "
+"него. Чтобы войти, отправьте li yt"
+
+# | msgid "This user is not banned"
+#: bot/commands/admin_commands.py:466 bot/modules/auth_portal.py:283
+#: bot/modules/auth_portal.py:318
+msgid "The YouTube service is not enabled."
+msgstr "Сервис YouTube не включён."
+
+#: bot/commands/admin_commands.py:473
+msgid "This bot is signed in to YouTube."
+msgstr "Этот бот вошёл в YouTube."
+
+#: bot/commands/admin_commands.py:476
+msgid ""
+"Google signed this bot out of YouTube. To sign in again, send this "
+"command: li yt"
+msgstr ""
+"Google вывел этого бота из YouTube. Чтобы войти снова, отправьте команду:"
+" li yt"
+
+#: bot/commands/admin_commands.py:479
+msgid "This bot is not signed in to YouTube. To sign in, send this command: li yt"
+msgstr "Этот бот не вошёл в YouTube. Чтобы войти, отправьте команду: li yt"
+
+#: bot/commands/admin_commands.py:484
+msgid "This bot has been signed out of YouTube."
+msgstr "Этот бот вышел из YouTube."
+
+#: bot/commands/admin_commands.py:488
+msgid ""
+"YouTube is connected through the account portal now. Send this command: "
+"li yt"
+msgstr ""
+"Теперь YouTube подключается через портал аккаунтов. Отправьте команду: li"
+" yt"
+
+#: bot/commands/admin_commands.py:500
+msgid ""
+"[link|rotate|off] Shows the account portal's status, mints a new link, "
+"revokes every existing link, or stops the portal"
+msgstr ""
+"[link|rotate|off] Показывает состояние портала аккаунтов, создаёт новую "
+"ссылку, отзывает все существующие ссылки или останавливает портал"
+
+#: bot/commands/admin_commands.py:507 bot/commands/admin_commands.py:563
+msgid "The account portal is not running."
+msgstr "Портал аккаунтов не работает."
+
+#: bot/commands/admin_commands.py:513
+#, python-format
+msgid ""
+"The portal is listening on %(host)s port %(port)s with %(count)s live "
+"links."
+msgstr "Портал слушает %(host)s, порт %(port)s, активных ссылок: %(count)s."
+
+#: bot/commands/admin_commands.py:528
+#, python-format
+msgid "That address came from %(source)s."
+msgstr "Этот адрес получен из %(source)s."
+
+#: bot/commands/admin_commands.py:540
+#, python-format
+msgid "Revoked %(count)s links. Send ap link for a new one."
+msgstr "Отозвано ссылок: %(count)s. Отправьте ap link, чтобы получить новую."
+
+#: bot/commands/admin_commands.py:545
+msgid "The portal has been stopped."
+msgstr "Портал остановлен."
+
+# | msgid "" "SERVICE Disconnects a streaming account and deletes its saved
+# | sign-in " "(yt, sp, nf, dp, am, az, pp, tb)"
+#: bot/commands/admin_commands.py:556
+msgid ""
+"SERVICE Disconnects a streaming account and deletes its saved sign-in "
+"(yt, sp, nf, dp, am, az, pp, hu, tb)"
+msgstr ""
+"СЕРВИС Отключает аккаунт стримингового сервиса и удаляет сохранённый вход"
+" (yt, sp, nf, dp, am, az, pp, hu, tb)"
+
+#: bot/commands/admin_commands.py:571
+#, python-format
+msgid "%(service)s is not connected."
+msgstr "%(service)s не подключён."
+
+#: bot/commands/admin_commands.py:577
+#, python-format
+msgid "%(service)s has been disconnected and its saved sign-in deleted."
+msgstr "%(service)s отключён, сохранённый вход удалён."
+
+# | msgid "Could not download {name}."
+#: bot/commands/artist_choice.py:51
+#, python-brace-format
+msgid "What do you want to download by {name}?"
+msgstr "Что вы хотите скачать у исполнителя {name}?"
+
+# | msgid "To turn it on, send: 1"
+#: bot/commands/artist_choice.py:52
+msgid "For main albums only, send: 1"
+msgstr "Только основные альбомы — отправьте: 1"
+
+#: bot/commands/artist_choice.py:54
+msgid ""
+"For everything, including singles, EPs, live albums and compilations, "
+"send: 2"
+msgstr "Всё, включая синглы, EP, концертные альбомы и сборники, — отправьте: 2"
+
+#: bot/commands/artist_choice.py:56
+msgid "For singles and EPs only, send: 3"
+msgstr "Только синглы и EP — отправьте: 3"
+
+#: bot/commands/artist_choice.py:57 bot/commands/audiovault_commands.py:85
+#: bot/commands/audiovault_commands.py:113
+#: bot/commands/audiovault_commands.py:156 bot/commands/format_choice.py:64
+#: bot/commands/playlist_choice.py:85 bot/commands/user_commands.py:778
+msgid "To cancel, send: 0"
+msgstr "Чтобы отменить, отправьте: 0"
+
+# | msgid "That is not a %(service)s link."
+#: bot/commands/artist_choice.py:72 bot/commands/audiovault_commands.py:57
+#: bot/commands/format_choice.py:79
+msgid "That is not one of the choices."
+msgstr "Такого варианта нет."
+
+#: bot/commands/audiovault_commands.py:50
+msgid ""
+"That list has expired. To search again, send av and a title, for example:"
+" av spaceballs"
+msgstr ""
+"Срок этого списка истёк. Чтобы искать снова, отправьте av и название, "
+"например: av spaceballs"
+
+# | msgid "Search results count: {count}"
+#: bot/commands/audiovault_commands.py:72
+#, python-brace-format
+msgid "AudioVault results for {query}: {count}"
+msgstr "Результаты AudioVault по запросу {query}: {count}"
+
+#: bot/commands/audiovault_commands.py:78
+#, python-brace-format
+msgid "{name}, TV show, seasons: {count}"
+msgstr "{name}, сериал, сезонов: {count}"
+
+#: bot/commands/audiovault_commands.py:82
+#, python-brace-format
+msgid "{name}, movie"
+msgstr "{name}, фильм"
+
+# | msgid "To open the podcast, send: ps {number}"
+#: bot/commands/audiovault_commands.py:84
+msgid "To choose one, send its number."
+msgstr "Чтобы выбрать, отправьте номер."
+
+# | msgid "To turn it on, send: 1"
+#: bot/commands/audiovault_commands.py:111
+msgid "To stream it in the channel, send: 1"
+msgstr "Чтобы воспроизвести в канале, отправьте: 1"
+
+# | msgid "{name} is in the channel as one zip file. Tracks in it: {count}."
+# | msgid "The {name} download is in the channel's files, as one zip file."
+#: bot/commands/audiovault_commands.py:112
+msgid "To download it to the channel's files as a zip file, send: 2"
+msgstr "Чтобы скачать в файлы канала zip-файлом, отправьте: 2"
+
+#: bot/commands/audiovault_commands.py:144
+#, python-brace-format
+msgid "{name}. Seasons: {count}"
+msgstr "{name}. Сезонов: {count}"
+
+# | msgid "To open the podcast, send: ps {number}"
+#: bot/commands/audiovault_commands.py:151
+msgid "To stream a season, send its number."
+msgstr "Чтобы воспроизвести сезон, отправьте его номер."
+
+# | msgid "To open one, send pc and its number, for example: pc 1"
+#. translators: "d" is a command letter. Keep it exactly as it is.
+#: bot/commands/audiovault_commands.py:153
+msgid "To download one season, send d and its number, for example: d 1"
+msgstr "Чтобы скачать один сезон, отправьте d и номер сезона, например: d 1"
+
+#. translators: "all" is a command word. Keep it in English, exactly as it is.
+#: bot/commands/audiovault_commands.py:155
+msgid "To download every season, one zip file each, send: all"
+msgstr "Чтобы скачать все сезоны, каждый отдельным zip-файлом, отправьте: all"
+
+#: bot/commands/audiovault_commands.py:188
+msgid ""
+"TITLE Searches AudioVault for audio-described films and TV shows. Choose "
+"one by its number, then stream it in the channel or download it to the "
+"channel's files"
+msgstr ""
+"НАЗВАНИЕ Ищет на AudioVault фильмы и сериалы с тифлокомментарием. "
+"Выберите по номеру, затем воспроизведите в канале или скачайте в файлы "
+"канала"
+
+#: bot/commands/audiovault_commands.py:208
+#, python-brace-format
+msgid "Searching AudioVault for {query}."
+msgstr "Поиск на AudioVault: {query}."
+
+# | msgid "That podcast could not be read. Try again later."
+#: bot/commands/audiovault_commands.py:220 bot/services/audiovault.py:389
+#: bot/services/audiovault.py:427 bot/services/audiovault.py:494
+msgid "AudioVault could not be reached. Try again later."
+msgstr "Не удалось связаться с AudioVault. Попробуйте позже."
+
+#: bot/commands/audiovault_commands.py:226
+#, python-brace-format
+msgid ""
+"AudioVault found nothing for {query}. To search again, send av and a "
+"title, for example: av spaceballs"
+msgstr ""
+"AudioVault ничего не нашёл по запросу {query}. Чтобы искать снова, "
+"отправьте av и название, например: av spaceballs"
+
+#: bot/commands/command.py:30
+msgid "help text not found"
+msgstr "текст справки не найден"
+
+#: bot/commands/command.py:88
+#, python-brace-format
+msgid "The YouTube sign-in could not be renewed, so {request} was not played."
+msgstr "Не удалось обновить вход в YouTube, поэтому {request} не воспроизведено."
+
+#: bot/commands/command.py:108
+msgid ""
+"YouTube refused to play this without a signed-in account, which is usual "
+"on a server. To connect one, send this command: li yt"
+msgstr ""
+"YouTube отказался воспроизводить это без аккаунта, в который выполнен "
+"вход; на сервере так бывает обычно. Чтобы подключить аккаунт, отправьте "
+"команду: li yt"
+
+#: bot/commands/command.py:134
+#, python-brace-format
+msgid ""
+"Renewing the YouTube sign-in. {request} will start playing when it "
+"finishes, usually within a minute."
+msgstr ""
+"Обновляю вход в YouTube. {request} начнёт играть, когда это закончится, "
+"обычно в течение минуты."
+
+#: bot/commands/command.py:143 bot/modules/youtube_session_keeper.py:154
+msgid ""
+"Google signed StreamerBot out of YouTube. To sign in again, send this "
+"command: li yt"
+msgstr ""
+"Google вывел StreamerBot из YouTube. Чтобы войти снова, отправьте "
+"команду: li yt"
+
+#: bot/commands/config_menu.py:155
+msgid "on"
+msgstr "включено"
+
+#: bot/commands/config_menu.py:155
+msgid "off"
+msgstr "выключено"
+
+#: bot/commands/config_menu.py:162
+msgid "not set"
+msgstr "не задано"
+
+#: bot/commands/config_menu.py:170
+msgid "Restart now to apply changes"
+msgstr "Перезапустить сейчас, чтобы применить изменения"
+
+#: bot/commands/config_menu.py:175
+msgid "Settings. Each change is saved as soon as you make it. Send a number:"
+msgstr "Настройки. Каждое изменение сохраняется сразу. Отправьте номер:"
+
+#: bot/commands/config_menu.py:178
+msgid "Close settings"
+msgstr "Закрыть настройки"
+
+#: bot/commands/config_menu.py:190
+msgid "Changes here take effect after a restart."
+msgstr "Изменения здесь вступают в силу после перезапуска."
+
+#: bot/commands/config_menu.py:192
+msgid "Some changes here take effect after a restart."
+msgstr "Некоторые изменения здесь вступают в силу после перезапуска."
+
+#: bot/commands/config_menu.py:193 bot/commands/config_menu.py:213
+msgid "Send a number:"
+msgstr "Отправьте номер:"
+
+#: bot/commands/config_menu.py:198 bot/commands/config_menu.py:218
+msgid "Back"
+msgstr "Назад"
+
+#: bot/commands/config_menu.py:206
+msgid "Startup commands, run each time the bot starts:"
+msgstr "Команды запуска, выполняются при каждом запуске бота:"
+
+#: bot/commands/config_menu.py:208
+#, python-brace-format
+msgid "Command {number}: {command}"
+msgstr "Команда {number}: {command}"
+
+#: bot/commands/config_menu.py:212
+msgid "Startup commands, run each time the bot starts. No commands yet."
+msgstr "Команды запуска, выполняются при каждом запуске бота. Команд пока нет."
+
+#: bot/commands/config_menu.py:214
+msgid "Add a command"
+msgstr "Добавить команду"
+
+#: bot/commands/config_menu.py:216
+msgid "Remove a command"
+msgstr "Удалить команду"
+
+#: bot/commands/config_menu.py:217
+msgid "Remove all commands"
+msgstr "Удалить все команды"
+
+#: bot/commands/config_menu.py:227 bot/commands/config_menu.py:245
+#, python-brace-format
+msgid "{setting} is {value}."
+msgstr "{setting}: {value}."
+
+#: bot/commands/config_menu.py:228
+msgid "To turn it off, send: 1"
+msgstr "Чтобы выключить, отправьте: 1"
+
+#: bot/commands/config_menu.py:228
+msgid "To turn it on, send: 1"
+msgstr "Чтобы включить, отправьте: 1"
+
+#: bot/commands/config_menu.py:229
+msgid "To keep it on, send: 0"
+msgstr "Чтобы оставить включённым, отправьте: 0"
+
+#: bot/commands/config_menu.py:229
+msgid "To keep it off, send: 0"
+msgstr "Чтобы оставить выключенным, отправьте: 0"
+
+#: bot/commands/config_menu.py:234
+#, python-brace-format
+msgid "{setting} is {value}. Send a number:"
+msgstr "{setting}: {value}. Отправьте номер:"
+
+#: bot/commands/config_menu.py:240
+#, python-brace-format
+msgid "{choice}, current"
+msgstr "{choice}, текущее"
+
+#: bot/commands/config_menu.py:242
+#, python-brace-format
+msgid "Keep {value}"
+msgstr "Оставить: {value}"
+
+#: bot/commands/config_menu.py:250
+msgid "To clear it"
+msgstr "Чтобы очистить"
+
+#: bot/commands/config_menu.py:251
+#, python-brace-format
+msgid "send a single dash: {dash}"
+msgstr "отправьте один дефис: {dash}"
+
+#: bot/commands/config_menu.py:253 bot/commands/config_menu.py:435
+msgid "To keep it, send: 0"
+msgstr "Чтобы оставить как есть, отправьте: 0"
+
+# | msgid "Send a number from 1 to {total}."
+#: bot/commands/config_menu.py:257
+#, python-brace-format
+msgid "Send a number from {minimum} to {maximum}."
+msgstr "Отправьте число от {minimum} до {maximum}."
+
+#: bot/commands/config_menu.py:263
+msgid "Some changes take effect only after a restart."
+msgstr "Некоторые изменения вступят в силу только после перезапуска."
+
+#: bot/commands/config_menu.py:264
+msgid "To restart now, send: 99"
+msgstr "Чтобы перезапустить сейчас, отправьте: 99"
+
+#: bot/commands/config_menu.py:265
+msgid "To close without restarting, send: 0"
+msgstr "Чтобы закрыть без перезапуска, отправьте: 0"
+
+#: bot/commands/config_menu.py:271
+msgid ""
+"The bot will restart with the new server details. If they are wrong, it "
+"cannot reconnect, and they can then only be fixed on the server with "
+"streamerbot.sh."
+msgstr ""
+"Бот перезапустится с новыми данными сервера. Если они неверны, он не "
+"сможет подключиться снова, и исправить их можно будет только на сервере "
+"через streamerbot.sh."
+
+#: bot/commands/config_menu.py:274
+msgid "To restart, send: 1"
+msgstr "Чтобы перезапустить, отправьте: 1"
+
+#: bot/commands/config_menu.py:275
+msgid "To go back, send: 0"
+msgstr "Чтобы вернуться, отправьте: 0"
+
+#: bot/commands/config_menu.py:281
+msgid "Settings closed. Some changes still need a restart."
+msgstr "Настройки закрыты. Некоторым изменениям всё ещё нужен перезапуск."
+
+#: bot/commands/config_menu.py:282
+msgid "To restart later, send: rs"
+msgstr "Чтобы перезапустить позже, отправьте: rs"
+
+#: bot/commands/config_menu.py:284
+msgid "Settings closed."
+msgstr "Настройки закрыты."
+
+#: bot/commands/config_menu.py:290
+#, python-brace-format
+msgid "No change. {setting} is still {value}."
+msgstr "Без изменений. {setting}: по-прежнему {value}."
+
+# | msgid "Live streams cannot be downloaded"
+# | msgid "Spotify tracks cannot be downloaded."
+# | msgid "{count} could not be downloaded."
+# | msgid "Tracks that could not be downloaded: {count}."
+#: bot/commands/config_menu.py:296 bot/commands/config_menu.py:463
+#, python-brace-format
+msgid "That could not be saved: {error}"
+msgstr "Не удалось сохранить: {error}"
+
+#: bot/commands/config_menu.py:297
+#, python-brace-format
+msgid "Saved. {setting} is now {value}."
+msgstr "Сохранено. {setting}: {value}."
+
+#: bot/commands/config_menu.py:308
+msgid "It takes effect after a restart."
+msgstr "Вступит в силу после перезапуска."
+
+# | msgid "Nothing is found for your query"
+#: bot/commands/config_menu.py:341
+msgid "Nothing is waiting for a restart."
+msgstr "Перезапуск ничего не ждёт."
+
+#: bot/commands/config_menu.py:430
+#, python-brace-format
+msgid "{value} is not a number from {minimum} to {maximum}."
+msgstr "{value} — это не число от {minimum} до {maximum}."
+
+#: bot/commands/config_menu.py:476
+msgid ""
+"Send the command to run when the bot starts, for example: u "
+"http://example.org:8000/live.mp3"
+msgstr ""
+"Отправьте команду, которую нужно выполнять при запуске бота, например: u "
+"http://example.org:8000/live.mp3"
+
+# | msgid "To start the list again from episode 1, send: pe"
+#: bot/commands/config_menu.py:478 bot/commands/config_menu.py:493
+msgid "To keep the list as it is, send: 0"
+msgstr "Чтобы оставить список как есть, отправьте: 0"
+
+#: bot/commands/config_menu.py:482
+msgid "Send the number of the command to remove:"
+msgstr "Отправьте номер команды, которую нужно удалить:"
+
+#: bot/commands/config_menu.py:484
+msgid "Keep the list as it is"
+msgstr "Оставить список как есть"
+
+#: bot/commands/config_menu.py:489
+#, python-brace-format
+msgid "This removes all {count} startup commands."
+msgstr "Будут удалены все команды запуска: {count}."
+
+#: bot/commands/config_menu.py:490
+msgid "This removes the only startup command."
+msgstr "Будет удалена единственная команда запуска."
+
+#: bot/commands/config_menu.py:491
+msgid "To remove them, send: 1"
+msgstr "Чтобы удалить их, отправьте: 1"
+
+#: bot/commands/config_menu.py:492
+msgid "To remove it, send: 1"
+msgstr "Чтобы удалить её, отправьте: 1"
+
+#: bot/commands/config_menu.py:499
+msgid "Saved. All startup commands were removed."
+msgstr "Сохранено. Все команды запуска удалены."
+
+#: bot/commands/config_menu.py:507
+#, python-brace-format
+msgid "Saved. Added the startup command: {command}"
+msgstr "Сохранено. Добавлена команда запуска: {command}"
+
+#: bot/commands/config_menu.py:518
+#, python-brace-format
+msgid "Saved. Removed the startup command: {command}"
+msgstr "Сохранено. Удалена команда запуска: {command}"
+
+#: bot/commands/config_menu.py:521 bot/commands/config_menu.py:528
+#, python-brace-format
+msgid ""
+"There is no {number} here. Send a number from 1 to {last}, or to go back,"
+" send: 0"
+msgstr ""
+"Здесь нет номера {number}. Отправьте число от 1 до {last}, а чтобы "
+"вернуться, отправьте: 0"
+
+#: bot/commands/config_menu.py:558
+msgid "Server connection"
+msgstr "Подключение к серверу"
+
+#: bot/commands/config_menu.py:559
+msgid "Server address"
+msgstr "Адрес сервера"
+
+#: bot/commands/config_menu.py:560
+msgid "Send the new address."
+msgstr "Отправьте новый адрес."
+
+#: bot/commands/config_menu.py:561
+msgid "TCP port"
+msgstr "TCP-порт"
+
+#: bot/commands/config_menu.py:562
+msgid "UDP port"
+msgstr "UDP-порт"
+
+#: bot/commands/config_menu.py:563
+msgid "Encrypted connection"
+msgstr "Зашифрованное подключение"
+
+#: bot/commands/config_menu.py:565
+msgid "Username"
+msgstr "Имя пользователя"
+
+#: bot/commands/config_menu.py:566
+msgid "Send the new username."
+msgstr "Отправьте новое имя пользователя."
+
+#: bot/commands/config_menu.py:567
+msgid "Password"
+msgstr "Пароль"
+
+#: bot/commands/config_menu.py:568
+msgid "Send the new password."
+msgstr "Отправьте новый пароль."
+
+# | msgid "Cache cleared"
+# | msgid "Cancelled."
+# | msgid "Cancel"
+#: bot/commands/config_menu.py:570
+msgid "Channel"
+msgstr "Канал"
+
+#: bot/commands/config_menu.py:572
+msgid "Send the channel's path, such as /Music/, or its number."
+msgstr "Отправьте путь канала, например /Music/, или его номер."
+
+#: bot/commands/config_menu.py:574
+msgid "To use the root channel"
+msgstr "Чтобы использовать корневой канал"
+
+#: bot/commands/config_menu.py:575
+msgid "Channel password"
+msgstr "Пароль канала"
+
+#: bot/commands/config_menu.py:577
+msgid "Send the new channel password."
+msgstr "Отправьте новый пароль канала."
+
+#: bot/commands/config_menu.py:578
+msgid ""
+"Passwords are shown in this chat, and your TeamTalk client keeps them in "
+"its history."
+msgstr ""
+"Пароли показываются в этом чате, и ваш клиент TeamTalk сохраняет их в "
+"истории."
+
+#: bot/commands/config_menu.py:579
+msgid "Bot identity"
+msgstr "Профиль бота"
+
+#: bot/commands/config_menu.py:580
+msgid "Nickname"
+msgstr "Ник"
+
+#: bot/commands/config_menu.py:581
+msgid "Send the new nickname."
+msgstr "Отправьте новый ник."
+
+#: bot/commands/config_menu.py:582
+msgid "Status message"
+msgstr "Сообщение статуса"
+
+#: bot/commands/config_menu.py:583
+msgid "Send the new status message."
+msgstr "Отправьте новое сообщение статуса."
+
+#: bot/commands/config_menu.py:585
+msgid "Gender"
+msgstr "Пол"
+
+#: bot/commands/config_menu.py:586
+msgid "Neutral"
+msgstr "Нейтральный"
+
+#: bot/commands/config_menu.py:586
+msgid "Male"
+msgstr "Мужской"
+
+#: bot/commands/config_menu.py:586
+msgid "Female"
+msgstr "Женский"
+
+# | msgid "Incorrect language"
+#: bot/commands/config_menu.py:588
+msgid "Language"
+msgstr "Язык"
+
+#: bot/commands/config_menu.py:592 bot/commands/config_menu.py:593
+msgid "Startup commands"
+msgstr "Команды запуска"
+
+# | msgid "Stops playback"
+#: bot/commands/config_menu.py:595
+msgid "Playback"
+msgstr "Воспроизведение"
+
+#: bot/commands/config_menu.py:596
+msgid "Volume when the bot starts"
+msgstr "Громкость при запуске бота"
+
+#: bot/commands/config_menu.py:598
+msgid "Highest volume allowed"
+msgstr "Наибольшая допустимая громкость"
+
+#: bot/commands/config_menu.py:600
+msgid "Seconds to skip when seeking"
+msgstr "Секунд для перемотки"
+
+#: bot/commands/config_menu.py:602
+msgid "Stop when nobody else is in the channel"
+msgstr "Останавливать, когда в канале больше никого нет"
+
+# | msgid "Search results mode: ON"
+#: bot/commands/config_menu.py:604
+msgid "Search results mode"
+msgstr "Режим результатов поиска"
+
+#: bot/commands/config_menu.py:605
+msgid "Default service"
+msgstr "Сервис по умолчанию"
+
+# | msgid "Live streams cannot be downloaded"
+# | msgid "Netflix titles cannot be downloaded."
+#: bot/commands/config_menu.py:609
+msgid "Files and downloads"
+msgstr "Файлы и загрузки"
+
+#: bot/commands/config_menu.py:611
+msgid "Seconds before uploaded files are deleted, 0 for never"
+msgstr "Через сколько секунд удалять загруженные файлы, 0 — никогда"
+
+#: bot/commands/config_menu.py:614
+msgid "Messages"
+msgstr "Сообщения"
+
+# | msgid "Channel messages enabled"
+#: bot/commands/config_menu.py:615
+msgid "Channel messages"
+msgstr "Сообщения в канал"
+
+#: bot/commands/config_menu.py:616
+msgid "Audio description"
+msgstr "Тифлокомментарий"
+
+#: bot/commands/config_menu.py:618
+msgid "Ask each time"
+msgstr "Спрашивать каждый раз"
+
+#: bot/commands/config_menu.py:618
+msgid "Always"
+msgstr "Всегда"
+
+#: bot/commands/config_menu.py:619
+msgid "Never"
+msgstr "Никогда"
+
+#: bot/commands/config_menu.py:621
+msgid "Services"
+msgstr "Сервисы"
+
+# | msgid "your account page"
+#: bot/commands/config_menu.py:625 bot/commands/config_menu.py:626
+msgid "Account portal"
+msgstr "Портал аккаунтов"
+
+#: bot/commands/config_menu.py:627
+msgid "Who can open the portal"
+msgstr "Кто может открыть портал"
+
+#: bot/commands/config_menu.py:628
+msgid "Only this computer"
+msgstr "Только этот компьютер"
+
+#: bot/commands/config_menu.py:629
+msgid "Any computer that can reach this one"
+msgstr "Любой компьютер, который может до него достучаться"
+
+#: bot/commands/config_menu.py:630
+msgid "Public address"
+msgstr "Публичный адрес"
+
+#: bot/commands/config_menu.py:631
+msgid ""
+"Send the address people use to reach the portal, such as "
+"http://example.org:4419"
+msgstr ""
+"Отправьте адрес, по которому открывают портал, например "
+"http://example.org:4419"
+
+# | msgid "That question has expired. To ask again, send: dlp"
+#: bot/commands/format_choice.py:51
+#, python-brace-format
+msgid "The file format question has expired. To ask again, send: {command}"
+msgstr ""
+"Срок вопроса о формате файла истёк. Чтобы спросить снова, отправьте: "
+"{command}"
+
+#: bot/commands/format_choice.py:56
+msgid "Which file format do you want?"
+msgstr "В каком формате скачать файлы?"
+
+# | msgid "To turn it on, send: 1"
+# | msgid "For main albums only, send: 1"
+#: bot/commands/format_choice.py:57
+msgid "For M4A, the original Apple Music file, send: 1"
+msgstr "M4A, исходный файл Apple Music — отправьте: 1"
+
+# | msgid "To keep it, send: 0"
+#: bot/commands/format_choice.py:58
+msgid "For MP3, send: 2"
+msgstr "MP3 — отправьте: 2"
+
+# | msgid "To turn it on, send: 1"
+#: bot/commands/format_choice.py:59
+msgid "For Opus, send: 3"
+msgstr "Opus — отправьте: 3"
+
+# | msgid "To turn it on, send: 1"
+#: bot/commands/format_choice.py:60
+msgid "For Ogg, send: 4"
+msgstr "Ogg — отправьте: 4"
+
+#: bot/commands/format_choice.py:61
+msgid "For FLAC, larger files with the same sound, send: 5"
+msgstr "FLAC, файлы больше, звук тот же — отправьте: 5"
+
+#: bot/commands/format_choice.py:62
+msgid "For WAV, the largest files with the same sound, send: 6"
+msgstr "WAV, самые большие файлы, звук тот же — отправьте: 6"
+
+# | msgid "To go back, send: 0"
+#: bot/commands/format_choice.py:63
+msgid "For AAC, send: 7"
+msgstr "AAC — отправьте: 7"
+
+# | msgid "Loaded {count} tracks"
+# | msgid "Playing {name}, {count} tracks"
+#: bot/commands/playlist_choice.py:80
+#, python-brace-format
+msgid "The playlist {name} has {count} videos."
+msgstr "В плейлисте {name} видео: {count}."
+
+#: bot/commands/playlist_choice.py:83
+msgid "For the whole playlist as one zip file, send: 1"
+msgstr "Чтобы получить весь плейлист одним zip-файлом, отправьте: 1"
+
+#: bot/commands/playlist_choice.py:84
+msgid "To pick one video from a list, send: 2"
+msgstr "Чтобы выбрать одно видео из списка, отправьте: 2"
+
+#: bot/commands/playlist_choice.py:92
+#, python-brace-format
+msgid "Page {page} of {pages} of {name}, {total} videos. Send a number:"
+msgstr "Страница {page} из {pages}, {name}, видео: {total}. Отправьте номер:"
+
+#: bot/commands/playlist_choice.py:100
+#, python-brace-format
+msgid "Next videos, {first} to {last}"
+msgstr "Следующие видео, с {first} по {last}"
+
+#: bot/commands/playlist_choice.py:104
+#, python-brace-format
+msgid "Back to videos 1 to {last}"
+msgstr "Назад к видео с 1 по {last}"
+
+# | msgid "Downloading playlist: {}"
+#: bot/commands/playlist_choice.py:107
+msgid "Download the whole playlist"
+msgstr "Скачать весь плейлист"
+
+# | msgid "Cache cleared"
+# | msgid "Cancelled."
+#: bot/commands/playlist_choice.py:108
+msgid "Cancel"
+msgstr "Отмена"
+
+#: bot/commands/playlist_choice.py:141
+#, python-brace-format
+msgid ""
+"There is no {number} on this page. Send a number from 1 to {last}, or to "
+"cancel, send: 0"
+msgstr ""
+"На этой странице нет номера {number}. Отправьте число от 1 до {last}, а "
+"чтобы отменить, отправьте: 0"
+
+#: bot/commands/podcast_commands.py:69
+msgid "That podcast could not be read. Try again later."
+msgstr "Не удалось прочитать этот подкаст. Попробуйте позже."
+
+#: bot/commands/podcast_commands.py:73
+#, python-brace-format
+msgid "{podcast} has no episodes to play."
+msgstr "В подкасте {podcast} нет эпизодов для воспроизведения."
+
+#: bot/commands/podcast_commands.py:90
+#, python-brace-format
+msgid "{podcast}, episodes {first} to {last} of {total}:"
+msgstr "{podcast}, эпизоды с {first} по {last} из {total}:"
+
+#: bot/commands/podcast_commands.py:101
+msgid "For the next ten episodes, send: pe"
+msgstr "Чтобы получить следующие десять эпизодов, отправьте: pe"
+
+#: bot/commands/podcast_commands.py:103
+msgid "To start the list again from episode 1, send: pe"
+msgstr "Чтобы начать список заново с эпизода 1, отправьте: pe"
+
+#: bot/commands/podcast_commands.py:106
+msgid ""
+"pe and a number plays an episode. pa subscribes to this podcast. Spotify "
+"episodes cannot be downloaded."
+msgstr ""
+"pe и номер воспроизводят эпизод. pa подписывает на этот подкаст. Эпизоды "
+"Spotify скачать нельзя."
+
+#: bot/commands/podcast_commands.py:111
+msgid ""
+"pe and a number plays an episode. pd and a number downloads one. pd on "
+"its own downloads several as one zip file. pa subscribes to this podcast."
+msgstr ""
+"pe и номер воспроизводят эпизод. pd и номер скачивают один эпизод. pd без"
+" номера скачивает несколько одним zip-файлом. pa подписывает на этот "
+"подкаст."
+
+#: bot/commands/podcast_commands.py:119
+#, python-brace-format
+msgid "There is no number {number}. The list goes from 1 to {total}."
+msgstr "Номера {number} нет. Список идёт от 1 до {total}."
+
+#: bot/commands/podcast_commands.py:134
+msgid ""
+"No podcast is open. To find one, send pc and a few words, for example: pc"
+" history"
+msgstr ""
+"Ни один подкаст не открыт. Чтобы найти подкаст, отправьте pc и несколько "
+"слов, например: pc history"
+
+#: bot/commands/podcast_commands.py:148
+#, python-brace-format
+msgid "{podcast} has episodes 1 to {total}."
+msgstr "В подкасте {podcast} эпизоды с 1 по {total}."
+
+#: bot/commands/podcast_commands.py:157
+msgid "WORDS Searches for podcasts. pc and a number opens one from the list"
+msgstr "СЛОВА Ищет подкасты. pc и номер открывают подкаст из списка"
+
+#: bot/commands/podcast_commands.py:170 bot/commands/podcast_commands.py:396
+#, python-brace-format
+msgid "Opening {podcast}."
+msgstr "Открываю {podcast}."
+
+#: bot/commands/podcast_commands.py:172 bot/commands/user_commands.py:49
+#: bot/commands/user_commands.py:900 bot/commands/user_commands.py:1069
+msgid "Searching..."
+msgstr "Поиск..."
+
+#: bot/commands/podcast_commands.py:181
+msgid "No podcast directory answered. Try again later."
+msgstr "Ни один каталог подкастов не ответил. Попробуйте позже."
+
+#: bot/commands/podcast_commands.py:185
+#, python-brace-format
+msgid ""
+"{directory} did not answer. To search every directory instead, send: pcd "
+"all"
+msgstr "{directory} не ответил. Чтобы искать во всех каталогах, отправьте: pcd all"
+
+#: bot/commands/podcast_commands.py:190 bot/commands/user_commands.py:59
+#: bot/commands/user_commands.py:158 bot/commands/user_commands.py:908
+#: bot/commands/user_commands.py:1076 bot/commands/user_commands.py:1292
+#: bot/commands/user_commands.py:1469
+msgid "Nothing is found for your query"
+msgstr "По вашему запросу ничего не найдено"
+
+# | msgid "Search results count: {count}"
+#: bot/commands/podcast_commands.py:193
+#, python-brace-format
+msgid "Podcasts found: {count}"
+msgstr "Найдено подкастов: {count}"
+
+#: bot/commands/podcast_commands.py:199
+#, python-brace-format
+msgid "{title}, by {author}, from {directory}"
+msgstr "{title}, автор: {author}, из каталога {directory}"
+
+#: bot/commands/podcast_commands.py:203
+#, python-brace-format
+msgid "{title}, from {directory}"
+msgstr "{title}, из каталога {directory}"
+
+#: bot/commands/podcast_commands.py:208
+msgid "To open one, send pc and its number, for example: pc 1"
+msgstr "Чтобы открыть подкаст, отправьте pc и его номер, например: pc 1"
+
+#: bot/commands/podcast_commands.py:219
+msgid ""
+"[DIRECTORY] Chooses where pc searches: apple, fyyd, gpodder, spotify, or "
+"all of them. On its own, says which one is chosen"
+msgstr ""
+"[КАТАЛОГ] Выбирает, где ищет pc: apple, fyyd, gpodder, spotify или во "
+"всех. Без аргумента сообщает, какой выбран"
+
+#: bot/commands/podcast_commands.py:230
+msgid ""
+"Directories: apple for Apple Podcasts, fyyd, gpodder for gpodder.net, and"
+" spotify, whose episodes play but cannot be downloaded. Send pcd and a "
+"name to choose one. To search them all, send: pcd all"
+msgstr ""
+"Каталоги: apple для Apple Podcasts, fyyd, gpodder для gpodder.net и "
+"spotify, эпизоды которого воспроизводятся, но не скачиваются. Чтобы "
+"выбрать каталог, отправьте pcd и его название. Чтобы искать во всех, "
+"отправьте: pcd all"
+
+#: bot/commands/podcast_commands.py:237
+#, python-brace-format
+msgid "There is no directory called {name}. Send pcd on its own to hear the list."
+msgstr ""
+"Каталога с названием {name} нет. Отправьте pcd без аргумента, чтобы "
+"услышать список."
+
+#: bot/commands/podcast_commands.py:247
+msgid "pc searches every podcast directory."
+msgstr "pc ищет во всех каталогах подкастов."
+
+#: bot/commands/podcast_commands.py:248
+#, python-brace-format
+msgid "pc searches {directory} only."
+msgstr "pc ищет только в каталоге {directory}."
+
+#: bot/commands/podcast_commands.py:257
+msgid ""
+"[NUMBER] Plays episode NUMBER of the open podcast. On its own, lists the "
+"next ten episodes"
+msgstr ""
+"[НОМЕР] Воспроизводит эпизод НОМЕР открытого подкаста. Без номера "
+"показывает следующие десять эпизодов"
+
+#: bot/commands/podcast_commands.py:273 bot/commands/user_commands.py:1298
+#, python-brace-format
+msgid "{nickname} selected: {track}"
+msgstr "{nickname} выбрал: {track}"
+
+#: bot/commands/podcast_commands.py:279 bot/commands/user_commands.py:112
+#: bot/commands/user_commands.py:268 bot/commands/user_commands.py:294
+#: bot/commands/user_commands.py:311 bot/commands/user_commands.py:524
+#: bot/commands/user_commands.py:1095 bot/commands/user_commands.py:1205
+#: bot/commands/user_commands.py:1308
+#, python-brace-format
+msgid "Playing {}"
+msgstr "Воспроизводится {}"
+
+#: bot/commands/podcast_commands.py:286
+msgid ""
+"[NUMBER] Downloads episode NUMBER of the open podcast to the channel. On "
+"its own, asks how many of the newest episodes to download as one zip file"
+msgstr ""
+"[НОМЕР] Скачивает в канал эпизод НОМЕР открытого подкаста. Без номера "
+"спрашивает, сколько новейших эпизодов скачать одним zip-файлом"
+
+#. translators: pcd is a command, not a word to translate, and it stays last.
+#: bot/commands/podcast_commands.py:293
+#, python-brace-format
+msgid ""
+"{podcast} is a Spotify show, so its episodes can be played but not "
+"downloaded. Many shows also publish a public feed. To look for one, "
+"search every directory again. To switch to every directory, send: pcd all"
+msgstr ""
+"{podcast} — шоу Spotify, поэтому его эпизоды можно слушать, но нельзя "
+"скачать. У многих шоу есть и открытая лента. Чтобы найти её, повторите "
+"поиск во всех каталогах. Чтобы переключиться на все каталоги, отправьте: "
+"pcd all"
+
+#: bot/commands/podcast_commands.py:312 bot/commands/user_commands.py:1005
+#, python-brace-format
+msgid "Downloading {name}. It will be uploaded to the channel when it is ready."
+msgstr "Скачиваю {name}. Файл будет загружен в канал, когда будет готов."
+
+#: bot/commands/podcast_commands.py:332
+#, python-brace-format
+msgid "Send a number from 1 to {total}."
+msgstr "Отправьте число от 1 до {total}."
+
+#: bot/commands/podcast_commands.py:341
+#, python-brace-format
+msgid ""
+"Episodes of {podcast}: {total}. To download the newest ones as one zip "
+"file, send how many, from 1 to {total}"
+msgstr ""
+"Эпизодов в подкасте {podcast}: {total}. Чтобы скачать новейшие одним "
+"zip-файлом, отправьте их количество, от 1 до {total}"
+
+#: bot/commands/podcast_commands.py:350
+msgid ""
+"Subscribes you to the open podcast. The bot tells you privately when a "
+"new episode is out"
+msgstr ""
+"Подписывает вас на открытый подкаст. Бот сообщит вам лично, когда выйдет "
+"новый эпизод"
+
+#: bot/commands/podcast_commands.py:355 bot/commands/podcast_commands.py:380
+#: bot/commands/podcast_commands.py:414
+msgid "Podcast subscriptions are not available in this bot."
+msgstr "Подписки на подкасты в этом боте недоступны."
+
+#: bot/commands/podcast_commands.py:361
+msgid ""
+"Subscriptions are kept by TeamTalk account name, and you are logged in "
+"without one."
+msgstr "Подписки хранятся по имени аккаунта TeamTalk, а вы вошли без него."
+
+#: bot/commands/podcast_commands.py:364
+#, python-brace-format
+msgid "You are already subscribed to {podcast}."
+msgstr "Вы уже подписаны на {podcast}."
+
+#: bot/commands/podcast_commands.py:366
+#, python-brace-format
+msgid ""
+"Subscribed to {podcast}. You will get a private message when a new "
+"episode is out, or the next time you are online. To see your "
+"subscriptions, send: ps"
+msgstr ""
+"Вы подписались на {podcast}. Вы получите личное сообщение, когда выйдет "
+"новый эпизод, или когда в следующий раз будете в сети. Чтобы увидеть свои"
+" подписки, отправьте: ps"
+
+#: bot/commands/podcast_commands.py:375
+msgid ""
+"[NUMBER] Lists your podcast subscriptions. With a number, opens that "
+"podcast"
+msgstr ""
+"[НОМЕР] Показывает ваши подписки на подкасты. С номером открывает этот "
+"подкаст"
+
+#: bot/commands/podcast_commands.py:384 bot/commands/podcast_commands.py:424
+msgid "You have no podcast subscriptions. To add one, open a podcast and send: pa"
+msgstr ""
+"У вас нет подписок на подкасты. Чтобы добавить подписку, откройте подкаст"
+" и отправьте: pa"
+
+#: bot/commands/podcast_commands.py:397
+msgid "Your podcast subscriptions:"
+msgstr "Ваши подписки на подкасты:"
+
+#: bot/commands/podcast_commands.py:402
+msgid "ps and a number opens one, pu and a number unsubscribes. For example: ps 1"
+msgstr "ps и номер открывают подкаст, pu и номер отменяют подписку. Например: ps 1"
+
+#: bot/commands/podcast_commands.py:410
+msgid "NUMBER Unsubscribes from podcast NUMBER in your ps list"
+msgstr "НОМЕР Отменяет подписку на подкаст НОМЕР из вашего списка ps"
+
+#: bot/commands/podcast_commands.py:427
+#, python-brace-format
+msgid "Unsubscribed from {podcast}."
+msgstr "Подписка на {podcast} отменена."
+
+#: bot/commands/user_commands.py:24
+msgid "Shows command help"
+msgstr "Показывает справку по командам"
+
+#: bot/commands/user_commands.py:33
+msgid "Shows information about the bot"
+msgstr "Показывает информацию о боте"
+
+# --- Search Results Mode (sr/sl/slc) ---
+#: bot/commands/user_commands.py:43
+msgid ""
+"QUERY Plays tracks found for the query. If no query is given, plays or "
+"pauses current track. When search results mode (sr) is active, shows a "
+"numbered list instead"
+msgstr ""
+"ЗАПРОС Воспроизводит треки по запросу. Без запроса — воспроизводит или "
+"ставит на паузу. В режиме результатов (sr) показывает нумерованный список"
+
+#: bot/commands/user_commands.py:62 bot/commands/user_commands.py:1079
+#: bot/commands/user_commands.py:1289
+msgid "The selected service is currently unavailable"
+msgstr "В данный момент выбранный сервис недоступен"
+
+#: bot/commands/user_commands.py:89
+msgid "Search results:"
+msgstr "Результаты поиска:"
+
+#: bot/commands/user_commands.py:91
+msgid "Use 'sl NUMBER' to select a track"
+msgstr "Используйте 'sl НОМЕР' для выбора трека"
+
+#: bot/commands/user_commands.py:108
+#, python-brace-format
+msgid "{nickname} requested {request}"
+msgstr "{nickname} запросил {request}"
+
+# | msgid "URL Plays a stream from bot given URL"
+#: bot/commands/user_commands.py:120
+msgid "URL Plays a stream from a given URL"
+msgstr "URL Воспроизводит поток по заданному URL"
+
+#: bot/commands/user_commands.py:125
+msgid "Loading URL / playlist..."
+msgstr "Загрузка URL / плейлиста..."
+
+#: bot/commands/user_commands.py:131
+msgid "Your link"
+msgstr "Ваша ссылка"
+
+#: bot/commands/user_commands.py:136
+msgid "Incorrect protocol"
+msgstr "Неверный протокол"
+
+#: bot/commands/user_commands.py:138
+msgid "Cannot process stream URL"
+msgstr "Не удалось обработать URL потока"
+
+#: bot/commands/user_commands.py:140
+msgid "The path cannot be found"
+msgstr "Путь не найден"
+
+# | msgid "{nickname} requested playing from a URL"
+#: bot/commands/user_commands.py:163
+#, python-brace-format
+msgid "{nickname} requested playing from a URL ({count} tracks)"
+msgstr "{nickname} запросил воспроизведение по URL (треков: {count})"
+
+#: bot/commands/user_commands.py:170
+#, python-brace-format
+msgid "Loaded {count} tracks"
+msgstr "Загружено треков: {count}"
+
+#: bot/commands/user_commands.py:180
+msgid "Stops playback"
+msgstr "Останавливает воспроизведение"
+
+#: bot/commands/user_commands.py:187
+#, python-brace-format
+msgid "{nickname} stopped playback"
+msgstr "{nickname} остановил воспроизведение"
+
+#: bot/commands/user_commands.py:193 bot/commands/user_commands.py:226
+#: bot/commands/user_commands.py:245 bot/commands/user_commands.py:272
+#: bot/commands/user_commands.py:288 bot/commands/user_commands.py:300
+#: bot/commands/user_commands.py:317 bot/commands/user_commands.py:528
+#: bot/commands/user_commands.py:544 bot/commands/user_commands.py:555
+#: bot/commands/user_commands.py:608 bot/commands/user_commands.py:626
+#: bot/commands/user_commands.py:672 bot/commands/user_commands.py:739
+#: bot/commands/user_commands.py:760 bot/commands/user_commands.py:1192
+msgid "Nothing is playing"
+msgstr "Ничего не воспроизводится"
+
+#: bot/commands/user_commands.py:200
+#, python-brace-format
+msgid ""
+"VOLUME Sets the volume to a value between 0 and {max_volume}. If no "
+"volume is specified, the current volume level is displayed"
+msgstr ""
+"ГРОМКОСТЬ Устанавливает для громкости значение от 0 до {max_volume}. Если"
+" громкость не указана, отображается текущий уровень громкости"
+
+#: bot/commands/user_commands.py:221
+#, python-brace-format
+msgid "STEP Seeks current track backward. the default step is {seek_step} seconds"
+msgstr "ШАГ Прокручивает текущий трек назад. шаг по умолчанию {seek_step} секунды"
+
+#: bot/commands/user_commands.py:240
+#, python-brace-format
+msgid "STEP Seeks current track forward. the default step is {seek_step} seconds"
+msgstr "ШАГ Прокручивает текущий трек вперед. шаг по умолчанию {seek_step} секунды"
+
+#: bot/commands/user_commands.py:258
+msgid ""
+"[NUMBER|?] Plays next track, jumps to track number, or shows current "
+"position with ?"
+msgstr ""
+"[NUMBER|?] Включает следующий трек, переходит к треку с номером или "
+"показывает текущую позицию с ?"
+
+#: bot/commands/user_commands.py:280 bot/commands/user_commands.py:536
+msgid "Incorrect number"
+msgstr "Неверный номер"
+
+#: bot/commands/user_commands.py:282 bot/commands/user_commands.py:538
+#: bot/commands/user_commands.py:551
+#, python-brace-format
+msgid "Playing {} {}"
+msgstr "Воспроизводится {} {}"
+
+#: bot/commands/user_commands.py:286 bot/commands/user_commands.py:542
+#: bot/commands/user_commands.py:620 bot/commands/user_commands.py:653
+#: bot/commands/user_commands.py:692 bot/commands/user_commands.py:1160
+#: bot/commands/user_commands.py:1277 bot/commands/user_commands.py:1436
+msgid "Out of list"
+msgstr "Вне списка"
+
+#: bot/commands/user_commands.py:298 bot/commands/user_commands.py:1209
+msgid "No next track"
+msgstr "Нет следующего трека"
+
+#: bot/commands/user_commands.py:306
+msgid "Plays previous track"
+msgstr "Воспроизводит предыдущий трек"
+
+#: bot/commands/user_commands.py:315
+msgid "No previous track"
+msgstr "Нет предыдущего трека"
+
+#: bot/commands/user_commands.py:324
+msgid ""
+"MODE Sets the playback mode. If no mode is specified, the current mode "
+"and a list of modes are displayed"
+msgstr ""
+"РЕЖИМ Устанавливает режим воспроизведения. Если режим не указан, "
+"отображается текущий режим и список режимов"
+
+#: bot/commands/user_commands.py:329
+msgid "Single Track"
+msgstr "Один трек"
+
+#: bot/commands/user_commands.py:330
+msgid "Repeat Track"
+msgstr "Повтор трека"
+
+#: bot/commands/user_commands.py:331
+msgid "Track list"
+msgstr "Список треков"
+
+#: bot/commands/user_commands.py:332
+msgid "Repeat track list"
+msgstr "Повтор списка треков"
+
+#: bot/commands/user_commands.py:333
+msgid "Random"
+msgstr "Случайный трек"
+
+#: bot/commands/user_commands.py:336
+#, python-brace-format
+msgid ""
+"Current mode: {current_mode}\n"
+"{modes}"
+msgstr ""
+"Текущий_ режим: {current_mode}\n"
+"{modes}"
+
+#: bot/commands/user_commands.py:354
+#, python-brace-format
+msgid "Current mode: {mode}"
+msgstr "Текущий режим: {mode}"
+
+#: bot/commands/user_commands.py:358
+msgid "Incorrect mode"
+msgstr "Неверный режим"
+
+#: bot/commands/user_commands.py:367
+msgid ""
+"SERVICE Selects the service to play from, sv SERVICE h returns additional"
+" help. If no service is specified, the current service and a list of "
+"available services are displayed"
+msgstr ""
+"СЕРВИС Выбирает сервис для воспроизведения. Если сервис не указан, "
+"показывает текущий сервис и список доступных\n"
+"Если набрать \"sv имя сервиса h\", покажет справку"
+
+# | msgid "" "Unknown service.\n" "{}"
+#: bot/commands/user_commands.py:375
+#, python-brace-format
+msgid "Unknown service.{newline}{help}"
+msgstr "Неизвестный сервис.{newline}{help}"
+
+# | msgid "" "Current service: {}\n" "Warning: {}"
+#: bot/commands/user_commands.py:386
+#, python-brace-format
+msgid "Current service: {service}{newline}{status}"
+msgstr "Текущий сервис: {service}{newline}{status}"
+
+# | msgid "" "Error: {error}\n" "{service} is disabled"
+#: bot/commands/user_commands.py:395
+#, python-brace-format
+msgid "Error: {error}{newline}{service} is disabled"
+msgstr "Ошибка: {error}{newline}{service} отключён"
+
+#: bot/commands/user_commands.py:402
+#, python-brace-format
+msgid "{service} is disabled"
+msgstr "{service} отключён"
+
+#: bot/commands/user_commands.py:454
+#, python-format
+msgid "%(service)s is switched off in this bot's configuration."
+msgstr "%(service)s выключен в настройках этого бота."
+
+#: bot/commands/user_commands.py:461
+#, python-format
+msgid ""
+"%(service)s is not connected. To connect an account, send this command: "
+"li %(code)s"
+msgstr ""
+"%(service)s не подключён. Чтобы подключить аккаунт, отправьте команду: li"
+" %(code)s"
+
+#: bot/commands/user_commands.py:466
+#, python-format
+msgid "%(service)s is connected and ready."
+msgstr "%(service)s подключён и готов."
+
+#: bot/commands/user_commands.py:479
+#, python-format
+msgid "unavailable: %(reason)s"
+msgstr "недоступен: %(reason)s"
+
+# | msgid "Saves bot's configuration"
+#: bot/commands/user_commands.py:481
+msgid "switched off in this bot's configuration"
+msgstr "выключен в настройках этого бота"
+
+#: bot/commands/user_commands.py:484
+#, python-format
+msgid "not connected, send li %(code)s"
+msgstr "не подключён, отправьте li %(code)s"
+
+#: bot/commands/user_commands.py:489
+msgid "ready"
+msgstr "готов"
+
+# | msgid "" "Current service: {current_service}\n" "Available:\n"
+# | "{available_services}\n" "send sv SERVICE h for additional help"
+#: bot/commands/user_commands.py:500
+#, python-brace-format
+msgid ""
+"Current service: "
+"{current_service}{newline}Available:{newline}{available_services}{newline}send"
+" sv SERVICE h for additional help"
+msgstr ""
+"Текущий сервис: "
+"{current_service}{newline}Доступны:{newline}{available_services}{newline}отправьте"
+" sv SERVICE h для подробной справки"
+
+# | msgid "NUMBER Selects track by number from the list of current results"
+#: bot/commands/user_commands.py:513
+msgid "[NUMBER|?] Selects track by number, or shows current position with ?"
+msgstr "[NUMBER|?] Выбирает трек по номеру или показывает текущую позицию с ?"
+
+# | msgid "" "SPEED Sets playback speed from bot.25 to 4. If no speed is
+# given,
+# | shows " "current speed"
+#: bot/commands/user_commands.py:562
+msgid ""
+"SPEED Sets playback speed from 0.25 to 4. If no speed is given, shows "
+"current speed"
+msgstr ""
+"СКОРОСТЬ Устанавливает скорость воспроизведения от 0.25 до 4. Если "
+"скорость не указана, показывает текущую скорость"
+
+#: bot/commands/user_commands.py:567
+#, python-brace-format
+msgid "Current rate: {}"
+msgstr "Текущая скорость: {}"
+
+#: bot/commands/user_commands.py:581
+msgid ""
+"+/-NUMBER Manages favorite tracks. + adds the current track to favorites."
+" - removes a track requested from favorites. If a number is specified "
+"after +/-, adds/removes a track with that number"
+msgstr ""
+"+/-НОМЕР Управляет списком избранных треков. + добавляет текущий трек в "
+"избранное. - удаляет запрошенный трек из избранного. Если номер указан "
+"после +/-, добавляет/удаляет трек с этим номером"
+
+#: bot/commands/user_commands.py:587
+msgid "This command is not available for guest users"
+msgstr "Эта команда недоступна для анонимных пользователей"
+
+#: bot/commands/user_commands.py:624
+msgid "This track is not in favorites"
+msgstr "Этого трека нет в избранном"
+
+#: bot/commands/user_commands.py:633 bot/commands/user_commands.py:698
+#, python-brace-format
+msgid "{number}: {track_name}"
+msgstr "{number}: {track_name}"
+
+#: bot/commands/user_commands.py:661
+msgid "Gets a direct link to the current track"
+msgstr "Получает прямую ссылку на текущий трек"
+
+#: bot/commands/user_commands.py:670
+msgid "URL is not available"
+msgstr "Поток не доступен"
+
+# | msgid "" "NUMBER Plays a track with  the given number from bot list of
+# | recent " "tracks. Without a number shows recent tracks"
+#: bot/commands/user_commands.py:679
+msgid ""
+"NUMBER Plays a track with  the given number from a list of recent tracks."
+" Without a number shows recent tracks"
+msgstr ""
+"НОМЕР Воспроизводит трек с заданным номером из списка последних треков. "
+"Без номера показывает последние треки"
+
+#: bot/commands/user_commands.py:704
+#, python-brace-format
+msgid "{number}: {track_url}"
+msgstr "{number}: {track_url}"
+
+#: bot/commands/user_commands.py:719
+msgid "Downloads the current track and uploads it to the channel."
+msgstr "Скачивает проигрываемый трек и выгружает его в канал."
+
+#: bot/commands/user_commands.py:735
+msgid "Downloading..."
+msgstr "Скачивание..."
+
+#: bot/commands/user_commands.py:737 bot/commands/user_commands.py:758
+msgid "Live streams cannot be downloaded"
+msgstr "Прямые трансляции не могут быть загружены"
+
+#: bot/commands/user_commands.py:746
+msgid "Downloads the current track as video and uploads it to the channel."
+msgstr "Скачивает текущий трек как видео и загружает его в канал."
+
+#: bot/commands/user_commands.py:756
+msgid "Downloading video..."
+msgstr "Скачивание видео..."
+
+# | msgid "" "Downloads every album by an Apple Music artist as one zip file,
+# | with a " "folder for each album. Send dla with the artist's name or Apple
+# | Music " "link; nothing needs to be playing. It asks first whether you want
+# | the " "main albums, everything, or singles and EPs."
+#: bot/commands/user_commands.py:767
+msgid ""
+"Downloads every album by an Apple Music artist as one zip file, with a "
+"folder for each album. Send dla with the artist's name or Apple Music "
+"link; nothing needs to be playing. It asks first whether you want the "
+"main albums, everything, or singles and EPs, and then which file format."
+msgstr ""
+"Скачивает все альбомы исполнителя Apple Music одним zip-файлом, с папкой "
+"для каждого альбома. Отправьте dla с именем исполнителя или ссылкой на "
+"Apple Music; ничего не должно играть. Сначала спрашивает, нужны ли "
+"основные альбомы, всё или синглы и EP, а затем — в каком формате файлов."
+
+# | msgid "That is not an Apple Music link."
+#: bot/commands/user_commands.py:777
+msgid "Please send the artist's name or Apple Music link."
+msgstr "Отправьте имя исполнителя или ссылку на него в Apple Music."
+
+# | msgid "That is not an Apple Music link."
+#: bot/commands/user_commands.py:786
+msgid "Looking up that Apple Music link."
+msgstr "Проверяю эту ссылку Apple Music."
+
+# | msgid "Apple Music did not have that."
+# | msgid "Apple Music found no artist called {name}."
+#: bot/commands/user_commands.py:787
+#, python-brace-format
+msgid "Searching Apple Music for the artist {name}."
+msgstr "Поиск исполнителя {name} в Apple Music."
+
+# | msgid "Apple Music did not have that."
+#: bot/commands/user_commands.py:801 bot/modules/apple_music_downloader.py:241
+#, python-brace-format
+msgid "Apple Music found no artist called {name}."
+msgstr "Apple Music не нашла исполнителя с именем {name}."
+
+#: bot/commands/user_commands.py:822
+msgid "Makes the bot join your current channel"
+msgstr "Бот заходит в ваш текущий канал"
+
+#: bot/commands/user_commands.py:843 bot/commands/user_commands.py:860
+#, python-brace-format
+msgid "Joining channel: {}"
+msgstr "Вход в канал: {}"
+
+#: bot/commands/user_commands.py:852
+#, python-brace-format
+msgid "Failed to join channel. Error: {}"
+msgstr "Не удалось зайти в канал. Ошибка: {}"
+
+#: bot/commands/user_commands.py:863
+#, python-brace-format
+msgid "Failed to join channel: {}"
+msgstr "Не удалось зайти в канал: {}"
+
+# | msgid "" "Downloads all tracks from a playlist/album URL, zips them, and
+# | uploads to" " the channel."
+# | uploads to" " the channel. Without a link while Apple Music is playing,
+# | downloads the " "album or playlist being played."
+#: bot/commands/user_commands.py:870
+msgid ""
+"Downloads all tracks from a playlist/album URL, zips them, and uploads to"
+" the channel. For a YouTube playlist it asks first whether you want the "
+"whole playlist or one video from a numbered list. Without a link while "
+"Apple Music or a YouTube playlist is playing, it uses the album or "
+"playlist being played."
+msgstr ""
+"Скачивает все треки по ссылке на плейлист или альбом, упаковывает их в "
+"zip и загружает в канал. Для плейлиста YouTube сначала спрашивает, нужен "
+"весь плейлист или одно видео из нумерованного списка. Без ссылки, пока "
+"играет Apple Music или плейлист YouTube, берёт альбом или плейлист, "
+"который сейчас играет."
+
+#: bot/commands/user_commands.py:881
+#, python-brace-format
+msgid "Current progress: {}"
+msgstr "Текущий прогресс: {}"
+
+#: bot/commands/user_commands.py:897
+msgid "Please send the link to the playlist or album."
+msgstr "Пожалуйста, отправьте ссылку на плейлист или альбом."
+
+# | msgid "This command is for playlists and albums. For single tracks, use
+# | 'dl'."
+#: bot/commands/user_commands.py:916
+msgid ""
+"This command is for playlists, albums, and channels. For single tracks, "
+"use 'dl'."
+msgstr ""
+"Эта команда для плейлистов, альбомов и каналов. Для отдельных треков "
+"используйте 'dl'."
+
+#: bot/commands/user_commands.py:1060
+msgid ""
+"QUERY Searches for a track and adds it to the queue. If nothing is "
+"playing, starts immediately"
+msgstr ""
+"ЗАПРОС Ищет трек и добавляет его в очередь. Если ничего не "
+"воспроизводится, начинает немедленно"
+
+#: bot/commands/user_commands.py:1104
+#, python-brace-format
+msgid "{nickname} added to queue: {track}"
+msgstr "{nickname} добавил в очередь: {track}"
+
+#: bot/commands/user_commands.py:1110
+#, python-brace-format
+msgid "Added to queue [{position}]: {track}"
+msgstr "Добавлено в очередь [{position}]: {track}"
+
+#: bot/commands/user_commands.py:1117
+msgid "Lists all tracks in the queue"
+msgstr "Список всех треков в очереди"
+
+#: bot/commands/user_commands.py:1123
+msgid "The queue is empty"
+msgstr "Очередь пуста"
+
+#: bot/commands/user_commands.py:1131
+#, python-brace-format
+msgid "Queue ({count} track(s)):"
+msgstr "Очередь ({count} трек(ов)):"
+
+#: bot/commands/user_commands.py:1141
+msgid "NUMBER Removes track number NUMBER from the queue"
+msgstr "NUMBER Удаляет трек под номером NUMBER из очереди"
+
+#: bot/commands/user_commands.py:1166
+#, python-brace-format
+msgid "Removed from queue: {track}"
+msgstr "Удалено из очереди: {track}"
+
+#: bot/commands/user_commands.py:1173
+msgid "Clears the entire queue"
+msgstr "Очистить всю очередь"
+
+#: bot/commands/user_commands.py:1177
+msgid "The queue is already empty"
+msgstr "Очередь уже пуста"
+
+#: bot/commands/user_commands.py:1180
+msgid "Queue cleared"
+msgstr "Очередь очищена"
+
+#: bot/commands/user_commands.py:1187
+msgid ""
+"Skips current track and plays the next one from the queue. Falls back to "
+"normal next if queue is empty"
+msgstr ""
+"Пропускает текущий трек и воспроизводит следующий из очереди. Если "
+"очередь пуста, переходит к обычному следующему"
+
+#: bot/commands/user_commands.py:1198
+#, python-brace-format
+msgid "Playing next from queue: {}"
+msgstr "Следующий из очереди: {}"
+
+# | msgid "" "Toggles search results mode. When active, 'p QUERY' shows a
+# | numbered " "list. Use 'sr on' or 'sr off' to set explicitly. Save
+# | permanently with " "'sc'"
+#: bot/commands/user_commands.py:1222
+msgid ""
+"Toggles search results mode. When active, 'p QUERY' reads out a numbered "
+"list and plays nothing, so whatever is playing keeps playing until 'sl "
+"NUMBER' picks one. Use 'sr on' or 'sr off' to set explicitly, 'slc' for "
+"how many results. Save permanently with 'sc'"
+msgstr ""
+"Включает или выключает режим результатов поиска. Когда он включён, 'p "
+"QUERY' зачитывает нумерованный список и ничего не включает, так что "
+"текущее воспроизведение продолжается, пока 'sl NUMBER' не выберет "
+"вариант. Используйте 'sr on' или 'sr off', чтобы задать явно, и 'slc', "
+"чтобы задать число результатов. Чтобы сохранить навсегда, отправьте 'sc'"
+
+#: bot/commands/user_commands.py:1230 bot/commands/user_commands.py:1240
+msgid "Search results mode: ON"
+msgstr "Режим результатов поиска: ВКЛЮЧЁН"
+
+#: bot/commands/user_commands.py:1234 bot/commands/user_commands.py:1242
+msgid "Search results mode: OFF"
+msgstr "Режим результатов поиска: ВЫКЛЮЧЕН"
+
+#: bot/commands/user_commands.py:1254
+msgid ""
+"NUMBER Selects and plays result NUMBER from the last search list "
+"(requires search results mode to be active)"
+msgstr ""
+"НОМЕР Выбирает и воспроизводит результат НОМЕР из последнего поиска "
+"(требует активного режима результатов)"
+
+#: bot/commands/user_commands.py:1273
+msgid "No search results available. Use 'p QUERY' to search first"
+msgstr "Нет доступных результатов. Сначала выполните 'p ЗАПРОС'"
+
+# | msgid "Loaded {count} tracks"
+#: bot/commands/user_commands.py:1306
+#, python-brace-format
+msgid "Playing {name}, {count} tracks"
+msgstr "Воспроизводится {name}, треков: {count}"
+
+# | msgid "" "NUMBER Sets how many results are shown when search results mode
+# is
+# | " "active. Without a number shows current count. Resets to 5 on restart"
+# | " "active. Without a number shows current count. Resets to 1 on restart"
+#: bot/commands/user_commands.py:1317
+msgid ""
+"NUMBER Sets how many results are shown when search results mode is "
+"active, or 0 for as many as the service returns. Without a number shows "
+"current count. Resets on restart"
+msgstr ""
+"NUMBER Задаёт, сколько результатов показывать в режиме результатов "
+"поиска, или 0, чтобы показывать столько, сколько вернёт сервис. Без числа"
+" показывает текущее значение. Сбрасывается при перезапуске"
+
+# | msgid "Search results count: {count}"
+#: bot/commands/user_commands.py:1325
+msgid "Search results count: as many as the service returns"
+msgstr "Число результатов поиска: столько, сколько вернёт сервис"
+
+#: bot/commands/user_commands.py:1327
+#, python-brace-format
+msgid "Search results count: {count}"
+msgstr "Количество результатов: {count}"
+
+# | msgid "Invalid count. Please enter a number greater than 0"
+#: bot/commands/user_commands.py:1338
+msgid "Invalid count. Please enter 0 or a number greater than 0"
+msgstr "Неверное число. Введите 0 или число больше 0"
+
+#: bot/commands/user_commands.py:1344
+msgid "Search results now show as many results as the service returns"
+msgstr "Теперь в результатах поиска столько результатов, сколько вернёт сервис"
+
+#: bot/commands/user_commands.py:1347
+#, python-brace-format
+msgid "Search results count set to {count}"
+msgstr "Количество результатов установлено: {count}"
+
+#: bot/commands/user_commands.py:1355
+msgid "LINK Adds a link to the download list."
+msgstr "LINK Добавляет ссылку в список загрузки."
+
+#: bot/commands/user_commands.py:1367
+#, python-brace-format
+msgid "Added link to the list. Total: {count}"
+msgstr "Ссылка добавлена в список. Всего: {count}"
+
+#: bot/commands/user_commands.py:1376
+msgid "LINK1 LINK2 ... Adds multiple space-separated links to the download list."
+msgstr ""
+"LINK1 LINK2 ... Добавляет несколько ссылок, разделенных пробелами, в "
+"список загрузки."
+
+#: bot/commands/user_commands.py:1391
+#, python-brace-format
+msgid "Added {added_count} links. Total list size: {count}"
+msgstr "Добавлено ссылок: {added_count}. Общий размер списка: {count}"
+
+#: bot/commands/user_commands.py:1401
+msgid "Lists all links in the download list."
+msgstr "Выводит список всех ссылок в списке загрузки."
+
+#: bot/commands/user_commands.py:1420
+msgid "NUMBER_OR_LINK Removes a link from the download list by its index or URL."
+msgstr ""
+"НОМЕР_ИЛИ_ССЫЛКА Удаляет ссылку из списка загрузки по ее индексу или "
+"URL-адресу."
+
+#: bot/commands/user_commands.py:1445
+msgid "Link not found in the list"
+msgstr "Ссылка не найдена в списке"
+
+#: bot/commands/user_commands.py:1447
+#, python-brace-format
+msgid "Removed link: {link}"
+msgstr "Ссылка удалена: {link}"
+
+#: bot/commands/user_commands.py:1454
+msgid "LINK Downloads a link directly and uploads it to the channel."
+msgstr "LINK Загружает ссылку напрямую и отправляет ее в канал."
+
+#: bot/commands/user_commands.py:1462
+msgid "Searching and downloading..."
+msgstr "Поиск и загрузка..."
+
+#: bot/commands/user_commands.py:1486
+msgid ""
+"Downloads all links in your list and uploads them to the channel. Can "
+"download normally or as a ZIP archive."
+msgstr ""
+"Загружает все ссылки из вашего списка и отправляет их в канал. Можно "
+"загрузить обычно или в виде ZIP-архива."
+
+#: bot/commands/user_commands.py:1498
+msgid ""
+"How do you want to download these links?\n"
+"1. Download individually (Normal)\n"
+"2. Compress all into a ZIP file\n"
+"Respond only with 1 or 2."
+msgstr ""
+"Как вы хотите загрузить эти ссылки?\n"
+"1. Скачать по отдельности (Обычно)\n"
+"2. Сжать всё в ZIP-архив\n"
+"Ответьте только 1 или 2."
+
+#: bot/commands/user_commands.py:1509
+#, python-brace-format
+msgid "Starting local download of {count} links..."
+msgstr "Запуск локальной загрузки {count} ссылок..."
+
+#: bot/commands/user_commands.py:1512
+#, python-brace-format
+msgid "Starting download of {count} links..."
+msgstr "Запуск загрузки {count} ссылок..."
+
+#: bot/commands/user_commands.py:1518
+#, python-brace-format
+msgid "Resolving and zipping locally {count} links..."
+msgstr "Локальное разрешение и упаковка в ZIP {count} ссылок..."
+
+#: bot/commands/user_commands.py:1521
+#, python-brace-format
+msgid "Resolving and zipping {count} links..."
+msgstr "Разрешение и упаковка в ZIP {count} ссылок..."
+
+#: bot/commands/user_commands.py:1523
+msgid "Invalid option. Please send 'ads' again to select."
+msgstr "Неверный вариант. Пожалуйста, отправьте команду 'ads' снова для выбора."
+
+#: bot/commands/user_commands.py:1529 bot/commands/user_commands.py:1567
+#, python-brace-format
+msgid "Processing link {number}/{total}: {link}"
+msgstr "Обработка ссылки {number}/{total}: {link}"
+
+#: bot/commands/user_commands.py:1537 bot/commands/user_commands.py:1575
+#, python-brace-format
+msgid "Nothing is found for: {link}"
+msgstr "Ничего не найдено для: {link}"
+
+#: bot/commands/user_commands.py:1545
+#, python-brace-format
+msgid "Error downloading {link}: {error}"
+msgstr "Ошибка загрузки {link}: {error}"
+
+#: bot/commands/user_commands.py:1595 bot/commands/user_commands.py:1712
+msgid "All downloads completed successfully!"
+msgstr "Все загрузки успешно завершены!"
+
+#: bot/commands/user_commands.py:1600 bot/commands/user_commands.py:1717
+#, python-brace-format
+msgid "Downloads completed with {error_count} error(s)."
+msgstr "Загрузка завершена с {error_count} ошибкой(ами)."
+
+#: bot/commands/user_commands.py:1609 bot/commands/user_commands.py:1639
+msgid "Resolving links..."
+msgstr "Разрешение ссылок..."
+
+#: bot/commands/user_commands.py:1623 bot/commands/user_commands.py:1656
+msgid "Error: No valid tracks found to download."
+msgstr "Ошибка: Не найдено подходящих треков для загрузки."
+
+#: bot/commands/user_commands.py:1676
+msgid "Error: Failed to download any tracks from this playlist."
+msgstr "Ошибка: Не удалось скачать ни одного трека из этого плейлиста."
+
+#: bot/commands/user_commands.py:1728
+msgid ""
+"Toggles local download mode for the 'ads' command. When active, files are"
+" saved locally to the VPS instead of uploaded to TeamTalk."
+msgstr ""
+"Переключает режим локальной загрузки для команды 'ads'. Когда он активен,"
+" файлы сохраняются локально на VPS, а не отправляются в TeamTalk."
+
+#: bot/commands/user_commands.py:1734
+msgid "Local download mode (adsc) enabled."
+msgstr "Режим локальной загрузки (adsc) включен."
+
+#: bot/commands/user_commands.py:1736
+msgid "Local download mode (adsc) disabled."
+msgstr "Режим локальной загрузки (adsc) выключен."
+
+# | msgid "" "[service] Shows which streaming accounts are connected. With a
+# | service " "(yt, sp, nf, dp, am, az, pp, tb) it starts connecting that one"
+# | service " "(yt, sp, nf, dp, am, az, pp, hu, tb) it starts connecting that
+# | one"
+#: bot/commands/user_commands.py:1755
+msgid ""
+"[service] Shows which streaming accounts are connected. With a service "
+"(yt, sp, nf, dp, am, az, pp, hu, tb, av) it starts connecting that one"
+msgstr ""
+"[сервис] Показывает, какие аккаунты стриминговых сервисов подключены. С "
+"названием сервиса (yt, sp, nf, dp, am, az, pp, hu, tb, av) начинает его "
+"подключение"
+
+#: bot/commands/user_commands.py:1782
+msgid ""
+"This server cannot run a browser, so connect YouTube by importing a "
+"session from your own browser. Use a separate Google account made for the"
+" bot. The link is in the next message."
+msgstr ""
+"Этот сервер не может запустить браузер, поэтому подключите YouTube, "
+"импортировав сеанс из своего браузера. Используйте отдельный аккаунт "
+"Google, созданный для бота. Ссылка — в следующем сообщении."
+
+#: bot/commands/user_commands.py:1788
+msgid ""
+"To connect YouTube, use a separate Google account made for the bot, not "
+"your personal one. The link is in the next message."
+msgstr ""
+"Чтобы подключить YouTube, используйте отдельный аккаунт Google, созданный"
+" для бота, а не личный. Ссылка — в следующем сообщении."
+
+#: bot/commands/user_commands.py:1802
+msgid ""
+"The account portal is not running, so Netflix, Disney Plus, Apple Music "
+"and Amazon Music cannot be connected. The reason is in this bot's log "
+"file."
+msgstr ""
+"Портал аккаунтов не работает, поэтому Netflix, Disney Plus, Apple Music и"
+" Amazon Music подключить нельзя. Причина записана в журнале этого бота."
+
+#: bot/commands/user_commands.py:1811
+msgid "Your streaming accounts:"
+msgstr "Ваши аккаунты стриминговых сервисов:"
+
+#: bot/commands/user_commands.py:1819
+#, python-format
+msgid "%(service)s: plays without an account"
+msgstr "%(service)s: работает без аккаунта"
+
+#: bot/commands/user_commands.py:1827
+#, python-format
+msgid "%(service)s: connected"
+msgstr "%(service)s: подключён"
+
+#: bot/commands/user_commands.py:1832
+#, python-format
+msgid "%(service)s: signed out, connect again"
+msgstr "%(service)s: выполнен выход, подключите снова"
+
+#: bot/commands/user_commands.py:1837
+#, python-format
+msgid "%(service)s: not connected"
+msgstr "%(service)s: не подключён"
+
+#: bot/commands/user_commands.py:1853
+#, python-format
+msgid "reconnect %(service)s"
+msgstr "переподключить %(service)s"
+
+#: bot/commands/user_commands.py:1855
+#, python-format
+msgid "connect %(service)s"
+msgstr "подключить %(service)s"
+
+#: bot/commands/user_commands.py:1862
+msgid "your account page"
+msgstr "ваша страница аккаунтов"
+
+# | msgid "" "The next messages are connect links, one per message, in this
+# | order: " "%(services)s."
+#. translators: Each link is a separate chat message sent after
+#. this one, in the order %(links)s names them.
+#: bot/commands/user_commands.py:1868
+#, python-format
+msgid "The next messages are links, one per message, in this order: %(links)s."
+msgstr ""
+"Следующие сообщения — ссылки, по одной в сообщении, в таком порядке: "
+"%(links)s."
+
+#: bot/commands/user_commands.py:1890
+#, python-format
+msgid ""
+"%(service)s is already connected. To use a different account, first "
+"disconnect it using the link in the next message."
+msgstr ""
+"%(service)s уже подключён. Чтобы использовать другой аккаунт, сначала "
+"отключите его по ссылке из следующего сообщения."
+
+#: bot/commands/user_commands.py:1904
+#, python-format
+msgid "%(service)s sign-in could not start: %(error)s"
+msgstr "Не удалось начать вход в %(service)s: %(error)s"
+
+#. translators: "The next message" and "the message after that"
+#. are separate chat messages, holding the link and the code.
+#: bot/commands/user_commands.py:1913
+#, python-format
+msgid ""
+"To connect %(service)s, open the link in the next message and enter the "
+"code from the message after that. The code, spelled out, is %(spelled)s. "
+"After you enter it, send li on its own to check that it worked."
+msgstr ""
+"Чтобы подключить %(service)s, откройте ссылку из следующего сообщения и "
+"введите код из сообщения после него. Код по буквам: %(spelled)s. После "
+"ввода отправьте li отдельно, чтобы проверить, что всё получилось."
+
+#: bot/commands/user_commands.py:1923
+#, python-format
+msgid "To connect %(service)s, open the link in the next message."
+msgstr "Чтобы подключить %(service)s, откройте ссылку из следующего сообщения."
+
+#: bot/commands/user_commands.py:1942
+msgid ""
+"[on|off|ask] Plays films and shows with audio description when it is "
+"available. With no argument, says what the current setting is"
+msgstr ""
+"[on|off|ask] Воспроизводит фильмы и сериалы с тифлокомментарием, когда он"
+" есть. Без аргумента сообщает текущую настройку"
+
+#: bot/commands/user_commands.py:1950
+msgid "Audio description is not available in this bot."
+msgstr "Тифлокомментарий в этом боте недоступен."
+
+#: bot/commands/user_commands.py:1958
+msgid ""
+"Audio description is on. Films play with the description when there is "
+"one."
+msgstr "Тифлокомментарий включён. Фильмы воспроизводятся с ним, когда он есть."
+
+#: bot/commands/user_commands.py:1961
+msgid "Audio description is off. Send da on to turn it on."
+msgstr "Тифлокомментарий выключен. Отправьте da on, чтобы включить его."
+
+#: bot/commands/user_commands.py:1964
+msgid "The bot asks each time. Send da on or da off to stop being asked."
+msgstr ""
+"Бот спрашивает каждый раз. Отправьте da on или da off, чтобы он больше не"
+" спрашивал."
+
+#: bot/commands/user_commands.py:1978
+msgid "Audio description is on. You will not be asked again."
+msgstr "Тифлокомментарий включён. Больше спрашивать не будем."
+
+#: bot/commands/user_commands.py:1981
+msgid "Audio description is off. You will not be asked again."
+msgstr "Тифлокомментарий выключен. Больше спрашивать не будем."
+
+#: bot/commands/user_commands.py:1984
+msgid "The bot will ask each time."
+msgstr "Бот будет спрашивать каждый раз."
+
+#: bot/commands/user_commands.py:1998
+msgid ""
+"[number] Lists the profiles for the current service, or selects one by "
+"number"
+msgstr ""
+"[number] Показывает профили текущего сервиса или выбирает профиль по "
+"номеру"
+
+#: bot/commands/user_commands.py:2005
+#, python-format
+msgid "%(service)s does not have profiles."
+msgstr "У %(service)s нет профилей."
+
+#: bot/commands/user_commands.py:2011
+msgid "No profiles were found. The account may not be connected yet."
+msgstr "Профили не найдены. Возможно, аккаунт ещё не подключён."
+
+#: bot/commands/user_commands.py:2017
+#, python-format
+msgid "%(count)s profiles:"
+msgstr "Профилей: %(count)s:"
+
+#: bot/commands/user_commands.py:2021
+msgid "Send pf and a number to choose one."
+msgstr "Отправьте pf и номер, чтобы выбрать профиль."
+
+#: bot/commands/user_commands.py:2033
+#, python-format
+msgid "Now using the profile %(name)s."
+msgstr "Теперь используется профиль %(name)s."
+
+#: bot/commands/user_commands.py:2036
+msgid "That profile could not be selected."
+msgstr "Не удалось выбрать этот профиль."
+
+#: bot/connectors/tt_player_connector.py:36
+#, python-brace-format
+msgid "Playing: {track_name}"
+msgstr "Воспроизводится: {track_name}"
+
+#: bot/connectors/tt_player_connector.py:42
+#, python-brace-format
+msgid "Playing: {stream_url}"
+msgstr "Воспроизводится: {stream_url}"
+
+#: bot/connectors/tt_player_connector.py:53
+#, python-brace-format
+msgid "Paused: {track_name}"
+msgstr "Приостановлено: {track_name}"
+
+#: bot/connectors/tt_player_connector.py:59
+#, python-brace-format
+msgid "Paused: {stream_url}"
+msgstr "Приостановлено: {stream_url}"
+
+#: bot/modules/apple_music_downloader.py:82
+#: bot/modules/apple_music_downloader.py:229
+msgid "Apple Music is not available on this bot."
+msgstr "Apple Music в этом боте недоступен."
+
+#: bot/modules/apple_music_downloader.py:97
+msgid "What is playing is not an album or playlist that can be downloaded."
+msgstr ""
+"То, что сейчас играет, не является альбомом или плейлистом, который можно"
+" скачать."
+
+#: bot/modules/apple_music_downloader.py:100
+msgid "the playlist"
+msgstr "плейлист"
+
+#: bot/modules/apple_music_downloader.py:107
+msgid "Apple Music is not playing a song right now."
+msgstr "Apple Music сейчас не воспроизводит песню."
+
+#: bot/modules/apple_music_downloader.py:112
+msgid "This song is not in the Apple Music catalog, so it cannot be downloaded."
+msgstr "Этой песни нет в каталоге Apple Music, поэтому её нельзя скачать."
+
+# | msgid "To download the whole album or playlist instead, send dlp."
+#: bot/modules/apple_music_downloader.py:117
+msgid "To download the whole album or playlist instead, send: dlp"
+msgstr "Чтобы вместо этого скачать весь альбом или плейлист, отправьте: dlp"
+
+# | msgid "" "Downloading the playlist {name}. It will be uploaded to the
+# | channel as " "one zip file when it is ready, which can take several
+# | minutes."
+#: bot/modules/apple_music_downloader.py:125
+#, python-brace-format
+msgid ""
+"Downloading the playlist {name} as {format}. It will be uploaded to the "
+"channel's files as one zip file. This can take several minutes."
+msgstr ""
+"Скачивается плейлист {name} в формате {format}. Он будет загружен в файлы"
+" канала одним zip-файлом. Это может занять несколько минут."
+
+# | msgid "" "Downloading the album {name}. It will be uploaded to the channel
+# | as one " "zip file when it is ready, which can take several minutes."
+#: bot/modules/apple_music_downloader.py:130
+#, python-brace-format
+msgid ""
+"Downloading the album {name} as {format}. It will be uploaded to the "
+"channel's files as one zip file. This can take several minutes."
+msgstr ""
+"Скачивается альбом {name} в формате {format}. Он будет загружен в файлы "
+"канала одним zip-файлом. Это может занять несколько минут."
+
+# | msgid "Downloading {name}. It will be uploaded to the channel when it is
+# | ready."
+#: bot/modules/apple_music_downloader.py:135
+#, python-brace-format
+msgid ""
+"Downloading {name} as {format}. It will be uploaded to the channel's "
+"files when it is ready."
+msgstr ""
+"Скачивается {name} в формате {format}. Файл будет загружен в файлы "
+"канала, когда будет готов."
+
+# | msgid "" "An Apple Music download is already running. Please send this
+# again
+# | when " "it has finished."
+# | msgid "" "An Apple Music download is already running. To try again when it
+# | has " "finished, send: dla"
+#: bot/modules/apple_music_downloader.py:182
+#, python-brace-format
+msgid ""
+"An Apple Music download is already running. To try again when it has "
+"finished, send: {command}"
+msgstr ""
+"Загрузка из Apple Music уже идёт. Чтобы попробовать снова, когда она "
+"закончится, отправьте: {command}"
+
+# | msgid "the playlist"
+#: bot/modules/apple_music_downloader.py:217
+msgid "this artist"
+msgstr "этого исполнителя"
+
+# | msgid "" "That is an Apple Music link, but not to an artist. For an album
+# or
+# | " "playlist, send dlp."
+#: bot/modules/apple_music_downloader.py:221
+msgid ""
+"That is an Apple Music link, but not to an artist. For an album or "
+"playlist, send: dlp"
+msgstr ""
+"Это ссылка Apple Music, но не на исполнителя. Для альбома или плейлиста "
+"отправьте: dlp"
+
+#: bot/modules/apple_music_downloader.py:267
+#, python-brace-format
+msgid "Downloading the main albums by {name}."
+msgstr "Скачиваются основные альбомы исполнителя {name}."
+
+#: bot/modules/apple_music_downloader.py:270
+#, python-brace-format
+msgid ""
+"Downloading every album by {name}, including singles, EPs, live albums "
+"and compilations."
+msgstr ""
+"Скачиваются все альбомы исполнителя {name}, включая синглы, EP, "
+"концертные альбомы и сборники."
+
+#: bot/modules/apple_music_downloader.py:274
+#, python-brace-format
+msgid "Downloading the singles and EPs by {name}."
+msgstr "Скачиваются синглы и EP исполнителя {name}."
+
+# | msgid "" "They will be uploaded to the channel as one zip file, with a
+# | folder for " "each album. This can take a long time."
+#: bot/modules/apple_music_downloader.py:278
+#, python-brace-format
+msgid ""
+"They will be uploaded to the channel's files as {format} files in one zip"
+" file, with a folder for each album. This can take a long time."
+msgstr ""
+"Они будут загружены в файлы канала как файлы {format} одним zip-файлом, с"
+" папкой для каждого альбома. Это может занять много времени."
+
+#: bot/modules/apple_music_downloader.py:289
+#, python-brace-format
+msgid ""
+"Some tracks could not be converted to {format}, so they are M4A files "
+"instead."
+msgstr ""
+"Некоторые треки не удалось преобразовать в {format}, поэтому они остались"
+" файлами M4A."
+
+#: bot/modules/apple_music_downloader.py:299
+#, python-brace-format
+msgid "{name} is in the channel: one zip file with {count} tracks."
+msgstr "{name} в канале: один zip-файл, треков: {count}."
+
+#: bot/modules/apple_music_downloader.py:302
+#, python-brace-format
+msgid "{name} is in the channel."
+msgstr "{name} в канале."
+
+# | msgid "{name} is in the channel as one zip file. Tracks in it: {count}."
+#: bot/modules/apple_music_downloader.py:318
+#, python-brace-format
+msgid "The {name} download is in the channel's files, as one zip file."
+msgstr "Загрузка {name} лежит в файлах канала одним zip-файлом."
+
+#: bot/modules/apple_music_downloader.py:320
+#, python-brace-format
+msgid "Albums: {albums}"
+msgstr "Альбомов: {albums}"
+
+#: bot/modules/apple_music_downloader.py:321
+#, python-brace-format
+msgid "Tracks: {count}"
+msgstr "Треков: {count}"
+
+# | msgid "Live streams cannot be downloaded"
+# | msgid "Spotify tracks cannot be downloaded."
+#: bot/modules/apple_music_downloader.py:325
+msgid "Some tracks could not be downloaded."
+msgstr "Некоторые треки скачать не удалось."
+
+#: bot/modules/apple_music_downloader.py:351
+#, python-brace-format
+msgid "Could not download {name}: {reason}"
+msgstr "Не удалось скачать {name}: {reason}"
+
+#: bot/modules/apple_music_downloader.py:360 bot/modules/audiovault_jobs.py:234
+#: bot/modules/playlist_uploader.py:145 bot/modules/uploader.py:112
+#, python-brace-format
+msgid "Could not download {name}."
+msgstr "Не удалось скачать {name}."
+
+# | msgid "Apple Music is not signed in on this bot. Send li am to connect
+# it."
+#: bot/modules/apple_music_downloader.py:374
+msgid "Apple Music is not signed in on this bot. To connect it, send: li am"
+msgstr ""
+"На этом боте не выполнен вход в Apple Music. Чтобы подключить его, "
+"отправьте: li am"
+
+#: bot/modules/audio_description.py:129
+#, python-format
+msgid "%(title)s has audio description. Play it with the description?"
+msgstr "У %(title)s есть тифлокомментарий. Воспроизвести с ним?"
+
+#: bot/modules/audio_description.py:132
+msgid "This has audio description. Play it with the description?"
+msgstr "Здесь есть тифлокомментарий. Воспроизвести с ним?"
+
+#: bot/modules/audio_description.py:136
+msgid "1. Yes. 2. No. 3. Yes, and remember. 4. No, and remember."
+msgstr "1. Да. 2. Нет. 3. Да, и запомнить. 4. Нет, и запомнить."
+
+#: bot/modules/audiovault_jobs.py:66 bot/services/audiovault.py:402
+msgid "To use AudioVault, connect an account. To connect one, send: li av"
+msgstr ""
+"Чтобы пользоваться AudioVault, подключите учётную запись. Чтобы "
+"подключить, отправьте: li av"
+
+#: bot/modules/audiovault_jobs.py:70
+msgid ""
+"An AudioVault download is already running. When it has finished, search "
+"again with av and a title, for example: av spaceballs"
+msgstr ""
+"Загрузка с AudioVault уже идёт. Когда она закончится, ищите снова: "
+"отправьте av и название, например: av spaceballs"
+
+#: bot/modules/audiovault_jobs.py:93
+#, python-brace-format
+msgid ""
+"Getting {name} ready to stream. It has to be downloaded and unpacked "
+"first, which can take a few minutes."
+msgstr ""
+"{name} готовится к воспроизведению. Сначала его нужно скачать и "
+"распаковать, это может занять несколько минут."
+
+# | msgid "Nothing is playing"
+#: bot/modules/audiovault_jobs.py:123 bot/modules/audiovault_jobs.py:127
+#, python-brace-format
+msgid "{name} is playing."
+msgstr "{name} воспроизводится."
+
+# | msgid "Search results count: {count}"
+# | msgid "Podcasts found: {count}"
+#: bot/modules/audiovault_jobs.py:124
+#, python-brace-format
+msgid "Episodes: {count}"
+msgstr "Эпизодов: {count}"
+
+# | msgid "" "Downloading the album {name}. It will be uploaded to the channel
+# | as one " "zip file when it is ready, which can take several minutes."
+# | msgid "" "Downloading the album {name} as {format}. It will be uploaded to
+# | the " "channel's files as one zip file. This can take several minutes."
+#: bot/modules/audiovault_jobs.py:144
+#, python-brace-format
+msgid ""
+"Downloading {name}. It will be uploaded to the channel's files as a zip "
+"file. This can take several minutes."
+msgstr ""
+"Скачивается {name}. Файл будет загружен в файлы канала zip-файлом. Это "
+"может занять несколько минут."
+
+# | msgid "{name} is in the channel as one zip file. Tracks in it: {count}."
+# | msgid "The {name} download is in the channel's files, as one zip file."
+#: bot/modules/audiovault_jobs.py:153
+#, python-brace-format
+msgid "{name} is in the channel's files as a zip file."
+msgstr "{name} лежит в файлах канала zip-файлом."
+
+#: bot/modules/audiovault_jobs.py:168
+#, python-brace-format
+msgid ""
+"Downloading every season of {name}, one zip file per season. This can "
+"take a long time."
+msgstr ""
+"Скачиваются все сезоны {name}, по одному zip-файлу на сезон. Это может "
+"занять много времени."
+
+# | msgid "{name} is in the channel as one zip file. Tracks in it: {count}."
+# | msgid "The {name} download is in the channel's files, as one zip file."
+#: bot/modules/audiovault_jobs.py:199
+#, python-brace-format
+msgid "The seasons of {name} are in the channel's files."
+msgstr "Сезоны {name} лежат в файлах канала."
+
+# | msgid "Tracks: {count}"
+#: bot/modules/audiovault_jobs.py:201
+#, python-brace-format
+msgid "Zip files: {count}"
+msgstr "Zip-файлов: {count}"
+
+# | msgid "Live streams cannot be downloaded"
+# | msgid "Spotify tracks cannot be downloaded."
+# | msgid "{count} could not be downloaded."
+# | msgid "Tracks that could not be downloaded: {count}."
+#: bot/modules/audiovault_jobs.py:205
+#, python-brace-format
+msgid "Seasons that could not be downloaded: {list}"
+msgstr "Не удалось скачать сезоны: {list}"
+
+# | msgid "Could not download {name}."
+#: bot/modules/audiovault_jobs.py:240
+#, python-brace-format
+msgid "Could not download any season of {name}."
+msgstr "Не удалось скачать ни одного сезона {name}."
+
+#: bot/modules/auth_portal.py:362
+msgid "Enter the Google account email address"
+msgstr "Введите адрес электронной почты аккаунта Google"
+
+# | msgid "Enter the Google account email address"
+#: bot/modules/auth_portal.py:364
+msgid "Enter your AudioVault email address"
+msgstr "Введите адрес электронной почты AudioVault"
+
+#: bot/modules/auth_portal.py:366
+#, python-format
+msgid "Enter your %(service)s email address or username"
+msgstr "Введите адрес электронной почты или имя пользователя %(service)s"
+
+#: bot/modules/auth_portal.py:371
+msgid "Enter the Google account password"
+msgstr "Введите пароль аккаунта Google"
+
+#: bot/modules/auth_portal.py:373
+#, python-format
+msgid "Enter your %(service)s password"
+msgstr "Введите пароль %(service)s"
+
+#: bot/modules/auth_portal.py:415
+msgid "Enter the verification code"
+msgstr "Введите код подтверждения"
+
+#: bot/modules/auth_portal.py:634
+msgid "Signing in to this service is not available yet."
+msgstr "Вход в этот сервис пока недоступен."
+
+#: bot/modules/playlist_uploader.py:88 bot/modules/uploader.py:92
+msgid "Renewing the YouTube sign-in. The download continues when it finishes."
+msgstr "Обновляю вход в YouTube. Загрузка продолжится, когда это закончится."
+
+#: bot/modules/playlist_uploader.py:93
+#, python-brace-format
+msgid ""
+"Downloading the playlist {name}. Tracks: {count}. It will be uploaded to "
+"the channel as one zip file when it is ready."
+msgstr ""
+"Скачиваю плейлист {name}. Треков: {count}. Когда он будет готов, он "
+"появится в канале одним zip-файлом."
+
+#: bot/modules/playlist_uploader.py:104
+#, python-brace-format
+msgid "Track {number} of {total}, {percent} percent done: {title}"
+msgstr "Трек {number} из {total}, готово {percent} процентов: {title}"
+
+#: bot/modules/playlist_uploader.py:125
+#, python-brace-format
+msgid "No track in {name} could be downloaded. Tracks tried: {count}."
+msgstr "Не удалось скачать ни одного трека из {name}. Попыток: {count}."
+
+#: bot/modules/playlist_uploader.py:129
+#, python-brace-format
+msgid "Uploading {name} to the channel."
+msgstr "Загружаю {name} в канал."
+
+#: bot/modules/playlist_uploader.py:137
+#, python-brace-format
+msgid "{name} is in the channel as one zip file. Tracks in it: {count}."
+msgstr "{name} в канале одним zip-файлом. Треков в нём: {count}."
+
+# | msgid "Live streams cannot be downloaded"
+# | msgid "Spotify tracks cannot be downloaded."
+# | msgid "{count} could not be downloaded."
+#: bot/modules/playlist_uploader.py:140
+#, python-brace-format
+msgid "Tracks that could not be downloaded: {count}."
+msgstr "Треков, которые не удалось скачать: {count}."
+
+#: bot/modules/podcast_subscriptions.py:196
+#, python-brace-format
+msgid ""
+"New episodes of {podcast}, which you subscribed to: {count}. The newest "
+"is: {episode}"
+msgstr ""
+"Новые эпизоды подкаста {podcast}, на который вы подписаны: {count}. Самый"
+" новый: {episode}"
+
+#: bot/modules/podcast_subscriptions.py:199
+#, python-brace-format
+msgid "New episode of {podcast}, which you subscribed to: {episode}"
+msgstr "Новый эпизод подкаста {podcast}, на который вы подписаны: {episode}"
+
+#: bot/modules/podcast_subscriptions.py:205
+#, python-brace-format
+msgid "To open the podcast, send: ps {number}"
+msgstr "Чтобы открыть подкаст, отправьте: ps {number}"
+
+#: bot/modules/portal_pages.py:45
+msgid "dash"
+msgstr "дефис"
+
+#: bot/modules/portal_pages.py:46
+msgid "underscore"
+msgstr "подчёркивание"
+
+#: bot/modules/portal_pages.py:47
+msgid "dot"
+msgstr "точка"
+
+#: bot/modules/portal_pages.py:48
+msgid "space"
+msgstr "пробел"
+
+# | msgid "Error: {}"
+#: bot/modules/portal_pages.py:73 bot/modules/portal_pages.py:145
+msgid "Error:"
+msgstr "Ошибка:"
+
+#: bot/modules/portal_pages.py:118
+msgid "There is a problem"
+msgstr "Есть проблема"
+
+#: bot/modules/portal_pages.py:158
+msgid "Back to your accounts"
+msgstr "Назад к вашим аккаунтам"
+
+#: bot/modules/portal_pages.py:174 bot/modules/portal_pages.py:540
+#: bot/modules/portal_pages.py:568 bot/modules/portal_pages.py:632
+#: bot/modules/portal_pages.py:688 bot/modules/portal_pages.py:754
+#, python-format
+msgid "Import a %(service)s session"
+msgstr "Импортировать сеанс %(service)s"
+
+#: bot/modules/portal_pages.py:181 bot/modules/portal_pages.py:209
+#: bot/modules/portal_pages.py:216 bot/modules/portal_pages.py:257
+#, python-format
+msgid "Connect %(service)s"
+msgstr "Подключить %(service)s"
+
+#: bot/modules/portal_pages.py:197
+msgid "Connected"
+msgstr "Подключено"
+
+#: bot/modules/portal_pages.py:202 bot/modules/portal_pages.py:792
+#, python-format
+msgid "Disconnect %(service)s"
+msgstr "Отключить %(service)s"
+
+#: bot/modules/portal_pages.py:206
+msgid "Expired. Connect again to keep streaming."
+msgstr "Срок истёк. Подключите снова, чтобы продолжить трансляцию."
+
+#: bot/modules/portal_pages.py:213
+msgid "Not connected"
+msgstr "Не подключено"
+
+#: bot/modules/portal_pages.py:235
+msgid "Your streaming accounts"
+msgstr "Ваши аккаунты стриминговых сервисов"
+
+#: bot/modules/portal_pages.py:236
+#, python-format
+msgid "%(connected)s of %(total)s services connected."
+msgstr "Подключено сервисов: %(connected)s из %(total)s."
+
+#: bot/modules/portal_pages.py:240
+#, python-format
+msgid "%(connected)s of %(total)s services connected"
+msgstr "Подключено сервисов: %(connected)s из %(total)s"
+
+#: bot/modules/portal_pages.py:259
+msgid "Go to"
+msgstr "Перейдите на"
+
+#: bot/modules/portal_pages.py:264
+msgid "(opens in a new tab)"
+msgstr "(откроется в новой вкладке)"
+
+#: bot/modules/portal_pages.py:265
+msgid "Enter the code below."
+msgstr "Введите код, указанный ниже."
+
+#: bot/modules/portal_pages.py:266
+msgid "Come back here and select Check status."
+msgstr "Вернитесь сюда и выберите Проверить состояние."
+
+#: bot/modules/portal_pages.py:269
+msgid "Your device code"
+msgstr "Код вашего устройства"
+
+#: bot/modules/portal_pages.py:283
+msgid "Check status"
+msgstr "Проверить состояние"
+
+#: bot/modules/portal_pages.py:289
+#, python-format
+msgid "Connect %(service)s: enter your code"
+msgstr "Подключение %(service)s: введите код"
+
+#: bot/modules/portal_pages.py:308
+msgid "Google account email address"
+msgstr "Адрес электронной почты аккаунта Google"
+
+#: bot/modules/portal_pages.py:309
+msgid "The Google account made for StreamerBot, not your personal one."
+msgstr "Аккаунт Google, созданный для StreamerBot, а не ваш личный."
+
+#: bot/modules/portal_pages.py:310
+msgid "Google account password"
+msgstr "Пароль аккаунта Google"
+
+# | msgid "Google account email address"
+#: bot/modules/portal_pages.py:313
+msgid "AudioVault email address"
+msgstr "Адрес электронной почты AudioVault"
+
+#: bot/modules/portal_pages.py:314 bot/modules/portal_pages.py:318
+#, python-format
+msgid "The address you use to sign in to %(service)s."
+msgstr "Адрес, которым вы входите в %(service)s."
+
+#: bot/modules/portal_pages.py:315 bot/modules/portal_pages.py:319
+#, python-format
+msgid "%(service)s password"
+msgstr "Пароль %(service)s"
+
+#: bot/modules/portal_pages.py:317
+#, python-format
+msgid "%(service)s email address or username"
+msgstr "Адрес электронной почты или имя пользователя %(service)s"
+
+#: bot/modules/portal_pages.py:338 bot/modules/portal_pages.py:366
+#: bot/modules/portal_pages.py:371
+#, python-format
+msgid "Sign in to %(service)s"
+msgstr "Вход в %(service)s"
+
+#: bot/modules/portal_pages.py:368
+msgid "Cancel and go back"
+msgstr "Отменить и вернуться"
+
+#: bot/modules/portal_pages.py:401
+#, python-format
+msgid "Signing in as %(username)s."
+msgstr "Вход как %(username)s."
+
+#: bot/modules/portal_pages.py:407 bot/modules/portal_pages.py:432
+#, python-format
+msgid "Enter your %(service)s verification code"
+msgstr "Введите код подтверждения %(service)s"
+
+#: bot/modules/portal_pages.py:415
+msgid "Verification code"
+msgstr "Код подтверждения"
+
+#: bot/modules/portal_pages.py:419
+msgid "Type or paste the whole code into the box below. Spaces do not matter."
+msgstr "Введите или вставьте весь код в поле ниже. Пробелы не важны."
+
+#: bot/modules/portal_pages.py:424
+msgid "Verify code"
+msgstr "Проверить код"
+
+#: bot/modules/portal_pages.py:427
+msgid "Send a new code"
+msgstr "Отправить новый код"
+
+#: bot/modules/portal_pages.py:429 bot/modules/portal_pages.py:449
+#: bot/modules/portal_pages.py:635
+msgid "Cancel this sign-in"
+msgstr "Отменить этот вход"
+
+#: bot/modules/portal_pages.py:440 bot/modules/portal_pages.py:453
+#, python-format
+msgid "Signing in to %(service)s"
+msgstr "Вход в %(service)s"
+
+#: bot/modules/portal_pages.py:441
+msgid "Waiting for the service to confirm. This usually takes 10 to 30 seconds."
+msgstr "Ждём подтверждения от сервиса. Обычно это занимает от 10 до 30 секунд."
+
+#: bot/modules/portal_pages.py:447
+msgid "Check again"
+msgstr "Проверить снова"
+
+#: bot/modules/portal_pages.py:473
+msgid "Google needs a verification code. Opening that page."
+msgstr "Google нужен код подтверждения. Открываю эту страницу."
+
+#: bot/modules/portal_pages.py:474
+msgid "Google needs you to approve the sign-in on your phone. Opening that page."
+msgstr "Google просит подтвердить вход на телефоне. Открываю эту страницу."
+
+#: bot/modules/portal_pages.py:475
+msgid "Signed in. Opening the confirmation page."
+msgstr "Вход выполнен. Открываю страницу подтверждения."
+
+#: bot/modules/portal_pages.py:476
+msgid "The sign-in did not complete. Opening the page that says why."
+msgstr "Вход не завершился. Открываю страницу с причиной."
+
+#: bot/modules/portal_pages.py:477
+msgid "This sign-in is no longer running. Going back to your accounts."
+msgstr "Этот вход больше не выполняется. Возвращаюсь к вашим аккаунтам."
+
+#: bot/modules/portal_pages.py:478
+#, python-format
+msgid "Still signing in. %(seconds)s seconds so far."
+msgstr "Вход ещё идёт. Прошло секунд: %(seconds)s."
+
+#: bot/modules/portal_pages.py:479
+#, python-format
+msgid "Still signing in. %(minutes)s minutes so far."
+msgstr "Вход ещё идёт. Прошло минут: %(minutes)s."
+
+#: bot/modules/portal_pages.py:480
+msgid ""
+"This link has expired or the sign-in was cancelled. To get a new link, "
+"send the li command to StreamerBot in TeamTalk."
+msgstr ""
+"Срок действия этой ссылки истёк или вход был отменён. Чтобы получить "
+"новую ссылку, отправьте команду li боту StreamerBot в TeamTalk."
+
+#: bot/modules/portal_pages.py:481
+msgid "Lost contact with StreamerBot. Use Check again in a moment."
+msgstr "Связь со StreamerBot потеряна. Через минуту нажмите Проверить снова."
+
+#: bot/modules/portal_pages.py:482
+msgid ""
+"This is taking longer than expected. Use Check again, or Cancel this "
+"sign-in."
+msgstr ""
+"Это занимает больше времени, чем ожидалось. Нажмите Проверить снова или "
+"Отменить этот вход."
+
+#: bot/modules/portal_pages.py:523 bot/modules/portal_pages.py:527
+#, python-format
+msgid "%(service)s connected"
+msgstr "%(service)s подключён"
+
+#: bot/modules/portal_pages.py:524
+#, python-format
+msgid "StreamerBot can now stream from your %(service)s account."
+msgstr "Теперь StreamerBot может транслировать из вашего аккаунта %(service)s."
+
+#: bot/modules/portal_pages.py:533
+msgid "Try again"
+msgstr "Попробовать снова"
+
+#: bot/modules/portal_pages.py:547 bot/modules/portal_pages.py:553
+#, python-format
+msgid "%(service)s could not be connected"
+msgstr "Не удалось подключить %(service)s"
+
+#: bot/modules/portal_pages.py:566
+msgid ""
+"If Google refuses to sign in here, import a session from your own browser"
+" instead:"
+msgstr "Если Google не даёт войти здесь, импортируйте сеанс из своего браузера:"
+
+#: bot/modules/portal_pages.py:572
+msgid "Use a separate Google account"
+msgstr "Используйте отдельный аккаунт Google"
+
+#: bot/modules/portal_pages.py:573
+msgid ""
+"Google may restrict an account that plays videos automatically from a "
+"server. Make a Google account just for StreamerBot rather than using your"
+" personal one."
+msgstr ""
+"Google может ограничить аккаунт, который автоматически воспроизводит "
+"видео с сервера. Создайте аккаунт Google только для StreamerBot, а не "
+"используйте личный."
+
+#: bot/modules/portal_pages.py:597 bot/modules/portal_pages.py:620
+msgid "Approve the sign-in on your phone"
+msgstr "Подтвердите вход на телефоне"
+
+#: bot/modules/portal_pages.py:601
+msgid "Not approved yet. Approve the sign-in on your phone"
+msgstr "Ещё не подтверждено. Подтвердите вход на телефоне"
+
+#: bot/modules/portal_pages.py:607
+msgid "Number to tap on your phone"
+msgstr "Число, которое нужно нажать на телефоне"
+
+#: bot/modules/portal_pages.py:615
+msgid "Google says:"
+msgstr "Google сообщает:"
+
+#: bot/modules/portal_pages.py:621
+msgid "Google has not confirmed the approval yet."
+msgstr "Google ещё не подтвердил одобрение."
+
+#: bot/modules/portal_pages.py:624
+msgid ""
+"Google sent a prompt to a phone or tablet signed in to this account. Tap "
+"Yes on it, then come back here."
+msgstr ""
+"Google отправил запрос на телефон или планшет, где выполнен вход в этот "
+"аккаунт. Нажмите на нём Да, затем вернитесь сюда."
+
+#: bot/modules/portal_pages.py:625
+msgid ""
+"The prompt stops working after a few minutes. If it has gone, cancel and "
+"sign in again."
+msgstr ""
+"Запрос перестаёт действовать через несколько минут. Если он пропал, "
+"отмените и войдите снова."
+
+#: bot/modules/portal_pages.py:629
+msgid "I have approved it on my phone"
+msgstr "Я подтвердил на телефоне"
+
+#: bot/modules/portal_pages.py:690
+msgid ""
+"Use this when Google will not sign in from the bot, or when the bot "
+"cannot run a browser. You need a cookies.txt file from a browser that is "
+"signed in to YouTube."
+msgstr ""
+"Используйте это, если Google не даёт войти через бота или бот не может "
+"запустить браузер. Нужен файл cookies.txt из браузера, в котором выполнен"
+" вход в YouTube."
+
+#: bot/modules/portal_pages.py:693
+msgid "I already have the file. Go to the import form."
+msgstr "Файл у меня уже есть. Перейти к форме импорта."
+
+#: bot/modules/portal_pages.py:698
+msgid "How to get a cookies.txt file"
+msgstr "Как получить файл cookies.txt"
+
+#: bot/modules/portal_pages.py:699
+msgid "On an Android phone"
+msgstr "На телефоне Android"
+
+#: bot/modules/portal_pages.py:700
+msgid ""
+"No computer is needed. This uses the Firefox browser, which can add a "
+"small cookie exporter on Android."
+msgstr ""
+"Компьютер не нужен. Здесь используется браузер Firefox, в который на "
+"Android можно добавить небольшое средство экспорта cookie."
+
+#: bot/modules/portal_pages.py:702
+msgid "Install Firefox from the Google Play Store, and open this page in Firefox."
+msgstr "Установите Firefox из Google Play Store и откройте эту страницу в Firefox."
+
+#: bot/modules/portal_pages.py:703
+msgid ""
+"In Firefox, open the menu, choose Extensions, then find and add the "
+"extension called cookies.txt."
+msgstr ""
+"В Firefox откройте меню, выберите Расширения, затем найдите и добавьте "
+"расширение cookies.txt."
+
+#: bot/modules/portal_pages.py:704
+msgid ""
+"Go to youtube.com in Firefox and sign in with the Google account made for"
+" StreamerBot."
+msgstr ""
+"Откройте youtube.com в Firefox и войдите с аккаунтом Google, созданным "
+"для StreamerBot."
+
+#: bot/modules/portal_pages.py:705
+msgid ""
+"While still on youtube.com, open the Firefox menu, choose Extensions, "
+"then cookies.txt, and export the cookies for the current site. The file "
+"is saved to your Downloads."
+msgstr ""
+"Оставаясь на youtube.com, откройте меню Firefox, выберите Расширения, "
+"затем cookies.txt и экспортируйте cookie текущего сайта. Файл сохранится "
+"в Загрузки."
+
+#: bot/modules/portal_pages.py:706
+msgid ""
+"Come back to this page in Firefox and choose that file in the import form"
+" below."
+msgstr ""
+"Вернитесь на эту страницу в Firefox и выберите этот файл в форме импорта "
+"ниже."
+
+#: bot/modules/portal_pages.py:708
+msgid "On an iPhone or iPad"
+msgstr "На iPhone или iPad"
+
+#: bot/modules/portal_pages.py:709
+msgid ""
+"There is no reliable way to export this file on an iPhone or iPad. Use an"
+" Android phone or a computer, or ask someone who has one to do it for "
+"you. They must sign in with the Google account made for StreamerBot, "
+"never their own."
+msgstr ""
+"Надёжного способа экспортировать этот файл на iPhone или iPad нет. "
+"Используйте телефон Android или компьютер или попросите того, у кого он "
+"есть, сделать это за вас. Входить нужно с аккаунтом Google, созданным для"
+" StreamerBot, и никогда со своим."
+
+#: bot/modules/portal_pages.py:710
+msgid "On a computer"
+msgstr "На компьютере"
+
+#: bot/modules/portal_pages.py:712
+msgid ""
+"In your own browser, sign in to YouTube with the Google account made for "
+"StreamerBot."
+msgstr ""
+"В своём браузере войдите в YouTube с аккаунтом Google, созданным для "
+"StreamerBot."
+
+#: bot/modules/portal_pages.py:713
+msgid ""
+"While on youtube.com, use a cookie export extension to save the cookies "
+"in Netscape cookies.txt format."
+msgstr ""
+"На youtube.com с помощью расширения для экспорта cookie сохраните cookie "
+"в формате Netscape cookies.txt."
+
+#: bot/modules/portal_pages.py:714
+msgid ""
+"Choose that file in the import form below, or open it, copy everything in"
+" it, and paste it into the box below."
+msgstr ""
+"Выберите этот файл в форме импорта ниже или откройте его, скопируйте всё "
+"содержимое и вставьте в поле ниже."
+
+#: bot/modules/portal_pages.py:716
+msgid ""
+"Afterwards, do not sign out of YouTube in that browser. Signing out ends "
+"the session StreamerBot is using. Closing the browser is fine."
+msgstr ""
+"После этого не выходите из YouTube в этом браузере. Выход завершает "
+"сеанс, которым пользуется StreamerBot. Закрыть браузер можно."
+
+#: bot/modules/portal_pages.py:717
+msgid ""
+"Google sometimes ends a session that is used from a different place. If "
+"that happens, StreamerBot tells you in TeamTalk and you can import again."
+msgstr ""
+"Иногда Google завершает сеанс, которым пользуются из другого места. Если "
+"так случится, StreamerBot сообщит об этом в TeamTalk, и вы сможете "
+"импортировать снова."
+
+#: bot/modules/portal_pages.py:721
+msgid ""
+"This server cannot run a browser, so nothing can keep an imported session"
+" alive. Expect to import again from time to time."
+msgstr ""
+"Этот сервер не может запускать браузер, поэтому поддерживать "
+"импортированный сеанс нечему. Время от времени придётся импортировать "
+"снова."
+
+#: bot/modules/portal_pages.py:723
+msgid "Import your file"
+msgstr "Импортируйте файл"
+
+#: bot/modules/portal_pages.py:729
+msgid "Your cookies.txt file"
+msgstr "Ваш файл cookies.txt"
+
+#: bot/modules/portal_pages.py:735
+msgid "Or paste the contents of the file"
+msgstr "Или вставьте содержимое файла"
+
+#: bot/modules/portal_pages.py:736
+msgid "Paste the whole file. It is several lines of text."
+msgstr "Вставьте файл целиком. Это несколько строк текста."
+
+#: bot/modules/portal_pages.py:743
+msgid "Import the session"
+msgstr "Импортировать сеанс"
+
+#: bot/modules/portal_pages.py:749
+#, python-format
+msgid "Lines pasted: %(count)s"
+msgstr "Вставлено строк: %(count)s"
+
+#: bot/modules/portal_pages.py:766
+msgid "Choose your cookies.txt file, or paste its contents"
+msgstr "Выберите файл cookies.txt или вставьте его содержимое"
+
+#: bot/modules/portal_pages.py:767
+msgid ""
+"This is too long to be a cookies file. Check you chose only the "
+"cookies.txt file."
+msgstr ""
+"Это слишком длинно для файла cookie. Проверьте, что вы выбрали только "
+"файл cookies.txt."
+
+#: bot/modules/portal_pages.py:768
+msgid ""
+"This is not a cookies.txt file. Export the cookies again in Netscape "
+"cookies.txt format."
+msgstr ""
+"Это не файл cookies.txt. Экспортируйте cookie снова в формате Netscape "
+"cookies.txt."
+
+#: bot/modules/portal_pages.py:769
+msgid ""
+"This file has no YouTube sign-in in it. Sign in to YouTube in your "
+"browser, then export the cookies again while on youtube.com."
+msgstr ""
+"В этом файле нет входа в YouTube. Войдите в YouTube в браузере, затем "
+"снова экспортируйте cookie, находясь на youtube.com."
+
+#: bot/modules/portal_pages.py:770
+msgid ""
+"YouTube says this session is already signed out. Sign in to YouTube in "
+"your browser again, then export a fresh file."
+msgstr ""
+"YouTube сообщает, что из этого сеанса уже вышли. Снова войдите в YouTube "
+"в браузере и экспортируйте новый файл."
+
+#: bot/modules/portal_pages.py:771
+msgid "The session could not be imported."
+msgstr "Не удалось импортировать сеанс."
+
+#: bot/modules/portal_pages.py:783 bot/modules/portal_pages.py:798
+#, python-format
+msgid "Disconnect %(service)s?"
+msgstr "Отключить %(service)s?"
+
+#: bot/modules/portal_pages.py:784
+#, python-format
+msgid ""
+"StreamerBot will stop streaming from your %(service)s account. Your "
+"%(service)s account itself is not affected. You can connect again at any "
+"time."
+msgstr ""
+"StreamerBot перестанет транслировать из вашего аккаунта %(service)s. Сам "
+"аккаунт %(service)s это не затронет. Подключить снова можно в любой "
+"момент."
+
+#: bot/modules/portal_pages.py:795
+#, python-format
+msgid "Cancel, keep %(service)s connected"
+msgstr "Отмена, оставить %(service)s подключённым"
+
+# | msgid "help text not found"
+#: bot/modules/portal_pages.py:814
+msgid "Page not found"
+msgstr "Страница не найдена"
+
+# | msgid "This user is not in the admin list"
+#: bot/modules/portal_pages.py:815
+msgid "This address is not quite right."
+msgstr "Этот адрес не совсем верен."
+
+#: bot/modules/portal_pages.py:816 bot/modules/portal_pages.py:823
+msgid "To get a new link, send the li command to StreamerBot in TeamTalk."
+msgstr ""
+"Чтобы получить новую ссылку, отправьте команду li боту StreamerBot в "
+"TeamTalk."
+
+#: bot/modules/portal_pages.py:821
+msgid "Link expired"
+msgstr "Срок ссылки истёк"
+
+#: bot/modules/portal_pages.py:822
+msgid "This link has expired."
+msgstr "Срок действия этой ссылки истёк."
+
+#: bot/modules/portal_pages.py:828
+msgid "Something went wrong"
+msgstr "Что-то пошло не так"
+
+#: bot/modules/portal_pages.py:829
+msgid "StreamerBot could not finish that request."
+msgstr "StreamerBot не смог выполнить этот запрос."
+
+#: bot/modules/portal_pages.py:830
+msgid "Try again in a moment. If it keeps happening, check the bot's log."
+msgstr ""
+"Попробуйте снова через минуту. Если это повторяется, загляните в журнал "
+"бота."
+
+#: bot/modules/uploader.py:68
+msgid "Error: Downloaded file not found."
+msgstr "Ошибка: Загруженный файл не найден."
+
+#: bot/modules/uploader.py:104
+#, python-brace-format
+msgid ""
+"{name} is a live broadcast, so it cannot be downloaded while it is on "
+"air. Try again after the broadcast ends, or play it now with the u "
+"command."
+msgstr ""
+"{name} — это прямая трансляция, поэтому её нельзя скачать, пока она идёт."
+" Повторите попытку после окончания трансляции или включите её сейчас "
+"командой u."
+
+#: bot/modules/youtube_session_keeper.py:148
+#, python-brace-format
+msgid ""
+"YouTube refused to download {name} without a signed-in account, which is "
+"usual on a server. To connect one, send this command: li yt"
+msgstr ""
+"YouTube отказался скачивать {name} без аккаунта, в который выполнен вход;"
+" на сервере так бывает обычно. Чтобы подключить аккаунт, отправьте "
+"команду: li yt"
+
+#: bot/modules/youtube_session_keeper.py:157
+#, python-brace-format
+msgid "The YouTube sign-in could not be renewed, so {name} was not downloaded."
+msgstr "Не удалось обновить вход в YouTube, поэтому {name} не скачано."
+
+#: bot/modules/youtube_session_keeper.py:348
+#: bot/modules/youtube_session_keeper.py:355
+msgid ""
+"Google signed in, but YouTube did not recognise the session. Please try "
+"again."
+msgstr "Google выполнил вход, но YouTube не распознал сеанс. Попробуйте снова."
+
+#: bot/services/audiovault.py:159
+msgid "text-to-speech narration"
+msgstr "озвучено синтезатором речи"
+
+# | msgid "Send a number:"
+#: bot/services/audiovault.py:179
+#, python-brace-format
+msgid "Season {number}"
+msgstr "Сезон {number}"
+
+#: bot/services/audiovault.py:187
+#, python-brace-format
+msgid "Season {season}, episode {episode}"
+msgstr "Сезон {season}, эпизод {episode}"
+
+#: bot/services/audiovault.py:229 bot/services/audiovault.py:258
+msgid "AudioVault sent a zip file that is not safe to open."
+msgstr "AudioVault прислал zip-файл, который небезопасно открывать."
+
+#: bot/services/audiovault.py:237 bot/services/audiovault.py:462
+#: bot/services/audiovault.py:475
+msgid "The download is larger than this bot allows."
+msgstr "Загрузка больше, чем позволяет этот бот."
+
+#: bot/services/audiovault.py:241
+msgid "AudioVault sent a zip file with no audio in it."
+msgstr "AudioVault прислал zip-файл без звука."
+
+#: bot/services/audiovault.py:266 bot/services/audiovault.py:457
+msgid "AudioVault sent something that is not audio or a zip file."
+msgstr "AudioVault прислал что-то, что не является ни звуком, ни zip-файлом."
+
+#: bot/services/audiovault.py:378
+msgid "AudioVault's sign-in page did not load. Try again later."
+msgstr "Страница входа AudioVault не загрузилась. Попробуйте позже."
+
+#: bot/services/audiovault.py:393
+msgid "AudioVault did not accept that email address and password."
+msgstr "AudioVault не принял этот адрес электронной почты и пароль."
+
+# | msgid "Apple Music is not signed in on this bot. Send li am to connect
+# it."
+# | msgid "Apple Music is not signed in on this bot. To connect it, send: li
+# am"
+#: bot/services/audiovault.py:410 bot/services/audiovault.py:446
+msgid "AudioVault did not accept the sign-in. To connect again, send: li av"
+msgstr "AudioVault не принял вход. Чтобы подключить снова, отправьте: li av"
+
+# | msgid "Apple Music did not have that."
+#: bot/services/audiovault.py:452
+msgid "AudioVault did not have that download."
+msgstr "На AudioVault нет такой загрузки."
+
+#: bot/services/audiovault.py:541 bot/services/audiovault.py:582
+msgid ""
+"AudioVault has its own command. To search it, send av and a title, for "
+"example: av spaceballs"
+msgstr ""
+"У AudioVault своя команда. Чтобы искать на нём, отправьте av и название, "
+"например: av spaceballs"
+
+#: bot/services/browser_service.py:104
+#, python-format
+msgid "%(service)s is not ready yet."
+msgstr "%(service)s ещё не готов."
+
+#: bot/services/browser_service.py:121
+#, python-format
+msgid ""
+"%(service)s needs Google Chrome, which is not available on this machine's"
+" processor architecture."
+msgstr ""
+"Для %(service)s нужен Google Chrome, а он недоступен для архитектуры "
+"процессора этой машины."
+
+# | msgid "" "%(service)s is not connected. To connect an account, send this
+# | command: " "li %(code)s"
+#: bot/services/browser_service.py:132
+#, python-format
+msgid "%(service)s is not connected. To connect an account, send: li %(code)s"
+msgstr "%(service)s не подключён. Чтобы подключить аккаунт, отправьте: li %(code)s"
+
+#: bot/services/browser_service.py:166
+#, python-format
+msgid "That is not a %(service)s link."
+msgstr "Это не ссылка %(service)s."
+
+# | msgid "Live streams cannot be downloaded"
+#: bot/services/browser_service.py:182
+#, python-format
+msgid "%(service)s cannot be downloaded."
+msgstr "Из %(service)s скачивать нельзя."
+
+#: bot/services/browser_service.py:208
+msgid ""
+"Disney Plus plays films and shows, with audio description where Disney "
+"Plus offers one. Each account has its own profiles, with their own "
+"watchlists and audio settings; pf lists them and pf with a number picks "
+"one."
+msgstr ""
+"Disney Plus воспроизводит фильмы и сериалы с тифлокомментарием, если "
+"Disney Plus его предлагает. У каждого аккаунта свои профили со своими "
+"списками и настройками звука; pf показывает их, а pf с номером выбирает "
+"профиль."
+
+# | msgid "" "Apple Music plays songs, albums, artists and playlists. A search
+# | returns " "all four, each named by what it is, so an album and the song on
+# | it are " "told apart. dl downloads what is playing and dlp downloads the
+# | album it " "is from."
+#: bot/services/browser_service.py:224
+msgid ""
+"Apple Music plays songs, albums, artists and playlists. A search returns "
+"all four, each named by what it is, so an album and the song on it are "
+"told apart. dl downloads what is playing and dlp downloads the album it "
+"is from. dla with an artist's name downloads all of that artist's albums,"
+" with nothing playing."
+msgstr ""
+"Apple Music воспроизводит песни, альбомы, исполнителей и плейлисты. Поиск"
+" возвращает все четыре вида, и у каждого результата указано, что это, "
+"поэтому альбом и песню с него легко различить. dl скачивает то, что "
+"играет, а dlp — альбом, с которого эта песня. dla с именем исполнителя "
+"скачивает все его альбомы, даже когда ничего не играет."
+
+#: bot/services/browser_service.py:248
+msgid ""
+"Amazon Music plays songs, albums, artists and playlists. A search returns"
+" all four, each named by what it is. It needs an Amazon account with a "
+"music subscription; a plain Prime account plays only part of the "
+"catalogue."
+msgstr ""
+"Amazon Music воспроизводит песни, альбомы, исполнителей и плейлисты. "
+"Поиск возвращает все четыре вида, и у каждого результата указано, что "
+"это. Нужен аккаунт Amazon с музыкальной подпиской; обычный аккаунт Prime "
+"воспроизводит только часть каталога."
+
+#: bot/services/browser_service.py:263
+msgid ""
+"Paramount Plus plays films and shows, with audio description where "
+"Paramount Plus offers one. Each account has its own profiles; pf lists "
+"them and pf with a number picks one."
+msgstr ""
+"Paramount Plus воспроизводит фильмы и сериалы, с тифлокомментарием, если "
+"Paramount Plus его предлагает. У каждого аккаунта свои профили; pf "
+"показывает их, а pf с номером выбирает один."
+
+# | msgid "" "Paramount Plus plays films and shows, with audio description
+# where
+# | " "Paramount Plus offers one. Each account has its own profiles; pf lists
+# "
+# | "them and pf with a number picks one."
+#: bot/services/browser_service.py:277
+msgid ""
+"Hulu plays films and shows, with audio description where Hulu offers one."
+" Hulu streams only in the United States, so it works only when this bot "
+"runs there. Each account has its own profiles; pf lists them and pf with "
+"a number picks one."
+msgstr ""
+"Hulu воспроизводит фильмы и сериалы, с тифлокомментарием, если Hulu его "
+"предлагает. Hulu вещает только в США, поэтому работает, только если этот "
+"бот запущен там. У каждого аккаунта свои профили; pf показывает их, а pf "
+"с номером выбирает один."
+
+#: bot/services/browser_service.py:301
+msgid ""
+"Tubi plays free films and shows, with advertisements. It needs no "
+"account; connecting one with li tb only adds your watchlist."
+msgstr ""
+"Tubi воспроизводит бесплатные фильмы и сериалы с рекламой. Аккаунт не "
+"нужен; подключение аккаунта командой li tb добавляет только ваш список "
+"просмотра."
+
+#: bot/services/gamdl_downloader.py:286
+msgid "The Apple Music downloader is not installed in this image."
+msgstr "Загрузчик Apple Music не установлен в этом образе."
+
+# | msgid "" "Downloading from Apple Music needs a subscription. Connect the
+# | account " "first with li am."
+#: bot/services/gamdl_downloader.py:293
+msgid ""
+"Downloading from Apple Music needs a subscription. To connect the account"
+" first, send: li am"
+msgstr ""
+"Для скачивания из Apple Music нужна подписка. Чтобы сначала подключить "
+"аккаунт, отправьте: li am"
+
+#: bot/services/gamdl_downloader.py:330
+msgid "That is not an Apple Music link."
+msgstr "Это не ссылка Apple Music."
+
+#: bot/services/gamdl_downloader.py:347 bot/services/gamdl_downloader.py:424
+msgid "The download took too long and was stopped."
+msgstr "Загрузка шла слишком долго и была остановлена."
+
+#: bot/services/gamdl_downloader.py:361 bot/services/gamdl_downloader.py:436
+msgid "The download produced no audio files."
+msgstr "Загрузка не дала ни одного аудиофайла."
+
+# | msgid "That is not an Apple Music link."
+#: bot/services/gamdl_downloader.py:407
+msgid "That is not an Apple Music artist link."
+msgstr "Это не ссылка на исполнителя в Apple Music."
+
+# | msgid "Apple Music is not available on this bot."
+#: bot/services/gamdl_downloader.py:468
+msgid "Apple Music lists none of those for this artist."
+msgstr "В Apple Music у этого исполнителя нет ничего такого."
+
+#: bot/services/gamdl_downloader.py:472
+msgid "That needs an active Apple Music subscription."
+msgstr "Для этого нужна действующая подписка Apple Music."
+
+#: bot/services/gamdl_downloader.py:475
+msgid "Apple Music did not have that."
+msgstr "В Apple Music этого нет."
+
+#: bot/services/gamdl_downloader.py:478
+msgid "That track needs a decryption device file the bot does not have."
+msgstr ""
+"Для этого трека нужен файл устройства для расшифровки, которого у бота "
+"нет."
+
+# | msgid "The Apple Music sign-in has expired. Connect it again with li am."
+#: bot/services/gamdl_downloader.py:482
+msgid "The Apple Music sign-in has expired. To connect it again, send: li am"
+msgstr "Сеанс Apple Music истёк. Чтобы подключить его снова, отправьте: li am"
+
+# | msgid "Error: Downloaded file not found."
+#: bot/services/gamdl_downloader.py:485
+msgid "The download failed."
+msgstr "Загрузка не удалась."
+
+#: bot/services/netflix.py:81
+msgid "Netflix is not ready yet."
+msgstr "Netflix ещё не готов."
+
+#: bot/services/netflix.py:94
+msgid ""
+"Netflix needs Google Chrome, which is not available on this machine's "
+"processor architecture."
+msgstr ""
+"Для Netflix нужен Google Chrome, а он недоступен для архитектуры "
+"процессора этой машины."
+
+#: bot/services/netflix.py:106
+msgid "Netflix is not connected. Send li nf to connect an account."
+msgstr "Netflix не подключён. Отправьте li nf, чтобы подключить аккаунт."
+
+#: bot/services/netflix.py:141
+msgid "That is not a Netflix link."
+msgstr "Это не ссылка Netflix."
+
+# | msgid "Live streams cannot be downloaded"
+#: bot/services/netflix.py:155
+msgid "Netflix titles cannot be downloaded."
+msgstr "Фильмы и сериалы Netflix скачивать нельзя."
+
+#: bot/services/podcasts.py:461
+msgid ""
+"Podcasts have their own commands. Send h to see pc, pcd, pe, pd, pa, ps "
+"and pu."
+msgstr ""
+"У подкастов свои команды. Отправьте h, чтобы увидеть pc, pcd, pe, pd, pa,"
+" ps и pu."
+
+#: bot/services/results.py:130
+#, python-format
+msgid "%(count)s %(kind)s"
+msgstr "%(count)s %(kind)s"
+
+#: bot/services/spotify.py:123
+msgid "Spotify is not connected yet. Send li sp to connect an account."
+msgstr "Spotify ещё не подключён. Отправьте li sp, чтобы подключить аккаунт."
+
+#: bot/services/spotify.py:165
+msgid ""
+"Spotify search needs a Spotify application. Add a client ID and secret in"
+" the bot's configuration, then try again. Playing a pasted Spotify link "
+"does not need one."
+msgstr ""
+"Для поиска в Spotify нужно приложение Spotify. Добавьте ID клиента и "
+"секрет в настройки бота и попробуйте снова. Для воспроизведения "
+"вставленной ссылки Spotify оно не нужно."
+
+#: bot/services/spotify.py:227
+msgid "The Spotify session expired. Try again."
+msgstr "Сеанс Spotify истёк. Попробуйте снова."
+
+#: bot/services/spotify.py:232
+msgid "Spotify refused that request. Playback needs a Premium account."
+msgstr "Spotify отклонил этот запрос. Для воспроизведения нужен аккаунт Premium."
+
+#: bot/services/spotify.py:237
+msgid "Spotify is rate limiting us. Try again shortly."
+msgstr "Spotify ограничивает частоту запросов. Попробуйте чуть позже."
+
+#: bot/services/spotify.py:298
+msgid "That is not a Spotify link."
+msgstr "Это не ссылка Spotify."
+
+#: bot/services/spotify.py:326
+msgid "That kind of Spotify link is not supported."
+msgstr "Такой тип ссылки Spotify не поддерживается."
+
+# | msgid "Live streams cannot be downloaded"
+#: bot/services/spotify.py:422
+msgid "Spotify tracks cannot be downloaded."
+msgstr "Треки Spotify скачивать нельзя."
+
+#: bot/services/yt.py:196 bot/services/yt.py:468
+msgid "Unknown Title"
+msgstr "Неизвестное название"
+
+#: bot/services/yt.py:226 bot/services/ytm.py:141
+msgid "Unknown"
+msgstr "Неизвестно"
+
+#~ msgid "Cannot upload file to channel"
+#~ msgstr "Невозможно загрузить файл в канал"
+
+#~ msgid "Token is not provided"
+#~ msgstr "Токен не предоставлен"
+
+#~ msgid "You don't have Yandex Plus"
+#~ msgstr "У вас нет Яндекс Плюс"
+
+#~ msgid ""
+#~ "QUERY Plays tracks found for the "
+#~ "query. If no query is given, plays"
+#~ " or pauses current track"
+#~ msgstr ""
+#~ "ЗАПРОС Воспроизводит найденные по запросу "
+#~ "треки. Если запрос не указан, запускает"
+#~ " или приостанавливает  воспроизведение текущего"
+#~ " трека"
+
+#~ msgid "Max diskusage exceeded"
+#~ msgstr "Превышено использование диска"
+
+#~ msgid "Not authorized to upload files to this channel"
+#~ msgstr "Нет прав для загрузки файлов в этот канал"
+
+#~ msgid "Update completed successfully! I am back online."
+#~ msgstr "Обновление успешно завершено! Я снова в сети."
+
+#~ msgid ""
+#~ "The bot is starting an update "
+#~ "process and will restart shortly. It "
+#~ "may go offline at any moment."
+#~ msgstr ""
+#~ "Бот запускает процесс обновления и скоро"
+#~ " перезагрузится. Он может отключиться в "
+#~ "любой момент."
+
+#~ msgid ""
+#~ "Hello! I am João Almeida. This is"
+#~ " my fork of StreamerBot for TeamTalk"
+#~ " 5.\n"
+#~ "This repository focuses on stability and support for YouTube Music.\n"
+#~ "Repository: https://github.com/JoaoDEVWHADS/StreamerBot\n"
+#~ "Original Authors: Amir Gumerov, Vladislav "
+#~ "Kopylov, Beqa Gozalishvili, Kirill Belousov."
+#~ "\n"
+#~ msgstr ""
+#~ "Привет! Я Жоао Алмейда. Это мой форк StreamerBot для TeamTalk 5.\n"
+#~ "Этот репозиторий ориентирован на стабильность"
+#~ " и поддержку YouTube Music.\n"
+#~ "Репозиторий: https://github.com/JoaoDEVWHADS/StreamerBot\n"
+#~ "Оригинальные авторы: Amir Gumerov, Vladislav"
+#~ " Kopylov, Beqa Gozalishvili, Kirill "
+#~ "Belousov.\n"
+
+#~ msgid "Plays next track"
+#~ msgstr "Воспроизводит следующий трек"
+
+#~ msgid "Error: This playlist is too large (max {} tracks)."
+#~ msgstr "Ошибка: Этот плейлист слишком велик (макс. {} треков)."
+
+#~ msgid "Current service: {}"
+#~ msgstr "Текущий сервис: {}"
+
+#~ msgid "This service has no additional help"
+#~ msgstr "Этот сервис не содержит дополнительной справки"
+
+#~ msgid "{} (Error)"
+#~ msgstr "{} (Ошибка)"
+
+#~ msgid "{} (Warning: {})"
+#~ msgstr "{} (Предупреждение: {})"
+
+#~ msgid ""
+#~ "Use this when Google will not sign"
+#~ " in from the bot, or when the"
+#~ " bot cannot run a browser."
+#~ msgstr ""
+
+#~ msgid ""
+#~ "Choose that file below, or open "
+#~ "it, copy everything in it, and "
+#~ "paste it into the box below."
+#~ msgstr ""
+
+#~ msgid "Select Import the session."
+#~ msgstr ""
+
+#~ msgid "Zipping tracks..."
+#~ msgstr "Архивация треков..."
+
+#~ msgid "Uploading ZIP: {}"
+#~ msgstr "Загрузка ZIP: {}"
+
+#~ msgid ""
+#~ "The playlist {name} has {count} videos."
+#~ " Send 1 to download the whole "
+#~ "playlist as one zip file, or 2 "
+#~ "to pick just one video from a "
+#~ "numbered list. Send 0 to cancel."
+#~ msgstr ""
+
+#~ msgid "Videos {first} to {last} of {total} in {name}. Send a number:"
+#~ msgstr ""
+
+#~ msgid "Next 20 videos"
+#~ msgstr ""
+
+#~ msgid "Back to the start of the list"
+#~ msgstr ""
+
+#~ msgid ""
+#~ "Downloading the playlist {name}, {count} "
+#~ "tracks. It will be uploaded to the"
+#~ " channel as one zip file when "
+#~ "it is ready."
+#~ msgstr ""
+
+#~ msgid "None of the {count} tracks in {name} could be downloaded."
+#~ msgstr ""
+
+# | msgid "Downloading track {}: {}"
+#~ msgid "Downloading track {number} of {total} from {name}."
+#~ msgstr "Загрузка трека {}: {}"
+
+#~ msgid ""
+#~ "This server cannot run a browser, "
+#~ "so connect YouTube by importing a "
+#~ "session from your own browser. Use "
+#~ "a separate Google account made for "
+#~ "the bot. Open this link: %(url)s"
+#~ msgstr ""
+
+#~ msgid ""
+#~ "To connect YouTube, use a separate "
+#~ "Google account made for the bot, "
+#~ "not your personal one. Open this "
+#~ "link: %(url)s"
+#~ msgstr ""
+
+#~ msgid ""
+#~ "%(service)s is already connected. To use"
+#~ " a different account, disconnect it "
+#~ "first at %(url)s"
+#~ msgstr ""
+
+#~ msgid ""
+#~ "To connect %(service)s, go to %(url)s"
+#~ " and enter the code %(code)s. "
+#~ "Character by character, that is "
+#~ "%(spelled)s. Send li on its own to"
+#~ " check whether it worked."
+#~ msgstr ""
+
+#~ msgid "To connect %(service)s, open %(url)s"
+#~ msgstr ""
+
+#~ msgid ""
+#~ "SERVICE Disconnects a streaming account "
+#~ "and deletes its saved sign-in (yt,"
+#~ " sp, nf, dp, am, az)"
+#~ msgstr ""
+
+#~ msgid ""
+#~ "[service] Shows which streaming accounts "
+#~ "are connected. With a service (yt, "
+#~ "sp, nf, dp, am, az) it starts "
+#~ "connecting that one"
+#~ msgstr ""
+
+#~ msgid "To manage them, use the link in the next message."
+#~ msgstr "Чтобы управлять ими, используйте ссылку из следующего сообщения."
+
+# | msgid "Could not download {name}."
+#~ msgid "Download albums by {name}."
+#~ msgstr "Скачать альбомы исполнителя {name}."
+
+# | msgid "{name} is in the channel: one zip file with {count} tracks."
+#~ msgid ""
+#~ "{name} is in the channel: one zip"
+#~ " file with {albums} albums and "
+#~ "{count} tracks."
+#~ msgstr "{name} в канале: один zip-файл, альбомов: {albums}, треков: {count}."
+
+#~ msgid ""
+#~ "An Apple Music download is already "
+#~ "running. Please send this again when "
+#~ "it has finished."
+#~ msgstr ""
+#~ "Загрузка из Apple Music уже идёт. "
+#~ "Отправьте это снова, когда она "
+#~ "закончится."
+
+#~ msgid "%(service)s is not connected. Send li %(code)s to connect an account."
+#~ msgstr ""
+#~ "%(service)s не подключён. Отправьте li "
+#~ "%(code)s, чтобы подключить аккаунт."
+
