@@ -92,6 +92,17 @@ Pandora, YouTube, Google or Apple.
   Nothing from Apple Music is downloaded or saved. For testing,
   SONA_ITUNES_URL points the search elsewhere, and SONA_APPLE_WEB_URL
   the web player.
+- TeamTalk Bot: a TeamTalk bot, made from StreamerBot (by kcrpine), that
+  plays YouTube, YouTube Music and web addresses into a TeamTalk channel,
+  from this computer: no Docker, no server. Type the server, the bot's
+  account and the channel, and press Start the bot. People in the channel
+  control it with StreamerBot's text commands (h for help); the page
+  controls it too: search YouTube and play a result in the channel, play
+  an address, pause, skip, volume, and send any command. Its sound goes
+  only to the channel unless Hear the bot here too is checked. Podcasts,
+  Spotify and AudioVault, and then the browser services, come later. It
+  needs BearWare's TeamTalk SDK (a 30-day trial unless a licence is
+  entered), which each computer fetches from bearware.dk.
 - Convert Music: change your own music files (FLAC, MP3, M4A, WAV and so
   on) to MP3, M4A (AAC), FLAC, Opus, Ogg Vorbis or WAV, at the quality you
   choose, next to each file or in the Converted folder in your Music
@@ -149,8 +160,8 @@ The window has a list of categories on the left and a page for each.
   Movies, Alt+J Films and Videos, Alt+U Continue Listening, Alt+X
   LibriVox, Alt+W World Radio, Alt+R Internet Archive, Alt+G Recordings,
   Alt+Q Spotify, Alt+Z SiriusXM, Alt+K Bandcamp, Alt+C CD, Alt+L Log.
-  Apple Music and Convert Music have no Alt key (every letter is
-  taken): choose them in the list of categories.
+  Apple Music, Convert Music and TeamTalk Bot have no Alt key (every
+  letter is taken): choose them in the list of categories.
 - Control+O: play an address. Control+Shift+C: copy the address of what
   is playing.
 - Control+R: record the station that is playing, or stop.
@@ -203,6 +214,10 @@ Everything Sona Media Center says is also written in the Log category.
   out of Bandcamp deletes it; your browser stays signed in.
 - Bandcamp purchases: the Music folder, as Artist, then Album; a song
   bought on its own goes in the artist's `Singles` folder.
+- TeamTalk Bot: the page's settings in
+  `~/.config/sona-media-center/teamtalk-bot/settings.json` and the bot's own
+  in `config.json` beside it (both readable only by you, as they hold its
+  password), and its log in `bot.log`.
 - Pandora sign in: `~/.config/sona-media-center/pianobar/config`. Only you can
   read it. The password is kept there in plain text, as pianobar needs
   it. Sign out on the Pandora page to delete it.
@@ -253,6 +268,17 @@ MusicKit player to play, pause, skip and so on, and what is playing. The
 window closes when Sona Media Center does. Firefox must be installed. Convert Music uses ffprobe to look at a
 file and ffmpeg to convert it, writing a hidden part file that is only
 renamed once it is whole.
+
+The TeamTalk Bot page runs the sona-teamtalk-bot package (Sona's
+teamtalk-bot folder: StreamerBot 2.4.5, MIT, made to run on Sona; its
+README says what was changed). Media Center makes the bot a sound outlet
+of its own with pactl (a null sink, `sona_ttbot_main`), writes its
+config.json, starts it in the background, and talks to it through a Unix
+socket in a folder only you can open: commands go in, its replies and
+its status (every two seconds) come back. The bot's mpv plays into the
+outlet, and the bot sends the outlet's sound to the channel; Hear the bot
+here too adds a loopback to your speakers. Everything is ended and
+unloaded when the bot stops or the window closes.
 
 Bandcamp purchases are listed with the requests bandcamp.com's own pages
 make (collection_summary and fancollection), and fetched from each
