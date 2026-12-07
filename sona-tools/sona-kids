@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""sona-kids: Sona Kids, a safe, locked, touch-friendly mode for children.
+
+    sona-kids            the kids launcher: a full-screen grid of big,
+                         colourful tiles, each one a program a child may
+                         use. sona-session starts this instead of the
+                         normal desktop when the person logging in is a
+                         kids account (see kids.nix and sona-session).
+    sona-kids music [FOLDER]
+                         a simple, offline music player with big buttons,
+                         for the "Music" tile. Plays the sound files in
+                         FOLDER (the child's Music folder by default).
+
+Sona Kids is for a sighted small child (Chase's son). It shows only the
+programs a parent chose, each one full-screen; when a program closes, the
+grid comes back. There is no way from here to a terminal, a web browser,
+the file manager or another person's files: the normal desktop, its menu
+and its keys are not started at all for a kids account (sona-session).
+
+Leaving Sona Kids needs a grown-up: press and hold the top-left corner for
+two seconds (or Control+Alt+Shift+Q), then type the parent's password.
+After that a small window offers the settings (Sona Manager), the screen
+reader (so a blind parent can use Sona Kids too), or logging out.
+
+The screen reader is off by default, because the child can see. A parent
+can turn it on for a kids account (Sona Manager, Family), from the grown-up
+window above, or with Control+Alt+N at any time.
+
+The tiles are a plain list a parent can edit: /etc/sona/kids.json holds the
+ones Sona ships with, and ~/.config/sona/kids-tiles.json, if it is there,
+is the child's own list instead. Each tile is:
+    {"label": "Draw", "command": "tuxpaint", "icon": "tuxpaint",
+     "color": "#2e7d32"}
+"command" is the program to run (a string, or a list of words). "icon" is
+an icon name or a path (left out means a letter). "color" is the tile's
+background (left out means one is chosen from the label).
+"""
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+
+SYSTEM_CONFIG = "/etc/sona/kids.json"
+
+
+def config():
+    """What Sona ships with (SYSTEM_CONFIG), as a dictionary. Never raises:
+    a missing or broken file leaves the built-in defaults."""
+    data = {}
+    try:
+        with open(SYSTEM_CONFIG) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+# Tiles Sona ships with, used when nothing else says otherwise. Each
+# program is confirmed to be in Sona (gcompris, tuxpaint, ktuberling and
+# Carol's Purple Place), and "music" is sona-kids' own player.
+DEFAULT_TILES = [
+    {"label": "Learn and Play", "command": "gcompris-qt --fullscreen",
+     "icon": "gcompris", "color": "#1565c0"},
+    {"label": "Draw", "command": "tuxpaint", "icon": "tuxpaint", "color": "#2e7d32"},
+    {"label": "Stickers", "command": "ktuberling", "icon": "ktuberling",
+     "color": "#ad1457"},
+    {"label": "Memory Match", "command": "purple-place", "icon": "purple-place",
+     "color": "#6a1b9a"},
+    {"label": "Music", "command": "sona-kids music", "icon": "folder-music",
+     "color": "#e65100"},
+]
+
+# Colours chosen for a tile with no colour of its own, by its place in the
+# grid, so the grid is colourful even for a hand-written list.
+FALLBACK_COLORS = ["#1565c0", "#2e7d32", "#ad1457", "#6a1b9a", "#e65100",
+                   "#00838f", "#4527a0", "#c62828", "#558b2f", "#00695c"]
+
+
+def tiles():
+    """The tiles to show. The child's own list wins over Sona's, Sona's
+    file wins over the built-in defaults. A tile with no command is left
+    out, and one whose program is not installed is shown but cannot be
+    opened (so a parent sees it is missing instead of a tile vanishing)."""
+    own = os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+        "sona", "kids-tiles.json")
+    chosen = None
+    for path in (own, SYSTEM_CONFIG):
+        try:
+            with open(path) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            data = data.get("tiles")
+        if isinstance(data, list) and data:
+            chosen = data
+            break
+    if not chosen:
+        chosen = DEFAULT_TILES
+    out = []
+    for item in chosen:
+        if isinstance(item, dict) and item.get("command") and item.get("label"):
+            out.append(item)
+    return out
+
+
+def argv_of(command):
+    """A tile's command as a list of words."""
+    if isinstance(command, list):
+        return [str(w) for w in command]
+    try:
+        return shlex.split(str(command))
+    except ValueError:
+        return [str(command)]
+
+
+def installed(command):
+    """Whether a tile's program can be run."""
+    words = argv_of(command)
+    if not words:
+        return False
+    program = words[0]
+    if os.path.isabs(program):
+        return os.access(program, os.X_OK)
+    return shutil.which(program) is not None
+
+
+def parent_user():
+    """The grown-up whose password leaves Sona Kids (kids.nix writes it)."""
+    name = config().get("parent") or ""
+    return name.strip()
+
+
+# ---------- leaving: the parent's password ----------
+
+def check_password(user, password):
+    """True if password is user's password. Asks the system through su, in
+    its own terminal, the way a login does; no password is kept or logged.
+    Never raises."""
+    if not user or not password:
+        return False
+    su = shutil.which("su") or "/run/wrappers/bin/su"
+    if not os.path.exists(su):
+        return False
+    try:
+        pid, fd = os.forkpty()
+    except OSError:
+        return False
+    if pid == 0:
+        # The child: become the parent and do nothing but succeed. A wrong
+        # password makes su exit without running it.
+        try:
+            os.environ["LC_ALL"] = "C"
+            os.execv(su, [su, user, "-c", "true"])
+        except OSError:
+            pass
+        os._exit(127)
+    # This side: answer su's password question, then wait for its result.
+    try:
+        time.sleep(0.4)
+        os.write(fd, (password + "\n").encode("utf-8", "replace"))
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            try:
+                if not os.read(fd, 4096):
+                    break
+            except OSError:
+                break
+    except OSError:
+        pass
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    try:
+        _, status = os.waitpid(pid, 0)
+    except OSError:
+        return False
+    return os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+
+
+def start_reader():
+    """Start the screen reader, so a blind parent can use Sona Kids too."""
+    try:
+        subprocess.Popen(["sona-reader", "restart"], stdin=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+# ---------- the launcher ----------
+
+CSS = b"""
+.kids-grid { background-color: #0d1b2a; }
+.kids-tile {
+    color: white;
+    border-radius: 24px;
+    margin: 14px;
+    padding: 28px;
+    border: none;
+}
+.kids-tile:focus, .kids-tile:hover {
+    border: 6px solid #ffffff;
+}
+.kids-tile.off { opacity: 0.45; }
+.kids-label {
+    color: white;
+    font-weight: bold;
+}
+.kids-corner { background: transparent; border: none; padding: 0; margin: 0; }
+"""
+
+
+class Launcher(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Sona Kids")
+        self.running = None          # the program now open, while one is
+        self.set_decorated(False)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.set_keep_above(True)
+        self.fullscreen()
+        self.stick()
+        self.connect("delete-event", lambda *_: True)   # cannot be closed
+        self.connect("key-press-event", self.on_key)
+
+        screen = Gdk.Screen.get_default()
+        css = Gtk.CssProvider()
+        css.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        overlay = Gtk.Overlay()
+        self.add(overlay)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        outer.get_style_context().add_class("kids-grid")
+        overlay.add(outer)
+
+        heading = Gtk.Label(label="Choose something to play")
+        heading.get_style_context().add_class("kids-label")
+        heading.set_margin_top(24)
+        heading.modify_font(Pango.FontDescription("28"))
+        heading.set_margin_bottom(6)
+        outer.pack_start(heading, False, False, 0)
+
+        self.flow = Gtk.FlowBox()
+        self.flow.set_valign(Gtk.Align.CENTER)
+        self.flow.set_halign(Gtk.Align.CENTER)
+        self.flow.set_max_children_per_line(3)
+        self.flow.set_min_children_per_line(2)
+        self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.flow.set_homogeneous(True)
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(self.flow)
+        outer.pack_start(scroll, True, True, 0)
+
+        self.build_tiles()
+
+        # The hidden way out: a small, see-through button in the top-left
+        # corner. A grown-up presses and holds it for two seconds; a child's
+        # tap does nothing.
+        corner = Gtk.Button()
+        corner.get_style_context().add_class("kids-corner")
+        corner.set_size_request(64, 64)
+        corner.set_halign(Gtk.Align.START)
+        corner.set_valign(Gtk.Align.START)
+        corner.set_can_focus(False)
+        corner.get_accessible().set_name("Grown-up: press and hold to leave")
+        overlay.add_overlay(corner)
+        overlay.set_overlay_pass_through(corner, False)
+        self.hold = Gtk.GestureLongPress.new(corner)
+        # A long hold, not a tap, so a child's touch does nothing. Older
+        # GTK has no delay-factor; its default hold is already long enough.
+        try:
+            self.hold.set_property("delay-factor", 2.0)
+        except (TypeError, ValueError):
+            pass
+        self.hold.connect("pressed", lambda *_: self.begin_exit())
+
+    def build_tiles(self):
+        for child in self.flow.get_children():
+            self.flow.remove(child)
+        self.first_button = None
+        for i, tile in enumerate(tiles()):
+            button = self.make_tile(tile, i)
+            self.flow.add(button)
+            if self.first_button is None and button.get_sensitive():
+                self.first_button = button
+        self.flow.show_all()
+        # Put the keyboard on the first tile, so Enter (and a screen
+        # reader) land on something to play straight away.
+        if self.first_button is not None:
+            GLib.idle_add(self.first_button.grab_focus)
+
+    def make_tile(self, tile, index):
+        button = Gtk.Button()
+        button.get_style_context().add_class("kids-tile")
+        color = tile.get("color") or FALLBACK_COLORS[index % len(FALLBACK_COLORS)]
+        here = Gtk.CssProvider()
+        here.load_from_data(
+            (".kids-tile { background-image: none; background-color: %s; }" % color)
+            .encode())
+        button.get_style_context().add_provider(
+            here, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        icon = self.icon_for(tile)
+        if icon:
+            box.pack_start(icon, False, False, 0)
+        label = Gtk.Label(label=tile["label"])
+        label.get_style_context().add_class("kids-label")
+        label.modify_font(Pango.FontDescription("26"))
+        label.set_line_wrap(True)
+        label.set_justify(Gtk.Justification.CENTER)
+        box.pack_start(label, False, False, 0)
+        button.add(box)
+
+        can = installed(tile["command"])
+        name = tile["label"]
+        if not can:
+            button.get_style_context().add_class("off")
+            name += " (not installed)"
+        button.get_accessible().set_name(name)
+        button.set_tooltip_text(name)
+        button.set_sensitive(can)
+        button.connect("clicked", lambda *_: self.launch(tile))
+        return button
+
+    def icon_for(self, tile):
+        icon = tile.get("icon") or ""
+        if not icon:
+            return None
+        try:
+            if ("/" in icon) and os.path.exists(icon):
+                return Gtk.Image.new_from_file(icon)
+            image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG)
+            image.set_pixel_size(96)
+            return image
+        except GLib.Error:
+            return None
+
+    # ----- running a program -----
+
+    def launch(self, tile):
+        if self.running is not None:
+            return
+        argv = argv_of(tile["command"])
+        if not argv or not installed(tile["command"]):
+            return
+        program = shutil.which(argv[0]) or argv[0]
+        try:
+            process = subprocess.Popen([program] + argv[1:],
+                                       cwd=os.path.expanduser("~"),
+                                       stdin=subprocess.DEVNULL)
+        except OSError:
+            return
+        self.running = process
+        # Step aside so the program has the screen to itself. It comes back
+        # when the program closes.
+        self.hide()
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, process.pid, self.ended)
+
+    def ended(self, _pid, _status):
+        self.running = None
+        self.show_all()
+        self.present()
+        self.fullscreen()
+        if getattr(self, "first_button", None) is not None:
+            GLib.idle_add(self.first_button.grab_focus)
+        return False
+
+    # ----- leaving -----
+
+    def on_key(self, _widget, event):
+        keyval = event.keyval
+        mods = event.state & (Gdk.ModifierType.CONTROL_MASK
+                              | Gdk.ModifierType.MOD1_MASK
+                              | Gdk.ModifierType.SHIFT_MASK)
+        wanted = (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK
+                  | Gdk.ModifierType.SHIFT_MASK)
+        if keyval in (Gdk.KEY_q, Gdk.KEY_Q) and mods == wanted:
+            self.begin_exit()
+            return True
+        return False
+
+    def begin_exit(self):
+        if self.running is not None:
+            return
+        parent = parent_user()
+        dialog = Gtk.Dialog(title="Leave Sona Kids", transient_for=self, modal=True)
+        dialog.set_keep_above(True)
+        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        ok = dialog.add_button("_Continue", Gtk.ResponseType.OK)
+        ok.set_can_default(True)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        content = dialog.get_content_area()
+        content.set_spacing(10)
+        content.set_margin_top(16)
+        content.set_margin_bottom(16)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        if parent:
+            text = f"Type {parent}'s password to leave Sona Kids."
+        else:
+            text = "No grown-up account is set, so Sona Kids cannot be left here."
+        content.add(Gtk.Label(label=text, xalign=0))
+        entry = Gtk.Entry(visibility=False)
+        entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+        entry.get_accessible().set_name("Parent's password")
+        entry.set_activates_default(True)
+        entry.set_sensitive(bool(parent))
+        content.add(entry)
+        dialog.show_all()
+        if parent:
+            entry.grab_focus()
+        answer = dialog.run()
+        password = entry.get_text()
+        dialog.destroy()
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        if answer != Gtk.ResponseType.OK or not parent:
+            return
+        if check_password(parent, password):
+            self.grown_up_menu()
+        else:
+            wrong = Gtk.MessageDialog(transient_for=self, modal=True,
+                                      message_type=Gtk.MessageType.ERROR,
+                                      buttons=Gtk.ButtonsType.OK,
+                                      text="That password was not right.")
+            wrong.set_keep_above(True)
+            wrong.run()
+            wrong.destroy()
+
+    def grown_up_menu(self):
+        dialog = Gtk.Dialog(title="Sona Kids: grown-up", transient_for=self, modal=True)
+        dialog.set_keep_above(True)
+        SETTINGS, READER, LOGOUT = 1, 2, 3
+        dialog.add_button("_Settings (Sona Manager)", SETTINGS)
+        dialog.add_button("Start screen _reader", READER)
+        dialog.add_button("_Log out", LOGOUT)
+        dialog.add_button("_Back to Sona Kids", Gtk.ResponseType.CANCEL)
+        content = dialog.get_content_area()
+        content.set_margin_top(16)
+        content.set_margin_bottom(16)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        content.add(Gtk.Label(
+            label="What would you like to do?", xalign=0))
+        dialog.show_all()
+        answer = dialog.run()
+        dialog.destroy()
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        if answer == SETTINGS:
+            try:
+                subprocess.Popen(["sona", "gui"], stdin=subprocess.DEVNULL)
+            except OSError:
+                pass
+        elif answer == READER:
+            start_reader()
+        elif answer == LOGOUT:
+            try:
+                subprocess.Popen(["sona-session", "logout"], stdin=subprocess.DEVNULL)
+            except OSError:
+                pass
+
+
+# ---------- the music tile: a simple, offline player ----------
+
+AUDIO_SUFFIXES = (".mp3", ".ogg", ".oga", ".opus", ".flac", ".wav", ".m4a",
+                  ".aac", ".wma", ".mka")
+
+
+def music_folder(argv):
+    if argv:
+        return argv[0]
+    conf = config().get("music")
+    if conf and os.path.isdir(conf):
+        return conf
+    home_music = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC)
+    return home_music or os.path.expanduser("~/Music")
+
+
+def music_files(folder):
+    out = []
+    for root, _dirs, names in os.walk(folder):
+        for name in sorted(names):
+            if name.lower().endswith(AUDIO_SUFFIXES):
+                out.append(os.path.join(root, name))
+    return sorted(out)
+
+
+class MusicPlayer(Gtk.Window):
+    def __init__(self, folder):
+        super().__init__(title="Music")
+        self.set_decorated(False)
+        self.set_keep_above(True)
+        self.fullscreen()
+        self.connect("key-press-event", self.on_key)
+        self.files = music_files(folder)
+        self.at = 0
+        self.player = None
+
+        css = Gtk.CssProvider()
+        css.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        box.get_style_context().add_class("kids-grid")
+        box.set_valign(Gtk.Align.CENTER)
+        self.add(box)
+
+        self.now = Gtk.Label(label="")
+        self.now.get_style_context().add_class("kids-label")
+        self.now.modify_font(Pango.FontDescription("28"))
+        self.now.set_line_wrap(True)
+        self.now.set_justify(Gtk.Justification.CENTER)
+        box.pack_start(self.now, False, False, 0)
+
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
+        buttons.set_halign(Gtk.Align.CENTER)
+        box.pack_start(buttons, False, False, 0)
+        for label, color, handler in (
+                ("Back", "#607d8b", lambda *_: self.leave()),
+                ("Previous", "#1565c0", lambda *_: self.step(-1)),
+                ("Play / Pause", "#2e7d32", lambda *_: self.play_pause()),
+                ("Next", "#1565c0", lambda *_: self.step(1))):
+            buttons.pack_start(self.big_button(label, color, handler), True, True, 0)
+
+        if not self.files:
+            self.now.set_label(
+                "There is no music yet. A grown-up can put songs in your "
+                "Music folder.")
+        else:
+            self.load(0, play=False)
+
+    def big_button(self, label, color, handler):
+        button = Gtk.Button(label=label)
+        button.get_style_context().add_class("kids-tile")
+        here = Gtk.CssProvider()
+        here.load_from_data((".kids-tile { background-color: %s; }" % color).encode())
+        button.get_style_context().add_provider(
+            here, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        button.set_size_request(220, 160)
+        button.get_child().modify_font(Pango.FontDescription("22"))
+        button.get_accessible().set_name(label)
+        button.connect("clicked", handler)
+        return button
+
+    def gst(self):
+        if self.player is None:
+            gi.require_version("Gst", "1.0")
+            from gi.repository import Gst
+            Gst.init(None)
+            self.Gst = Gst
+            self.player = Gst.ElementFactory.make("playbin", "player")
+            bus = self.player.get_bus()
+            bus.add_signal_watch()
+            bus.connect("message::eos", lambda *_: self.step(1))
+            bus.connect("message::error", lambda *_: self.step(1))
+        return self.player
+
+    def load(self, index, play=True):
+        if not self.files:
+            return
+        self.at = index % len(self.files)
+        path = self.files[self.at]
+        player = self.gst()
+        player.set_state(self.Gst.State.NULL)
+        player.set_property("uri", GLib.filename_to_uri(path))
+        self.now.set_label(os.path.splitext(os.path.basename(path))[0])
+        if play:
+            player.set_state(self.Gst.State.PLAYING)
+
+    def play_pause(self):
+        if not self.files:
+            return
+        player = self.gst()
+        ok, state, _ = player.get_state(0)
+        if ok == self.Gst.StateChangeReturn.SUCCESS and state == self.Gst.State.PLAYING:
+            player.set_state(self.Gst.State.PAUSED)
+        else:
+            player.set_state(self.Gst.State.PLAYING)
+
+    def step(self, by):
+        if self.files:
+            self.load(self.at + by, play=True)
+        return False
+
+    def on_key(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.leave()
+            return True
+        return False
+
+    def leave(self):
+        if self.player is not None:
+            self.player.set_state(self.Gst.State.NULL)
+        Gtk.main_quit()
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "music":
+        window = MusicPlayer(music_folder(args[1:]))
+    elif args:
+        print(__doc__)
+        return 2
+    else:
+        window = Launcher()
+    window.connect("destroy", Gtk.main_quit)
+    window.show_all()
+    window.present()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -39,6 +39,12 @@ in
         })
         { extraGroups = lib.optional (p.admin or false) "wheel"; }
       ]) people;
+      # Sona Kids accounts (Sona Manager's Family tab, kids.nix): a child's
+      # account logs in to the locked kids launcher. "accessibility" starts
+      # the screen reader for it, so a blind parent can use it too.
+      sona.kids.users = lib.attrNames (lib.filterAttrs (_: p: p.kids or false) people);
+      sona.kids.readerUsers = lib.attrNames
+        (lib.filterAttrs (_: p: (p.kids or false) && (p.accessibility or false)) people);
     }]
     # Hardware fixes (the Hardware category, installer/sona-hardware.py).
     ++ lib.optional (hardware ? nvidia) (let n = hardware.nvidia; in {
