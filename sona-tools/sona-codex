@@ -1,0 +1,1662 @@
+#!/usr/bin/env python3
+"""Codex Window: OpenAI's Codex in a window made for screen readers.
+
+    sona-codex             open the window, working in the folder used last
+    sona-codex FOLDER      open it working in that folder
+
+Codex is OpenAI's AI helper for code, used with a ChatGPT account. This
+window is made like the Claude Code Window (sona-claude), with the same
+keys, layout and speech: the conversation, a plain text you read with the
+arrow keys, and a box to type your message in. Each reply is read aloud
+when it is finished. What Codex asks along the way (permission to run a
+command or change files, more access, a question) comes as a dialog with
+buttons. Codex's own things (a code review, the changes it made, its
+usage limits, tools, skills, web search, a fast mode, attaching files and
+pictures) each have a button or a line in Commands, and a key.
+
+It runs the real Codex, the same "codex" program as in the terminal, with
+your own sign-in, settings and AGENTS.md files. It talks to it in Codex's
+own language for programs, its app server (codex app-server: JSON-RPC, a
+line of JSON each way). Conversations are kept by Codex itself, so one
+started here can be continued in the terminal (codex resume) and the other
+way round.
+
+The keys (F1 in the window reads them): the same as the Claude Code
+Window's, and Control+Shift with a letter for Codex's own buttons (F1 and
+the Commands list name each one). Control+Shift+Enter sends a message at
+once while Codex works, to steer it, instead of queuing it.
+
+Speech: as in the Claude Code Window. Codex is started with notify=[] and
+SONA_AGENT_SPEECH_OFF=1, so the hook that reads Codex's replies in the
+terminal (sona-agent-speech --codex) keeps quiet here, and with
+SONA_CODEX_ACCESS=0 and SONA_CODEX_OVERLAY=0, so Sona's Codex overlay for
+the terminal (codex-access) does not open beside this window.
+
+Suggested follow-ups are made by a second, small request to Codex (codex
+exec, nothing saved, read only) after each reply. "Suggest follow-ups"
+switches it off.
+
+Kept in ~/.config/sona: codex.json (the folder, model, reasoning effort,
+permission mode and switches chosen in the window), codex-history.json
+(the messages you sent, for Up and Down; only you can read it) and
+codex-sessions.json (which conversations were started here).
+"""
+
+import collections
+import json
+import os
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+
+# The common part of Sona's agent windows (sonaagent/__init__.py): beside
+# this program in sona-tools, and in lib/sona-agent where it is installed.
+_here = os.path.dirname(os.path.realpath(__file__))
+for _folder in (_here, os.path.join(_here, "..", "lib", "sona-agent")):
+    if os.path.isdir(os.path.join(_folder, "sonaagent")):
+        sys.path.insert(0, _folder)
+        break
+
+from sonaagent.agent import Agent, Backend  # noqa: E402
+from sonaagent.common import (  # noqa: E402
+    SUGGEST, clip, command_start, command_words, file_words, one_line, reap, short_path,
+    started, suggest_request, suggestions_in, when_words, wanted)
+from sonaagent import window as agent_window  # noqa: E402
+
+__all__ = ["main", "window", "load_settings", "CodexBackend", "CodexAgent", "AppServer",
+           "item_words", "request_words", "limits_words", "SETTINGS", "HISTORY", "SESSIONS",
+           "HELP", "ACTIONS"]
+
+TITLE = "Codex Window"
+CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME")
+                          or os.path.expanduser("~/.config"), "sona")
+SETTINGS = os.path.join(CONFIG_DIR, "codex.json")
+HISTORY = os.path.join(CONFIG_DIR, "codex-history.json")
+SESSIONS = os.path.join(CONFIG_DIR, "codex-sessions.json")
+
+# Codex's permission modes, in plain words: how far its sandbox lets it go,
+# and when it asks. (key, short name, the line in the list.)
+MODES = [("read-only", "Read only",
+          "Read only: Codex reads and answers. To change anything, it asks first"),
+         ("untrusted", "Ask before commands",
+          "Ask before commands: Codex changes files in the folder, and asks before any "
+          "command that is not known to be harmless"),
+         ("auto", "Auto",
+          "Auto: Codex changes files and runs commands in the folder, and asks before "
+          "anything outside it or on the internet"),
+         ("full", "Full access",
+          "Full access: Codex can change anything on this computer and use the internet, "
+          "and never asks")]
+# (approval policy, sandbox) for each.
+POLICY = {"read-only": ("on-request", "read-only"), "untrusted": ("untrusted", "workspace-write"),
+          "auto": ("on-request", "workspace-write"), "full": ("never", "danger-full-access")}
+SANDBOX = {"read-only": {"type": "readOnly", "networkAccess": False},
+           "workspace-write": {"type": "workspaceWrite", "writableRoots": [],
+                               "networkAccess": False, "excludeTmpdirEnvVar": False,
+                               "excludeSlashTmp": False},
+           "danger-full-access": {"type": "dangerFullAccess"}}
+
+MODELS = [("default", "Default: the model Codex is set to use")]
+EFFORT_NAMES = {"default": "Default", "none": "None", "minimal": "Minimal", "low": "Low",
+                "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Maximum",
+                "ultra": "Ultra"}
+WEB = [("default", "Codex's choice", "Codex's choice: as Codex is set up"),
+       ("live", "Live", "Live: Codex searches the web as it is now"),
+       ("cached", "Saved pages", "Saved pages: Codex searches OpenAI's saved copy of the web"),
+       ("disabled", "Off", "Off: Codex does not search the web")]
+
+# What Codex's /init asks for, in short.
+INIT = ("Look through this folder and write a file named AGENTS.md for it: a short guide "
+        "for anyone, person or AI helper, who works here. Say how the project is laid out, "
+        "how to build it, run it and test it, the style the code is written in, and what "
+        "to watch out for. If there is an AGENTS.md already, make it better instead.")
+
+
+# ---------- what Codex does, in words ----------
+
+def shown_command(command, actions=None):
+    """The command as a person would type it: Codex runs each one as
+    "bash -lc '...'", and says what is inside in commandActions."""
+    if isinstance(actions, list) and len(actions) == 1 and isinstance(actions[0], dict) \
+            and isinstance(actions[0].get("command"), str):
+        return actions[0]["command"]
+    command = str(command or "")
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return command
+    if len(words) == 3 and os.path.basename(words[0]) in ("bash", "sh", "zsh") \
+            and words[1] in ("-lc", "-c"):
+        return words[2]
+    return command
+
+
+def change_words(change, future=False):
+    """One file Codex changes: "editing X", or "edit X" when future."""
+    path = str(change.get("path", ""))
+    kind = change.get("kind") if isinstance(change.get("kind"), dict) else {}
+    verb = {"add": ("creating", "create"), "delete": ("deleting", "delete")}.get(
+        kind.get("type"), ("editing", "edit"))
+    if kind.get("type") == "update" and kind.get("move_path"):
+        return (f"{'move' if future else 'moving'} {file_words(path)} to "
+                f"{file_words(kind['move_path'])}")
+    return f"{verb[1] if future else verb[0]} {file_words(path)}"
+
+
+def item_words(item):
+    """What Codex is doing, to follow "Codex is ": for the conversation,
+    the status line and F2. None for what needs no line."""
+    kind = item.get("type")
+    if kind == "commandExecution":
+        if item.get("source") not in (None, "agent"):
+            return None      # one the person ran (Run a command)
+        return command_words({"command": shown_command(item.get("command"),
+                                                       item.get("commandActions"))})
+    if kind == "fileChange":
+        changes = [c for c in item.get("changes") or [] if isinstance(c, dict)]
+        if not changes:
+            return "changing files"
+        if len(changes) == 1:
+            return change_words(changes[0])
+        return f"changing {len(changes)} files: " + "; ".join(
+            file_words(c.get("path", "")) for c in changes[:4]) + (
+            f"; and {len(changes) - 4} more" if len(changes) > 4 else "")
+    if kind == "mcpToolCall":
+        return f"using the tool {item.get('tool', '')} of {item.get('server', '')}"
+    if kind == "dynamicToolCall":
+        return f"using the tool {item.get('tool', '')}"
+    if kind == "webSearch":
+        query = item.get("query") or ""
+        action = item.get("action") if isinstance(item.get("action"), dict) else {}
+        if not query and isinstance(action.get("queries"), list):
+            query = "; ".join(str(q) for q in action["queries"][:3])
+        if action.get("type") == "openPage" and action.get("url"):
+            return f"opening the web page {action['url']}"
+        return f"searching the web for {query}" if query else "searching the web"
+    if kind == "imageView":
+        return f"looking at the picture {file_words(item.get('path', ''))}"
+    if kind in ("collabAgentToolCall", "subAgentActivity"):
+        return "starting a helper"
+    if kind == "enteredReviewMode":
+        return "reviewing: " + one_line(str(item.get("review") or "the changes"), 200)
+    if kind == "imageGeneration":
+        return "making a picture"
+    return None
+
+
+def request_words(method, params, item=None):
+    """A request of Codex's in words: (what it wants, the details)."""
+    lines = []
+    if method == "item/commandExecution/requestApproval":
+        command = shown_command(params.get("command"), params.get("commandActions"))
+        if params.get("kind") == "writeStdin":
+            head = "Codex wants to type into a command that is running."
+        else:
+            head = "Codex wants to " + wanted(command_words({"command": command})) + "."
+        lines.append("Command: " + clip(command, 4000))
+        if params.get("cwd"):
+            lines.append("In the folder: " + short_path(str(params["cwd"])))
+        network = params.get("networkApprovalContext")
+        if isinstance(network, dict) and network.get("host"):
+            lines.append(f"It would reach {network['host']} on the internet.")
+    elif method == "item/fileChange/requestApproval":
+        changes = [c for c in (item or {}).get("changes") or [] if isinstance(c, dict)]
+        if len(changes) == 1:
+            head = "Codex wants to " + change_words(changes[0], future=True) + "."
+        elif changes:
+            head = f"Codex wants to change {len(changes)} files."
+        else:
+            head = "Codex wants to change files."
+        for change in changes[:8]:
+            lines.append("File: " + str(change.get("path", "")))
+            if change.get("diff"):
+                lines.append("The change:\n" + clip(change["diff"], 3000))
+        if len(changes) > 8:
+            lines.append(f"And {len(changes) - 8} more files.")
+        if params.get("grantRoot"):
+            lines.append("It asks to change files in " + short_path(str(params["grantRoot"]))
+                         + " for the rest of this conversation.")
+    elif method == "item/permissions/requestApproval":
+        head = "Codex asks for more access."
+        wanted_ = params.get("permissions") if isinstance(params.get("permissions"), dict) else {}
+        network = wanted_.get("network") if isinstance(wanted_.get("network"), dict) else {}
+        files = wanted_.get("fileSystem") if isinstance(wanted_.get("fileSystem"), dict) else {}
+        if network.get("enabled"):
+            lines.append("To use the internet.")
+        for key, words in (("read", "To read"), ("write", "To change files in")):
+            if isinstance(files.get(key), list) and files[key]:
+                lines.append(f"{words}: " + "; ".join(short_path(str(p)) for p in files[key]))
+    else:
+        head = "Codex asks for something this window does not know."
+    if params.get("reason"):
+        lines.append("Why you are asked: " + str(params["reason"]).strip())
+    return head, "\n".join(lines)
+
+
+def percent_words(window, name):
+    """One of the usage limits in words."""
+    if not isinstance(window, dict) or not isinstance(window.get("usedPercent"), (int, float)):
+        return None
+    words = f"{name}: {round(window['usedPercent'])} percent used"
+    if isinstance(window.get("resetsAt"), (int, float)):
+        words += f"; it starts again {when_words(window['resetsAt']).lower()}"
+    return words + "."
+
+
+def limits_words(limits):
+    """Codex's usage limits (account/rateLimits/read) in words."""
+    snapshot = limits.get("rateLimits") if isinstance(limits.get("rateLimits"), dict) else limits
+    lines = []
+    for key in ("primary", "secondary"):
+        window = snapshot.get(key)
+        if isinstance(window, dict):
+            minutes = window.get("windowDurationMins")
+            name = ("The 5-hour limit" if minutes == 300 else "The weekly limit"
+                    if minutes == 10080 else f"The limit over {minutes} minutes"
+                    if minutes else "A limit")
+            words = percent_words(window, name)
+            if words:
+                lines.append(words)
+    if snapshot.get("rateLimitReachedType") or limits.get("ordinaryUsageAllowed") is False:
+        lines.append("You have used up your Codex limit for now.")
+    credits = limits.get("rateLimitResetCredits")
+    if isinstance(credits, dict) and credits.get("availableCount"):
+        lines.append(f"You have {credits['availableCount']} free resets of your limits; "
+                     "Codex in the terminal can use them.")
+    return lines
+
+
+# ---------- the codex program ----------
+
+def codex_program():
+    return shutil.which("codex")
+
+
+def codex_env():
+    """Codex's surroundings: the speech hooks for the terminal and Sona's
+    Codex overlay for the terminal keep out of the way."""
+    env = dict(os.environ, SONA_AGENT_SPEECH_OFF="1", SONA_CODEX_ACCESS="0",
+               SONA_CODEX_OVERLAY="0")
+    env.pop("CODEX_THREAD_ID", None)
+    return env
+
+
+def sign_in_state():
+    """True when Codex is signed in, False when not, None when it can't
+    say."""
+    program = codex_program()
+    if not program:
+        return None
+    try:
+        r = subprocess.run([program, "login", "status"], capture_output=True, text=True,
+                           timeout=30, env=codex_env(), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    said = (r.stdout + r.stderr).lower()
+    if r.returncode == 0 and "logged in" in said and "not logged in" not in said:
+        return True
+    if "not logged in" in said:
+        return False
+    return None
+
+
+class AppServer:
+    """One running "codex app-server". Requests go in on its standard
+    input, a line of JSON each; answers, notifications and its own
+    requests come out on its standard output.
+
+    post(function, ...) must run the function in the window's own thread:
+    the lines are read in another one."""
+
+    def __init__(self, post, on_message, on_exit):
+        self.post, self.on_message, self.on_exit = post, on_message, on_exit
+        self.proc = None
+        self.count = 0
+        self.answers = {}           # our requests not yet answered: number -> function
+        self.ready = False          # it has answered "initialize"
+        self.backlog = []           # what waits for that
+        self.errors = collections.deque(maxlen=30)
+        self.closing = False
+
+    def start(self, folder):
+        """Starts it. Returns None, or what went wrong in words."""
+        program = codex_program()
+        if not program:
+            return "Codex is not installed on this computer: there is no program called codex."
+        try:
+            # A session of its own, so that stopping it also stops the
+            # commands it started, and nothing else.
+            self.proc = subprocess.Popen([program, "app-server", "-c", "notify=[]"], cwd=folder,
+                                         env=codex_env(), stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                         start_new_session=True)
+        except OSError as e:
+            return f"Codex could not be started in {short_path(folder)}: {e.strerror or e}."
+        started(self.proc)
+        threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
+        threading.Thread(target=self.read_errors, args=(self.proc,), daemon=True).start()
+        self.write({"id": 0, "method": "initialize", "params": {
+            "clientInfo": {"name": "sona_codex_window", "title": TITLE, "version": "1"},
+            "capabilities": {"experimentalApi": True, "requestAttestation": False}}}, now=True)
+        self.answers[0] = self.hello
+        return None
+
+    def hello(self, result, error):
+        self.ready = True
+        self.write({"method": "initialized"}, now=True)
+        backlog, self.backlog = self.backlog, []
+        for message in backlog:
+            self.write(message, now=True)
+
+    def read(self, proc):
+        for raw in proc.stdout:
+            if not raw.startswith(b"{"):
+                continue
+            try:
+                message = json.loads(raw.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
+            if isinstance(message, dict):
+                self.post(self.take, proc, message)
+        code = proc.wait()
+        self.post(self.on_exit, self, code)
+
+    def read_errors(self, proc):
+        for raw in proc.stderr:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if line:
+                self.errors.append(line)
+
+    def take(self, proc, m):
+        if proc is not self.proc:
+            return
+        if "method" in m and "id" in m:
+            self.on_message(self, "request", m)
+        elif "method" in m:
+            self.on_message(self, "notify", m)
+        elif "id" in m:
+            answer = self.answers.pop(m["id"], None)
+            if answer is not None:
+                error = m.get("error")
+                if error is not None and not isinstance(error, dict):
+                    error = {"message": str(error)}
+                answer(m.get("result") if isinstance(m.get("result"), dict) else {}, error)
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def write(self, message, now=False):
+        if not now and not self.ready:
+            self.backlog.append(message)
+            return True
+        try:
+            self.proc.stdin.write(json.dumps(message).encode() + b"\n")
+            self.proc.stdin.flush()
+            return True
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def request(self, method, params, answer=None):
+        """Asks the app server. answer(result, error) comes in the window's
+        thread; error is None, or a dict with its message."""
+        self.count += 1
+        number = self.count
+        if answer is not None:
+            self.answers[number] = answer
+        if not self.write({"id": number, "method": method, "params": params}):
+            self.answers.pop(number, None)
+            return False
+        return True
+
+    def respond(self, number, result):
+        return self.write({"id": number, "result": result})
+
+    def fail(self, number, why):
+        return self.write({"id": number, "error": {"code": -32601, "message": why}})
+
+    def stop(self):
+        """Ends it, and the commands it started. Only this program's own
+        process group is signalled, by its number."""
+        self.closing = True
+        proc = self.proc
+        if proc is None:
+            return
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                pass
+            threading.Thread(target=reap, args=(proc,), daemon=True).start()
+
+
+def suggestions_for(prompt, reply, holder):
+    """Asks Codex for follow-ups (see SUGGEST), apart from the
+    conversation: codex exec, read only, nothing saved, no web, low effort,
+    not read aloud. holder[0] is the running program, so the window can
+    stop it."""
+    program = codex_program()
+    if not program:
+        return []
+    fd, answer = tempfile.mkstemp(prefix="sona-codex-suggest-", suffix=".txt")
+    os.close(fd)
+    try:
+        proc = subprocess.Popen(
+            [program, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+             "--ignore-rules", "--sandbox", "read-only", "-c", "notify=[]",
+             "-c", 'model_reasoning_effort="low"', "-c", 'web_search="disabled"',
+             "--output-last-message", answer, "-"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=codex_env(), cwd=tempfile.gettempdir(), start_new_session=True)
+        started(proc)
+        holder[0] = proc
+        proc.communicate((SUGGEST + "\n\n" + suggest_request(prompt, reply)).encode(),
+                         timeout=60)
+        with open(answer) as f:
+            text = f.read()
+    except subprocess.TimeoutExpired:
+        reap(proc, 0)
+        return []
+    except OSError:
+        return []
+    finally:
+        try:
+            os.unlink(answer)
+        except OSError:
+            pass
+    return suggestions_in(text)
+
+
+# ---------- the window ----------
+
+class CodexBackend(Backend):
+    """Codex for the window (sonaagent.agent.Backend): one app server, kept
+    while the window is open (it is started again when it ends), and one
+    of Codex's conversations ("threads") at a time in it."""
+
+    def __init__(self, ui):
+        self.ui = ui
+        self.server = None
+        self.thread = None          # the conversation, once Codex has said its number
+        self.attached = False       # a conversation is started or being started
+        self.turn = None            # the piece of work going on now
+        self.mine = False           # ... started from this window
+        self.turns = []             # the pieces of work in this window, oldest first
+        self.unsent = []            # messages that wait for the conversation to start
+        self.items = {}             # what Codex does in this piece of work, by its number
+        self.stream = None          # the reply being written: its item's number
+        self.problem = None
+        self.stop_wanted = False
+        self.pending = {}           # settings for the next turn/start
+        self.attachments = []       # files, pictures and skills for the next message
+        self.efforts = {}           # model -> [(effort, what it is)]
+        self.diff = ""              # what Codex changed in its last piece of work
+        self.usage = None           # how full its memory of the conversation is
+        self.limits = {}
+        self.plan = []
+        self.restart = False        # start the app server afresh (web search changed)
+
+    # ----- what the window asks -----
+    def start(self, folder, resume=None):
+        ui = self.ui
+        if self.restart or not (self.server and self.server.alive()):
+            self.restart = False
+            if self.server is not None:
+                self.server.stop()
+            self.server = AppServer(ui.post, self.on_message, self.on_exit)
+            wrong = self.server.start(folder)
+            if wrong:
+                self.server = None
+                return wrong
+            self.server.request("model/list", {}, self.on_models)
+        self.folder = folder
+        self.thread, self.attached, self.turn, self.mine = None, True, None, False
+        self.turns, self.unsent, self.items, self.stream = [], [], {}, None
+        self.diff, self.usage, self.plan, self.problem = "", None, [], None
+        policy, sandbox = POLICY[ui.settings["mode"]]
+        params = {"cwd": folder, "approvalPolicy": policy, "sandbox": sandbox}
+        if ui.settings["model"] != "default":
+            params["model"] = ui.settings["model"]
+        if ui.settings.get("fast"):
+            params["serviceTier"] = "priority"
+        config = {}
+        if ui.settings.get("effort", "default") != "default":
+            config["model_reasoning_effort"] = ui.settings["effort"]
+        if ui.settings.get("websearch", "default") != "default":
+            config["web_search"] = ui.settings["websearch"]
+        if config:
+            params["config"] = config
+        server = self.server
+        if resume:
+            server.request("thread/resume", {"threadId": resume, "excludeTurns": True, **params},
+                           lambda r, e: self.on_thread(server, r, e, resume))
+        else:
+            server.request("thread/start", params, lambda r, e: self.on_thread(server, r, e))
+        self.pending = {}
+        return None
+
+    def on_thread(self, server, result, error, resume=None):
+        if server is not self.server or not self.attached:
+            return
+        thread = result.get("thread") if isinstance(result.get("thread"), dict) else {}
+        if error or not isinstance(thread.get("id"), str):
+            why = (error or {}).get("message") or "it did not say why"
+            self.attached = False
+            unsent, self.unsent = self.unsent, []
+            if resume:
+                # As when Claude Code can't find one: the window starts
+                # afresh, and the message is not lost (Alt+Up).
+                self.ui.exited(0, why, True)
+            elif unsent:
+                self.ui.turn_done(f"Codex could not start a conversation: {why}")
+            else:
+                self.ui.note(f"Codex could not start a conversation: {why}.")
+            return
+        self.thread = thread["id"]
+        self.ui.session_started(self.thread)
+        unsent, self.unsent = self.unsent, []
+        for text, attachments in unsent:
+            self.begin_turn(text, attachments)
+        if self.stop_wanted and not self.turn:
+            self.stop_wanted = False
+
+    def on_models(self, result, error):
+        models = [m for m in result.get("data") or [] if isinstance(m, dict)
+                  and isinstance(m.get("model"), str) and not m.get("hidden")]
+        if not models:
+            return
+        self.ui.models = list(MODELS) + [
+            (m["model"], f"{m.get('displayName') or m['model']}: {m.get('description') or ''}"
+             .rstrip(": ")) for m in models]
+        for m in models:
+            self.efforts[m["model"]] = [
+                (str(e.get("reasoningEffort")), str(e.get("description") or ""))
+                for e in m.get("supportedReasoningEfforts") or [] if isinstance(e, dict)]
+            if m.get("isDefault"):
+                self.efforts["default"] = self.efforts[m["model"]]
+        self.ui.relabel()
+
+    def running(self):
+        return self.attached and self.server is not None and self.server.alive()
+
+    def token(self):
+        return self.server
+
+    def send(self, text):
+        self.problem = None
+        attachments, self.attachments = self.attachments, []
+        if attachments:
+            names = [a.get("name") or os.path.basename(a.get("path", "")) for a in attachments]
+            self.ui.post(self.ui.note, "With it: " + "; ".join(names) + ".", False)
+        self.mine = True
+        if self.thread is None:
+            self.unsent.append((text, attachments))
+            return True
+        return self.begin_turn(text, attachments)
+
+    def begin_turn(self, text, attachments=()):
+        params = {"threadId": self.thread, "input": [
+            {"type": "text", "text": text, "text_elements": []}, *attachments], **self.pending}
+        self.pending = {}
+        server = self.server
+        return server.request("turn/start", params, lambda r, e: self.on_turn_start(server, e))
+
+    def on_turn_start(self, server, error):
+        if error and server is self.server:
+            self.mine = False
+            self.ui.turn_done(error.get("message") or "Codex did not start on it.",
+                              signed_out=self.unauthorized(error))
+
+    def interrupt(self):
+        if self.turn and self.thread:
+            self.server.request("turn/interrupt", {"threadId": self.thread, "turnId": self.turn})
+        elif self.unsent:
+            # Not sent yet: nothing to stop but the waiting.
+            self.unsent = []
+            self.mine = False
+            self.ui.turn_done()
+        else:
+            self.stop_wanted = True
+
+    def end(self):
+        """The conversation is let go. The app server is kept for the next
+        one, unless it is working: then it is ended, and what it started."""
+        if self.server is not None and (self.turn or self.unsent or not self.server.alive()):
+            self.server.stop()
+            self.server = None
+        elif self.server is not None and self.thread:
+            self.server.request("thread/unsubscribe", {"threadId": self.thread})
+        self.thread, self.attached, self.turn, self.mine = None, False, None, False
+        self.unsent, self.stream, self.stop_wanted = [], None, False
+
+    def change(self, kind, value):
+        """The model, reasoning effort, fast mode and permission mode go
+        with the next message; web search needs Codex started again."""
+        if kind == "model" and value != "default":
+            self.pending["model"] = value
+        elif kind == "effort" and value != "default":
+            self.pending["effort"] = value
+        elif kind == "fast":
+            self.pending["serviceTier"] = "priority" if value else None
+        elif kind == "mode":
+            policy, sandbox = POLICY[value]
+            self.pending["approvalPolicy"] = policy
+            self.pending["sandboxPolicy"] = SANDBOX[sandbox]
+        elif kind == "websearch":
+            self.restart = True
+            if self.running() and not self.ui.busy and self.thread:
+                self.ui.post(self.ui.begin, self.thread)
+        return "done"
+
+    def unauthorized(self, error):
+        info = error.get("codexErrorInfo") if isinstance(error, dict) else None
+        return info == "unauthorized" or "401" in str(error.get("message", ""))
+
+    def request_id(self, request):
+        return request.get("id")
+
+    # ----- earlier conversations -----
+    def ensure_server(self):
+        """The app server, started if it is not running (for reading
+        conversations while none is open)."""
+        if self.server is not None and self.server.alive():
+            return self.server
+        self.server = AppServer(self.ui.post, self.on_message, self.on_exit)
+        if self.server.start(self.ui.folder):
+            self.server = None
+        return self.server
+
+    def list_conversations(self, done):
+        server = self.ensure_server()
+        if server is None:
+            done([])
+            return
+
+        def listed(result, error):
+            out = []
+            for t in result.get("data") or []:
+                if not isinstance(t, dict) or not isinstance(t.get("id"), str) \
+                        or t.get("parentThreadId") or t.get("ephemeral"):
+                    continue
+                title = t.get("name") or t.get("preview") or ""
+                if not str(title).strip():
+                    continue
+                out.append({"id": t["id"], "time": t.get("updatedAt") or t.get("createdAt") or 0,
+                            "folder": t.get("cwd"), "title": one_line(str(title), 100)})
+            done(out)
+        if not server.request("thread/list", {"limit": 150, "sortKey": "updated_at"}, listed):
+            done([])
+
+    def conversation_text(self, conversation, done):
+        server = self.ensure_server()
+        if server is None:
+            done([])
+            return
+
+        def read(result, error):
+            said = []
+            thread = result.get("thread") if isinstance(result.get("thread"), dict) else {}
+            for turn in thread.get("turns") or []:
+                for item in (turn or {}).get("items") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    if item.get("type") == "userMessage":
+                        text = "\n".join(str(c.get("text", "")) for c in item.get("content") or []
+                                         if isinstance(c, dict) and c.get("type") == "text")
+                        if text.strip():
+                            said.append(("you", text.strip()))
+                    elif item.get("type") == "agentMessage" and str(item.get("text", "")).strip():
+                        said.append(("codex", str(item["text"])))
+            done(said[-400:])
+        if not server.request("thread/read", {"threadId": conversation["id"],
+                                              "includeTurns": True}, read):
+            done([])
+
+    # ----- Commands -----
+    def command_rows(self):
+        return [(key, f"{name}: {words}" + (f" ({keys})" if keys else ""))
+                for key, name, words, keys, _ in ACTIONS]
+
+    def command_chosen(self, key):
+        for name, _name, _words, _keys, action in ACTIONS:
+            if name == key:
+                action(self)
+                return
+
+    # ----- what Codex says -----
+    def on_message(self, server, kind, m):
+        if server is not self.server:
+            return
+        if kind == "request":
+            params = m.get("params") if isinstance(m.get("params"), dict) else {}
+            if params.get("threadId") not in (None, self.thread):
+                server.fail(m["id"], "That conversation is not open in the Codex Window.")
+                return
+            self.ui.request(m)
+            return
+        method = m.get("method")
+        p = m.get("params") if isinstance(m.get("params"), dict) else {}
+        if "threadId" in p and p.get("threadId") != self.thread and \
+                method not in ("warning", "configWarning"):
+            return      # another conversation (a helper of Codex's, or one let go)
+        ui = self.ui
+        if method == "turn/started":
+            turn = p.get("turn") if isinstance(p.get("turn"), dict) else {}
+            self.turn = turn.get("id")
+            if self.turn:
+                self.turns.append(self.turn)
+            self.items, self.plan = {}, []
+            if self.stop_wanted:
+                self.stop_wanted = False
+                self.interrupt()
+        elif method == "item/started":
+            self.item_started(p.get("item") if isinstance(p.get("item"), dict) else {})
+        elif method == "item/fileChange/patchUpdated":
+            item = self.items.setdefault(p.get("itemId"), {"type": "fileChange"})
+            item["changes"] = p.get("changes") or []
+        elif method == "item/agentMessage/delta":
+            if not self.mine:
+                return
+            if self.stream != p.get("itemId"):
+                self.stream = p.get("itemId")
+            ui.reply_piece(str(p.get("delta", "")))
+        elif method == "item/completed":
+            self.item_completed(p.get("item") if isinstance(p.get("item"), dict) else {})
+        elif method == "turn/plan/updated":
+            self.plan_updated(p)
+        elif method == "turn/diff/updated":
+            if isinstance(p.get("diff"), str):
+                self.diff = p["diff"]
+        elif method == "thread/tokenUsage/updated":
+            self.usage = p.get("tokenUsage")
+        elif method == "account/rateLimits/updated":
+            if isinstance(p.get("rateLimits"), dict):
+                merged = dict(self.limits.get("rateLimits") or {})
+                merged.update({k: v for k, v in p["rateLimits"].items() if v is not None})
+                self.limits["rateLimits"] = merged
+        elif method == "turn/completed":
+            self.turn_completed(p.get("turn") if isinstance(p.get("turn"), dict) else {})
+        elif method == "error":
+            error = p.get("error") if isinstance(p.get("error"), dict) else {}
+            if p.get("willRetry"):
+                ui.set_status("Codex is not answering. Trying again.")
+            else:
+                self.problem = error
+        elif method in ("warning", "configWarning", "deprecationNotice", "guardianWarning"):
+            words = p.get("message") or p.get("summary")
+            if isinstance(words, str) and words.strip():
+                ui.note("Codex says: " + words.strip(), speak=False)
+        elif method == "serverRequest/resolved":
+            ui.withdraw(p.get("requestId"))
+        elif method == "thread/compacted":
+            ui.note("The conversation so far was shortened to a summary, to make room.",
+                    speak=False)
+        elif method == "model/rerouted":
+            ui.note(f"Codex used the model {p.get('toModel', '')} instead of "
+                    f"{p.get('fromModel', '')}.", speak=False)
+        elif method == "mcpServer/startupStatus/updated":
+            if p.get("status") == "failed":
+                ui.note(f"The tool server {p.get('name', '')} could not start"
+                        + (f": {p['error']}" if p.get("error") else "."), speak=False)
+        elif method == "account/login/completed":
+            if p.get("success"):
+                threading.Thread(target=ui.check_sign_in, daemon=True).start()
+            else:
+                ui.note("Signing in to Codex did not work"
+                        + (f": {p['error']}" if p.get("error") else "."))
+
+    def item_started(self, item):
+        if not item.get("id"):
+            return
+        self.items[item["id"]] = item
+        if not self.mine:
+            return
+        words = item_words(item)
+        if words:
+            self.ui.tool_line(words, item["id"], False)
+
+    def item_completed(self, item):
+        ident = item.get("id")
+        kind = item.get("type")
+        if ident:
+            self.items[ident] = item
+        if kind == "agentMessage" and self.mine:
+            text = str(item.get("text", ""))
+            if text.strip():
+                self.ui.finish_reply(text, False)
+            elif self.ui.stream is not None:
+                self.ui.finish_reply(self.ui.stream[1], False)
+            self.stream = None
+        elif kind == "commandExecution":
+            if item.get("source") not in (None, "agent"):
+                self.shell_done(item)
+                return
+            failed = item.get("status") != "completed" or item.get("exitCode") not in (0, None)
+            self.ui.tool_finished(ident, failed)
+        elif kind == "exitedReviewMode" and self.mine:
+            review = str(item.get("review") or "").strip()
+            if review and review != self.ui.last_reply.strip():
+                self.ui.finish_reply(review, False)
+        elif kind == "contextCompaction":
+            self.ui.note("The conversation so far was shortened to a summary, to make room.",
+                         speak=False)
+        elif kind == "plan" and self.mine and str(item.get("text", "")).strip():
+            self.ui.finish_reply(str(item["text"]), False)
+
+    def shell_done(self, item):
+        """A command the person ran with Run a command."""
+        output = str(item.get("aggregatedOutput") or "").rstrip()
+        code = item.get("exitCode")
+        words = (f"Your command {shown_command(item.get('command'))} "
+                 + ("finished." if code in (0, None) else f"ended with error {code}."))
+        self.ui.entry(words + ("\nWhat it wrote:\n" + output if output else "") + "\n")
+        self.ui.announce(words)
+
+    def plan_updated(self, p):
+        steps = [s for s in p.get("plan") or [] if isinstance(s, dict)]
+        plan = [(str(s.get("step", "")), str(s.get("status", ""))) for s in steps]
+        if not plan or plan == self.plan or not self.mine:
+            self.plan = plan
+            return
+        self.plan = plan
+        state = {"completed": "done", "inProgress": "doing now", "pending": "to do"}
+        lines = [f"{n}. {step} ({state.get(status, status)})"
+                 for n, (step, status) in enumerate(plan, 1)]
+        if p.get("explanation"):
+            lines.insert(0, str(p["explanation"]))
+        self.ui.entry("Codex's plan:\n" + "\n".join(lines) + "\n")
+        if self.ui.speaking() == "all" and not self.ui.stopping:
+            now = next((step for step, status in plan if status == "inProgress"), None)
+            self.ui.announce("Codex's plan has changed." + (f" Now: {now}." if now else ""))
+
+    def turn_completed(self, turn):
+        if turn.get("id") and turn.get("id") != self.turn and self.turn is not None:
+            return
+        self.turn = None
+        mine, self.mine = self.mine, False
+        self.stream = None
+        if not mine:
+            return
+        status = turn.get("status")
+        error = turn.get("error") if isinstance(turn.get("error"), dict) else None
+        error = error or (self.problem if status == "failed" else None)
+        self.problem = None
+        if status == "failed" or (error and status != "interrupted"):
+            info = (error or {}).get("codexErrorInfo")
+            words = (error or {}).get("message") or "It did not say what."
+            if info in ("usageLimitExceeded", "rateLimitExceeded"):
+                words = " ".join(["You have used up your Codex limit for now."] + [
+                    w for w in limits_words(self.limits) if "used up" not in w])
+            self.ui.turn_done(words, signed_out=self.unauthorized(error or {}))
+        else:
+            self.ui.turn_done()
+
+    def on_exit(self, server, code):
+        """The app server ended."""
+        if server is not self.server:
+            return
+        self.server = None
+        was = self.attached
+        self.thread, self.attached, self.turn, self.mine = None, False, None, False
+        self.unsent = []
+        if server.closing or not was:
+            return
+        self.ui.exited(code, " ".join(server.errors)[-600:], False)
+
+    # ----- permission, questions -----
+    def handle_request(self, m):
+        method = m.get("method")
+        number = m.get("id")
+        params = m.get("params") if isinstance(m.get("params"), dict) else {}
+        if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+                      "item/permissions/requestApproval"):
+            self.ask_permission(number, method, params)
+        elif method == "item/tool/requestUserInput":
+            self.ask_questions(number, params)
+        elif method == "mcpServer/elicitation/request":
+            self.ask_elicitation(number, params)
+        else:
+            # Something this window has no part in. An answer must come all
+            # the same, or Codex waits for ever.
+            self.server.fail(number, "The Codex Window can't do that.")
+
+    def ask_permission(self, number, method, params):
+        ui, server = self.ui, self.server
+        item = self.items.get(params.get("itemId"), {})
+        head, details = request_words(method, params, item)
+        available = params.get("availableDecisions")
+        names = {d if isinstance(d, str) else next(iter(d), None)
+                 for d in available} if isinstance(available, list) else None
+        command = None
+        if method == "item/commandExecution/requestApproval":
+            always = ("allow this command for the rest of this conversation"
+                      if names is None or "acceptForSession" in names else "")
+            if params.get("kind") != "writeStdin" and (
+                    names is None or "acceptWithExecpolicyAmendment" in names):
+                command = shown_command(params.get("command"), params.get("commandActions"))
+        elif method == "item/fileChange/requestApproval":
+            always = ("allow every change to files for the rest of this conversation"
+                      if names is None or "acceptForSession" in names else "")
+        else:
+            always = "keep this access for the rest of this conversation"
+        while True:
+            answer = ui.permission_dialog(number, head, details, "_Allow", "_Deny",
+                                          "Deny and say wh_y...", "Codex asks for permission",
+                                          always, command)
+            if server is not self.server or answer == ui.Gtk.ResponseType.NONE:
+                return      # it was stopped or ended meanwhile
+            if answer != 5:
+                break
+            rule = ui.ask_command_start(command, command_start(command))
+            if server is not self.server:
+                return
+            if rule:
+                try:
+                    prefix = shlex.split(rule)
+                except ValueError:
+                    prefix = rule.split()
+                server.respond(number, {"decision": {"acceptWithExecpolicyAmendment": {
+                    "execpolicy_amendment": prefix}}})
+                return
+        if method == "item/permissions/requestApproval":
+            granted = params.get("permissions") if answer in (1, 2) else {}
+            granted = {k: v for k, v in (granted or {}).items() if v is not None}
+            server.respond(number, {"permissions": granted,
+                                    "scope": "session" if answer == 2 else "turn"})
+        else:
+            server.respond(number, {"decision": {1: "accept", 2: "acceptForSession"}.get(
+                answer, "decline")})
+        if answer == 4:
+            why = (ui.ask_text("Codex asks for permission",
+                               "_What should Codex do instead?") or "").strip()
+            if why and server is self.server and self.turn:
+                server.request("turn/steer", {
+                    "threadId": self.thread, "expectedTurnId": self.turn,
+                    "input": [{"type": "text", "text": "The user said no to this. They say: "
+                               + why, "text_elements": []}]})
+
+    def ask_questions(self, number, params):
+        server = self.server
+        questions = [q for q in params.get("questions") or [] if isinstance(q, dict)]
+        answers = {}
+        for n, q in enumerate(questions):
+            options = [(str(o.get("label", "")), str(o.get("description") or ""))
+                       for o in q.get("options") or [] if isinstance(o, dict)]
+            question = str(q.get("question") or q.get("header") or "Codex has a question.")
+            got = self.ui.ask_question(number, question, options, False, n + 1, len(questions),
+                                       secret=bool(q.get("isSecret")),
+                                       other=bool(q.get("isOther")) or not options)
+            if server is not self.server:
+                return
+            if got is None:
+                break
+            answers[str(q.get("id", n))] = {"answers": [got]}
+        server.respond(number, {"answers": answers})
+
+    def ask_elicitation(self, number, params):
+        """A tool server (MCP) asks something: to open a web page, or to
+        fill in a few fields."""
+        ui, server = self.ui, self.server
+        who = params.get("serverName") or "a tool server"
+        message = str(params.get("message") or "")
+        if params.get("mode") == "url":
+            answer = ui.permission_dialog(number, f"The tool server {who} asks you to open a "
+                                          "web page.", message + "\nAddress: "
+                                          + str(params.get("url", "")), "_Open the page",
+                                          "_No", None, "Codex asks", "", None)
+            if server is not self.server or answer == ui.Gtk.ResponseType.NONE:
+                return
+            if answer == 1 and params.get("url"):
+                ui.open_link(str(params["url"]))
+            server.respond(number, {"action": "accept" if answer == 1 else "decline",
+                                    "content": None, "_meta": None})
+            return
+        schema = params.get("requestedSchema") if isinstance(params.get("requestedSchema"),
+                                                             dict) else {}
+        fields = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+        content = {}
+        for n, (name, field) in enumerate(fields.items()):
+            field = field if isinstance(field, dict) else {}
+            choices = field.get("enum") if isinstance(field.get("enum"), list) else None
+            if field.get("type") == "boolean":
+                choices = ["yes", "no"]
+            question = (f"{who} asks: {message}\n" if n == 0 and message else "") + (
+                str(field.get("title") or name) + (
+                    f": {field['description']}" if field.get("description") else ""))
+            got = ui.ask_question(number, question, [(str(c), "") for c in choices or []],
+                                  False, n + 1, len(fields), other=not choices)
+            if server is not self.server:
+                return
+            if got is None:
+                server.respond(number, {"action": "cancel", "content": None, "_meta": None})
+                return
+            kind = field.get("type")
+            try:
+                content[name] = (got == "yes" if kind == "boolean" else int(got)
+                                 if kind == "integer" else float(got) if kind == "number"
+                                 else got)
+            except ValueError:
+                content[name] = got
+        server.respond(number, {"action": "accept", "content": content, "_meta": None})
+
+    # ----- Codex's own buttons -----
+    def ready(self):
+        """True when there is a conversation to work in; else says why."""
+        if self.thread and self.server is not None and self.server.alive():
+            return True
+        if not self.running() and not self.ui.loading:
+            self.ui.begin(self.ui.session)
+        self.ui.announce("Codex is starting. Try again in a moment.")
+        return False
+
+    def idle(self):
+        if self.ui.busy:
+            self.ui.announce("Codex is working. Wait until it has finished, or press Escape "
+                             "to stop it.")
+            return False
+        return self.ready()
+
+    def review(self):
+        if not self.idle():
+            return
+        rows = [("uncommittedChanges", "The changes not committed yet: Codex reviews what "
+                 "has changed in the folder since the last commit"),
+                ("baseBranch", "Against a branch: Codex reviews what this branch changes, "
+                 "compared with one you name, such as main"),
+                ("commit", "One commit: Codex reviews a commit you name"),
+                ("custom", "In your own words: say what Codex is to review")]
+        got = self.ui.choose("Code review", rows, ok="_Review")
+        if not got:
+            return
+        target = {"type": got}
+        if got == "baseBranch":
+            branch = (self.ui.ask_text("Code review", "_Compare with the branch:", "main")
+                      or "").strip()
+            if not branch:
+                return
+            target["branch"], said = branch, f"the changes compared with {branch}"
+        elif got == "commit":
+            sha = (self.ui.ask_text("Code review", "The _commit (its number, or HEAD):",
+                                    "HEAD") or "").strip()
+            if not sha:
+                return
+            target.update(sha=sha, title=None)
+            said = f"the commit {sha}"
+        elif got == "custom":
+            words = (self.ui.ask_text("Code review", "_What should Codex review?") or "").strip()
+            if not words:
+                return
+            target["instructions"], said = words, words
+        else:
+            said = "the changes not committed yet"
+        if not self.ready():
+            return
+        self.ui.work(f"You asked for a code review: {said}.")
+        self.mine = True
+        self.ui.last_prompt = f"Review {said}"
+        server = self.server
+        server.request("review/start", {"threadId": self.thread, "target": target},
+                       lambda r, e: self.on_turn_start(server, e))
+
+    def show_changes(self):
+        def show(diff, what):
+            if not diff.strip():
+                self.ui.tell("There are no changes to show: Codex changed no files in its "
+                             "last piece of work here, and Git knows of no changes in "
+                             f"{short_path(self.ui.folder)}.")
+                return
+            self.ui.show_text(what, diff, what, buttons=[
+                ("Cop_y", lambda: self.ui.copy(diff)),
+                ("_Save...", lambda: self.ui.save_text(diff, "Save the changes",
+                                                      "Codex changes.diff", "The changes"))])
+        if self.diff.strip():
+            show(self.diff, "What Codex changed in its last piece of work")
+            return
+        server = self.ensure_server()
+        if server is None:
+            show("", "")
+            return
+        server.request("gitDiffToRemote", {"cwd": self.ui.folder}, lambda r, e: show(
+            str(r.get("diff") or "") if not e else "", "The changes in the folder, from Git"))
+
+    def compact(self):
+        if not self.idle():
+            return
+        self.ui.work("You asked Codex to shorten the conversation so far to a summary.")
+        self.mine = True
+        self.ui.last_prompt = ""
+        server = self.server
+        server.request("thread/compact/start", {"threadId": self.thread},
+                       lambda r, e: self.on_turn_start(server, e))
+
+    def usage_and_limits(self):
+        server = self.ensure_server()
+        if server is None:
+            self.ui.tell("Codex is not running, so it can't say.")
+            return
+        lines = []
+
+        def account(result, error):
+            acc = result.get("account") if isinstance(result.get("account"), dict) else None
+            if acc and acc.get("type") == "chatgpt":
+                lines.append("Signed in with the ChatGPT account " + str(acc.get("email") or "")
+                             + (f", plan {acc['planType']}" if acc.get("planType") else "") + ".")
+            elif acc:
+                lines.append("Signed in with an API key." if acc.get("type") == "apiKey"
+                             else f"Signed in ({acc.get('type')}).")
+            else:
+                lines.append("Not signed in.")
+            server.request("account/rateLimits/read", None, limits)
+
+        def limits(result, error):
+            if not error:
+                self.limits = result
+                lines.extend(limits_words(result))
+            usage = self.usage if isinstance(self.usage, dict) else {}
+            last = usage.get("last") if isinstance(usage.get("last"), dict) else {}
+            size = usage.get("modelContextWindow")
+            if isinstance(size, int) and size and isinstance(last.get("totalTokens"), int):
+                lines.append(f"Codex's memory of this conversation is "
+                             f"{round(100 * last['totalTokens'] / size)} percent full.")
+            lines.append(f"Model: {self.ui.model_name()}. Reasoning effort: "
+                         f"{effort_name(self.ui.settings.get('effort'))}. Permission mode: "
+                         f"{self.ui.mode_name()}.")
+            self.ui.show_text("Usage and limits", "\n".join(lines), "Usage and limits")
+        server.request("account/read", {}, account)
+
+    def attach(self):
+        Gtk = self.ui.Gtk
+        d = Gtk.FileChooserDialog(title="Files and pictures to go with your next message",
+                                  transient_for=self.ui, action=Gtk.FileChooserAction.OPEN)
+        d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        d.add_button("_Add", Gtk.ResponseType.OK)
+        d.set_select_multiple(True)
+        d.set_current_folder(self.ui.folder)
+        paths = d.get_filenames() if d.run() == Gtk.ResponseType.OK else []
+        d.destroy()
+        for path in paths:
+            if os.path.splitext(path)[1].lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
+                self.attachments.append({"type": "localImage", "path": path,
+                                         "name": os.path.basename(path)})
+            else:
+                self.attachments.append({"type": "mention", "name": os.path.basename(path),
+                                         "path": path})
+        if paths:
+            n = len(self.attachments)
+            self.ui.announce(("1 file goes" if n == 1 else f"{n} files go")
+                             + " with your next message.")
+        self.ui.box.grab_focus()
+
+    def choose_web(self):
+        got = self.ui.choose("Web search", [(k, line) for k, _n, line in WEB],
+                             self.ui.settings.get("websearch", "default"))
+        if got is not None and got != self.ui.settings.get("websearch", "default"):
+            self.ui.change("websearch", got)
+
+    def choose_effort(self):
+        efforts = self.efforts.get(self.ui.settings["model"]) or self.efforts.get("default") \
+            or [(e, "") for e in ("low", "medium", "high", "xhigh")]
+        rows = [("default", "Default: what Codex is set to use")] + [
+            (e, f"{effort_name(e)}: {what}" if what else effort_name(e)) for e, what in efforts]
+        got = self.ui.choose("Reasoning effort", rows, self.ui.settings.get("effort", "default"))
+        if got is not None and got != self.ui.settings.get("effort", "default"):
+            self.ui.change("effort", got)
+
+    def toggle_fast(self):
+        self.ui.change("fast", not self.ui.settings.get("fast"))
+
+    def skills(self):
+        server = self.ensure_server()
+        if server is None:
+            return
+
+        def listed(result, error):
+            rows = []
+            for entry in result.get("data") or []:
+                for s in (entry or {}).get("skills") or []:
+                    if isinstance(s, dict) and s.get("enabled", True) and s.get("name"):
+                        face = s.get("interface") if isinstance(s.get("interface"), dict) else {}
+                        what = face.get("shortDescription") or s.get("shortDescription") \
+                            or s.get("description") or ""
+                        rows.append(((s["name"], s.get("path", "")),
+                                     f"{face.get('displayName') or s['name']}: "
+                                     f"{one_line(str(what), 160)}"))
+            if not rows:
+                self.ui.tell("Codex has no skills here.")
+                return
+            got = self.ui.choose("Skills", rows, ok="_Use with my next message")
+            if got:
+                self.attachments.append({"type": "skill", "name": got[0], "path": got[1]})
+                self.ui.announce(f"The skill {got[0]} goes with your next message.")
+                self.ui.box.grab_focus()
+        server.request("skills/list", {"cwds": [self.ui.folder]}, listed)
+
+    def tool_servers(self):
+        server = self.ensure_server()
+        if server is None:
+            return
+        state = {"connected": "working", "starting": "starting", "notStarted": "not started",
+                 "failed": "failed", "authenticationRequired": "needs you to sign in",
+                 "disabled": "switched off", "cancelled": "stopped"}
+        auth = {"notLoggedIn": "not signed in", "bearerToken": "signed in with a key",
+                "oAuth": "signed in"}
+
+        def listed(result, error):
+            lines = []
+            for s in result.get("data") or []:
+                if not isinstance(s, dict):
+                    continue
+                tools = sorted((s.get("tools") or {}).keys())
+                words = str(s.get("name", ""))
+                if s.get("runtimeStatus"):
+                    words += ", " + state.get(s["runtimeStatus"], str(s["runtimeStatus"]))
+                if auth.get(s.get("authStatus")):
+                    words += ", " + auth[s["authStatus"]]
+                words += f": {len(tools)} tools" + (": " + ", ".join(tools[:30]) if tools else "")
+                if len(tools) > 30:
+                    words += f", and {len(tools) - 30} more"
+                if s.get("toolsError"):
+                    words += ". Trouble: " + str(s["toolsError"])
+                lines.append(words + ".")
+            self.ui.show_text("Tool servers (MCP)", "\n\n".join(lines) if lines else (
+                "Codex has no tool servers. They are added in Codex's settings, or in a "
+                "terminal with: codex mcp add"), "Tool servers")
+        params = {"detail": "toolsAndAuthOnly"}
+        if self.thread:
+            params["threadId"] = self.thread
+        server.request("mcpServerStatus/list", params, listed)
+
+    def fork(self):
+        if not self.idle():
+            return
+        server, old = self.server, self.thread
+
+        def forked(result, error):
+            thread = result.get("thread") if isinstance(result.get("thread"), dict) else {}
+            if error or not thread.get("id") or server is not self.server:
+                self.ui.note("Codex could not copy the conversation: "
+                             + ((error or {}).get("message") or "it did not say why") + ".")
+                return
+            server.request("thread/unsubscribe", {"threadId": old})
+            self.thread = thread["id"]
+            self.ui.session_started(self.thread)
+            self.ui.note("This conversation was copied into a new one, and you are in the copy "
+                         "now. The one before is kept: Resume lists it.")
+        server.request("thread/fork", {"threadId": old, "excludeTurns": True}, forked)
+
+    def take_back(self):
+        if not self.idle():
+            return
+        if not self.turns:
+            self.ui.tell("There is nothing to take back: you have sent no message in this "
+                         "window since the conversation was opened.")
+            return
+        if not self.ui.confirm("Take back your last message? Codex forgets it and its answer. "
+                               "Files it changed stay as they are."):
+            return
+        server, turn = self.server, self.turns[-1]
+
+        def done(result, error):
+            if error:
+                self.ui.note("Codex could not take it back: " + str(error.get("message")) + ".")
+                return
+            self.turns.pop()
+            self.ui.note("Your last message and Codex's answer to it were taken back: Codex "
+                         "no longer remembers them. Files it changed stay as they are. Your "
+                         "message is back in the message box.")
+            if self.ui.last_prompt:
+                self.ui.put_command(self.ui.last_prompt, "Your message is in the message box.")
+        server.request("thread/revert", {"threadId": self.thread, "beforeTurnId": turn}, done)
+
+    def run_command(self):
+        if not self.idle():
+            return
+        command = (self.ui.ask_text(
+            "Run a command", "_Command:", note=(
+                f"It runs in {short_path(self.ui.folder)}, as you, with full access to this "
+                "computer: Codex's sandbox does not hold it back. What it writes goes into "
+                "the conversation, and Codex sees it too.")) or "").strip()
+        if not command or not self.ready():
+            return
+        self.ui.entry(f"You run the command: {command}\n")
+        self.server.request("thread/shellCommand", {"threadId": self.thread, "command": command})
+
+    def init(self):
+        if self.ui.busy:
+            self.idle()
+            return
+        self.ui.send(INIT)
+
+    def rename(self):
+        if not self.ready():
+            return
+        name = (self.ui.ask_text("Name this conversation", "_Name:") or "").strip()
+        if name:
+            self.server.request("thread/name/set", {"threadId": self.thread, "name": name},
+                                lambda r, e: self.ui.announce(
+                                    "Named." if not e else "Codex could not name it."))
+
+    def archive(self):
+        if not self.idle():
+            return
+        if not self.ui.confirm("Archive this conversation? Resume no longer lists it, and a "
+                               "new conversation starts. Codex keeps it, and in a terminal "
+                               "codex can bring it back."):
+            return
+        server, old = self.server, self.thread
+        server.request("thread/archive", {"threadId": old}, lambda r, e: self.ui.note(
+            "The conversation is archived." if not e else
+            "Codex could not archive it: " + str(e.get("message")) + "."))
+        self.ui.session = None
+        self.ui.clear_conversation()
+        self.ui.begin()
+
+    def sign_out(self):
+        server = self.ensure_server()
+        if server is None or not self.ui.confirm(
+                "Sign out of Codex? Codex then can't answer, here or in the terminal, until "
+                "you sign in again."):
+            return
+        server.request("account/logout", None, lambda r, e: self.ui.sign_in_known(False)
+                       if not e else self.ui.note("Codex could not sign out."))
+
+    def steer(self):
+        """Control+Shift+Enter: the message goes to Codex at once, while
+        it works, instead of waiting."""
+        ui = self.ui
+        text = ui.box_text().strip()
+        if not text:
+            ui.announce("Type a message first.")
+            return
+        if not ui.busy or not self.turn:
+            ui.send()
+            return
+        server = self.server
+        ok = server.request("turn/steer", {
+            "threadId": self.thread, "expectedTurnId": self.turn,
+            "input": [{"type": "text", "text": text, "text_elements": []}]},
+            lambda r, e: e and ui.note("Codex could not take it now: "
+                                       + str(e.get("message")) + ". It is queued instead.")
+            and ui.send(text))
+        if ok:
+            ui.took(text)
+            ui.entry("You, while Codex works: " + text + "\n")
+            ui.say_sent("Message sent now: ", text)
+
+
+def effort_name(effort):
+    return EFFORT_NAMES.get(effort or "default", str(effort))
+
+
+# Codex's own things: (key, its name, what it does, its key, the function).
+ACTIONS = [
+    ("review", "Review", "Codex reviews changes in the code, and says what it finds",
+     "Control+Shift+R", CodexBackend.review),
+    ("diff", "Show changes", "what Codex changed, as a diff, to read, copy or save",
+     "Control+Shift+D", CodexBackend.show_changes),
+    ("compact", "Shorten conversation", "Codex sums up the conversation so far, to make room",
+     "Control+Shift+K", CodexBackend.compact),
+    ("limits", "Usage and limits", "your account, how much of your limits you have used, and "
+     "how full Codex's memory of this conversation is", "Control+Shift+L",
+     CodexBackend.usage_and_limits),
+    ("attach", "Attach files", "files and pictures to go with your next message",
+     "Control+Shift+A", CodexBackend.attach),
+    ("web", "Web search", "live, saved pages, or off", "Control+Shift+W",
+     CodexBackend.choose_web),
+    ("effort", "Reasoning effort", "how long Codex thinks before it answers",
+     "Control+Shift+E", CodexBackend.choose_effort),
+    ("fast", "Fast mode", "on or off: faster answers that use more of your limits",
+     "Control+Shift+T", CodexBackend.toggle_fast),
+    ("skills", "Skills", "give Codex one of its skills with your next message",
+     "Control+Shift+S", CodexBackend.skills),
+    ("mcp", "Tool servers", "the tool servers (MCP) Codex has, and their tools",
+     "Control+Shift+M", CodexBackend.tool_servers),
+    ("fork", "Copy conversation", "a copy to try another way in, keeping this one",
+     "Control+Shift+F", CodexBackend.fork),
+    ("undo", "Take back", "your last message: Codex forgets it and its answer (files stay as "
+     "they are)", "Control+Shift+Z", CodexBackend.take_back),
+    ("shell", "Run a command", "you run a command yourself; its output goes into the "
+     "conversation", "Control+Shift+X", CodexBackend.run_command),
+    ("init", "Write AGENTS.md", "Codex looks through this folder and writes a guide to it",
+     "Control+Shift+I", CodexBackend.init),
+    ("rename", "Name conversation", "a name for this conversation, for Resume",
+     "Control+Shift+N", CodexBackend.rename),
+    ("steer", "Send now", "while Codex works, the message in the box goes to it at once",
+     "Control+Shift+Enter", CodexBackend.steer),
+    ("archive", "Archive conversation", "Resume no longer lists it, and a new one starts", "",
+     CodexBackend.archive),
+    ("signout", "Sign out", "of Codex, here and in the terminal", "", CodexBackend.sign_out),
+]
+KEYS = {keys.rsplit("+", 1)[1].lower(): action for _k, _n, _w, keys, action in ACTIONS
+        if keys.startswith("Control+Shift+") and not keys.endswith("Enter")}
+
+
+class CodexAgent(Agent):
+    """The Codex Window's words, files and buttons (sonaagent.agent.Agent)."""
+
+    title = TITLE
+    prgname = "sona-codex"
+    name = "Codex"
+    program = "Codex"
+    command = "codex"
+    source = "Codex"
+    settings_file, history_file, sessions_file = SETTINGS, HISTORY, SESSIONS
+    modes = MODES
+    default_mode = "auto"
+    models = MODELS
+    sign_in_label = "Sign _in to Codex"
+    welcome = ("This is the Codex Window. Type a message below and press Enter. "
+               "F1 reads the keys.")
+    not_signed_in_words = (
+        "Codex is not signed in for your account on this computer, so it cannot answer yet. "
+        "Press Alt+I, the Sign in button: your web browser opens ChatGPT's sign-in page, "
+        "where you sign in with your ChatGPT account. When that is done, come back to this "
+        "window.")
+    commands_title = "Codex's commands"
+    commands_ok = "_Do it"
+    help_box = ("\nControl+Shift+Enter sends the message at once while Codex works, to change "
+                "what it is doing, instead of queuing it.")
+    help_keys = "\n" + "\n".join(f"{keys}: {name}." for _k, name, _w, keys, _a in ACTIONS
+                                 if keys and not keys.endswith("Enter"))
+    help_does = (
+        "Each thing Codex does is a line in the conversation, such as \"Codex is editing "
+        "sona.nix, in ~/Projects/Sona\", \"Codex is searching the web for Sona\" or \"Codex "
+        "is running the command: git status\". Files are said by name, then the folder they "
+        "are in. When Codex makes a plan, the plan is in the conversation too, each step "
+        "with whether it is done. With Read aloud on Everything, each is also said.\n")
+    help_needs = (
+        "Whether Codex asks depends on the permission mode. When it asks, a dialog says what "
+        "it wants to do. Allow lets it, this once. Allow always lets it for the rest of this "
+        "conversation; the dialog says what that covers, and it is only there when Codex "
+        "offers it. Allow commands starting with lets it, from now on, run every command "
+        "that starts with the words you choose, such as \"git status\". Deny refuses, and "
+        "Codex carries on another way. Deny and say why lets you tell Codex what to do "
+        "instead.\n"
+        "Codex may also ask for more access (to use the internet, or to change files "
+        "outside the folder), ask a question with choices, or a tool server may ask you to "
+        "open a web page or fill something in. Each comes as a dialog.")
+    help_buttons = (
+        "Send, and Stop.\n"
+        "New conversation starts afresh. The one you leave is kept.\n"
+        "Resume lists earlier conversations, from this window and from the terminal, to "
+        "carry on with one.\n"
+        "My messages lists what you sent before, to put one back in the message box.\n"
+        "Model, Reasoning effort, Permission mode and Folder show what is chosen, and change "
+        "it. The folder is where Codex works: the files it sees first, and where commands "
+        "run. Changing the folder starts a new conversation. The permission modes are Read "
+        "only, Ask before commands, Auto (Codex's own choice), and Full access, which lets "
+        "Codex do anything and is asked about first.\n"
+        "Commands lists everything Codex can do here, each with its key.\n"
+        "Copy last reply puts Codex's last reply on the clipboard.\n"
+        "Save conversation writes the conversation to a text file.\n"
+        "Read aloud chooses what is spoken: Codex's replies, also each thing Codex does, "
+        "or nothing.\n"
+        "Suggest follow-ups switches the suggested follow-ups on or off.\n"
+        "Review asks Codex for a code review: of the changes not committed yet, against a "
+        "branch, of a commit, or of what you describe.\n"
+        "Show changes shows what Codex changed in its last piece of work, or else what Git "
+        "knows has changed in the folder.\n"
+        "Shorten conversation has Codex sum up the conversation so far, to make room.\n"
+        "Usage and limits says how much of your ChatGPT plan's Codex limits you have used, "
+        "and when they start again.\n"
+        "Attach files adds files and pictures to your next message.\n"
+        "Web search chooses whether Codex searches the web.\n"
+        "Skills, Tool servers, Copy conversation, Take back, Run a command and Fast mode "
+        "are in the row under those, and with the rest in Commands.\n"
+        "Sign in is there when Codex is not signed in yet.")
+
+    def backend(self, ui):
+        return CodexBackend(ui)
+
+    def load_settings(self, data):
+        return {"effort": data.get("effort") if isinstance(data.get("effort"), str)
+                else "default",
+                "websearch": data.get("websearch") if data.get("websearch") in
+                agent_window.names(WEB) else "default",
+                "fast": data.get("fast") is True}
+
+    def sign_in_state(self):
+        return sign_in_state()
+
+    def sign_in(self, ui):
+        server = ui.backend.ensure_server()
+        if server is None:
+            ui.note("Open a terminal and type: codex login")
+            return False
+
+        def started_(result, error):
+            url = result.get("authUrl")
+            if error or not isinstance(url, str):
+                ui.note("Codex could not start signing in"
+                        + (": " + str(error.get("message")) if error else "")
+                        + ". Open a terminal and type: codex login")
+                return
+            ui.open_link(url)
+            ui.note("Your web browser opened ChatGPT's sign-in page. Sign in there with your "
+                    "ChatGPT account, then come back to this window.")
+        server.request("account/login/start", {"type": "chatgpt"}, started_)
+        return True
+
+    def suggest(self, prompt, reply, holder):
+        return suggestions_for(prompt, reply, holder)
+
+    def changed_words(self, ui, kind):
+        if kind == "effort":
+            return "Reasoning effort: " + effort_name(ui.settings.get("effort"))
+        if kind == "websearch":
+            return "Web search: " + agent_window.names(WEB)[ui.settings["websearch"]]
+        if kind == "fast":
+            return "Fast mode " + ("on." if ui.settings.get("fast") else "off.")
+        return super().changed_words(ui, kind)
+
+    def mode_allowed(self, ui, mode):
+        return mode != "full" or ui.confirm(
+            "Full access lets Codex change anything on this computer, run any command and "
+            "use the internet, without ever asking. Use it?")
+
+    def model_row(self, ui):
+        ui.effort_button = ui.button("", ui.backend.choose_effort)
+        return [ui.effort_button]
+
+    def more_rows(self, ui):
+        b = ui.backend
+
+        def button(label, action, keys):
+            widget = ui.button(label, lambda: action(b))
+            widget.get_accessible().set_description(keys)
+            return widget
+        ui.web_button = button("", CodexBackend.choose_web, "Control+Shift+W")
+        ui.fast_check = ui.Gtk.CheckButton.new_with_label("Fast mode")
+        ui.fast_check.set_active(ui.settings.get("fast", False))
+        ui.fast_check.get_accessible().set_description("Control+Shift+T")
+        ui.fast_check.connect("toggled", lambda w: w.get_active() != ui.settings.get("fast")
+                              and b.toggle_fast())
+        return [[button("Revie_w...", CodexBackend.review, "Control+Shift+R"),
+                 button("Show changes", CodexBackend.show_changes, "Control+Shift+D"),
+                 button("Shorten conversation", CodexBackend.compact, "Control+Shift+K"),
+                 button("Usage and limits", CodexBackend.usage_and_limits, "Control+Shift+L"),
+                 button("Attach fi_les...", CodexBackend.attach, "Control+Shift+A"),
+                 ui.web_button],
+                [button("Skills...", CodexBackend.skills, "Control+Shift+S"),
+                 button("Tool servers...", CodexBackend.tool_servers, "Control+Shift+M"),
+                 button("Copy conversation", CodexBackend.fork, "Control+Shift+F"),
+                 button("Take back", CodexBackend.take_back, "Control+Shift+Z"),
+                 button("Run a command...", CodexBackend.run_command, "Control+Shift+X"),
+                 ui.fast_check]]
+
+    def relabel(self, ui):
+        if getattr(ui, "effort_button", None) is not None:
+            ui.effort_button.set_label("Reasoning _effort: "
+                                       + effort_name(ui.settings.get("effort")))
+        if getattr(ui, "web_button", None) is not None:
+            ui.web_button.set_label("We_b search: "
+                                    + agent_window.names(WEB)[ui.settings["websearch"]])
+        if getattr(ui, "fast_check", None) is not None and \
+                ui.fast_check.get_active() != ui.settings.get("fast"):
+            ui.fast_check.set_active(ui.settings.get("fast"))
+
+    def window_key(self, ui, name, held):
+        Gdk = ui.Gdk
+        if held != Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK:
+            return False
+        action = KEYS.get(name.lower())
+        if action is None:
+            return False
+        action(ui.backend)
+        return True
+
+    def box_key(self, ui, name, held):
+        Gdk = ui.Gdk
+        if held == Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK:
+            ui.backend.steer()
+            return True
+        return False
+
+    def status_extra(self, ui):
+        return (f"Reasoning effort: {effort_name(ui.settings.get('effort'))}. "
+                f"Permission mode: {ui.mode_name()}. ")
+
+    def working_extra(self, ui):
+        plan = ui.backend.plan
+        now = [n for n, (_step, status) in enumerate(plan) if status == "inProgress"]
+        if not now:
+            return ""
+        return f" Its plan: step {now[0] + 1} of {len(plan)}, {plan[now[0]][0]}."
+
+
+CODEX = CodexAgent()
+HELP = agent_window.help_text(CODEX)
+
+
+def load_settings():
+    return agent_window.load_settings(CODEX)
+
+
+def window(folder):
+    agent_window.run(CODEX, folder)
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] in (["-h"], ["--help"]) or len(args) > 1:
+        print(__doc__)
+        return 0 if args[:1] in (["-h"], ["--help"]) else 2
+    folder = None
+    if args:
+        folder = os.path.abspath(os.path.expanduser(args[0]))
+        if not os.path.isdir(folder):
+            print(f"{args[0]} is not a folder.", file=sys.stderr)
+            return 2
+    window(folder)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -56,6 +56,12 @@ let
       glib-compile-schemas --strict $out/share/gsettings-schemas/$name/glib-2.0/schemas
       install -Dm755 sona-agent-speech $out/bin/sona-agent-speech
       install -Dm755 sona-claude $out/bin/sona-claude
+      install -Dm755 sona-codex $out/bin/sona-codex
+      install -Dm755 sona-antigravity $out/bin/sona-antigravity
+      # The common part of the agent windows (sona-claude, sona-codex,
+      # sona-antigravity):
+      # each finds it in ../lib/sona-agent beside its own bin folder.
+      install -Dm644 -t $out/lib/sona-agent/sonaagent sonaagent/*.py
       install -Dm755 sona-clock $out/bin/sona-clock
       install -Dm755 sona-menu $out/bin/sona-menu
       install -Dm755 sona-sound $out/bin/sona-sound
@@ -93,6 +99,36 @@ let
       Categories=Development;Utility;
       Keywords=AI;Claude;Anthropic;assistant;helper;chat;
       StartupWMClass=sona-claude
+      EOF
+      # The Codex Window: OpenAI's Codex (the codex program, sona.nix) in
+      # a window made like the Claude Code Window. Codex is found by its
+      # name when it runs, for the same reasons as Claude Code above.
+      cat > $out/share/applications/sona-codex.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Codex Window
+      Comment=Codex, OpenAI's AI helper for code, in a window made for screen readers
+      Exec=sona-codex
+      Icon=utilities-terminal
+      Terminal=false
+      Categories=Development;Utility;
+      Keywords=AI;Codex;OpenAI;ChatGPT;assistant;helper;chat;
+      StartupWMClass=sona-codex
+      EOF
+      # The Antigravity Window: Google's Antigravity (the agy program,
+      # sona.nix) in a window made like the Claude Code Window. agy is found
+      # by its name when it runs, for the same reasons as Claude Code above.
+      cat > $out/share/applications/sona-antigravity.desktop <<EOF
+      [Desktop Entry]
+      Type=Application
+      Name=Antigravity Window
+      Comment=Antigravity, Google's AI helper for code, in a window made for screen readers
+      Exec=sona-antigravity
+      Icon=utilities-terminal
+      Terminal=false
+      Categories=Development;Utility;
+      Keywords=AI;Antigravity;agy;Google;Gemini;assistant;helper;chat;
+      StartupWMClass=sona-antigravity
       EOF
       # Notifications: the list of them, in the menu (Super+N opens it too).
       cat > $out/share/applications/sona-notify.desktop <<EOF
@@ -215,7 +251,7 @@ let
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';
     postFixup = ''
-      for f in .sona-wrapped .sona-claude-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped .sona-keyring-wrapped .sona-session-wrapped .sona-settings-wrapped .sona-desktop-wrapped .sona-notify-wrapped; do
+      for f in .sona-wrapped .sona-claude-wrapped .sona-codex-wrapped .sona-antigravity-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped .sona-keyring-wrapped .sona-session-wrapped .sona-settings-wrapped .sona-desktop-wrapped .sona-notify-wrapped; do
         [ -e $out/bin/$f ] && sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/$f
       done
     '';
