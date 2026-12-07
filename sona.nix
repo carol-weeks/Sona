@@ -23,6 +23,26 @@ let
   # this one. Wine Access is built against the same Wine you run, below.
   wine = pkgs.wineWow64Packages.unstable;
   wine-access = pkgs.callPackage ./wine-access.nix { inherit wine; };
+  # Wine's Mono (its stand-in for Microsoft .NET) and Gecko (its web
+  # engine), in the versions this Wine asks for. Without them Wine opens
+  # an "install Mono" window in every new Windows folder, and Sona
+  # Manager's game setup waited behind it until it gave up. The files and
+  # their versions come from NixOS's own Wine recipe, so they follow every
+  # Wine update by themselves.
+  wineSources = (import "${pkgs.path}/pkgs/applications/emulators/wine/sources.nix" {
+    inherit pkgs;
+  }).unstable;
+  wine-addons =
+    assert lib.assertMsg (wineSources.version == wine.version)
+      "Wine ${wine.version} and its Mono and Gecko recipe (${wineSources.version}) differ.";
+    pkgs.linkFarm "sona-wine-addons" (map (f: {
+      name = "${f.dir}/${baseNameOf f.file.url}";
+      path = f.file;
+    }) [
+      { dir = "mono"; file = wineSources.mono; }
+      { dir = "gecko"; file = wineSources.gecko32; }
+      { dir = "gecko"; file = wineSources.gecko64; }
+    ]);
   virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
   teamtalk = pkgs.callPackage ./teamtalk.nix { };
   rsgames = pkgs.callPackage ./rsgames.nix { };
@@ -893,6 +913,14 @@ in
   });
   systemd.tmpfiles.rules = lib.mkMerge [
     (lib.mkIf on.vmware [ "d /var/lib/sona/vmware-tools 0755 root root -" ])
+    # Wine looks for its Mono and Gecko installers in /usr/share/wine, so a
+    # new Windows folder gets them at once, with no download and no window
+    # to answer. One link per folder, so an update replaces both.
+    [
+      "d /usr/share/wine 0755 root root -"
+      "L+ /usr/share/wine/mono - - - - ${wine-addons}/mono"
+      "L+ /usr/share/wine/gecko - - - - ${wine-addons}/gecko"
+    ]
     # The Claude desktop app is no longer part of Sona (December 2026: it
     # was unstable). While it was, Sona made /opt/claude-desktop with two
     # links into the app, because the app wrote that location into its

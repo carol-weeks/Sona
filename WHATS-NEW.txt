@@ -47,6 +47,13 @@ December 7, 2026
 December 6, 2026
 ----------------
 
+- Setting up a Windows audio game no longer gets stuck. Wine used to open
+  a window asking to download Mono in every new game's Windows folder,
+  and the game setup waited behind it for ten minutes and then gave up.
+  Sona now comes with Mono and Gecko, the parts Wine wanted to download,
+  in the versions your Wine needs, so a new game is set up in about a
+  minute with no question.
+
 - GitHub Notifier counts everything unread, tells you when your pull
   requests are merged, and in other people's repositories tells only
   about your own pull requests. Notifications name the program properly.
