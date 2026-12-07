@@ -190,6 +190,33 @@ check("and leaves the keyboard's music keys alone", "mpris_enabled: false" in ym
 check("go-librespot is found on the PATH on Sona",
       le._go_librespot().endswith("go-librespot"))
 
+# ----- the sites played in Google Chrome -----
+from bot.player.engines import browser_engine as be  # noqa: E402
+with mock.patch.dict(os.environ, {"PATH": scratch}), \
+        mock.patch.dict(os.environ, {}, clear=False):
+    os.environ.pop("SONA_CHROME", None)
+    check("without Google Chrome the sites aren't offered", not be.BrowserEngine.is_supported())
+    try:
+        be.BrowserEngine(os.path.join(scratch, "browser")).initialize()
+        said = ""
+    except errors.EngineUnavailableError as e:
+        said = str(e)
+    check("and the reason says to install Chrome from Sona Manager",
+          "Sona Manager" in said and "Google Chrome" in said)
+    fake_chrome = os.path.join(scratch, "google-chrome-stable")
+    with open(fake_chrome, "w") as f:
+        f.write("#!/bin/sh\n")
+    os.chmod(fake_chrome, 0o755)
+    check("with Google Chrome installed they are", be.BrowserEngine.is_supported()
+          and be.sona_chrome() == fake_chrome)
+
+from bot.services import browser_service as bs  # noqa: E402
+check("Apple Music in the bot keeps no way to hand its sign-in to a downloader",
+      not hasattr(bs.AppleMusicService, "cookies") and not hasattr(be.BrowserEngine, "cookies"))
+am_help = bs.AppleMusicService.help_intro(types.SimpleNamespace(translator=translator))
+check("and its help says it plays but isn't downloaded",
+      "cannot be downloaded" in am_help and "dla" not in am_help)
+
 # ----- Media Center's control socket -----
 from bot.modules import local_control as lc  # noqa: E402
 from bot.TeamTalk.structs import Channel, ChannelType, Flags  # noqa: E402
@@ -276,10 +303,12 @@ check("and the bot sends that outlet's sound to the channel",
       cfg["sound_devices"]["input_device_name"] == f"{mc.TTBOT_SINK}.monitor")
 check("YouTube plays, with no browser sign-in",
       cfg["services"]["yt"]["enabled"] and not cfg["services"]["yt"]["browser_sign_in"])
-check("the services played in a browser are off until phase 3",
-      all(not cfg["services"][s]["enabled"] for s in ("nf", "dp", "am", "az", "pp", "hu", "tb")))
-check("YouTube, podcasts, Spotify and AudioVault are on",
-      all(cfg["services"][s]["enabled"] for s in ("yt", "ytm", "pc", "sp", "av")))
+check("every service is on: YouTube, podcasts, Spotify, AudioVault and the sites "
+      "played in Chrome", all(cfg["services"][s]["enabled"] for s in
+                              ("yt", "ytm", "pc", "sp", "av", "nf", "dp", "am", "az", "pp",
+                               "hu", "tb")))
+check("the page can connect every account that needs one",
+      [c for c, _n in mc.TTBOT_ACCOUNTS] == ["sp", "av", "nf", "dp", "am", "az", "pp", "hu"])
 check("Spotify's player gets the free port, and the bot's nickname",
       cfg["services"]["sp"]["api_port"] == 5002 and cfg["services"]["sp"]["device_name"] == "Sona Bot")
 portal = cfg["auth_portal"]

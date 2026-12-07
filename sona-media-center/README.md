@@ -93,17 +93,22 @@ Pandora, YouTube, Google or Apple.
   SONA_ITUNES_URL points the search elsewhere, and SONA_APPLE_WEB_URL
   the web player.
 - TeamTalk Bot: a TeamTalk bot, made from StreamerBot (by kcrpine), that
-  plays YouTube, YouTube Music, podcasts, Spotify (Premium), AudioVault and
+  plays YouTube, YouTube Music, podcasts, Spotify (Premium), AudioVault,
+  Apple Music, Amazon Music, Netflix, Disney+, Paramount+, Hulu, Tubi and
   web addresses into a TeamTalk channel,
   from this computer: no Docker, no server. Type the server, the bot's
   account and the channel, and press Start the bot. People in the channel
   control it with StreamerBot's text commands (h for help); the page
   controls it too: search YouTube and play a result in the channel, play
   an address, pause, skip, volume, and send any command. Its sound goes
-  only to the channel unless Hear the bot here too is checked. Connect
-  Spotify and Connect AudioVault open their sign-in pages in the web browser
-  (the bot's account portal listens on 127.0.0.1 only). The video services
-  come later. It
+  only to the channel unless Hear the bot here too is checked. Connect this
+  account opens a service's sign-in page in the web browser (the bot's
+  account portal listens on 127.0.0.1 only). The video and music sites play
+  in Google Chrome (install it in Sona Manager), driven by Playwright, on a
+  private Xvfb display nobody sees, with Chrome's sandbox kept on; without
+  Chrome they say how to get it. Nothing copy protected can be downloaded.
+  Rebroadcasting those sites to a channel is likely against their terms;
+  that is the bot owner's decision. It
   needs BearWare's TeamTalk SDK (a 30-day trial unless a licence is
   entered), which each computer fetches from bearware.dk.
 - Convert Music: change your own music files (FLAC, MP3, M4A, WAV and so

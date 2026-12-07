@@ -337,18 +337,24 @@ Apple Music:
 
 TeamTalk Bot:
   A TeamTalk bot (made from StreamerBot) that plays YouTube, YouTube
-  Music, podcasts, Spotify, AudioVault and web addresses into a TeamTalk
-  channel, running on this computer. Open Bot settings, type the server's address and ports, the
+  Music, podcasts, Spotify, AudioVault, Apple Music, Amazon Music,
+  Netflix, Disney Plus, Paramount Plus, Hulu, Tubi and web addresses into
+  a TeamTalk channel, running on this computer. The video and music sites
+  play in Google Chrome, on a display of the bot's own that you never
+  see; install Google Chrome in Sona Manager (Programs, Web browsers) to
+  use them. Films play with audio description where the site has it. Open Bot settings, type the server's address and ports, the
   user name and password the bot logs in with, its nickname, the channel,
   and the user names of the bot's admins, then press Start the bot. You
   are told when it is in the channel. People in the channel control it
   with text commands (h lists them); so can you, with Send the bot a
   command. Find on YouTube for the channel searches, and Enter on a
   result plays it in the channel; Add to the bot's queue plays it next.
-  Play an address in the channel plays any web address. Connect Spotify
-  (a Spotify Premium account) and Connect AudioVault open their sign-in
-  page in your web browser; Spotify's says a code, which is also said
-  here. Which accounts are connected lists them. Podcasts are searched
+  Play an address in the channel plays any web address. Choose an
+  account (Spotify, AudioVault, Netflix, Disney Plus, Apple Music, Amazon
+  Music, Paramount Plus or Hulu) and press Connect this account: its
+  sign-in page opens in your web browser; Spotify's says a code, which is
+  also said here. Choose what the bot plays from with the command sv (sv
+  nf is Netflix, sv am Apple Music). Which accounts are connected lists them. Podcasts are searched
   with the command pc and a few words. Pause or resume,
   Stop, Previous, Next, Quieter, Louder and What's playing control it.
   The bot's answers are listed, and said. Its sound goes only to the
@@ -6480,12 +6486,17 @@ TTBOT_FIELDS = [
     ("license_name", "SDK licence na_me (optional):", "", False),
     ("license_key", "SDK licence _key (optional):", "", True),
 ]
-# The bot's services that come in a later part of this work (the ones
-# played in a web browser): off for now.
-TTBOT_LATER = ("nf", "dp", "am", "az", "pp", "hu", "tb")
-# Podcasts, Spotify and AudioVault are on. Spotify and AudioVault are signed
-# in to on the bot's account portal, which listens on this computer only.
-TTBOT_ON = ("yt", "ytm", "pc", "sp", "av")
+# Every service is on. The video and music sites (Netflix, Disney+, Apple
+# Music and the rest) play in Google Chrome, on a display of the bot's own
+# that nobody sees; without Chrome installed (Sona Manager offers it) they
+# switch themselves off and say so. Accounts are signed in to on the bot's
+# account portal, which listens on this computer only.
+TTBOT_LATER = ()
+TTBOT_ON = ("yt", "ytm", "pc", "sp", "av", "nf", "dp", "am", "az", "pp", "hu", "tb")
+# The accounts the page can connect: (the bot's code for it, its name).
+TTBOT_ACCOUNTS = [("sp", "Spotify"), ("av", "AudioVault"), ("nf", "Netflix"),
+                  ("dp", "Disney Plus"), ("am", "Apple Music"), ("az", "Amazon Music"),
+                  ("pp", "Paramount Plus"), ("hu", "Hulu")]
 
 
 class TeamTalkBotError(Exception):
@@ -11919,8 +11930,10 @@ def run_gui():
             self.tb_wanted = None       # the YouTube search being made
             self.tb_connecting = None   # (when, name): a sign-in link asked for
             self.note(page, "A TeamTalk bot that plays YouTube, YouTube Music, podcasts, "
-                      "Spotify, AudioVault and web addresses into a TeamTalk channel, from "
-                      "this computer, with no "
+                      "Spotify, AudioVault, Apple Music, Amazon Music, Netflix, Disney Plus, "
+                      "Paramount Plus, Hulu, Tubi and web addresses into a TeamTalk channel "
+                      "(the video and music sites need Google Chrome, from Sona Manager), "
+                      "from this computer, with no "
                       "server of your own. It logs in with an account of its own; people in "
                       "the channel control it with text commands (h for help), and so can "
                       "you, from this page. Its sound goes only to the channel unless you "
@@ -11956,11 +11969,23 @@ def run_gui():
             run = self.buttons(page, [("Start the bot", self.ttbot_start),
                                       ("Stop the bot", self.ttbot_stop),
                                       ("Save settings", self.ttbot_save)])
+            box = Gtk.Box(spacing=6)
+            lab = Gtk.Label(label="Account:")
+            self.tb_account = Gtk.ComboBoxText()
+            for code, name in TTBOT_ACCOUNTS:
+                self.tb_account.append(code, name)
+            self.tb_account.set_active(0)
+            self.name_combo(self.tb_account, "Account")
+            lab.set_mnemonic_widget(self.tb_account)
+            box.pack_start(lab, False, False, 6)
+            box.pack_start(self.tb_account, True, True, 0)
+            page.pack_start(box, False, False, 0)
             accounts = self.buttons(page, [
-                ("Connect Spotify", lambda: self.ttbot_connect("sp", "Spotify")),
-                ("Connect AudioVault", lambda: self.ttbot_connect("av", "AudioVault")),
+                ("Connect this account", lambda: self.ttbot_connect(
+                    self.tb_account.get_active_id() or "sp",
+                    self.tb_account.get_active_text() or "Spotify")),
                 ("Which accounts are connected", lambda: self.ttbot_send("li"))])
-            run += accounts
+            run += [self.tb_account] + accounts
             self.tb_state = Gtk.Label(xalign=0, label="The bot isn't running.")
             self.tb_state.set_line_wrap(True)
             page.pack_start(self.tb_state, False, False, 2)
