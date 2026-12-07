@@ -10,6 +10,13 @@ says.
 December 6, 2026
 ----------------
 
+- Setting up a Windows audio game no longer gets stuck. Wine used to open
+  a window asking to download Mono in every new game's Windows folder,
+  and the game setup waited behind it for ten minutes and then gave up.
+  Sona now comes with Mono and Gecko, the parts Wine wanted to download,
+  in the versions your Wine needs, so a new game is set up in about a
+  minute with no question.
+
 - The TeamTalk Bot in Sona Media Center plays Apple Music, Amazon Music,
   Netflix, Disney Plus, Paramount Plus, Hulu and Tubi into the channel
   too, films with audio description where the site has it. These play in
