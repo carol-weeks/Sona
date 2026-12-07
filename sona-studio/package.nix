@@ -1,0 +1,118 @@
+# Sona Studio: a music program made for listening and the keyboard.
+#
+# Two parts:
+#   sona-studio-engine  the sound: Tracktion Engine on JUCE, in C++, with
+#                       no window. It hosts VST3 and LV2 instruments and
+#                       is told what to do in JSON lines.
+#   sona-studio         the window: Python and GTK 3, made for the screen
+#                       reader, like Sona Media Center.
+#
+# Tracktion Engine (GPL 3 or later) and JUCE (AGPL 3) are pinned by commit
+# below. Surge XT (GPL 3) comes with it and plays the loops; the drum kit is
+# Sona Studio's own, worked out from numbers when this is built. ffmpeg makes
+# the loop library ready (FLAC, loudness) once it is downloaded, and measures
+# the person's own loops (sonastudio/library.py).
+{ lib, stdenv, fetchFromGitHub, cmake, pkg-config, python3, gtk3
+, gobject-introspection, wrapGAppsHook3, speechd
+, alsa-lib, libjack2, freetype, fontconfig, libx11, libxext, libxinerama
+, libxrandr, libxcursor, libxcomposite, libxi, libGL, ladspa-sdk, surge-xt, ffmpeg-headless }:
+
+let
+  # Tracktion Engine, the "develop" branch on December 5, 2026. Its own
+  # copy of JUCE is a git submodule, so JUCE is fetched on its own at the
+  # commit that submodule names.
+  tracktion = fetchFromGitHub {
+    owner = "Tracktion";
+    repo = "tracktion_engine";
+    rev = "a0d03c5d7f2c6c24c7c25f6e8ead39e7cccf2d99";
+    hash = "sha256-LVitmW7Np6BRLUh15PWksnCuNDMWiQzbivIBr4EH/7Q=";
+  };
+  juce = fetchFromGitHub {
+    owner = "juce-framework";
+    repo = "JUCE";
+    rev = "7ff644f65d7daa1428c34b9738ebb5c449dc9172";
+    hash = "sha256-Dngi5SvvOv44GpbVEeTOkTW9NL0TgxX51Fi1s0U1CE8=";
+  };
+
+  engine = stdenv.mkDerivation {
+    pname = "sona-studio-engine";
+    version = "0.1";
+    src = ./engine;
+
+    nativeBuildInputs = [ cmake pkg-config ];
+    buildInputs = [
+      alsa-lib libjack2 freetype fontconfig libx11 libxext libxinerama
+      libxrandr libxcursor libxcomposite libxi libGL ladspa-sdk
+    ];
+
+    cmakeFlags = [
+      "-DJUCE_DIR=${juce}"
+      "-DTRACKTION_DIR=${tracktion}"
+      "-DCMAKE_BUILD_TYPE=Release"
+    ];
+
+    # JUCE opens these itself while running (dlopen), so they must be
+    # findable: the sound system, and X for plugins that insist on it.
+    postFixup = ''
+      patchelf --add-rpath ${lib.makeLibraryPath [ alsa-lib libx11 libxext libxinerama libxrandr libxcursor freetype fontconfig ]} \
+        $out/bin/sona-studio-engine
+    '';
+
+    meta = {
+      description = "Sona Studio's sound engine (Tracktion Engine), driven by JSON lines";
+      license = lib.licenses.agpl3Plus;
+      platforms = lib.platforms.linux;
+      mainProgram = "sona-studio-engine";
+    };
+  };
+
+  python = python3.withPackages (ps: [ ps.pygobject3 ]);
+in
+stdenv.mkDerivation {
+  pname = "sona-studio";
+  version = "0.1";
+  src = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.unions [ ./sona-studio ./sonastudio ./sona-studio.desktop ./README.md ];
+  };
+
+  nativeBuildInputs = [ gobject-introspection wrapGAppsHook3 ];
+  buildInputs = [ gtk3 python ];
+  dontWrapGApps = true;
+
+  installPhase = ''
+    runHook preInstall
+    install -Dm755 sona-studio $out/bin/sona-studio
+    substituteInPlace $out/bin/sona-studio \
+      --replace-fail "#!/usr/bin/env python3" "#!${python}/bin/python3"
+    mkdir -p $out/share/sona-studio
+    cp -r sonastudio $out/share/sona-studio/
+    rm -rf $out/share/sona-studio/sonastudio/__pycache__
+    # The drum kit is worked out from numbers, once, here (sonastudio/drums.py).
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$out/share/sona-studio ${python}/bin/python3 -m sonastudio.drums \
+      $out/share/sona-studio/drums
+    install -Dm644 sona-studio.desktop $out/share/applications/sona-studio.desktop
+    install -Dm644 README.md $out/share/doc/sona-studio/README.md
+    ln -s ${engine}/bin/sona-studio-engine $out/bin/sona-studio-engine
+    runHook postInstall
+  '';
+
+  postFixup = ''
+    wrapProgram $out/bin/sona-studio "''${gappsWrapperArgs[@]}" \
+      --set-default SONA_STUDIO_ENGINE ${engine}/bin/sona-studio-engine \
+      --prefix SONA_STUDIO_PLUGIN_PATH : ${surge-xt} \
+      --set-default SONA_STUDIO_SURGE_PATCHES ${surge-xt}/share/surge-xt/patches_factory \
+      --set-default SONA_STUDIO_DRUMS $out/share/sona-studio/drums \
+      --suffix PATH : ${lib.makeBinPath [ speechd ffmpeg-headless ]}
+  '';
+
+  passthru = { inherit engine tracktion juce surge-xt ffmpeg-headless; };
+
+  meta = {
+    description = "Make songs from loops by ear and with the keyboard (an early first version)";
+    homepage = "https://github.com/chasecichorz/Sona/tree/main/sona-studio";
+    mainProgram = "sona-studio";
+    license = lib.licenses.agpl3Plus;
+    platforms = lib.platforms.linux;
+  };
+}

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AudioVault
+Comment=Browse and download audio-described movies and TV
+Exec=audiovault-desktop
+Icon=audio-x-generic
+Terminal=false
+Categories=AudioVideo;Audio;

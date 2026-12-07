@@ -9,7 +9,7 @@ version 3 (LICENSE in this folder).
 - lifepulse-atlas: LifePulse Atlas, a life simulation game (Games).
 - storyshelf: Story Shelf, to write, read aloud and publish stories,
   poems and novels (Office).
-- purple-place: Purple Place, three games in one window (Games).
+- purple-desserts: Purple Desserts, three games in one window (Games).
 
 Each folder holds Carol's program, her README.md, and two files Sona
 added: package.nix (how Sona builds it) and a .desktop file (its Main
@@ -23,7 +23,7 @@ Sona's screen reader is Linda, not Orca, and Linda does not read a label
 whose text changes. So the changes are mostly about being heard. Every
 change in the code has a comment starting with "Sona:". The first
 commit of these folders is exactly what Carol sent (apart from the
-renames in Purple Place), so "git diff" against it shows every change.
+renames in Purple Desserts), so "git diff" against it shows every change.
 
 All three:
 - What the status line says is also sent to the screen reader as an
@@ -72,11 +72,12 @@ Story Shelf:
   Before, several buttons shared a letter, so Alt+letter only moved
   between them.
 
-Purple Place:
+Purple Desserts:
 - The three games are renamed: Memory Match, Dress Up Shop and Cupcake
   Corner. Their old names are those of Microsoft's games in Windows
   Vista's Purble Place, and Sona must not use them. The games play
-  exactly as Carol made them, and the hub keeps its name. Carol is free
+  exactly as Carol made them. The hub, once Purple Place, now has the
+  new name Carol gave it, Purple Desserts. Carol is free
   to publish her original version herself.
 - On the menu, 1, 2, 3 and Q work without Alt, as the menu says.
 - The menu's first line is said once the window is up (said at once,

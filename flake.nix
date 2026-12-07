@@ -524,8 +524,12 @@
           postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
           station = pkgs.sona-station;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
+          audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
-          open-road-trucker = pkgs.callPackage "${open-road-trucker}/package.nix" { };
+          open-road-trucker =
+            if builtins.pathExists "${open-road-trucker}/package.nix"
+            then pkgs.callPackage "${open-road-trucker}/package.nix" { }
+            else import "${open-road-trucker}/default.nix" { inherit pkgs; };
           road-ready = pkgs.callPackage "${road-ready}/sona/package.nix" { };
           talking-maps = pkgs.callPackage ./talking-maps/package.nix { };
           # Sona's own parts that GitHub builds, signs and puts in the store
@@ -537,9 +541,11 @@
               system.config.sona.readyBuilt);
           sona-jukebox = pkgs.callPackage ./sona-jukebox/package.nix { };
           sona-kids = pkgs.callPackage ./sona-kids.nix { };
+          # Sona Studio, the music program (sona-studio/README.md).
+          sona-studio = pkgs.callPackage ./sona-studio/package.nix { };
           lifepulse-atlas = pkgs.callPackage ./carol/lifepulse-atlas/package.nix { };
           storyshelf = pkgs.callPackage ./carol/storyshelf/package.nix { };
-          purple-place = pkgs.callPackage ./carol/purple-place/package.nix { };
+          purple-desserts = pkgs.callPackage ./carol/purple-desserts/package.nix { };
           # Linda and OpenEVV, so GitHub can check new versions build.
           linda = linda.packages.x86_64-linux.default;
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
@@ -594,6 +600,15 @@
               # Bandcamp purchases in FLAC, against a stand-in for
               # bandcamp.com and for the web browser (checks/bandcamp-test.py).
               python3 ${./checks/bandcamp-test.py} ${self}
+              # Sona Studio's loops and songs: paste, delete, undo, saving,
+              # and every loop in every key (checks/studio-test.py; the
+              # part with the sound engine is the "studio" check).
+              python3 ${./checks/studio-test.py} --model ${self}
+              # The Claude Code Window, the Codex Window and the Antigravity
+              # Window: what Codex and Antigravity say, against a stand-in
+              # Codex app server and a stand-in agy (ACP), turned into what is
+              # shown, said and asked (checks/agent-windows-test.py).
+              python3 ${./checks/agent-windows-test.py} ${self}
               # Play an Address: only web addresses (checks/play-address-test.py).
               python3 ${./checks/play-address-test.py} ${self}
               # Apple Music search against a stand-in for Apple's search,
@@ -604,6 +619,45 @@
               # Firefox's remote control, against a stand-in Firefox
               # (checks/apple-web-test.py; needs Python's websockets).
               ${pkgs.python3.withPackages (ps: [ ps.websockets ])}/bin/python3 ${./checks/apple-web-test.py} ${self}
+              touch $out
+            '';
+          # Sona Studio with its real sound engine and Surge XT, and no sound
+          # card: songs made by pasting loops are rendered and each loop must
+          # start on its bar to the millisecond; every sound must be heard
+          # and not too loud; hearing a loop, playing, looping and stopping;
+          # the loop library made from a tiny made-up dataset, and recorded
+          # loops stretched to the song's tempo on the beat and moved to its
+          # key (checks/studio-test.py). Builds the engine, so it is not part of
+          # the quick checks GitHub runs on every pull request.
+          studio =
+            let studio = self.packages.x86_64-linux.sona-studio; in
+            pkgs.runCommand "sona-studio-check" { nativeBuildInputs = [ pkgs.python3 studio.passthru.ffmpeg-headless ]; } ''
+              export HOME=$TMPDIR
+              python3 ${./checks/studio-test.py} ${studio} ${studio.passthru.surge-xt}
+              touch $out
+            '';
+          # Sona's TeamTalk bot (the teamtalk-bot folder: StreamerBot, run by
+          # Media Center's TeamTalk Bot page): every file compiles, nothing
+          # copy protected can be downloaded, YouTube through yt-dlp, Media
+          # Center's control socket and the settings it writes
+          # (checks/teamtalk-bot-test.py). It needs BearWare's TeamTalk SDK,
+          # which isn't free software: this fetches it from bearware.dk, as a
+          # Sona computer does, and it goes nowhere else.
+          teamtalk-bot =
+            let
+              unfree = import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; };
+              sdk = unfree.callPackage ./teamtalk-sdk.nix { };
+              bot = unfree.callPackage ./teamtalk-bot/package.nix { teamtalk-sdk = sdk; };
+            in
+            unfree.runCommand "sona-teamtalk-bot-check" { } ''
+              export HOME=$TMPDIR
+              export LD_LIBRARY_PATH=${sdk}/lib
+              export SONA_LIBMPV=${unfree.mpv-unwrapped}/lib/libmpv.so
+              cp -r ${./teamtalk-bot} $TMPDIR/teamtalk-bot
+              chmod -R u+w $TMPDIR/teamtalk-bot
+              ${bot.passthru.python}/bin/python3 -m compileall -q $TMPDIR/teamtalk-bot > /dev/null
+              ${bot.passthru.python}/bin/python3 ${./checks/teamtalk-bot-test.py} \
+                ${bot}/share/sona-teamtalk-bot ${self}
               touch $out
             '';
           # The installer's hardware detection, tried on made-up computers:

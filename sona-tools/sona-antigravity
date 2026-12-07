@@ -1,0 +1,2145 @@
+#!/usr/bin/env python3
+"""Antigravity Window: Google's Antigravity in a window made for screen readers.
+
+    sona-antigravity             open the window, working in the folder used last
+    sona-antigravity FOLDER      open it working in that folder
+
+Antigravity is Google's AI helper for code (the agy program), used with a
+Google account. This window is made like the Claude Code Window
+(sona-claude) and the Codex Window (sona-codex), with the same keys, layout
+and speech: the conversation, a plain text you read with the arrow keys,
+and a box to type your message in. Each reply is read aloud when it is
+finished. What Antigravity asks along the way (permission to run a command
+or change files, a question) comes as a dialog with buttons. Antigravity's
+own things (its commands and skills such as /goal and /plan, reasoning
+effort, its agents, the terminal sandbox, more workspace folders, tool
+servers, plugins, attaching files and pictures, its release notes) each
+have a button or a line in Commands, and a key.
+
+It runs the real Antigravity, the same "agy" program as in the terminal,
+with your own sign-in, settings, rules and skills. It talks to it in the
+Agent Client Protocol (ACP), Antigravity's language for programs (agy acp:
+JSON-RPC, a line of JSON each way). Conversations are kept by Antigravity
+itself, so one started here can be carried on in the terminal (agy
+--conversation, or /resume) and the other way round. Tool servers and
+plugins are managed with "agy mcp" and "agy plugin", as in a terminal.
+
+The keys (F1 in the window reads them): the same as the Claude Code
+Window's and the Codex Window's, and Control+Shift with a letter for
+Antigravity's own buttons (F1 and the Commands list name each one); where
+the Codex Window has the same thing, the key is the same.
+
+Speech: as in the Claude Code Window. Antigravity is started with
+SONA_AGENT_SPEECH_OFF=1, so no speech hook of Sona's reads its replies a
+second time.
+
+Suggested follow-ups are off at first here: Antigravity keeps each
+request as a conversation of its own, so each would be one more in its
+list of conversations (the window leaves them out of Resume). "Suggest
+follow-ups" switches them on; they are made by a second, small request
+(agy -p, low effort) after each reply.
+
+Kept in ~/.config/sona: antigravity.json (the folder, model, reasoning
+effort, permission mode, agent, sandbox and workspace folders chosen in
+the window), antigravity-history.json (the messages you sent, for Up and
+Down; only you can read it) and antigravity-sessions.json (which
+conversations were started here).
+"""
+
+import base64
+import calendar
+import collections
+import difflib
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+# The common part of Sona's agent windows (sonaagent/__init__.py): beside
+# this program in sona-tools, and in lib/sona-agent where it is installed.
+_here = os.path.dirname(os.path.realpath(__file__))
+for _folder in (_here, os.path.join(_here, "..", "lib", "sona-agent")):
+    if os.path.isdir(os.path.join(_folder, "sonaagent")):
+        sys.path.insert(0, _folder)
+        break
+
+from sonaagent.agent import Agent, Backend  # noqa: E402
+from sonaagent.common import (  # noqa: E402
+    SUGGEST, clip, command_words, file_words, one_line, reap, short_path, started,
+    suggest_request, suggestions_in, wanted)
+from sonaagent import window as agent_window  # noqa: E402
+
+__all__ = ["main", "window", "load_settings", "AntigravityBackend", "AntigravityAgent",
+           "AcpServer", "tool_words", "permission_words", "mcp_servers", "plugins",
+           "SETTINGS", "HISTORY", "SESSIONS", "HELP", "ACTIONS"]
+
+TITLE = "Antigravity Window"
+CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME")
+                          or os.path.expanduser("~/.config"), "sona")
+SETTINGS = os.path.join(CONFIG_DIR, "antigravity.json")
+HISTORY = os.path.join(CONFIG_DIR, "antigravity-history.json")
+SESSIONS = os.path.join(CONFIG_DIR, "antigravity-sessions.json")
+
+# Antigravity's permission modes, in plain words. The first four are its
+# own (agy --mode, ACP session modes); Full access is agy's
+# --dangerously-skip-permissions, which needs it started again.
+# (key, short name, the line in the list.)
+MODES = [("default", "Ask first",
+          "Ask first: Antigravity asks before it changes files or runs commands, as your "
+          "permission settings say"),
+         ("accept-edits", "Accept edits",
+          "Accept edits: Antigravity changes files in the folder without asking, and asks "
+          "before commands"),
+         ("plan", "Plan",
+          "Plan: Antigravity plans carefully and shows you the plan before it does the task"),
+         ("auto", "Auto",
+          "Auto: Antigravity changes files and runs commands in its sandbox by itself, and "
+          "checks before anything outside it. Not every account has it yet"),
+         ("full", "Full access",
+          "Full access: Antigravity can do anything on this computer, and never asks")]
+
+MODELS = [("default", "Default: the model Antigravity is set to use")]
+EFFORT_NAMES = {"default": "Default", "minimal": "Minimal", "low": "Low", "medium": "Medium",
+                "high": "High", "xhigh": "Extra high", "max": "Maximum"}
+
+# A reply that is only Antigravity saying something went wrong starts so.
+TROUBLE = "⚠"
+# How long a program of agy's that only lists or changes something may take.
+LIMIT = 30
+# How long agy may take to open an earlier conversation.
+OPEN_LIMIT = 60
+
+
+# ---------- what Antigravity does, in words ----------
+
+def raw_command(raw):
+    """The command in a tool's input, if there is one."""
+    if not isinstance(raw, dict):
+        return None
+    for key in ("command", "CommandLine", "commandLine", "cmd"):
+        value = raw.get(key)
+        if isinstance(value, list) and value:
+            value = " ".join(str(v) for v in value)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def raw_path(raw, locations=None):
+    """The file a tool works on: from its locations, else its input."""
+    for loc in locations or []:
+        if isinstance(loc, dict) and isinstance(loc.get("path"), str) and loc["path"]:
+            return loc["path"]
+    if isinstance(raw, dict):
+        for key in ("path", "file_path", "filePath", "AbsolutePath", "TargetFile", "file"):
+            if isinstance(raw.get(key), str) and raw[key]:
+                return raw[key]
+    return None
+
+
+def lower_first(text):
+    text = str(text or "").strip()
+    return text[:1].lower() + text[1:] if text[:2] != text[:2].upper() else text
+
+
+def tool_words(tool):
+    """What Antigravity is doing (an ACP tool call), to follow
+    "Antigravity is ". None when it has nothing to say yet."""
+    kind = tool.get("kind") or "other"
+    raw = tool.get("rawInput")
+    title = str(tool.get("title") or "").strip()
+    path = raw_path(raw, tool.get("locations"))
+    if kind == "execute":
+        command = raw_command(raw) or title
+        return command_words({"command": command}) if command else "running a command"
+    if kind == "edit":
+        diffs = [c for c in tool.get("content") or [] if isinstance(c, dict)
+                 and c.get("type") == "diff"]
+        if diffs and diffs[0].get("oldText") is None and diffs[0].get("path"):
+            return "creating " + file_words(diffs[0]["path"])
+        if path:
+            return "editing " + file_words(path)
+    if kind == "delete" and path:
+        return "deleting " + file_words(path)
+    if kind == "move" and path:
+        return "moving " + file_words(path)
+    if kind == "read" and path:
+        return "reading " + file_words(path)
+    if kind == "fetch":
+        url = raw.get("url") or raw.get("Url") if isinstance(raw, dict) else None
+        return f"opening the web page {url}" if url else (
+            "looking on the web: " + one_line(title, 200) if title else "looking on the web")
+    if kind == "search":
+        first, _, rest = title.partition(" ")
+        if rest and first.lower() in ("search", "searching", "grep", "find"):
+            return "searching " + one_line(rest, 200)
+        return "searching: " + one_line(title, 200) if title else "searching"
+    if kind == "think":
+        return "thinking" + (": " + one_line(title, 200) if title else "")
+    if kind == "switch_mode":
+        return "asking to change its mode" + (": " + one_line(title, 200) if title else "")
+    if title:
+        return one_line(lower_first(title), 300)
+    return None
+
+
+def diff_text(diffs):
+    """ACP diffs ({path, oldText, newText}) as one unified diff."""
+    out = []
+    for d in diffs:
+        path = str(d.get("path") or "")
+        old = d.get("oldText")
+        new = d.get("newText") or ""
+        out.extend(difflib.unified_diff(
+            (old or "").splitlines(keepends=True), str(new).splitlines(keepends=True),
+            "/dev/null" if old is None else f"a/{path}", f"b/{path}"))
+        if out and not out[-1].endswith("\n"):
+            out[-1] += "\n"
+    return "".join(out)
+
+
+def permission_words(tool):
+    """A permission request of Antigravity's in words: (what it wants,
+    the details, the command if it is one)."""
+    kind = tool.get("kind") or "other"
+    raw = tool.get("rawInput")
+    title = str(tool.get("title") or "").strip()
+    lines = []
+    command = None
+    if kind == "execute":
+        command = raw_command(raw) or title or None
+        head = ("Antigravity wants to " + wanted(command_words({"command": command})) + "."
+                if command else "Antigravity wants to run a command.")
+        if command:
+            lines.append("Command: " + clip(command, 4000))
+        if isinstance(raw, dict):
+            folder = raw.get("cwd") or raw.get("Cwd") or raw.get("directory")
+            if isinstance(folder, str) and folder:
+                lines.append("In the folder: " + short_path(folder))
+    else:
+        words = tool_words(tool)
+        if words and kind in ("edit", "delete", "move", "read", "fetch"):
+            head = "Antigravity wants to " + wanted(
+                words.replace("creating", "create", 1).replace("editing", "edit", 1)
+                .replace("reading", "read", 1).replace("opening", "open", 1)
+                .replace("looking", "look", 1)) + "."
+        elif title:
+            head = "Antigravity wants to: " + one_line(title, 300) + "."
+        else:
+            head = "Antigravity asks for permission."
+        diffs = [c for c in tool.get("content") or [] if isinstance(c, dict)
+                 and c.get("type") == "diff"]
+        for d in diffs[:8]:
+            lines.append("File: " + str(d.get("path", "")))
+            lines.append("The change:\n" + clip(diff_text([d]), 3000))
+        if not diffs and raw_path(raw, tool.get("locations")):
+            lines.append("File: " + raw_path(raw, tool.get("locations")))
+    for c in tool.get("content") or []:
+        if isinstance(c, dict) and c.get("type") == "content":
+            inner = c.get("content") if isinstance(c.get("content"), dict) else {}
+            if inner.get("type") == "text" and str(inner.get("text", "")).strip():
+                lines.append(clip(str(inner["text"]).strip(), 1500))
+    return head, "\n".join(lines), command
+
+
+def trouble_words(text):
+    """What went wrong, from Antigravity's own report of it: the message
+    meant for people, when there is one among the technical words."""
+    text = " ".join(str(text).split())
+    if text.startswith(TROUBLE):
+        text = text[1:].strip()
+    found = re.findall(r"[Mm]essage: (.+?)(?:, Status:|, Details:|\]|$)", text)
+    if found:
+        return found[-1].strip().rstrip(",")
+    return clip(text, 600)
+
+
+def iso_seconds(stamp):
+    """An ISO 8601 time (2026-12-07T19:38:08Z) in seconds since 1970."""
+    try:
+        return calendar.timegm(time.strptime(str(stamp)[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, TypeError):
+        return 0
+
+
+# ---------- the agy program ----------
+
+def agy_program():
+    return shutil.which("agy")
+
+
+def agy_env():
+    """Antigravity's surroundings: Sona's speech hooks for the terminal
+    keep quiet, as this window reads the replies itself."""
+    env = dict(os.environ, SONA_AGENT_SPEECH_OFF="1")
+    return env
+
+
+def run_agy(args, timeout=LIMIT, folder=None):
+    """Runs agy with args, for a list or a change: (worked, what it wrote)."""
+    program = agy_program()
+    if not program:
+        return False, "Antigravity is not installed on this computer: there is no program " \
+                      "called agy."
+    try:
+        proc = subprocess.Popen([program, *args], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=agy_env(), cwd=folder or os.path.expanduser("~"),
+                                start_new_session=True)
+    except OSError as e:
+        return False, f"agy could not be started: {e.strerror or e}."
+    started(proc)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            pass
+        reap(proc, 2)
+        return False, f"agy did not finish within {timeout} seconds."
+    return proc.returncode == 0, out.decode("utf-8", errors="replace").strip()
+
+
+def mcp_servers(listing):
+    """The tool servers in "agy mcp list": [(name, kind, on, command or
+    address)]."""
+    out = []
+    for line in listing.splitlines():
+        words = line.split(None, 3)
+        if len(words) < 3 or words[:3] == ["NAME", "TYPE", "STATUS"]:
+            continue
+        if words[2] not in ("enabled", "disabled"):
+            continue
+        out.append((words[0], words[1], words[2] == "enabled",
+                    words[3] if len(words) > 3 else ""))
+    return out
+
+
+def plugins(listing):
+    """The plugins in "agy plugin list --json": [(name, on, source)]."""
+    try:
+        data = json.loads(listing[listing.find("["):] if "[" in listing else "[]")
+    except ValueError:
+        return []
+    return [(str(p["name"]), p.get("enabled") is not False, str(p.get("source") or ""))
+            for p in data if isinstance(p, dict) and p.get("name")]
+
+
+def agents_in(listing):
+    """The agents in "agy agents": [(name, what it is)]."""
+    out = []
+    for line in listing.splitlines():
+        line = line.strip().lstrip("-*• ").strip()
+        if not line or line.endswith(":") or line.lower().startswith(("no ", "available")):
+            continue
+        for sep in (" - ", ": ", "  "):
+            if sep in line:
+                name, what = line.split(sep, 1)
+                break
+        else:
+            name, what = line, ""
+        name = name.strip().strip("`")
+        if name and " " not in name:
+            out.append((name, what.strip()))
+    return out
+
+
+def sign_in_state():
+    """True when Antigravity is signed in, False when not, None when it
+    can't say. Asked in ACP itself: a list of conversations needs a
+    sign-in."""
+    program = agy_program()
+    if not program:
+        return None
+    hello = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+        "protocolVersion": 1, "clientCapabilities": {},
+        "clientInfo": {"name": "sona_antigravity_window", "title": TITLE, "version": "1"}}}
+    steps = [{"jsonrpc": "2.0", "id": 1, "method": "session/list", "params": {}}]
+    if os.environ.get("GEMINI_API_KEY"):
+        steps.insert(0, {"jsonrpc": "2.0", "id": 2, "method": "authenticate",
+                         "params": {"methodId": "gemini-api-key"}})
+    try:
+        proc = subprocess.Popen([program, "acp"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=agy_env(), cwd=os.path.expanduser("~"),
+                                start_new_session=True)
+    except OSError:
+        return None
+    started(proc)
+    state = [None]
+
+    def read():
+        for raw in proc.stdout:
+            try:
+                m = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(m, dict):
+                continue
+            if m.get("id") in (0, 2) and steps:
+                try:
+                    proc.stdin.write(json.dumps(steps.pop(0)).encode() + b"\n")
+                    proc.stdin.flush()
+                except OSError:
+                    return
+            elif m.get("id") == 1:
+                error = m.get("error") if isinstance(m.get("error"), dict) else None
+                if error is None:
+                    state[0] = True
+                elif "authentic" in str(error.get("message", "")).lower() \
+                        or "sign in" in str(error.get("message", "")).lower():
+                    state[0] = False
+                return
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    try:
+        proc.stdin.write(json.dumps(hello).encode() + b"\n")
+        proc.stdin.flush()
+    except OSError:
+        pass
+    reader.join(25)
+    try:
+        proc.stdin.close()
+    except OSError:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    reap(proc, 3)
+    return state[0]
+
+
+class AcpServer:
+    """One running "agy acp". Requests go in on its standard input, a line
+    of JSON-RPC each; answers, notifications and its own requests come out
+    on its standard output.
+
+    post(function, ...) must run the function in the window's own thread:
+    the lines are read in another one."""
+
+    def __init__(self, post, on_message, on_exit):
+        self.post, self.on_message, self.on_exit = post, on_message, on_exit
+        self.proc = None
+        self.count = 0
+        self.answers = {}           # our requests not yet answered: number -> function
+        self.ready = False          # it has answered "initialize"
+        self.backlog = []           # what waits for that
+        self.errors = collections.deque(maxlen=30)
+        self.closing = False
+        self.hello = {}             # its answer to initialize
+
+    def start(self, folder, flags=()):
+        """Starts it. Returns None, or what went wrong in words."""
+        program = agy_program()
+        if not program:
+            return "Antigravity is not installed on this computer: there is no program called agy."
+        try:
+            # A session of its own, so that stopping it also stops the
+            # commands it started, and nothing else.
+            self.proc = subprocess.Popen([program, "acp", *flags], cwd=folder,
+                                         env=agy_env(), stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                         start_new_session=True)
+        except OSError as e:
+            return f"Antigravity could not be started in {short_path(folder)}: {e.strerror or e}."
+        started(self.proc)
+        threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
+        threading.Thread(target=self.read_errors, args=(self.proc,), daemon=True).start()
+        self.count += 1
+        self.answers[self.count] = self.hello_answer
+        self.write({"jsonrpc": "2.0", "id": self.count, "method": "initialize", "params": {
+            "protocolVersion": 1,
+            "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
+                                   "terminal": False, "auth": {"terminal": True},
+                                   "elicitation": {"form": {}}},
+            "clientInfo": {"name": "sona_antigravity_window", "title": TITLE,
+                           "version": "1"}}}, now=True)
+        return None
+
+    def hello_answer(self, result, error):
+        self.hello = result
+        self.ready = True
+        backlog, self.backlog = self.backlog, []
+        for message in backlog:
+            self.write(message, now=True)
+
+    def read(self, proc):
+        for raw in proc.stdout:
+            if not raw.lstrip().startswith(b"{"):
+                continue
+            try:
+                message = json.loads(raw.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
+            if isinstance(message, dict):
+                self.post(self.take, proc, message)
+        code = proc.wait()
+        self.post(self.on_exit, self, code)
+
+    def read_errors(self, proc):
+        for raw in proc.stderr:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if line:
+                self.errors.append(line)
+
+    def take(self, proc, m):
+        if proc is not self.proc:
+            return
+        if "method" in m and "id" in m:
+            self.on_message(self, "request", m)
+        elif "method" in m:
+            self.on_message(self, "notify", m)
+        elif "id" in m:
+            answer = self.answers.pop(m["id"], None)
+            if answer is not None:
+                error = m.get("error")
+                if error is not None and not isinstance(error, dict):
+                    error = {"message": str(error)}
+                answer(m.get("result") if isinstance(m.get("result"), dict) else {}, error)
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def write(self, message, now=False):
+        if not now and not self.ready:
+            self.backlog.append(message)
+            return True
+        try:
+            self.proc.stdin.write(json.dumps(message).encode() + b"\n")
+            self.proc.stdin.flush()
+            return True
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def request(self, method, params, answer=None):
+        """Asks agy. answer(result, error) comes in the window's thread;
+        error is None, or a dict with its message. Returns the request's
+        number, or None if it could not be sent."""
+        self.count += 1
+        number = self.count
+        if answer is not None:
+            self.answers[number] = answer
+        if not self.write({"jsonrpc": "2.0", "id": number, "method": method,
+                           "params": params}):
+            self.answers.pop(number, None)
+            return None
+        return number
+
+    def notify(self, method, params):
+        return self.write({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def respond(self, number, result):
+        return self.write({"jsonrpc": "2.0", "id": number, "result": result})
+
+    def fail(self, number, why):
+        return self.write({"jsonrpc": "2.0", "id": number,
+                           "error": {"code": -32601, "message": why}})
+
+    def stop(self):
+        """Ends it, and the commands it started. Only this program's own
+        process group is signalled, by its number."""
+        self.closing = True
+        proc = self.proc
+        if proc is None:
+            return
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                pass
+            threading.Thread(target=reap, args=(proc,), daemon=True).start()
+
+
+def suggestions_for(prompt, reply, holder):
+    """Asks Antigravity for follow-ups (see SUGGEST), apart from the
+    conversation: agy -p, low effort, in a scratch folder, not read aloud.
+    holder[0] is the running program, so the window can stop it."""
+    program = agy_program()
+    if not program:
+        return []
+    try:
+        proc = subprocess.Popen(
+            [program, "-p", SUGGEST + "\n\n" + suggest_request(prompt, reply),
+             "--output-format", "json", "--effort", "low", "--disable-slash-commands",
+             "--print-timeout", "60s"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=agy_env(), cwd=tempfile.gettempdir(), start_new_session=True)
+        started(proc)
+        holder[0] = proc
+        out, _ = proc.communicate(timeout=75)
+    except subprocess.TimeoutExpired:
+        reap(proc, 0)
+        return []
+    except OSError:
+        return []
+    text = out.decode("utf-8", errors="replace")
+    try:
+        data = json.loads(text[text.find("{"):]) if "{" in text else {}
+    except ValueError:
+        data = {}
+    return suggestions_in(str(data.get("response") or "")) if isinstance(data, dict) else []
+
+
+def is_suggestion(title):
+    return str(title or "").startswith(SUGGEST[:40])
+
+
+# ---------- the window ----------
+
+class AntigravityBackend(Backend):
+    """Antigravity for the window (sonaagent.agent.Backend): one "agy acp",
+    kept while the window is open (it is started again when it ends, or
+    when a setting that is one of its flags changes), and one of its
+    conversations ("sessions") at a time in it."""
+
+    def __init__(self, ui):
+        self.ui = ui
+        self.server = None
+        self.flags = None           # the flags the running server was started with
+        self.session = None         # the conversation, once agy has said its number
+        self.attached = False       # a conversation is started or being started
+        self.turn = None            # the number of the prompt being worked on
+        self.mine = False           # ... sent from this window
+        self.unsent = []            # messages that wait for the conversation to start
+        self.tools = {}             # what Antigravity does in this piece of work
+        self.stream = ""            # the reply being written
+        self.problem = None
+        self.stop_wanted = False
+        self.attachments = []       # files and pictures for the next message
+        self.options = {}           # its settings (ACP config options), by id
+        self.commands = []          # its commands and skills: (name, what, hint)
+        self.diffs = []             # the files it changed in its last piece of work
+        self.usage = None
+        self.plan = []
+        self.title = ""
+        self.meta = {}              # what it said about the account, if anything
+        self.restart = False        # start agy afresh (a flag changed, or it was signed out)
+        self.replay = None          # an earlier conversation being read
+        self.loaded = None          # ... and opened by that
+        self.asking = {}            # our open dialogs for its requests: number -> True
+        self.authenticating = None
+        self.early = []             # what agy said of a conversation before saying its number
+        self.setting_up = False     # what was chosen is being set in a new conversation
+        self.opening = None
+
+    # ----- what the window asks -----
+    def wanted_flags(self):
+        s = self.ui.settings
+        flags = []
+        if s.get("sandbox"):
+            flags.append("--sandbox")
+        if s.get("agent"):
+            flags += ["--agent", s["agent"]]
+        if s.get("mode") == "full":
+            flags.append("--dangerously-skip-permissions")
+        return flags
+
+    def ensure_server(self, folder=None):
+        """The ACP server, started if it is not running (or if its flags
+        are no longer the ones chosen). None if it can't start."""
+        flags = self.wanted_flags()
+        if self.server is not None and self.server.alive() and not self.restart \
+                and flags == self.flags:
+            return self.server
+        if self.server is not None:
+            self.server.stop()
+        self.restart = False
+        self.server = AcpServer(self.ui.post, self.on_message, self.on_exit)
+        self.flags = flags
+        if self.server.start(folder or self.ui.folder, flags):
+            self.server = None
+            return None
+        if os.environ.get("GEMINI_API_KEY"):
+            # Set up for a Gemini API key, as Antigravity's documents say:
+            # it is used here too.
+            self.server.request("authenticate", {"methodId": "gemini-api-key"})
+        return self.server
+
+    def live_server(self):
+        """The ACP server as it is, if it runs (for signing in: it need
+        not be started afresh for that); else a new one."""
+        if self.server is not None and self.server.alive():
+            return self.server
+        return self.ensure_server()
+
+    def start(self, folder, resume=None):
+        ui = self.ui
+        if self.server is None or not self.server.alive() or self.restart \
+                or self.wanted_flags() != self.flags:
+            program = agy_program()
+            if not program:
+                return ("Antigravity is not installed on this computer: there is no program "
+                        "called agy.")
+            if self.ensure_server(folder) is None:
+                return f"Antigravity could not be started in {short_path(folder)}."
+        self.folder = folder
+        self.session, self.attached, self.turn, self.mine = None, True, None, False
+        self.unsent, self.tools, self.stream, self.problem = [], {}, "", None
+        self.diffs, self.usage, self.plan, self.title = [], None, [], ""
+        self.early, self.setting_up = [], False
+        self.opening = object()     # this start, for deadline()
+        server = self.server
+        params = {"cwd": folder, "mcpServers": [],
+                  "additionalDirectories": [d for d in ui.settings.get("dirs") or []
+                                            if os.path.isdir(d)]}
+        if resume and self.loaded == resume:
+            # Opened already, when what was said in it was read (Resume).
+            self.loaded = None
+            self.on_session(server, {}, None, resume, opened=True)
+        elif resume:
+            server.request("session/resume", {"sessionId": resume, **params},
+                           lambda r, e: self.on_session(server, r, e, resume))
+            self.deadline(server, resume)
+        else:
+            server.request("session/new", params, lambda r, e: self.on_session(server, r, e))
+        return None
+
+    def deadline(self, server, resume):
+        """If agy has not opened the conversation after OPEN_LIMIT seconds,
+        the window starts a new one, as when one is not found (and the
+        message is not lost: Alt+Up)."""
+        opening = self.opening
+
+        def check():
+            if server is self.server and self.attached and self.session is None \
+                    and self.opening is opening:
+                self.attached = False
+                self.unsent = []
+                self.ui.exited(0, "Antigravity did not open it in time", True)
+        timer = threading.Timer(OPEN_LIMIT, lambda: self.ui.post(check))
+        timer.daemon = True
+        timer.start()
+
+    def on_session(self, server, result, error, resume=None, opened=False):
+        if server is not self.server or not self.attached:
+            return
+        if error and resume and not opened and "load" in str(error.get("message", "")):
+            # agy says to load it instead (it is not in its memory).
+            server.request("session/load", {
+                "sessionId": resume, "cwd": self.folder, "mcpServers": [],
+                "additionalDirectories": [d for d in self.ui.settings.get("dirs") or []
+                                          if os.path.isdir(d)]},
+                lambda r, e: self.on_session(server, r, e, resume, opened=True))
+            self.replay = {"id": resume, "said": [], "done": None, "quiet": True}
+            return
+        session = resume if (resume and not error) else result.get("sessionId")
+        if error or not isinstance(session, str):
+            why = (error or {}).get("message") or "it did not say why"
+            self.attached = False
+            unsent, self.unsent = self.unsent, []
+            if self.signed_out(error or {}):
+                self.restart = True
+                if unsent:
+                    self.ui.turn_done(why, signed_out=True)
+                else:
+                    self.ui.sign_in_known(False)
+            elif resume:
+                # As when Claude Code can't find one: the window starts
+                # afresh, and the message is not lost (Alt+Up).
+                self.ui.exited(0, why, True)
+            elif unsent:
+                self.ui.turn_done(f"Antigravity could not start a conversation: {why}")
+            else:
+                self.ui.note(f"Antigravity could not start a conversation: {why}.")
+            return
+        if self.replay and self.replay.get("quiet"):
+            self.replay = None
+        if isinstance(result.get("configOptions"), list):
+            self.take_options(result["configOptions"])
+        if isinstance(result.get("_meta"), dict):
+            self.meta = result["_meta"]
+        self.session = session
+        self.setting_up = True
+        self.ui.session_started(session)
+        # What it said of this conversation before it said its number.
+        early, self.early = self.early, []
+        for m in early:
+            if (m.get("params") or {}).get("sessionId") == session:
+                self.on_message(server, "notify", m)
+        if self.ui.signed_in is False:
+            # It answers, so it is signed in after all (a Gemini API key,
+            # say): the Sign in button goes, quietly.
+            self.ui.signed_in = True
+            if getattr(self.ui, "sign_in_button", None) is not None:
+                self.ui.sign_in_button.hide()
+        # What was chosen in the window, then the messages that waited.
+        steps = []
+        mode = self.ui.settings["mode"]
+        if mode not in ("default", "full"):
+            steps.append(("session/set_mode", {"sessionId": session, "modeId": mode}, "mode"))
+        if self.ui.settings["model"] != "default":
+            steps.append(("session/set_config_option", {
+                "sessionId": session, "configId": "model",
+                "value": self.ui.settings["model"]}, "model"))
+        if self.ui.settings.get("effort", "default") != "default":
+            steps.append(("session/set_config_option", {
+                "sessionId": session, "configId": "thought_level",
+                "value": self.ui.settings["effort"]}, "effort"))
+        self.setup(server, steps)
+
+    def setup(self, server, steps):
+        """The settings one after another (agy may take requests in any
+        order), then the messages that waited."""
+        if server is not self.server or not self.attached:
+            return
+        if not steps:
+            self.setting_up = False
+            unsent, self.unsent = self.unsent, []
+            if not unsent and (self.restart or self.wanted_flags() != self.flags):
+                # A flag was changed while agy was starting: again, with it.
+                self.restart_soon()
+                return
+            for text, attachments in unsent:
+                self.begin_turn(text, attachments)
+            if self.stop_wanted and not self.turn:
+                self.stop_wanted = False
+            return
+        method, params, kind = steps[0]
+
+        def done(result, error):
+            if error:
+                why = str(error.get("message") or "it did not say why")
+                if kind == "mode":
+                    self.ui.mode_changed("default")
+                    self.ui.note(f"Antigravity did not take the permission mode "
+                                 f"{agent_window.names(MODES).get(params['modeId'])}: {why}. "
+                                 "It asks first in this conversation.", speak=False)
+                else:
+                    self.ui.note(f"Antigravity did not take the {kind} chosen: {why}.",
+                                 speak=False)
+            elif isinstance(result.get("configOptions"), list):
+                self.take_options(result["configOptions"])
+            self.setup(server, steps[1:])
+        server.request(method, params, done)
+
+    def take_options(self, options):
+        """Antigravity's settings (ACP config options): its models and the
+        reasoning efforts of the model in use."""
+        self.options = {o["id"]: o for o in options if isinstance(o, dict) and o.get("id")}
+        model = self.options.get("model")
+        if model and isinstance(model.get("options"), list):
+            self.ui.models = list(MODELS) + [
+                (str(o.get("value")), str(o.get("name") or o.get("value"))
+                 + (f": {o['description']}" if o.get("description") else ""))
+                for o in self.flat(model["options"])]
+        self.ui.relabel()
+
+    def flat(self, options):
+        out = []
+        for o in options:
+            if isinstance(o, dict) and isinstance(o.get("options"), list):
+                out.extend(self.flat(o["options"]))      # a group
+            elif isinstance(o, dict) and "value" in o:
+                out.append(o)
+        return out
+
+    def efforts(self):
+        level = self.options.get("thought_level")
+        if level and isinstance(level.get("options"), list):
+            return [(str(o["value"]), str(o.get("name") or o["value"]))
+                    for o in self.flat(level["options"])]
+        return []
+
+    def running(self):
+        return self.attached and self.server is not None and self.server.alive()
+
+    def token(self):
+        return self.server
+
+    def send(self, text):
+        self.problem = None
+        attachments, self.attachments = self.attachments, []
+        if attachments:
+            names = [a.get("name") or a.get("uri", "").rsplit("/", 1)[-1] for a in attachments]
+            self.ui.post(self.ui.note, "With it: " + "; ".join(names) + ".", False)
+        self.mine = True
+        if self.session is None or self.setting_up:
+            self.unsent.append((text, attachments))
+            return True
+        return self.begin_turn(text, attachments)
+
+    def begin_turn(self, text, attachments=()):
+        blocks = [{"type": "text", "text": text}]
+        for a in attachments:
+            # The name is for the window's own words; ACP's picture has none.
+            blocks.append({k: v for k, v in a.items()
+                           if k != "path" and not (k == "name" and a["type"] == "image")})
+        self.tools, self.diffs, self.plan, self.stream, self.problem = {}, [], [], "", None
+        server = self.server
+        number = server.request("session/prompt", {"sessionId": self.session, "prompt": blocks},
+                                lambda r, e: self.on_prompt_done(server, number, r, e))
+        self.turn = number
+        if number is None:
+            self.mine = False
+            return False
+        return True
+
+    def on_prompt_done(self, server, number, result, error):
+        if server is not self.server or number != self.turn:
+            return
+        self.turn = None
+        self.withdraw_all()
+        mine, self.mine = self.mine, False
+        reply, self.stream = self.stream, ""
+        if not mine:
+            return
+        stop = result.get("stopReason")
+        if reply.strip():
+            self.ui.finish_reply(reply, stop == "cancelled")
+        if error:
+            self.ui.turn_done(str(error.get("message") or "It did not say what."),
+                              signed_out=self.signed_out(error))
+            if self.signed_out(error):
+                self.restart = True
+        elif self.problem:
+            problem, self.problem = self.problem, None
+            self.ui.turn_done(problem, signed_out=self.signed_out({"message": problem}))
+        elif stop == "refusal":
+            self.ui.turn_done("Antigravity refused to do this.")
+        elif stop in ("max_tokens", "max_turn_requests"):
+            self.ui.turn_done("Antigravity stopped: it reached its limit for one message. "
+                              "Send \"go on\" to let it carry on.")
+        else:
+            self.ui.turn_done()
+
+    def signed_out(self, error):
+        words = str(error.get("message", "")).lower()
+        return error.get("code") == -32000 and "authentic" in words or \
+            "authentication required" in words or "please sign in" in words
+
+    def interrupt(self):
+        if self.turn is not None and self.session:
+            self.server.notify("session/cancel", {"sessionId": self.session})
+        elif self.unsent:
+            # Not sent yet: nothing to stop but the waiting.
+            self.unsent = []
+            self.mine = False
+            self.ui.turn_done()
+        else:
+            self.stop_wanted = True
+
+    def end(self):
+        """The conversation is let go. The ACP server is kept for the next
+        one, unless it is working: then it is ended, and what it started."""
+        if self.authenticating is not None and self.server is not None:
+            self.server.notify("$/cancel_request", {"requestId": self.authenticating})
+            self.authenticating = None
+        if self.server is not None and (self.turn is not None or self.unsent
+                                        or not self.server.alive()):
+            self.server.stop()
+            self.server = None
+        elif self.server is not None and self.session and self.session != self.loaded:
+            self.server.request("session/close", {"sessionId": self.session})
+        self.session, self.attached, self.turn, self.mine = None, False, None, False
+        self.unsent, self.stream, self.stop_wanted = [], "", False
+        self.asking, self.early, self.setting_up = {}, [], False
+
+    def change(self, kind, value):
+        """The model, reasoning effort and permission mode are changed in the
+        conversation; Full access, the sandbox and the agent are flags of
+        agy's, so it is started again with them, in the same conversation
+        (the agent only takes effect in a new one)."""
+        if kind == "mode" and (value == "full") != (self.ui.mode_now == "full"):
+            self.restart_soon()
+            return "done"
+        if kind in ("sandbox", "agent", "dirs"):
+            if kind == "agent":
+                self.restart = True     # it takes effect in the next new conversation
+            else:
+                self.restart_soon(process=kind == "sandbox")
+            return "done"
+        if not (self.running() and self.session):
+            return None
+        if kind == "mode":
+            method, params = "session/set_mode", {"sessionId": self.session, "modeId": value}
+        elif kind == "model":
+            if value == "default":
+                return "done"       # its own choice comes back with a new conversation
+            method, params = "session/set_config_option", {
+                "sessionId": self.session, "configId": "model", "value": value}
+        elif kind == "effort":
+            if value == "default":
+                return "done"
+            method, params = "session/set_config_option", {
+                "sessionId": self.session, "configId": "thought_level", "value": value}
+        else:
+            return "done"
+        server = self.server
+
+        def answered(result, error):
+            if server is not self.server:
+                return
+            if isinstance(result.get("configOptions"), list):
+                self.take_options(result["configOptions"])
+            self.ui.changed(kind, value, not error,
+                            (error or {}).get("message") if error else None)
+            if not error and kind == "model" and \
+                    self.ui.settings.get("effort", "default") in dict(self.efforts()):
+                server.request("session/set_config_option", {
+                    "sessionId": self.session, "configId": "thought_level",
+                    "value": self.ui.settings["effort"]},
+                    lambda r, e: isinstance(r.get("configOptions"), list)
+                    and self.take_options(r["configOptions"]))
+        server.request(method, params, answered)
+        return "asked"
+
+    def restart_soon(self, process=True):
+        """agy is started again with the flags chosen (or, without process,
+        only the conversation opened again), carrying on the conversation,
+        as soon as it is not working."""
+        if process:
+            self.restart = True
+        if self.running() and not self.ui.busy and self.session:
+            self.ui.post(self.ui.begin, self.session)
+
+    def request_id(self, request):
+        return request.get("id")
+
+    def withdraw_all(self):
+        for number in list(self.asking):
+            self.ui.withdraw(number)
+        self.asking = {}
+
+    # ----- earlier conversations -----
+    def list_conversations(self, done):
+        server = self.ensure_server()
+        if server is None:
+            done([])
+            return
+        out = []
+
+        def listed(result, error, pages=1):
+            for s in result.get("sessions") or []:
+                if not isinstance(s, dict) or not isinstance(s.get("sessionId"), str):
+                    continue
+                title = str(s.get("title") or "").strip()
+                if not title or is_suggestion(title):
+                    continue
+                out.append({"id": s["sessionId"], "time": iso_seconds(s.get("updatedAt")),
+                            "folder": s.get("cwd"), "title": one_line(title, 100)})
+            cursor = result.get("nextCursor")
+            if cursor and pages < 6 and not error:
+                server.request("session/list", {"cursor": cursor},
+                               lambda r, e: listed(r, e, pages + 1))
+                return
+            if error and self.signed_out(error):
+                self.ui.sign_in_known(False)
+            out.sort(key=lambda c: c["time"], reverse=True)
+            done(out)
+        if server.request("session/list", {}, listed) is None:
+            done([])
+
+    def conversation_text(self, conversation, done):
+        """What was said in it: agy opens it (session/load) and says it
+        all again first. The window then carries on in it."""
+        server = self.ensure_server()
+        if server is None:
+            done([])
+            return
+        ident = conversation["id"]
+        replay = {"id": ident, "said": [], "done": done, "last": time.monotonic()}
+        self.replay = replay
+        self.loaded = None
+
+        def finish(ok=True):
+            if replay.get("done") is None:
+                return
+            got, replay["done"] = replay["done"], None
+            if self.replay is replay:
+                self.replay = None
+            self.loaded = ident if ok else None
+            got(replay["said"][-400:])
+
+        def loaded(result, error):
+            if server is not self.server:
+                return
+            if error:
+                if replay.get("done") is None and self.session == ident:
+                    # It was being carried on already: it can't be after all.
+                    self.attached = False
+                    self.ui.exited(0, str(error.get("message") or ""), True)
+                finish(False)
+                return
+            if isinstance(result.get("configOptions"), list):
+                self.take_options(result["configOptions"])
+            finish(True)
+        folder = conversation.get("folder") or self.ui.folder
+        if server.request("session/load", {
+                "sessionId": ident, "cwd": folder if os.path.isdir(folder) else self.ui.folder,
+                "mcpServers": [], "additionalDirectories": [
+                    d for d in self.ui.settings.get("dirs") or [] if os.path.isdir(d)]},
+                loaded) is None:
+            finish(False)
+            return
+
+        # agy may take long to answer once it has said it all again: what
+        # was said is shown when nothing more has come for a while.
+        def watch():
+            while replay.get("done") is not None:
+                time.sleep(0.5)
+                quiet = time.monotonic() - replay["last"]
+                if quiet > (3 if replay["said"] else 20):
+                    self.ui.post(finish, True)
+                    return
+        threading.Thread(target=watch, daemon=True).start()
+
+    def take_replay(self, kind, text):
+        replay = self.replay
+        who = "you" if kind == "user_message_chunk" else "antigravity"
+        replay["last"] = time.monotonic()
+        if replay["said"] and replay["said"][-1][0] == who:
+            replay["said"][-1] = (who, replay["said"][-1][1] + text)
+        else:
+            replay["said"].append((who, text))
+
+    # ----- Commands -----
+    def command_rows(self):
+        rows = [(key, f"{name}: {words}" + (f" ({keys})" if keys else ""))
+                for key, name, words, keys, _ in ACTIONS]
+        rows += [("/" + name, f"/{name}: {one_line(what, 200)}")
+                 for name, what, _hint in self.commands]
+        return rows
+
+    def command_chosen(self, key):
+        if key.startswith("/"):
+            self.put_slash(key[1:])
+            return
+        for name, _name, _words, _keys, action in ACTIONS:
+            if name == key:
+                action(self)
+                return
+
+    def put_slash(self, name):
+        hint = next((h for n, _w, h in self.commands if n == name), "")
+        self.ui.put_command(f"/{name} ", f"Slash {name} is in the message box. Add "
+                            + (f"{hint}, " if hint else "what it is for, ")
+                            + "then press Enter.")
+
+    # ----- what Antigravity says -----
+    def on_message(self, server, kind, m):
+        if server is not self.server:
+            return
+        if kind == "request":
+            params = m.get("params") if isinstance(m.get("params"), dict) else {}
+            if params.get("sessionId") not in (None, self.session):
+                server.respond(m["id"], {"outcome": {"outcome": "cancelled"}}) \
+                    if m.get("method") == "session/request_permission" else \
+                    server.fail(m["id"], "That conversation is not open in the "
+                                         "Antigravity Window.")
+                return
+            self.asking[m["id"]] = True
+            self.ui.request(m)
+            return
+        method = m.get("method")
+        p = m.get("params") if isinstance(m.get("params"), dict) else {}
+        if method == "elicitation/complete":
+            return
+        if method != "session/update":
+            return
+        update = p.get("update") if isinstance(p.get("update"), dict) else {}
+        what = update.get("sessionUpdate")
+        sid = p.get("sessionId")
+        if self.replay is not None and sid == self.replay["id"] and \
+                what in ("user_message_chunk", "agent_message_chunk"):
+            content = update.get("content") if isinstance(update.get("content"), dict) else {}
+            if content.get("type") == "text" and not self.replay.get("quiet"):
+                self.take_replay(what, str(content.get("text", "")))
+            return
+        if self.session is None and self.attached and sid:
+            self.early.append(m)        # kept until agy says which conversation is ours
+            return
+        if sid != self.session:
+            return      # another conversation (one let go)
+        ui = self.ui
+        if what == "agent_message_chunk":
+            content = update.get("content") if isinstance(update.get("content"), dict) else {}
+            text = str(content.get("text", "")) if content.get("type") == "text" else ""
+            if not self.mine or not text:
+                return
+            if not self.stream.strip() and text.strip().startswith(TROUBLE):
+                # Antigravity saying it could not go on: told as trouble,
+                # not read out as its reply.
+                words = trouble_words(text)
+                self.problem = (self.problem + " " if self.problem else "") + words
+                return
+            self.stream += text
+            ui.reply_piece(text)
+        elif what == "tool_call":
+            self.tool_started(update)
+        elif what == "tool_call_update":
+            self.tool_updated(update)
+        elif what == "plan":
+            self.plan_updated(update)
+        elif what == "available_commands_update":
+            self.commands = [(str(c["name"]), str(c.get("description") or ""),
+                              str((c.get("input") or {}).get("hint") or "")
+                              if isinstance(c.get("input"), dict) else "")
+                             for c in update.get("availableCommands") or []
+                             if isinstance(c, dict) and c.get("name")]
+        elif what == "current_mode_update":
+            if ui.mode_now != "full" and isinstance(update.get("currentModeId"), str):
+                ui.mode_changed(update["currentModeId"])
+        elif what == "config_option_update":
+            if isinstance(update.get("configOptions"), list):
+                self.take_options(update["configOptions"])
+        elif what == "usage_update":
+            self.usage = update
+        elif what == "session_info_update":
+            if isinstance(update.get("title"), str):
+                self.title = update["title"]
+
+    def tool_started(self, update):
+        ident = update.get("toolCallId")
+        if not ident:
+            return
+        self.tools[ident] = dict(update)
+        self.keep_diffs(update)
+        if not self.mine:
+            return
+        if self.stream.strip():
+            # What it said before it set to work is a reply of its own.
+            reply, self.stream = self.stream, ""
+            self.ui.finish_reply(reply, False)
+        words = tool_words(update)
+        if words:
+            self.tools[ident]["said"] = True
+            self.ui.tool_line(words, ident, False)
+
+    def tool_updated(self, update):
+        ident = update.get("toolCallId")
+        tool = self.tools.setdefault(ident, {"toolCallId": ident})
+        tool.update({k: v for k, v in update.items() if v is not None})
+        self.keep_diffs(update)
+        if not self.mine:
+            return
+        if not tool.get("said"):
+            words = tool_words(tool)
+            if words:
+                tool["said"] = True
+                self.ui.tool_line(words, ident, False)
+        if update.get("status") in ("completed", "failed"):
+            self.ui.tool_finished(ident, update["status"] == "failed")
+
+    def keep_diffs(self, update):
+        for c in update.get("content") or []:
+            if isinstance(c, dict) and c.get("type") == "diff" and c.get("path"):
+                self.diffs = [d for d in self.diffs if d.get("path") != c["path"]
+                              or d.get("tool") != update.get("toolCallId")]
+                self.diffs.append({**c, "tool": update.get("toolCallId")})
+
+    def plan_updated(self, update):
+        entries = [e for e in update.get("entries") or [] if isinstance(e, dict)]
+        plan = [(str(e.get("content", "")), str(e.get("status", ""))) for e in entries]
+        if not plan or plan == self.plan or not self.mine:
+            self.plan = plan
+            return
+        self.plan = plan
+        state = {"completed": "done", "in_progress": "doing now", "pending": "to do"}
+        lines = [f"{n}. {step} ({state.get(status, status)})"
+                 for n, (step, status) in enumerate(plan, 1)]
+        self.ui.entry("Antigravity's plan:\n" + "\n".join(lines) + "\n")
+        if self.ui.speaking() == "all" and not self.ui.stopping:
+            now = next((step for step, status in plan if status == "in_progress"), None)
+            self.ui.announce("Antigravity's plan has changed." + (f" Now: {now}." if now else ""))
+
+    def on_exit(self, server, code):
+        """agy acp ended."""
+        if server is not self.server:
+            return
+        self.server = None
+        was = self.attached
+        self.session, self.attached, self.turn, self.mine = None, False, None, False
+        self.unsent = []
+        if server.closing or not was:
+            return
+        self.ui.exited(code, " ".join(server.errors)[-600:], False)
+
+    # ----- permission, questions -----
+    def handle_request(self, m):
+        method = m.get("method")
+        number = m.get("id")
+        params = m.get("params") if isinstance(m.get("params"), dict) else {}
+        if number not in self.asking:
+            return          # withdrawn meanwhile
+        try:
+            if method == "session/request_permission":
+                self.ask_permission(number, params)
+            elif method == "elicitation/create":
+                self.ask_elicitation(number, params)
+            else:
+                # Something this window has no part in (reading files for
+                # it, terminals). An answer must come all the same.
+                self.server.fail(number, "The Antigravity Window can't do that.")
+        finally:
+            self.asking.pop(number, None)
+
+    def ask_permission(self, number, params):
+        ui, server = self.ui, self.server
+        tool = dict(self.tools.get((params.get("toolCall") or {}).get("toolCallId"), {}))
+        tool.update({k: v for k, v in (params.get("toolCall") or {}).items() if v is not None})
+        head, details, _command = permission_words(tool)
+        options = [o for o in params.get("options") or [] if isinstance(o, dict)]
+        by_kind = {}
+        for o in options:
+            by_kind.setdefault(o.get("kind"), o)
+        allow = by_kind.get("allow_once") or by_kind.get("allow_always")
+        always = by_kind.get("allow_always")
+        deny = by_kind.get("reject_once") or by_kind.get("reject_always")
+        if always is not None and always is not allow:
+            what = str(always.get("name") or "").strip()
+            always_words = ("allow it the way Antigravity puts it: " + what) if what and \
+                what.lower() not in ("always allow", "allow always") else \
+                "allow this kind of thing for the rest of this conversation"
+        else:
+            always_words = ""
+        answer = ui.permission_dialog(number, head, details, "_Allow", "_Deny",
+                                      "Deny and say wh_y...", "Antigravity asks for permission",
+                                      always_words, None)
+        if server is not self.server:
+            return
+        chosen = {1: allow, 2: always, 3: deny, 4: deny}.get(answer)
+        if answer == ui.Gtk.ResponseType.NONE or chosen is None:
+            server.respond(number, {"outcome": {"outcome": "cancelled"}})
+            return
+        server.respond(number, {"outcome": {"outcome": "selected",
+                                            "optionId": chosen.get("optionId")}})
+        if answer == 4:
+            why = (ui.ask_text("Antigravity asks for permission",
+                               "_What should Antigravity do instead?") or "").strip()
+            if why and server is self.server:
+                # ACP can't add to the work going on: it goes as the next
+                # message, queued, as one typed now would.
+                ui.send("I said no to that. " + why)
+
+    def ask_elicitation(self, number, params):
+        """Antigravity (or a tool server) asks something: to open a web
+        page, or questions with choices, as a form."""
+        ui, server = self.ui, self.server
+        message = str(params.get("message") or "")
+        if params.get("mode") == "url":
+            answer = ui.permission_dialog(number, "Antigravity asks you to open a web page.",
+                                          message + "\nAddress: " + str(params.get("url", "")),
+                                          "_Open the page", "_No", None, "Antigravity asks",
+                                          "", None)
+            if server is not self.server or answer == ui.Gtk.ResponseType.NONE:
+                if server is self.server:
+                    server.respond(number, {"action": "cancel"})
+                return
+            if answer == 1 and params.get("url"):
+                ui.open_link(str(params["url"]))
+            server.respond(number, {"action": "accept" if answer == 1 else "decline"})
+            return
+        schema = params.get("requestedSchema") if isinstance(params.get("requestedSchema"),
+                                                             dict) else {}
+        fields = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+        names = list(fields)
+        # A choice with a field beside it for an answer of one's own (its
+        # name says "write in" or "other") is asked as one question.
+        own = {}
+        for name in names:
+            low = bare(name)
+            marker = next((w for w in ("writein", "other", "custom", "freeform")
+                           if w in low), None)
+            if marker:
+                for base in names:
+                    if base != name and choices_of(fields[base]) and \
+                            bare(base) == low.replace(marker, ""):
+                        own[base] = name
+                        break
+        asked = [n for n in names if n not in own.values()]
+        content = {}
+        for n, name in enumerate(asked):
+            field = fields[name] if isinstance(fields[name], dict) else {}
+            choices = choices_of(field)
+            many = field.get("type") == "array"
+            question = (message + "\n" if n == 0 and message else "") + (
+                str(field.get("title") or name) + (
+                    f": {field['description']}" if field.get("description") else ""))
+            if field.get("type") == "boolean":
+                choices = [("yes", "Yes"), ("no", "No")]
+            got = ui.ask_question(number, question, [(label, "") for _v, label in choices],
+                                  many, n + 1, len(asked),
+                                  other=not choices or name in own or many)
+            if server is not self.server:
+                return
+            if got is None:
+                server.respond(number, {"action": "cancel"})
+                return
+            labels = {label: value for value, label in choices}
+            kind = field.get("type")
+            if many:
+                picked = [labels.get(x.strip(), x.strip()) for x in got.split(",") if x.strip()]
+                content[name] = picked
+            elif got in labels:
+                content[name] = labels[got] if kind != "boolean" else got == "yes"
+            elif name in own:
+                content[own[name]] = got
+            else:
+                try:
+                    content[name] = (int(got) if kind == "integer" else float(got)
+                                     if kind == "number" else got)
+                except ValueError:
+                    content[name] = got
+        server.respond(number, {"action": "accept", "content": content})
+
+    # ----- Antigravity's own buttons -----
+    def ready(self):
+        """True when there is a conversation to work in; else says why."""
+        if self.session and self.server is not None and self.server.alive():
+            return True
+        if not self.running() and not self.ui.loading:
+            self.ui.begin(self.ui.session)
+        self.ui.announce("Antigravity is starting. Try again in a moment.")
+        return False
+
+    def idle(self):
+        if self.ui.busy:
+            self.ui.announce("Antigravity is working. Wait until it has finished, or press "
+                             "Escape to stop it.")
+            return False
+        return self.ready()
+
+    def in_thread(self, work, then):
+        """work() in a thread of its own (agy takes a moment); then(result)
+        in the window's."""
+        threading.Thread(target=lambda: self.ui.post(then, work()), daemon=True).start()
+
+    def show_changes(self):
+        def show(diff, what):
+            if not diff.strip():
+                self.ui.tell("There are no changes to show: Antigravity changed no files in "
+                             "its last piece of work here, and Git knows of no changes in "
+                             f"{short_path(self.ui.folder)}.")
+                return
+            self.ui.show_text(what, diff, what, buttons=[
+                ("Cop_y", lambda: self.ui.copy(diff)),
+                ("_Save...", lambda: self.ui.save_text(diff, "Save the changes",
+                                                      "Antigravity changes.diff",
+                                                      "The changes"))])
+        if self.diffs:
+            show(diff_text(self.diffs), "What Antigravity changed in its last piece of work")
+            return
+        folder = self.ui.folder
+
+        def git():
+            try:
+                r = subprocess.run(["git", "diff", "HEAD"], cwd=folder, capture_output=True,
+                                   text=True, timeout=20, stdin=subprocess.DEVNULL)
+                return r.stdout if r.returncode == 0 else ""
+            except (OSError, subprocess.TimeoutExpired):
+                return ""
+        self.in_thread(git, lambda diff: show(diff, "The changes in the folder, from Git"))
+
+    def compact(self):
+        if not self.idle():
+            return
+        self.ui.work("You asked Antigravity to shorten the conversation so far to a summary.")
+        self.ui.last_prompt = ""
+        self.mine = True
+        if not self.begin_turn("/compact"):
+            self.mine = False
+            self.ui.turn_done("Antigravity did not start on it.")
+
+    def usage_and_account(self):
+        ui = self.ui
+        lines = []
+        usage = self.usage if isinstance(self.usage, dict) else {}
+        if isinstance(usage.get("used"), (int, float)) and usage.get("size"):
+            lines.append(f"Antigravity's memory of this conversation is "
+                         f"{round(100 * usage['used'] / usage['size'])} percent full.")
+        cost = usage.get("cost") if isinstance(usage.get("cost"), dict) else None
+        if cost and cost.get("amount") is not None:
+            lines.append(f"It has cost {cost['amount']} {cost.get('currency', '')} so far."
+                         .replace(" .", "."))
+        tier = (self.meta.get("antigravity") or {}) if isinstance(self.meta, dict) else {}
+        tier = tier.get("tier") if isinstance(tier, dict) else None
+        if isinstance(tier, dict):
+            name = tier.get("name") or tier.get("displayName") or tier.get("id")
+            if name:
+                lines.append(f"Your plan: {name}.")
+        elif isinstance(tier, str) and tier:
+            lines.append(f"Your plan: {tier}.")
+        lines.append(f"Model: {ui.model_name()}. Reasoning effort: "
+                     f"{effort_name(ui.settings.get('effort'))}. Permission mode: "
+                     f"{ui.mode_name()}.")
+        lines.append("Agent: " + (ui.settings.get("agent") or "Antigravity's own") + ". Sandbox: "
+                     + ("on" if ui.settings.get("sandbox") else "off") + ".")
+        dirs = ui.settings.get("dirs") or []
+        if dirs:
+            lines.append("More workspace folders: " + "; ".join(short_path(d) for d in dirs)
+                         + ".")
+        lines.append("How much of your plan's limits you have used is shown by Antigravity in "
+                     "a terminal: Open in a terminal (Control+Shift+Y), then type /usage, or "
+                     "/credits for your AI credits.")
+        ui.show_text("Usage and account", "\n".join(lines), "Usage and account")
+
+    def attach(self):
+        Gtk = self.ui.Gtk
+        d = Gtk.FileChooserDialog(title="Files and pictures to go with your next message",
+                                  transient_for=self.ui, action=Gtk.FileChooserAction.OPEN)
+        d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        d.add_button("_Add", Gtk.ResponseType.OK)
+        d.set_select_multiple(True)
+        d.set_current_folder(self.ui.folder)
+        paths = d.get_filenames() if d.run() == Gtk.ResponseType.OK else []
+        d.destroy()
+        self.add_files(paths)
+        self.ui.box.grab_focus()
+
+    def add_files(self, paths):
+        pictures = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                    ".gif": "image/gif", ".webp": "image/webp"}
+        too_big = []
+        for path in paths:
+            kind = pictures.get(os.path.splitext(path)[1].lower())
+            if kind:
+                try:
+                    if os.path.getsize(path) > 20 * 1024 * 1024:
+                        too_big.append(os.path.basename(path))
+                        continue
+                    with open(path, "rb") as f:
+                        data = base64.b64encode(f.read()).decode()
+                except OSError:
+                    too_big.append(os.path.basename(path))
+                    continue
+                self.attachments.append({"type": "image", "mimeType": kind, "data": data,
+                                         "uri": "file://" + path,
+                                         "name": os.path.basename(path)})
+            else:
+                self.attachments.append({"type": "resource_link", "uri": "file://" + path,
+                                         "name": os.path.basename(path)})
+        if too_big:
+            self.ui.note("These could not be added (too big, or not readable): "
+                         + "; ".join(too_big) + ".")
+        if paths:
+            n = len(self.attachments)
+            self.ui.announce(("1 file goes" if n == 1 else f"{n} files go")
+                             + " with your next message.")
+
+    def choose_effort(self):
+        efforts = self.efforts() or [(e, effort_name(e)) for e in ("low", "medium", "high")]
+        rows = [("default", "Default: what Antigravity is set to use")] + [
+            (e, name if name.lower() != e else effort_name(e)) for e, name in efforts]
+        got = self.ui.choose("Reasoning effort", rows, self.ui.settings.get("effort", "default"))
+        if got is not None and got != self.ui.settings.get("effort", "default"):
+            self.ui.change("effort", got)
+
+    def skills(self):
+        if not self.commands:
+            self.ui.tell("Antigravity has not said what commands and skills it has yet. It "
+                         "says so when a conversation starts; try again in a moment.")
+            return
+        got = self.ui.choose("Antigravity's commands and skills",
+                             [(name, f"/{name}: {one_line(what, 200)}")
+                              for name, what, _h in self.commands],
+                             ok="_Put in the message box")
+        if got:
+            self.put_slash(got)
+
+    def tool_servers(self):
+        def listed(result):
+            ok, text = result
+            if not ok:
+                self.ui.tell("Antigravity could not list its tool servers: " + text)
+                return
+            servers = mcp_servers(text)
+            rows = [(("server", name, on), f"{name}, {'on' if on else 'off'}, "
+                     f"{'on the web' if kind == 'http' else 'a program'}: {where}")
+                    for name, kind, on, where in servers]
+            rows.append((("add",), "Add a tool server..."))
+            got = self.ui.choose("Tool servers (MCP)" if servers else
+                                 "Tool servers (MCP): there are none yet", rows, ok="_Choose")
+            if not got:
+                return
+            if got[0] == "add":
+                self.add_tool_server()
+                return
+            _s, name, on = got
+            what = self.ui.choose(f"The tool server {name}", [
+                ("toggle", "Switch it off" if on else "Switch it on"),
+                ("remove", "Remove it")], ok="_Do it")
+            if what == "toggle":
+                self.agy_change(["mcp", "disable" if on else "enable", name])
+            elif what == "remove" and self.ui.confirm(f"Remove the tool server {name}?"):
+                self.agy_change(["mcp", "remove", name])
+        self.in_thread(lambda: run_agy(["mcp", "list"], folder=self.ui.folder), listed)
+
+    def add_tool_server(self):
+        name = (self.ui.ask_text("Add a tool server", "_Name (one word):") or "").strip()
+        if not name:
+            return
+        where = (self.ui.ask_text(
+            "Add a tool server", "_Command, or web address:", note=(
+                "For a program, its command and what follows it, such as: npx -y "
+                "@modelcontextprotocol/server-filesystem ~/Projects. For a tool server on "
+                "the web, its address, starting with https://.")) or "").strip()
+        if not where:
+            return
+        args = ["mcp", "add"]
+        if where.startswith(("http://", "https://")):
+            header = (self.ui.ask_text("Add a tool server", "_Header (or leave empty):", note=(
+                "Only if the tool server needs one, such as: Authorization: Bearer "
+                "followed by your key.")) or "").strip()
+            if header is None:
+                return
+            if header:
+                args += ["--header", header]
+            args += [name.split()[0], where]
+        else:
+            try:
+                words = shlex.split(where)
+            except ValueError:
+                words = where.split()
+            args += [name.split()[0], "--", *words]
+        self.agy_change(args)
+
+    def agy_change(self, args, timeout=LIMIT, then=None):
+        """Runs agy to change something, says how it went, and starts agy
+        again so that the change is used."""
+        def done(result):
+            ok, text = result
+            words = one_line(text, 300) if text else ("Done." if ok else "It did not work.")
+            if ok:
+                self.ui.note(words + " Antigravity uses it from now on.")
+                self.restart_soon()
+            else:
+                self.ui.note("That did not work: " + words)
+            if then:
+                then(ok)
+        folder = self.ui.folder
+        self.in_thread(lambda: run_agy(args, timeout, folder), done)
+
+    def plugins(self):
+        def listed(result):
+            ok, text = result
+            if not ok:
+                self.ui.tell("Antigravity could not list its plugins: " + text)
+                return
+            found = plugins(text)
+            rows = [(("plugin", name, on), f"{name}, {'on' if on else 'off'}"
+                     + (f", from {source}" if source else "")) for name, on, source in found]
+            rows += [(("install",), "Install a plugin..."),
+                     (("import", "claude"), "Bring in the plugins of Claude Code"),
+                     (("import", "gemini"), "Bring in the plugins of Gemini CLI")]
+            got = self.ui.choose("Plugins" if found else "Plugins: there are none yet", rows,
+                                 ok="_Choose")
+            if not got:
+                return
+            if got[0] == "install":
+                target = (self.ui.ask_text("Install a plugin", "_Plugin:", note=(
+                    "A folder, a .zip file, a web address, or a name with its marketplace, "
+                    "such as name@marketplace.")) or "").strip()
+                if target:
+                    self.agy_change(["plugin", "install", target], timeout=180)
+                return
+            if got[0] == "import":
+                self.agy_change(["plugin", "import", got[1]], timeout=180)
+                return
+            _p, name, on = got
+            what = self.ui.choose(f"The plugin {name}", [
+                ("toggle", "Switch it off" if on else "Switch it on"),
+                ("remove", "Uninstall it")], ok="_Do it")
+            if what == "toggle":
+                self.agy_change(["plugin", "disable" if on else "enable", name])
+            elif what == "remove" and self.ui.confirm(f"Uninstall the plugin {name}?"):
+                self.agy_change(["plugin", "uninstall", name])
+        self.in_thread(lambda: run_agy(["plugin", "list", "--json"], folder=self.ui.folder), listed)
+
+    def choose_agent(self):
+        def listed(result):
+            ok, text = result
+            found = agents_in(text) if ok else []
+            rows = [("", "Antigravity's own agent")] + [
+                (name, f"{name}: {what}" if what else name) for name, what in found]
+            if not found:
+                rows.append((None, "You have no agents of your own yet. Antigravity can make "
+                             "one: ask it, or use /agy-customizations."))
+            got = self.ui.choose("Agent", rows, self.ui.settings.get("agent") or "")
+            if got is None or got == (self.ui.settings.get("agent") or ""):
+                return
+            self.ui.change("agent", got)
+            entries = self.ui.entries if isinstance(getattr(self.ui, "entries", None),
+                                                    list) else []
+            if len(entries) > 1 and self.ui.confirm(
+                    "An agent is chosen when a conversation starts. Start a new conversation "
+                    "with it now? The one you are in is kept: Resume lists it."):
+                self.ui.new_conversation()
+            elif not self.ui.busy and len(entries) <= 1:
+                self.ui.begin()
+        self.in_thread(lambda: run_agy(["agents"], folder=self.ui.folder), listed)
+
+    def toggle_sandbox(self):
+        self.ui.change("sandbox", not self.ui.settings.get("sandbox"))
+
+    def workspace_folders(self):
+        while True:
+            dirs = list(self.ui.settings.get("dirs") or [])
+            rows = [(("remove", d), f"{short_path(d)}: remove it from the workspace")
+                    for d in dirs] + [(("add",), "Add a folder...")]
+            got = self.ui.choose("More workspace folders, besides "
+                                 + short_path(self.ui.folder), rows, ok="_Choose")
+            if not got:
+                return
+            if got[0] == "remove":
+                dirs.remove(got[1])
+            else:
+                Gtk = self.ui.Gtk
+                d = Gtk.FileChooserDialog(title="A folder Antigravity may work in too",
+                                          transient_for=self.ui,
+                                          action=Gtk.FileChooserAction.SELECT_FOLDER)
+                d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+                d.add_button("_Add this folder", Gtk.ResponseType.OK)
+                d.set_current_folder(os.path.expanduser("~"))
+                path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+                d.destroy()
+                if not path or path in dirs or path == self.ui.folder:
+                    continue
+                dirs.append(path)
+            self.ui.change("dirs", dirs)
+
+    def continue_last(self):
+        if self.ui.busy:
+            self.idle()
+            return
+
+        def listed(found):
+            found = [c for c in found if c["id"] != self.ui.session]
+            here = [c for c in found if c["folder"] == self.ui.folder] or found
+            if not here:
+                self.ui.tell("There are no earlier conversations yet.")
+                return
+            self.ui.carry_on(here[0])
+        self.list_conversations(listed)
+
+    def whats_new(self):
+        def got(result):
+            ok, text = result
+            self.ui.show_text("What's new in Antigravity", text or "Antigravity said nothing.",
+                              "What's new in Antigravity")
+        self.in_thread(lambda: run_agy(["changelog"], folder=self.ui.folder), got)
+
+    def open_terminal(self):
+        ui = self.ui
+        rows = [("here", f"Antigravity in {short_path(ui.folder)}"),
+                ("remote", "With remote agents: the work is done in Google's cloud (Google AI "
+                 "Pro or Ultra)"),
+                ("project", "With remote agents, in a project you name"),
+                ("newproject", f"In a new project, named after {os.path.basename(ui.folder)}")]
+        if ui.session:
+            rows.insert(1, ("this", "This conversation, to carry it on in the terminal"))
+        got = ui.choose("Open Antigravity in a terminal", rows, ok="_Open")
+        if not got:
+            return
+        args = []
+        if got == "this":
+            args = ["--conversation", ui.session]
+        elif got == "remote":
+            args = ["--remote-agent"]
+        elif got == "project":
+            name = (ui.ask_text("Remote agents", "The _project's name or number:") or "").strip()
+            if not name:
+                return
+            args = ["--remote-agent", "--project", name]
+        elif got == "newproject":
+            args = ["--new-project"]
+        if ui.mode_now in ("accept-edits", "plan", "auto"):
+            args += ["--mode", ui.mode_now]
+        elif ui.mode_now == "full":
+            args.append("--dangerously-skip-permissions")
+        self.terminal("Antigravity", ["agy", *args])
+
+    def terminal(self, title, command):
+        term = shutil.which("terminator")
+        if not term or not agy_program():
+            self.ui.note("Open a terminal and type: " + shlex.join(command))
+            return False
+        subprocess.Popen(
+            [term, "--title", title, "-x", "sh", "-c",
+             shlex.join(command) + '; echo; echo "Press Enter to close this window."; read -r _'],
+            start_new_session=True, env=agy_env(), cwd=self.ui.folder,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.ui.announce(f"A terminal opened with {title}.")
+        return True
+
+    def remote_control(self):
+        got = self.ui.choose("Remote control", [
+            ("status", "Say whether remote control is on"),
+            ("start", "Start it: this computer's Antigravity can then be used from a web "
+             "browser elsewhere, signed in to your Google account"),
+            ("stop", "Stop it")], ok="_Do it")
+        if not got:
+            return
+        self.in_thread(lambda: run_agy(["remote-control", got], 60),
+                       lambda r: self.ui.show_text("Remote control", r[1] or (
+                           "Done." if r[0] else "It did not work."), "Remote control"))
+
+    def sign_out(self):
+        server = self.ensure_server()
+        if server is None or not self.ui.confirm(
+                "Sign out of Antigravity? Antigravity then can't answer, here or in the "
+                "terminal, until you sign in again."):
+            return
+
+        def done(result, error):
+            if error:
+                self.ui.note("Antigravity could not sign out: " + str(error.get("message")))
+                return
+            self.restart = True
+            self.ui.sign_in_known(False)
+        server.request("logout", {}, done)
+
+    def authenticate(self, method):
+        """Signs in through agy itself: for a Google account it opens the
+        web browser at Google's sign-in page, and answers when that is
+        done."""
+        server = self.live_server()
+        if server is None:
+            self.ui.note("Antigravity is not running. Open a terminal and type: agy")
+            return
+        if self.authenticating is not None:
+            server.notify("$/cancel_request", {"requestId": self.authenticating})
+
+        def done(result, error):
+            if self.authenticating != number or server is not self.server:
+                return      # a later Sign in took its place, or agy was started again
+            self.authenticating = None
+            if error:
+                self.ui.note("Signing in to Antigravity did not work: "
+                             + str(error.get("message") or "it did not say why") + ".")
+                return
+            self.restart = False        # this agy is signed in now: it is kept
+            self.ui.sign_in_known(True)
+        number = server.request("authenticate", {"methodId": method}, done)
+        self.authenticating = number
+
+
+def bare(name):
+    return "".join(c for c in str(name).lower() if c.isalnum())
+
+
+def choices_of(field):
+    """A form field's choices: [(value, its name)], or []."""
+    if not isinstance(field, dict):
+        return []
+    if field.get("type") == "array" and isinstance(field.get("items"), dict):
+        return choices_of(field["items"])
+    for key in ("oneOf", "anyOf"):
+        if isinstance(field.get(key), list):
+            out = [(o.get("const"), str(o.get("title") or o.get("const")))
+                   for o in field[key] if isinstance(o, dict) and "const" in o]
+            if out:
+                return out
+    if isinstance(field.get("enum"), list):
+        names = field.get("enumNames") if isinstance(field.get("enumNames"), list) else []
+        return [(v, str(names[i]) if i < len(names) else str(v))
+                for i, v in enumerate(field["enum"])]
+    return []
+
+
+def effort_name(effort):
+    return EFFORT_NAMES.get(effort or "default", str(effort).capitalize())
+
+
+# Antigravity's own things: (key, its name, what it does, its key, the
+# function). Where the Codex Window has the same thing, the key is the same.
+ACTIONS = [
+    ("diff", "Show changes", "what Antigravity changed, as a diff, to read, copy or save",
+     "Control+Shift+D", AntigravityBackend.show_changes),
+    ("compact", "Shorten conversation", "Antigravity sums up the conversation so far, to make "
+     "room", "Control+Shift+K", AntigravityBackend.compact),
+    ("limits", "Usage and account", "how full Antigravity's memory of this conversation is, "
+     "and the settings in use", "Control+Shift+L", AntigravityBackend.usage_and_account),
+    ("attach", "Attach files", "files and pictures to go with your next message",
+     "Control+Shift+A", AntigravityBackend.attach),
+    ("effort", "Reasoning effort", "how long Antigravity thinks before it answers",
+     "Control+Shift+E", AntigravityBackend.choose_effort),
+    ("skills", "Commands and skills", "Antigravity's own, such as /goal, /plan, /browser and "
+     "/grill-me, to put in the message box", "Control+Shift+S", AntigravityBackend.skills),
+    ("mcp", "Tool servers", "the tool servers (MCP): switch them on or off, add, remove",
+     "Control+Shift+M", AntigravityBackend.tool_servers),
+    ("plugins", "Plugins", "install, switch on or off, uninstall, or bring in Claude Code's",
+     "Control+Shift+P", AntigravityBackend.plugins),
+    ("agent", "Agent", "which agent does the work: Antigravity's own, or one of yours",
+     "Control+Shift+G", AntigravityBackend.choose_agent),
+    ("sandbox", "Sandbox", "on or off: the commands Antigravity runs are held in its terminal "
+     "sandbox", "Control+Shift+B", AntigravityBackend.toggle_sandbox),
+    ("dirs", "Workspace folders", "more folders Antigravity may work in, besides the folder",
+     "Control+Shift+O", AntigravityBackend.workspace_folders),
+    ("continue", "Continue last conversation", "the most recent conversation in this folder",
+     "Control+Shift+C", AntigravityBackend.continue_last),
+    ("whatsnew", "What's new in Antigravity", "its release notes", "Control+Shift+H",
+     AntigravityBackend.whats_new),
+    ("terminal", "Open in a terminal", "Antigravity in a terminal: this conversation, remote "
+     "agents and projects, and its terminal commands such as /usage and /rewind",
+     "Control+Shift+Y", AntigravityBackend.open_terminal),
+    ("remote", "Remote control", "use this computer's Antigravity from a web browser "
+     "elsewhere: start, stop, or say whether it is on", "", AntigravityBackend.remote_control),
+    ("signout", "Sign out", "of Antigravity, here and in the terminal", "",
+     AntigravityBackend.sign_out),
+]
+KEYS = {keys.rsplit("+", 1)[1].lower(): action for _k, _n, _w, keys, action in ACTIONS
+        if keys.startswith("Control+Shift+")}
+
+
+class AntigravityAgent(Agent):
+    """The Antigravity Window's words, files and buttons
+    (sonaagent.agent.Agent)."""
+
+    title = TITLE
+    prgname = "sona-antigravity"
+    name = "Antigravity"
+    program = "Antigravity"
+    command = "agy"
+    source = "Antigravity"
+    settings_file, history_file, sessions_file = SETTINGS, HISTORY, SESSIONS
+    modes = MODES
+    default_mode = "default"
+    models = MODELS
+    sign_in_label = "Sign _in to Antigravity"
+    welcome = ("This is the Antigravity Window. Type a message below and press Enter. "
+               "F1 reads the keys.")
+    not_signed_in_words = (
+        "Antigravity is not signed in for your account on this computer, so it cannot answer "
+        "yet. Press Alt+I, the Sign in button, and choose how: with your Google account, in "
+        "your web browser, is the usual way. When that is done, come back to this window.")
+    commands_title = "Antigravity's commands"
+    commands_ok = "_Do it"
+    help_keys = "\n" + "\n".join(f"{keys}: {name}." for _k, name, _w, keys, _a in ACTIONS
+                                 if keys)
+    help_does = (
+        "Each thing Antigravity does is a line in the conversation, such as \"Antigravity is "
+        "editing sona.nix, in ~/Projects/Sona\" or \"Antigravity is running the command: git "
+        "status\". Files are said by name, then the folder they are in. When Antigravity "
+        "makes a plan, the plan is in the conversation too, each step with whether it is "
+        "done. With Read aloud on Everything, each is also said. When Antigravity can't go "
+        "on (its limits are used up, say), that is said in its own words.\n")
+    help_needs = (
+        "Whether Antigravity asks depends on the permission mode and on your permission "
+        "settings. When it asks, a dialog says what it wants to do. Allow lets it, this "
+        "once. Allow always lets it from now on; it is only there when Antigravity offers "
+        "it, and the dialog says what it covers. Deny refuses, and Antigravity carries on "
+        "another way. Deny and say why refuses, and lets you tell Antigravity what to do "
+        "instead: that goes to it as your next message.\n"
+        "Antigravity may also ask you questions with choices (in Plan mode, or with "
+        "/grill-me), or ask you to open a web page. Each comes as a dialog.")
+    help_buttons = (
+        "Send, and Stop.\n"
+        "New conversation starts afresh. The one you leave is kept.\n"
+        "Resume lists earlier conversations, from this window and from the terminal, to "
+        "carry on with one.\n"
+        "My messages lists what you sent before, to put one back in the message box.\n"
+        "Model, Reasoning effort, Permission mode and Folder show what is chosen, and change "
+        "it. The folder is where Antigravity works: the files it sees first, and where "
+        "commands run. Changing the folder starts a new conversation. The permission modes "
+        "are Ask first (Antigravity's own choice), Accept edits, Plan, Auto (not every "
+        "account has it yet), and Full access, which lets Antigravity do anything and is "
+        "asked about first.\n"
+        "Commands lists everything Antigravity can do here, each with its key, and after "
+        "them Antigravity's own slash commands and skills.\n"
+        "Copy last reply puts Antigravity's last reply on the clipboard.\n"
+        "Save conversation writes the conversation to a text file.\n"
+        "Read aloud chooses what is spoken: Antigravity's replies, also each thing it does, "
+        "or nothing.\n"
+        "Suggest follow-ups switches the suggested follow-ups on or off. It is off at first "
+        "here: Antigravity keeps each request for them as a conversation of its own (this "
+        "window leaves them out of Resume).\n"
+        "Show changes shows what Antigravity changed in its last piece of work, or else what "
+        "Git knows has changed in the folder.\n"
+        "Shorten conversation has Antigravity sum up the conversation so far, to make room.\n"
+        "Usage and account says how full Antigravity's memory of the conversation is, and "
+        "what is chosen.\n"
+        "Attach files adds files and pictures to your next message.\n"
+        "Commands and skills lists Antigravity's own, such as /goal (work until a goal is "
+        "reached), /plan, /browser (a helper that uses a web browser), /grill-me (it asks "
+        "you questions first), /schedule and /swarm, to put one in the message box.\n"
+        "Tool servers and Plugins list them, to switch one on or off, add, install or remove.\n"
+        "Agent chooses which agent does the work: Antigravity's own, or one of yours.\n"
+        "Workspace folders adds more folders Antigravity may work in.\n"
+        "Continue last conversation carries on the newest one in this folder.\n"
+        "What's new in Antigravity reads its release notes.\n"
+        "Open in a terminal opens Antigravity in a terminal, for what only works there: "
+        "remote agents and projects, /usage, /rewind, /fork and the like.\n"
+        "Sandbox, a check box, holds the commands Antigravity runs in its terminal sandbox.\n"
+        "Remote control and Sign out are in Commands.\n"
+        "Sign in is there when Antigravity is not signed in yet.")
+
+    def backend(self, ui):
+        return AntigravityBackend(ui)
+
+    def load_settings(self, data):
+        dirs = data.get("dirs") if isinstance(data.get("dirs"), list) else []
+        return {"effort": data.get("effort") if isinstance(data.get("effort"), str)
+                else "default",
+                "sandbox": data.get("sandbox") is True,
+                "agent": data.get("agent") if isinstance(data.get("agent"), str) else "",
+                "dirs": [d for d in dirs if isinstance(d, str)],
+                # Off until switched on: see the program's description.
+                "suggest": data.get("suggest") is True}
+
+    def sign_in_state(self):
+        return sign_in_state()
+
+    def sign_in(self, ui):
+        backend = ui.backend
+        server = backend.live_server()
+        methods = [m for m in (server.hello.get("authMethods") if server else None) or []
+                   if isinstance(m, dict) and m.get("id")]
+        if not methods:
+            methods = [{"id": "oauth-personal"}, {"id": "terminal-login", "type": "terminal"}]
+        words = {"oauth-personal": "With your Google account: your web browser opens Google's "
+                                   "sign-in page",
+                 "oauth-business": "With Gemini Enterprise: your work account, in your web "
+                                   "browser",
+                 "terminal-login": "In a terminal, with a code: a terminal opens, with a web "
+                                   "address to open and a code to paste back",
+                 "agent-platform": "With Gemini Enterprise Agent Platform (Vertex AI), as set "
+                                   "up with gcloud",
+                 "gemini-api-key": "With the Gemini API key in GEMINI_API_KEY"}
+        rows = [(m["id"], words.get(m["id"]) or f"{m.get('name') or m['id']}: "
+                 f"{m.get('description') or ''}".rstrip(": ")) for m in methods
+                if m["id"] != "gemini-api-key" or os.environ.get("GEMINI_API_KEY")]
+        got = ui.choose("Sign in to Antigravity", rows, ok="_Sign in")
+        if not got:
+            return False
+        chosen = next(m for m in methods if m["id"] == got)
+        if chosen.get("type") == "terminal":
+            args = chosen.get("args") if isinstance(chosen.get("args"), list) else ["--login"]
+            backend.restart = True
+            return backend.terminal("Sign in to Antigravity", ["agy", "acp", *map(str, args)])
+        backend.authenticate(got)
+        if got in ("oauth-personal", "oauth-business"):
+            ui.note("Your web browser opens Google's sign-in page. Sign in there, then come "
+                    "back to this window.")
+        return False
+
+    def suggest(self, prompt, reply, holder):
+        return suggestions_for(prompt, reply, holder)
+
+    def changed_words(self, ui, kind):
+        if kind == "effort":
+            return "Reasoning effort: " + effort_name(ui.settings.get("effort"))
+        if kind == "sandbox":
+            return "Sandbox " + ("on." if ui.settings.get("sandbox") else "off.")
+        if kind == "agent":
+            return ("Agent: " + (ui.settings.get("agent") or "Antigravity's own")
+                    + ". It works from the next new conversation.")
+        if kind == "dirs":
+            n = len(ui.settings.get("dirs") or [])
+            return ("No more workspace folders." if not n else "1 more workspace folder."
+                    if n == 1 else f"{n} more workspace folders.")
+        return super().changed_words(ui, kind)
+
+    def mode_allowed(self, ui, mode):
+        return mode != "full" or ui.confirm(
+            "Full access lets Antigravity change anything on this computer and run any "
+            "command, without ever asking. Use it?")
+
+    def model_row(self, ui):
+        ui.effort_button = ui.button("", ui.backend.choose_effort)
+        return [ui.effort_button]
+
+    def more_rows(self, ui):
+        b = ui.backend
+
+        def button(label, action, keys):
+            widget = ui.button(label, lambda: action(b))
+            widget.get_accessible().set_description(keys)
+            return widget
+        ui.agent_button = button("", AntigravityBackend.choose_agent, "Control+Shift+G")
+        ui.sandbox_check = ui.Gtk.CheckButton.new_with_label("Sandbox")
+        ui.sandbox_check.set_active(ui.settings.get("sandbox", False))
+        ui.sandbox_check.get_accessible().set_description("Control+Shift+B")
+        ui.sandbox_check.connect("toggled", lambda w: w.get_active() != ui.settings.get(
+            "sandbox") and b.toggle_sandbox())
+        AB = AntigravityBackend
+        return [[button("Show changes", AB.show_changes, "Control+Shift+D"),
+                 button("Shorten conversation", AB.compact, "Control+Shift+K"),
+                 button("Usage and account", AB.usage_and_account, "Control+Shift+L"),
+                 button("Attach fi_les...", AB.attach, "Control+Shift+A"),
+                 button("Commands and skills...", AB.skills, "Control+Shift+S"),
+                 button("Tool servers...", AB.tool_servers, "Control+Shift+M"),
+                 button("Plugins...", AB.plugins, "Control+Shift+P")],
+                [ui.agent_button,
+                 button("Workspace folders...", AB.workspace_folders, "Control+Shift+O"),
+                 button("Continue last conversation", AB.continue_last, "Control+Shift+C"),
+                 button("What's new in Antigravity", AB.whats_new, "Control+Shift+H"),
+                 button("Open in a terminal...", AB.open_terminal, "Control+Shift+Y"),
+                 ui.sandbox_check]]
+
+    def relabel(self, ui):
+        if getattr(ui, "effort_button", None) is not None:
+            ui.effort_button.set_label("Reasoning _effort: "
+                                       + effort_name(ui.settings.get("effort")))
+        if getattr(ui, "agent_button", None) is not None:
+            ui.agent_button.set_label("Agent: " + (ui.settings.get("agent")
+                                                   or "Antigravity's own").replace("_", "__"))
+        if getattr(ui, "sandbox_check", None) is not None and \
+                ui.sandbox_check.get_active() != ui.settings.get("sandbox"):
+            ui.sandbox_check.set_active(ui.settings.get("sandbox"))
+
+    def window_key(self, ui, name, held):
+        Gdk = ui.Gdk
+        if held != Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK:
+            return False
+        action = KEYS.get(name.lower())
+        if action is None:
+            return False
+        action(ui.backend)
+        return True
+
+    def status_extra(self, ui):
+        return (f"Reasoning effort: {effort_name(ui.settings.get('effort'))}. "
+                f"Permission mode: {ui.mode_name()}. "
+                + (f"Agent: {ui.settings['agent']}. " if ui.settings.get("agent") else "")
+                + ("Sandbox on. " if ui.settings.get("sandbox") else ""))
+
+    def working_extra(self, ui):
+        plan = ui.backend.plan
+        now = [n for n, (_step, status) in enumerate(plan) if status == "in_progress"]
+        if not now:
+            return ""
+        return f" Its plan: step {now[0] + 1} of {len(plan)}, {plan[now[0]][0]}."
+
+
+ANTIGRAVITY = AntigravityAgent()
+HELP = agent_window.help_text(ANTIGRAVITY)
+
+
+def load_settings():
+    return agent_window.load_settings(ANTIGRAVITY)
+
+
+def window(folder):
+    agent_window.run(ANTIGRAVITY, folder)
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] in (["-h"], ["--help"]) or len(args) > 1:
+        print(__doc__)
+        return 0 if args[:1] in (["-h"], ["--help"]) else 2
+    folder = None
+    if args:
+        folder = os.path.abspath(os.path.expanduser(args[0]))
+        if not os.path.isdir(folder):
+            print(f"{args[0]} is not a folder.", file=sys.stderr)
+            return 2
+    window(folder)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

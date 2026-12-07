@@ -7,6 +7,43 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 7, 2026
+----------------
+
+- The Antigravity Window: Google's Antigravity, the AI helper for code,
+  in a window made like the Claude Code Window and the Codex Window,
+  with the same keys, the same dialogs, and replies read aloud the same
+  way. It is in the menu under Programming, or type sona-antigravity. It
+  uses your Google account; if Antigravity is not signed in yet, the
+  window says so and its Sign in button opens Google's sign-in page.
+  Antigravity's own things each have a button and a key: its commands
+  and skills such as /goal and /plan, reasoning effort, its permission
+  modes, your own agents, the sandbox, more workspace folders, tool
+  servers, plugins, attaching files and pictures, the changes it made,
+  and its release notes. F1 in the window reads them all.
+
+- The Codex Window: OpenAI's Codex, the AI helper for code, in a window
+  made like the Claude Code Window, with the same keys, the same
+  dialogs, and replies read aloud the same way. It is in the menu under
+  Programming, or type sona-codex. It uses your ChatGPT account. Codex's
+  own things each have a button and a key: a code review, the changes
+  Codex made, your usage limits, attaching files and pictures, web
+  search, skills, tool servers, reasoning effort, fast mode, and more.
+  F1 in the window reads them all. The Claude Code Window works exactly
+  as before.
+
+- Sona Studio can have about 8,000 recorded loops: real drums, bass,
+  keys, guitar, synths, pads, vocals and other sounds, made by people
+  and shared on Freesound. In Loop kinds, press Enter on "Get the loop
+  library". It is an 8.8 GB download from Zenodo, done once; about 4 GB
+  stays, and progress is said as it goes. Recorded loops follow your
+  song's tempo, and its key too (K turns that off). Search, Style,
+  Tempo, Key and Sort help you find them, and I says who made a loop.
+  When you export a song with them, a credits file is written next to
+  it: some loops ask to be credited when the song is shared. Your own
+  sound files in Music, Sona Studio, My loops are there too.
+
+
 December 6, 2026
 ----------------
 
@@ -30,13 +67,45 @@ December 6, 2026
   boots straight into kids mode. Nothing changes for accounts you don't
   make kids accounts.
 
+- GitHub Notifier counts everything unread, tells you when your pull
+  requests are merged, and in other people's repositories tells only
+  about your own pull requests. Notifications name the program properly.
+
+- Open Road Trucker is the new version (1.1), with new voices.
+
+- The TeamTalk Bot in Sona Media Center plays Apple Music, Amazon Music,
+  Netflix, Disney Plus, Paramount Plus, Hulu and Tubi into the channel
+  too, films with audio description where the site has it. These play in
+  Google Chrome, which you install in Sona Manager (Programs, Web
+  browsers); the bot uses it on a display of its own, so no Chrome window
+  appears on your screen. Connect an account on the TeamTalk Bot page with
+  Connect this account. Nothing from these sites can be downloaded.
+
+- The TeamTalk Bot in Sona Media Center plays podcasts, Spotify and
+  AudioVault into the channel too. Podcasts need nothing: send the bot pc
+  and a few words. For Spotify (Premium) and AudioVault, press Connect
+  Spotify or Connect AudioVault on the TeamTalk Bot page; the sign-in page
+  opens in your web browser, and for Spotify the code to type is said.
+
+- Sona Studio is new: an early first version of Sona's own music
+  program, to try and to say what you think. It makes songs from loops
+  the way Logic does: in Loops, Up and Down play each loop; Control+C
+  copies one; in Song, Left and Right move a bar at a time and say the
+  bar; Control+V pastes the loop there. It comes with 50 loops made by
+  Sona (drums, bass, keys and synths) that follow your song's tempo and
+  key, played by the free Surge XT synthesizer and Sona's own drum kit.
+  Space plays, Control+Z undoes and says what it undid, Control+S saves
+  and Control+E makes a WAV file, in Music, Sona Studio. It is in the
+  Main Menu under Sound and Video; F1 in it lists every key. Recording,
+  a music keyboard, other sounds and effects come later.
+
 - Three programs by Carol, a Sona user, come with Sona. Find them in the
   Main Menu:
   - LifePulse Atlas (Games): live a life anywhere in the world. Start as
     a child, a teen or an adult, go to school, get a job, pass the DMV
     tests, buy a car, date, marry and raise a family. Alt+1 to Alt+7
     switch between its pages, and what happens is said aloud.
-  - Purple Place (Games): three games in one window. Memory Match (find
+  - Purple Desserts (Games): three games in one window. Memory Match (find
     the pairs), Dress Up Shop (guess the secret pattern of four colors)
     and Cupcake Corner (bake the cake the customer ordered). On its menu
     press 1, 2 or 3 to start a game, Escape to come back, Q to quit.
@@ -45,6 +114,20 @@ December 6, 2026
     website. Control+H shares that website with the other computers on
     your network until you press Control+H again or close Story Shelf;
     it is never on by itself, and only your published works are shared.
+
+- Sona Media Center has a TeamTalk Bot: StreamerBot, built in. It plays
+  YouTube, YouTube Music and web addresses into a TeamTalk channel from
+  this computer, with no Docker and no server of your own. Open TeamTalk
+  Bot in Media Center's list of categories, fill in Bot settings (the
+  server, the account the bot logs in with, the channel and the bot's
+  admins) and press Start the bot. People in the channel control it with
+  StreamerBot's text commands (h for help), and you can from the page:
+  search YouTube and play a result in the channel, pause, skip, change
+  the volume, or send any command. Its sound goes only to the channel,
+  unless you check Hear the bot here too. It uses BearWare's TeamTalk
+  SDK, which runs as a 30-day trial unless you enter a licence from
+  BearWare. Podcasts, Spotify and AudioVault come next, then the video
+  services.
 
 - Sona Media Center has two new categories. Apple Music searches Apple
   Music for songs, albums and artists, with no account needed: Enter

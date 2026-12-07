@@ -191,6 +191,15 @@ let
   # audiobooks and CDs. Its code lives in Sona, in the sona-media-center
   # folder; package.nix there says how it is built.
   sona-media-center-app = pkgs.callPackage ./sona-media-center/package.nix { };
+  audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
+  # The TeamTalk bot that Media Center's TeamTalk Bot page runs: StreamerBot
+  # (by kcrpine), made to run on a Sona computer (the teamtalk-bot folder),
+  # with BearWare's TeamTalk SDK, which each computer fetches from
+  # bearware.dk itself (teamtalk-sdk.nix). Media Center finds it on the
+  # PATH, so Media Center itself stays in the ready-built store and these
+  # never are.
+  teamtalk-sdk = pkgs.callPackage ./teamtalk-sdk.nix { };
+  sona-teamtalk-bot = pkgs.callPackage ./teamtalk-bot/package.nix { inherit teamtalk-sdk; };
   # Talking Maps: weather, maps, places nearby, directions and alerts. Its
   # code lives in Sona, in the talking-maps folder; package.nix there says
   # how it is built.
@@ -198,12 +207,15 @@ let
   # Sona Jukebox: a listening room shared by the computers in a home. Its
   # code is in the sona-jukebox folder.
   sona-jukebox-app = pkgs.callPackage ./sona-jukebox/package.nix { };
+  # Sona Studio: make songs from loops, by ear and with the keyboard (an
+  # early first version). Its code is in the sona-studio folder.
+  sona-studio-app = pkgs.callPackage ./sona-studio/package.nix { };
   # Carol's programs (the carol folder): LifePulse Atlas, a life simulation
   # game; Story Shelf, to write, read aloud and publish stories; and Purple
-  # Place, three games in one window.
+  # Desserts, three games in one window.
   lifepulse-atlas-game = pkgs.callPackage ./carol/lifepulse-atlas/package.nix { };
   storyshelf-app = pkgs.callPackage ./carol/storyshelf/package.nix { };
-  purple-place-game = pkgs.callPackage ./carol/purple-place/package.nix { };
+  purple-desserts-game = pkgs.callPackage ./carol/purple-desserts/package.nix { };
 
   # GitHub Notifier (github.com/chasecichorz/github-notifier), a helper
   # that runs in the background from login. For someone signed in to
@@ -222,7 +234,13 @@ let
   });
   # Josh's audio games, from their own GitHub. To bring new versions in:
   #     nix flake update open-road-trucker road-ready
-  open-road-trucker-game = pkgs.callPackage "${open-road-trucker}/package.nix" { };
+  # Open Road Trucker's recipe was package.nix and is default.nix since
+  # Carol's version (December 6); either is taken, so a rename there does
+  # not stop Sona's daily refresh again.
+  open-road-trucker-game =
+    if builtins.pathExists "${open-road-trucker}/package.nix"
+    then pkgs.callPackage "${open-road-trucker}/package.nix" { }
+    else import "${open-road-trucker}/default.nix" { inherit pkgs; };
   road-ready-game = pkgs.callPackage "${road-ready}/sona/package.nix" { };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
@@ -263,7 +281,9 @@ let
 in
 {
   # Sona Manager (sona-tools.nix).
-  imports = [ ./sona-tools.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ./braille.nix ./kids.nix ];
+  imports = [ ./sona-tools.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ./braille.nix ./codex-access/module.nix ./kids.nix ];
+
+  sona.codexAccess.enable = lib.mkDefault true;
 
   # ===== Network, time and language =====
 
@@ -702,8 +722,10 @@ in
     virtual-cables
     postroom-mail
     sona-media-center-app
+    audiovault-desktop
     talking-maps-app
     sona-jukebox-app
+    sona-studio-app
     # (Carol's programs are left out until she has given them a license;
     # see carol/LICENSE-PENDING.txt. They are quick to make on each
     # computer.)
@@ -745,6 +767,9 @@ in
     # window, laid out like Sona Manager (the sona-media-center folder).
     # Its sona-radio command still works.
     sona-media-center-app
+    audiovault-desktop
+    # Its TeamTalk Bot page runs this (teamtalk-bot/package.nix).
+    sona-teamtalk-bot
     # Talking Maps: weather, maps, nearby places, directions, and alerts for
     # rain, sunny days, severe weather and traffic
     # (the talking-maps folder).
@@ -752,16 +777,19 @@ in
     # Sona Jukebox: every computer at home plays the same queue together
     # (the sona-jukebox folder).
     sona-jukebox-app
+    # Sona Studio: copy a loop, go to a bar, paste; songs from loops that
+    # follow the song's tempo and key (the sona-studio folder).
+    sona-studio-app
     # GitHub Notifier, in the background, for people who use GitHub.
     github-notifier-app
     # Josh's audio games: Open Road Trucker and Road Ready.
     open-road-trucker-game
     road-ready-game
-    # Carol's programs (the carol folder): LifePulse Atlas and Purple Place
+    # Carol's programs (the carol folder): LifePulse Atlas and Purple Desserts
     # in Games, Story Shelf in Office.
     lifepulse-atlas-game
     storyshelf-app
-    purple-place-game
+    purple-desserts-game
     # Opening a Windows program in the file manager runs it with Wine.
     wine-open
     # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's
@@ -824,9 +852,10 @@ in
     # Claude Code (claude), OpenAI's Codex (codex) and Google's Antigravity
     # (agy). Claude Code and Codex read their replies aloud (sona-tools.nix).
     # Antigravity's graphical editor isn't usable with a screen reader, so
-    # it's the terminal version. Claude Code also has a window of Sona's
-    # own, the Claude Code Window (sona-claude, in sona-tools.nix), which
-    # runs this same claude program.
+    # it's the terminal version. All three also have windows of Sona's
+    # own, the Claude Code Window (sona-claude), the Codex Window
+    # (sona-codex) and the Antigravity Window (sona-antigravity), in
+    # sona-tools.nix, which run these same claude, codex and agy programs.
     gh
     claude-code
     codex
