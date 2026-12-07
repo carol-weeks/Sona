@@ -418,7 +418,10 @@
           station = pkgs.sona-station;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
-          open-road-trucker = pkgs.callPackage "${open-road-trucker}/package.nix" { };
+          open-road-trucker =
+            if builtins.pathExists "${open-road-trucker}/package.nix"
+            then pkgs.callPackage "${open-road-trucker}/package.nix" { }
+            else import "${open-road-trucker}/default.nix" { inherit pkgs; };
           road-ready = pkgs.callPackage "${road-ready}/sona/package.nix" { };
           talking-maps = pkgs.callPackage ./talking-maps/package.nix { };
           # Sona's own parts that GitHub builds, signs and puts in the store

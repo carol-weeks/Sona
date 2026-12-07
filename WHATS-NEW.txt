@@ -10,6 +10,12 @@ says.
 December 6, 2026
 ----------------
 
+- GitHub Notifier counts everything unread, tells you when your pull
+  requests are merged, and in other people's repositories tells only
+  about your own pull requests. Notifications name the program properly.
+
+- Open Road Trucker is the new version (1.1), with new voices.
+
 - The TeamTalk Bot in Sona Media Center plays Apple Music, Amazon Music,
   Netflix, Disney Plus, Paramount Plus, Hulu and Tubi into the channel
   too, films with audio description where the site has it. These play in

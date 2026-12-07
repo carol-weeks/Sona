@@ -233,7 +233,13 @@ let
   });
   # Josh's audio games, from their own GitHub. To bring new versions in:
   #     nix flake update open-road-trucker road-ready
-  open-road-trucker-game = pkgs.callPackage "${open-road-trucker}/package.nix" { };
+  # Open Road Trucker's recipe was package.nix and is default.nix since
+  # Carol's version (December 6); either is taken, so a rename there does
+  # not stop Sona's daily refresh again.
+  open-road-trucker-game =
+    if builtins.pathExists "${open-road-trucker}/package.nix"
+    then pkgs.callPackage "${open-road-trucker}/package.nix" { }
+    else import "${open-road-trucker}/default.nix" { inherit pkgs; };
   road-ready-game = pkgs.callPackage "${road-ready}/sona/package.nix" { };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
