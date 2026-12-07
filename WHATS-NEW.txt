@@ -10,6 +10,12 @@ says.
 December 6, 2026
 ----------------
 
+- The TeamTalk Bot in Sona Media Center plays podcasts, Spotify and
+  AudioVault into the channel too. Podcasts need nothing: send the bot pc
+  and a few words. For Spotify (Premium) and AudioVault, press Connect
+  Spotify or Connect AudioVault on the TeamTalk Bot page; the sign-in page
+  opens in your web browser, and for Spotify the code to type is said.
+
 - Sona Studio is new: an early first version of Sona's own music
   program, to try and to say what you think. It makes songs from loops
   the way Logic does: in Loops, Up and Down play each loop; Control+C
