@@ -20,9 +20,8 @@ let
   textLogin = config.sona.textConsoleLogin && !config.services.displayManager.autoLogin.enable;
 
   # The packages NixOS doesn't have, built from the recipe files next to
-  # this one. Wine Access is built against the same Wine you run, below.
+  # this one, and the Wine Sona uses.
   wine = pkgs.wineWow64Packages.unstable;
-  wine-access = pkgs.callPackage ./wine-access.nix { inherit wine; };
   virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
   teamtalk = pkgs.callPackage ./teamtalk.nix { };
   rsgames = pkgs.callPackage ./rsgames.nix { };
@@ -265,7 +264,7 @@ let
   wine-open = pkgs.makeDesktopItem {
     name = "sona-wine";
     desktopName = "Wine (Windows program)";
-    comment = "Run a Windows program; Linda reads it through Wine Access";
+    comment = "Run a Windows program; Linda reads it";
     exec = "wine start /unix %f";
     icon = "wine";
     noDisplay = true;
@@ -681,11 +680,13 @@ in
   # system, run on NixOS anyway.
   programs.nix-ld.enable = true;
 
-  # ===== Wine and Wine Access =====
+  # ===== Wine =====
 
-  # Linda's Wine Access add-on looks for the helper in
-  # /run/current-system/sw/libexec. NixOS doesn't put libexec folders there
-  # unless asked, so this asks.
+  # Linda reads Windows programs in Wine by itself (its own Wine bridge,
+  # since December 2026), so Wine Access is no longer part of Sona.
+
+  # Programs' helper folders in /run/current-system/sw/libexec. Added for
+  # Wine Access once; kept, as other programs' helpers are found there now.
   environment.pathsToLink = [ "/libexec" ];
 
   # ===== Virtual Cables =====
@@ -711,7 +712,6 @@ in
     rhvoice-english
     fenrir
     barnard
-    wine-access
     virtual-cables
     postroom-mail
     sona-media-center-app
@@ -734,10 +734,9 @@ in
   environment.systemPackages = [
     # Linda, from its own flake.
     linda.packages.x86_64-linux.default
-    # Wine, winetricks and Wine Access.
+    # Wine and winetricks.
     wine
     pkgs.winetricks
-    wine-access
     # Virtual Cables.
     virtual-cables
     # TeamTalk 5, from BearWare's official Linux download (teamtalk.nix).

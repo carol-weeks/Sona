@@ -201,7 +201,6 @@
             ];
           };
           pkgs = system.pkgs;
-          wine = pkgs.wineWow64Packages.unstable;
         in
         {
           sona-iso = self.nixosConfigurations.sona-iso.config.system.build.isoImage;
@@ -412,7 +411,6 @@
           sona-reader = pkgs.callPackage ./reader.nix { };
           sona-assist = pkgs.callPackage ./assist.nix { };
           virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
-          wine-access = pkgs.callPackage ./wine-access.nix { inherit wine; };
           xp-theme = pkgs.callPackage ./xp-theme.nix { };
           postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
           station = pkgs.sona-station;

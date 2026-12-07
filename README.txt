@@ -67,8 +67,8 @@ What you get
   programs by Carol (LifePulse Atlas, a life simulation game, and
   Purple Desserts, three games for all ages, both under Games; Story Shelf,
   to write, read aloud and publish stories, poems and novels, under
-  Office; see carol/README.txt), VLC, Wine with Wine
-  Access (so Windows programs talk with Linda), Steam, VMware
+  Office; see carol/README.txt), VLC, Wine (Windows
+  programs talk with Linda), Steam, VMware
   Workstation, Syncthing, the Terminator terminal, the Onboard on-screen
   keyboard, the AI coding helpers Claude Code and Codex for the terminal,
   which read their replies aloud, and many command line tools (git,
