@@ -417,6 +417,7 @@
           postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
           station = pkgs.sona-station;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
+          audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
           open-road-trucker =
             if builtins.pathExists "${open-road-trucker}/package.nix"
