@@ -154,6 +154,7 @@ When Claude runs tests, or waits on GitHub's checks, that is always said (unless
 When Claude needs you:
 Before Claude runs a command or changes a file it asks, in a dialog that says what it wants to do. Allow lets it, this once. Allow always lets it and stops asking about the same kind of thing; the dialog says what that covers. For a long command that is often this exact command and no other, so a slightly different one asks again. Allow commands starting with lets it and stops asking about every command that starts with the words you choose, such as "git status" or "ssh root@example.net". Deny refuses, and Claude carries on another way or asks you. Deny and say why lets you tell Claude what to do instead.
 A question from Claude comes as a dialog with the choices. A plan comes as a dialog to approve it or keep planning.
+After each of these dialogs, what you answered is said, and written in the conversation, so you can read it back: "You answered Claude's question: ...", "You allowed it: ...", "You said no: ...", "You approved Claude's plan."
 
 The buttons:
 Send, and Stop.
@@ -525,6 +526,17 @@ def tool_words(name, given):
         _, server, tool = name.split("__", 2)
         return f"using the tool {tool} of {server}"
     return f"using the tool {name}"
+
+
+def answered_words(answers):
+    """What you answered Claude's questions, said back: "You answered
+    Claude's question: Which colour? Blue." (one), or each question and
+    answer in turn (several)."""
+    pairs = [(" ".join(str(q).split()), " ".join(str(a).split())) for q, a in answers.items()]
+    head = "You answered Claude's question" + ("s" if len(pairs) != 1 else "") + ": "
+    return head + " ".join(f"{q.rstrip()}{'' if q.rstrip().endswith(('?', '.', ':')) else ':'} "
+                           f"{a}{'' if a.endswith(('.', '!', '?')) else '.'}"
+                           for q, a in pairs)
 
 
 def request_words(request):
@@ -1635,6 +1647,14 @@ def window(folder):
                        else f" {n} messages are queued.")
             return "Claude is working." + waiting + " Escape stops it."
 
+        def told(self, words):
+            """What you answered in one of Claude's dialogs (its questions,
+            a permission, its plan): a line in the conversation, so it can
+            be read back later, and said like "Message sent", as an alert,
+            so a reply being read is cut in on and then carries on."""
+            self.entry(words + "\n")
+            self.say_sent("", words)
+
         def say_sent(self, head, text):
             """Says that a message went, or waits, and what it says, so it
             is plain which of the two happened. Not with Read aloud on
@@ -2072,6 +2092,8 @@ def window(folder):
                 if claude is not self.claude:
                     return
                 if rule:
+                    self.told(f"You allowed it, and commands starting with {rule} from now "
+                              f"on: {head}")
                     # Kept where Claude Code itself would have kept it.
                     where = next((s.get("destination") for s in suggestions
                                   if s.get("destination") in WHERE), "localSettings")
@@ -2083,11 +2105,14 @@ def window(folder):
                                                           "ruleContent": rule + ":*"}]}]})
                     return
                 # Cancelled: the same question again.
+            plan = request.get("tool_name") == "ExitPlanMode"
             if answer == 1:
                 claude.answer(number, {"behavior": "allow", "updatedInput": given})
+                self.told("You approved Claude's plan." if plan else f"You allowed it: {head}")
             elif answer == 2:
                 claude.answer(number, {"behavior": "allow", "updatedInput": given,
                                        "updatedPermissions": suggestions})
+                self.told(f"You allowed it, from now on without asking: {head}")
             else:
                 why = ""
                 if answer == 4:
@@ -2098,6 +2123,10 @@ def window(folder):
                 claude.answer(number, {"behavior": "deny", "message":
                                        "The user said no to this." + (
                                            " They say: " + why if why else "")})
+                if plan:
+                    self.told("You kept Claude planning." + (f" You said: {why}" if why else ""))
+                else:
+                    self.told(f"You said no: {head}" + (f" You said: {why}" if why else ""))
 
         def ask_command_start(self, command):
             """The start of the commands to allow from now on, or None."""
@@ -2172,10 +2201,12 @@ def window(folder):
                 if got is None:
                     claude.answer(number, {"behavior": "deny", "message":
                                            "The user closed the question without answering."})
+                    self.told("You closed Claude's question without answering.")
                     return
                 answers[str(q.get("question", ""))] = got
             claude.answer(number, {"behavior": "allow", "updatedInput": {
                 "questions": given["questions"], "answers": answers}})
+            self.told(answered_words(answers))
 
         def ask_question(self, number, q, n, total):
             d = self.message_dialog(
