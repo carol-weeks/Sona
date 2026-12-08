@@ -4981,7 +4981,16 @@ def flatpak_remove(app_id, log):
 # ---------- getting help with Linda Remote ----------
 
 LINDA_INI = os.path.expanduser("~/.config/linda/nvda.ini")
-HELP_SERVER = "95alive.net"
+HELP_SERVER = "paralleledition.xyz"
+# The help server's certificate (its SHA-256), trusted in advance, so that
+# Linda asks no question about it at the moment someone needs help.
+HELP_CERT = "cadcf428488da20bad30e86f0aac46a94a3733b9cf8677b301e94e2e58cab5ae"
+# Where Sona's help relay used to be. Computers set up before the move
+# still have it in Linda's settings; it counts as Sona's own, so that a
+# help connection left on there is still switched off, and Get Help moves
+# it to HELP_SERVER without calling it "a server of your own".
+FORMER_HELP_SERVERS = ("95alive.net",)
+HELP_HOSTS = r"(?:" + "|".join(re.escape(h) for h in (HELP_SERVER, *FORMER_HELP_SERVERS)) + r")"
 
 
 def new_help_key():
@@ -5100,8 +5109,8 @@ def remote_settings(text):
 def set_autoconnect(value, key=None, path=None):
     """Set Linda Remote's "connect when Linda starts" in Linda's settings,
     and with key, the key it connects with. Switching it on also writes
-    the rest of the connection: Linda Remote itself on, Sona's help server
-    and its port, and this computer as the one being helped. That is how
+    the rest of the connection: Linda Remote itself on, Sona's help server,
+    its port and its certificate, and this computer as the one being helped. That is how
     Sona first sets Linda up, but someone may since have pointed Linda
     Remote at another server, made this computer the one that controls, or
     reset Linda's settings; Get Help then said Linda was connecting to the
@@ -5119,7 +5128,8 @@ def set_autoconnect(value, key=None, path=None):
         return  # no connection is written here at all, so none to switch off
     wanted = [(remote, "enabled", "True"), (server, "selfHosted", "False"),
               (server, "connectionMode", "0"), (server, "host", HELP_SERVER),
-              (server, "port", "6837")] if value else []
+              (server, "port", "6837"),
+              (["remote", "trustedCertificates"], HELP_SERVER, HELP_CERT)] if value else []
     wanted.append((server, "autoconnect", "True" if value else "False"))
     if key is not None:
         wanted.append((server, "key", key))
@@ -5143,7 +5153,7 @@ def set_autoconnect(value, key=None, path=None):
             inside = [i for i, (sec, _) in enumerate(where) if sec[:1] == remote]
             at = inside[-1] + 1 if len(section) > 1 and inside else len(lines)
             lines[at:at] = (["[remote]"] if not inside else []) + (
-                ["\t[[controlServer]]"] if len(section) > 1 else []) + [entry]
+                ["\t[[" + section[1] + "]]"] if len(section) > 1 else []) + [entry]
     # The key that lets a helper in is in this file, so only its owner may
     # read it. Sona installs it that way; write_file would open it to all.
     tmp = path + ".tmp"
@@ -5220,7 +5230,7 @@ def developer_help_on():
     except (OSError, ValueError, RuntimeError):
         return False
     return bool(re.search(r"^\s*autoconnect\s*=\s*True\s*$", part, re.M)
-                and re.search(rf"^\s*host\s*=\s*{re.escape(HELP_SERVER)}\s*$", part, re.M))
+                and re.search(rf"^\s*host\s*=\s*{HELP_HOSTS}\s*$", part, re.M))
 
 
 def clear_interrupted_assist():
@@ -5257,7 +5267,7 @@ def get_help(on, log, key=None):
         # Looked at now, when Linda has quit and saved its settings: a
         # server of the person's own that Linda Remote connects to.
         host = (ini_get(["remote", "controlServer"], "host") or "").strip("\"'")
-        if on and host and host != HELP_SERVER:
+        if on and host and host not in (HELP_SERVER, *FORMER_HELP_SERVERS):
             theirs.append(host)
         set_autoconnect(on, key)
     was_running = restart_linda(change, log)
@@ -5295,7 +5305,7 @@ def help_not_carried(path):
     except (OSError, ValueError, RuntimeError):
         return False
     if not (re.search(r"^\s*autoconnect\s*=\s*True\s*$", part, re.M)
-            and re.search(rf"^\s*host\s*=\s*{re.escape(HELP_SERVER)}\s*$", part, re.M)):
+            and re.search(rf"^\s*host\s*=\s*{HELP_HOSTS}\s*$", part, re.M)):
         return False
     set_autoconnect(False, new_help_key(), path)
     return True
