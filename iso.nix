@@ -50,9 +50,11 @@
   # left the live system with no wpa_supplicant, and Wi-Fi stayed
   # "unavailable" with no networks found.
 
-  # Call it Sona: the ISO file is sona-<version>-x86_64-linux.iso and the
-  # USB stick's name is sona-<release>-x86_64.
-  image.baseName = lib.mkForce "sona-${config.system.nixos.label}-x86_64-linux";
+  # Call it Sona: the ISO file is simply sona.iso, easy to remember (the
+  # NixOS version in the old name was not Sona's and confused people). A
+  # new disc replaces the old one under the same name. The USB stick's name
+  # is sona-<release>-x86_64.
+  image.baseName = lib.mkForce "sona";
   isoImage.volumeID = lib.mkForce "sona-${config.system.nixos.release}-x86_64";
   isoImage.appendToMenuLabel = lib.mkForce " Sona live";
 
