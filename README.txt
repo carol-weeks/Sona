@@ -64,8 +64,8 @@ What you get
   (help from a person, see below).
 - More programs: Brave (web browser), Evolution (email, contacts and
   calendar), Thunderbird (email), Spotify, TeamTalk 5, RS Games
-  (accessible online games, under Games in the menu), two audio games by
-  Josh (Open Road Trucker and Road Ready, also under Games), three
+  (accessible online games, under Games in the menu), three audio games by
+  Josh (Open World, Open Road Trucker and Road Ready, also under Games), three
   programs by Carol (LifePulse Atlas, a life simulation game, and
   Purple Desserts, three games for all ages, both under Games; Story Shelf,
   to write, read aloud and publish stories, poems and novels, under
