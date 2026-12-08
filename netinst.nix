@@ -23,7 +23,7 @@
 #     nix build .#sona-netinst-iso
 # The ISO ends up in result/iso, named sona-netinst-....iso.
 
-{ config, lib, pkgs, modulesPath, linda, ... }:
+{ config, lib, pkgs, modulesPath, linda, extendModules, ... }:
 
 let
   fenrir = pkgs.callPackage ./fenrir.nix { };
@@ -52,6 +52,12 @@ let
     cp ${./installer/sona-netinstall.py} $out/share/sona-netinstall/sona-netinstall.py
     cp ${./installer/flake.nix} $out/share/sona-netinstall/flake.nix
     cp ${./installer/sona-hardware.py} $out/share/sona-netinstall/sona-hardware.py
+    cp ${./installer/sona_fromwindows.py} $out/share/sona-netinstall/sona_fromwindows.py
+    # The boot loader that starts the installer when it was put on the disk
+    # by the Sona Linux Installer for Windows, kept here too for when
+    # Windows' EFI partition (and the copy there) is erased.
+    cp ${config.systemd.package}/lib/systemd/boot/efi/systemd-bootx64.efi \
+      $out/share/sona-netinstall/systemd-bootx64.efi
     cat > $out/bin/sona-netinstall <<EOF
     #!${pkgs.runtimeShell}
     exec ${pkgs.python3}/bin/python3 $out/share/sona-netinstall/sona-netinstall.py "\$@"
@@ -61,6 +67,54 @@ let
 
   # Fenrir reads /run/sona-voice for the speech module to talk in; the
   # installer's voice step writes the chosen one there and restarts Fenrir.
+  # ===== Started from Windows, with no USB stick =====
+  #
+  # The Sona Linux Installer for Windows
+  # (github.com/chasecichorz/sona-linux-installer) puts this installer on
+  # a small FAT32 partition labelled SONAWIN and starts it from there. It
+  # takes from this disc: nix-store.squashfs, and the folder sona-wininst
+  # with the kernel, an initrd of its own, the boot loader (systemd-boot)
+  # and boot.json, which says how to start them.
+  #
+  # The initrd is that of this same system with one difference: it finds
+  # the installer on the partition labelled SONAWIN (FAT32) instead of on
+  # this disc. "copytoram" copies it into memory, so that the partition is
+  # free to be changed (or erased, when Sona replaces Windows), and
+  # "sona.wininst=1" tells sona-netinstall to use the answers the Windows
+  # program left there (installer/sona_fromwindows.py).
+  wininst = extendModules {
+    modules = [
+      ({ config, ... }: {
+        # (The installer disc sets all its file systems at once, with a
+        # priority of its own, so they are all given again here, with "/iso"
+        # changed.)
+        fileSystems = lib.mkOverride 59 (config.lib.isoFileSystems // {
+          "/iso" = {
+            device = "/dev/disk/by-label/SONAWIN";
+            fsType = "vfat";
+            options = [ "ro" ];
+            neededForBoot = true;
+            noCheck = true;
+          };
+        });
+        boot.initrd.supportedFilesystems.vfat = true;
+        boot.kernelParams = [ "copytoram" "sona.wininst=1" ];
+      })
+    ];
+  };
+  wininstConfig = wininst.config;
+  wininstBoot = pkgs.writeText "boot.json" (builtins.toJSON {
+    format = 1;
+    label = "SONAWIN";
+    version = config.system.nixos.label;
+    kernel = "/sona-wininst/bzImage";
+    initrd = "/sona-wininst/initrd";
+    loader = "/sona-wininst/systemd-bootx64.efi";
+    squashfs = "/nix-store.squashfs";
+    options = "init=${wininstConfig.system.build.toplevel}/init "
+      + toString wininstConfig.boot.kernelParams;
+  });
+
   fenrir-start = pkgs.writeShellScript "sona-fenrir-start" ''
     module="$(cat /run/sona-voice 2>/dev/null || echo openevv)"
     exec ${fenrir}/bin/fenrir -f -speech-module "$module"
@@ -79,6 +133,27 @@ in
   ];
 
   networking.hostName = "sona-netinst";
+
+  # What the Sona Linux Installer for Windows needs, on the disc (see
+  # "Started from Windows" above). The second system's own parts go into
+  # the disc's store too; they are nearly all shared with this one.
+  isoImage.contents = [
+    { source = "${wininstConfig.boot.kernelPackages.kernel}/${wininstConfig.system.boot.loader.kernelFile}";
+      target = "/sona-wininst/bzImage"; }
+    { source = "${wininstConfig.system.build.initialRamdisk}/${wininstConfig.system.boot.loader.initrdFile}";
+      target = "/sona-wininst/initrd"; }
+    { source = "${config.systemd.package}/lib/systemd/boot/efi/systemd-bootx64.efi";
+      target = "/sona-wininst/systemd-bootx64.efi"; }
+    { source = wininstBoot; target = "/sona-wininst/boot.json"; }
+  ];
+  isoImage.storeContents = [ wininstConfig.system.build.toplevel ];
+  system.build.sonaWininst = pkgs.runCommand "sona-wininst-files" { } ''
+    mkdir -p $out/sona-wininst
+    cp ${wininstConfig.boot.kernelPackages.kernel}/${wininstConfig.system.boot.loader.kernelFile} $out/sona-wininst/bzImage
+    cp ${wininstConfig.system.build.initialRamdisk}/${wininstConfig.system.boot.loader.initrdFile} $out/sona-wininst/initrd
+    cp ${config.systemd.package}/lib/systemd/boot/efi/systemd-bootx64.efi $out/sona-wininst/
+    cp ${wininstBoot} $out/sona-wininst/boot.json
+  '';
 
   # What stands on the console before the installer starts. Fenrir reads
   # all of it aloud, so it is one short line. NixOS's own notice there
@@ -239,6 +314,8 @@ in
     pkgs.pciutils
     pkgs.git
     pkgs.nixos-install-tools
+    # Next to Windows, or in place of it (sona_fromwindows.py).
+    pkgs.efibootmgr
   ];
 
   # Keep the live image from assuming it will configure itself from a

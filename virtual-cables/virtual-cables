@@ -230,21 +230,159 @@ def feeds_mixer(cables, f):
     return not f.get("monitor") and source_cable(cables, f) is None
 
 
-def run_feed(inst):
-    """Feed an input device, everything playing on an output, or another
-    cable into a cable."""
-    cid, _, fid = inst.partition("-")
-    cables = load_cables()
-    c = find_cable(cables, cid)
-    f = find_feed(c, fid) if c else None
-    if not f:
-        unknown(f"no feed {inst}")
+# ---------- a radio show's On air: who is on the air ----------
+#
+# The On air cable that "Set up a radio show" makes is marked in
+# cables.json with "radio": {"show": <id>, "callers": <id>}. It takes
+# three feeds, each marked with what it carries ("air"):
+#   "music"   - Show's Input: only what programs play into Show
+#   "mic"     - the DJ's microphone, straight from the microphone
+#   "callers" - Callers' Output: what TeamTalk plays
+# Its "air" setting says who is on the air: "everyone", "dj" (the
+# microphone and the music) or "music" (talk off the air). Show itself
+# is not touched by it: TeamTalk always hears the DJ and the music, and
+# the DJ always hears the callers.
+
+AIR_MODES = ("everyone", "dj", "music")
+# What each mode keeps off the air. "show" is Show's Output, which has
+# the microphone in it: a radio show set up before the modes existed.
+OFF_AIR = {"everyone": set(), "dj": {"callers"}, "music": {"mic", "callers", "show"}}
+AIR_SAID = {
+    "everyone": "On the air: everyone.",
+    "dj": "On the air: only your microphone and the music.",
+    "music": "Off the air: listeners hear only music.",
+}
+AIR_LINE = {
+    "everyone": "everyone on the air",
+    "dj": "only your microphone and the music on the air",
+    "music": "talk off the air, music only",
+}
+
+
+def is_radio(c):
+    return bool(c) and isinstance(c.get("radio"), dict)
+
+
+def air_mode(c):
+    m = c.get("air")
+    return m if m in AIR_MODES else "everyone"
+
+
+def feed_role(cables, c, f):
+    """What a feed of a radio show's On air carries: "music", "mic",
+    "callers", or "show" (Show's Output: the microphone and the music)."""
+    if f.get("air") in ("music", "mic", "callers"):
+        return f["air"]
+    r = c.get("radio") or {}
+    src = source_cable(cables, f)
+    if src:
+        if src["id"] == r.get("callers"):
+            return "callers"
+        if src["id"] == r.get("show") and f.get("part") != "input":
+            return "show"
+        return "music"
+    if f.get("monitor"):
+        return "music"  # what programs play on an output
+    return "mic"  # a microphone or another input device: talk
+
+
+def on_the_air(cables, c, f):
+    """Whether a feed may be heard in its cable now. Always, except the
+    talk of a radio show's On air that its mode keeps off the air."""
+    if not is_radio(c):
+        return True
+    return feed_role(cables, c, f) not in OFF_AIR[air_mode(c)]
+
+
+def feed_node(cid, fid):
+    """The node name of the stream that plays a feed into its cable."""
+    return f"vcfeed_{cid}_{fid}_out"
+
+
+def find_radio(cables):
+    """The radio show: (On air, Show, Callers, marked), or None. marked is
+    False for a show set up before the On air modes, whose On air takes
+    Show's Output (the microphone and the music in one)."""
+    for c in cables:
+        r = c.get("radio")
+        if isinstance(r, dict):
+            show, callers = find_cable(cables, r.get("show", "")), find_cable(cables, r.get("callers", ""))
+            if show and callers and show is not c and callers is not c:
+                return c, show, callers, True
+    named = {}
+    for c in cables:
+        named.setdefault(c["name"].strip().lower(), c)
+    onair, show, callers = named.get("on air"), named.get("show"), named.get("callers")
+    if onair and show and callers and len({onair["id"], show["id"], callers["id"]}) == 3:
+        froms = {s["id"] for s in (source_cable(cables, f) for f in onair.get("feeds", [])) if s}
+        if show["id"] in froms or callers["id"] in froms:
+            return onair, show, callers, False
+    return None
+
+
+def talk_feeds(cables, show):
+    """Show's microphones and other input devices: the talk in it."""
+    return [f for f in show.get("feeds", [])
+            if not f.get("monitor") and source_cable(cables, f) is None]
+
+
+def wire_radio(cables, onair, show, callers):
+    """Wire On air for the modes: the music (Show's Input), each of Show's
+    microphones, and Callers, as three separate feeds. A feed from Show's
+    Output, which has the microphone and the music in one, is taken
+    away. Show and Callers are not changed: TeamTalk goes on hearing
+    the music and the DJ, and never the callers. Returns the feeds
+    added and taken away, as (cable id, feed id)."""
+    onair.setdefault("feeds", [])
+    added, removed = [], []
+
+    def feed(source, desc, role, **extra):
+        for f in onair["feeds"]:
+            if f["source"] == source:
+                f["air"] = role  # there already: only say what it carries
+                return
+        f = {"id": next_feed_id(onair), "source": source, "desc": desc,
+             "monitor": False, "air": role, **extra}
+        onair["feeds"].append(f)
+        added.append((onair["id"], f["id"]))
+
+    feed(show["node"] + "_input", f"{show['name']} Input, the music", "music",
+         cable=show["id"], part="input")
+    for m in talk_feeds(cables, show):
+        feed(m["source"], m["desc"], "mic")
+    feed(cable_output(callers), f"{callers['name']} Output, a cable", "callers",
+         cable=callers["id"])
+    # Taken away last, so that a new feed never gets the id of one taken
+    # away, whose unit is still running.
+    keep = []
+    for f in onair["feeds"]:
+        if source_cable(cables, f) is show and f.get("part") != "input":
+            removed.append((onair["id"], f["id"]))
+        else:
+            keep.append(f)
+    onair["feeds"] = keep
+    onair["radio"] = {"show": show["id"], "callers": callers["id"]}
+    if onair.get("air") not in AIR_MODES:
+        onair["air"] = "everyone"
+    return added, removed
+
+
+def feed_command(cables, c, f):
+    """The pw-loopback command that plays a feed into its cable."""
+    cid, fid = c["id"], f["id"]
     base = c["node"]
     tag = f"vcfeed_{cid}_{fid}"
     src = source_cable(cables, f)
     what = f"{src['name']} Output" if src else f["desc"]
+    if src and f.get("part") == "input":
+        what = f"{src['name']} Input"
     desc = spa_str(f"{what} into {c['name']}")
-    if f.get("monitor"):
+    if src and f.get("part") == "input":
+        # Only what programs play into the other cable: its Input, without
+        # the microphones that go into its mixer.
+        cap = (f"node.name={tag}_in node.description={desc} stream.capture.sink=true "
+               f"target.object={src['node']}_input node.dont-fallback=true audio.position=[FL,FR]")
+    elif f.get("monitor"):
         # capture what an output device is playing
         target = f["source"][:-len(".monitor")] if f["source"].endswith(".monitor") else f["source"]
         cap = (f"node.name={tag}_in node.description={desc} stream.capture.sink=true "
@@ -256,8 +394,83 @@ def run_feed(inst):
     # never fall back to the default output: a mic must not leak into the headset
     play = (f"node.name={tag}_out node.description={desc} target.object={into} "
             f"node.dont-fallback=true audio.position=[FL,FR]")
-    os.execvp("pw-loopback", ["pw-loopback", "-n", tag,
-                              "--capture-props", cap, "--playback-props", play])
+    if is_radio(c):
+        # The window mutes this stream when its mode takes it off the air.
+        # WirePlumber must not remember that: it would remember it for
+        # every pw-loopback, and start other cables muted.
+        play += " state.restore-props=false"
+    return ["pw-loopback", "-n", tag, "--capture-props", cap, "--playback-props", play]
+
+
+def run_feed(inst):
+    """Feed an input device, everything playing on an output, or another
+    cable into a cable."""
+    cid, _, fid = inst.partition("-")
+    cables = load_cables()
+    c = find_cable(cables, cid)
+    f = find_feed(c, fid) if c else None
+    if not f:
+        unknown(f"no feed {inst}")
+    cmd = feed_command(cables, c, f)
+    if not is_radio(c):
+        os.execvp(cmd[0], cmd)
+    run_air_feed(cid, fid, cmd)
+
+
+def run_air_feed(cid, fid, cmd):
+    """A feed of a radio show's On air. It plays only while the mode puts
+    it on the air: while talk is off the air, the microphone and the
+    callers are not played into On air at all, so a feed that starts
+    again (after a restart, or at login) can never bring them back on
+    the air for a moment. It looks at cables.json ten times a second,
+    so a mode chosen in the window takes effect at once; the window also
+    mutes the stream itself, at the same moment."""
+    child = None
+    stopping = []
+    signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
+    signal.signal(signal.SIGINT, lambda *_: stopping.append(1))
+    seen, want = None, False  # nothing is played until the file says so
+
+    def end(code):
+        if child and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+        sys.exit(code)
+
+    while not stopping:
+        try:
+            st = os.stat(CONFIG_FILE)
+            stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            stamp = None
+        if stamp != seen:
+            seen = stamp
+            cables = read_cables()
+            if cables is not None:  # a file that cannot be read changes nothing
+                c = find_cable(cables, cid)
+                f = find_feed(c, fid) if c else None
+                if not f:
+                    print(f"no feed {cid}-{fid}", file=sys.stderr)
+                    end(EXIT_UNKNOWN)
+                want = on_the_air(cables, c, f)
+        if want and child is None:
+            child = subprocess.Popen(cmd)
+        elif not want and child is not None:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            child = None
+        if child is not None and child.poll() is not None:
+            # pw-loopback ended by itself: systemd starts the feed again.
+            sys.exit(child.returncode if child.returncode > 0 else 1)
+        time.sleep(0.1)
+    end(0)
 
 
 def cable_feeds_reach(cables, start, goal):
@@ -1138,7 +1351,9 @@ In the cable list:
 Buttons under the cable list do the same, with Alt keys:
   Alt+B add a cable, Alt+O turn on or off, Alt+L listen,
   Alt+S send to Icecast, Alt+T stream settings,
-  Alt+W set up a radio show.
+  Alt+W set up a radio show, Alt+K talk off the air (or back on),
+  Alt+E everyone on the air, Alt+P only my microphone on the air,
+  Alt+U music only on the air.
 
 Song titles:
   While a cable is sent, the title of the song that plays goes to
@@ -1154,11 +1369,27 @@ Set up a radio show (Actions menu, or the button):
   Show: your microphone, and the music. Play Sona Media Center into
     Show Input.
   Callers: TeamTalk plays into it, and you hear it.
-  On air: Show and Callers together. Send this one to Icecast.
+  On air: the music, your microphone and the callers, each taken in
+    on its own. Send this one to Icecast.
   TeamTalk hears Show Output, so the callers never hear themselves
   come back. If TeamTalk is running it is moved there for you, and
   you can choose a program to play into Show. Cables with these
   names already are used as they are. Use headphones.
+
+Who is on the air (these keys work wherever you are in the window):
+  F9: talk off the air, so listeners hear only the music. Press it
+    again to put the talk back as it was.
+  Control+1: everyone on the air: the music, you and the callers.
+  Control+2: only your microphone and the music on the air. The
+    callers are off the air.
+  Control+3: music only on the air. You and the callers are off it.
+  Whatever is on the air, TeamTalk still hears you and the music,
+  you still hear the callers, and song titles still go out. The On
+  air line says who is on the air. The choice is kept, also when
+  the computer starts again. They are in the Actions menu, the On
+  air cable's own menu, and the buttons too.
+  A radio show set up before these existed is changed for them the
+  first time you choose one; it says so.
 
 Anywhere:
   F10: open the Actions menu. Escape closes it and returns you to the list.
@@ -1233,6 +1464,10 @@ def run_gui():
                 ("Stream Se_ttings...", self.stream_settings_dialog, "<Control><Shift>s", None),
                 (None, None, None, None),
                 ("Set Up a Radio Sho_w...", self.radio_show, None, None),
+                ("Tal_k Off the Air, or Back On", self.toggle_talk, "F9", None),
+                ("_Everyone on the Air", self.air_everyone, "<Control>1", None),
+                ("Only My Micro_phone on the Air", self.air_dj, "<Control>2", None),
+                ("M_usic Only on the Air", self.air_music, "<Control>3", None),
                 (None, None, None, None),
                 ("_Move Selected App", self.move_app_menu, "m", None),
                 ("_Feed Selected Device", self.device_menu, "m", None),
@@ -1273,12 +1508,18 @@ def run_gui():
                     ("_Listen on or off", self.toggle_listen, "L on a cable"),
                     ("_Send to Icecast", self.toggle_stream, "S on a cable"),
                     ("Stream se_ttings", self.stream_settings_dialog, "Control+Shift+S"),
-                    ("Set up a radio sho_w", self.radio_show, "Actions menu"))):
+                    ("Set up a radio sho_w", self.radio_show, "Actions menu"),
+                    ("Tal_k off the air", self.toggle_talk, "F9"),
+                    ("_Everyone on the air", self.air_everyone, "Control+1"),
+                    ("Only my micro_phone on the air", self.air_dj, "Control+2"),
+                    ("M_usic only on the air", self.air_music, "Control+3"))):
                 b = Gtk.Button.new_with_mnemonic(label)
                 b.connect("clicked", lambda w, f=cb: self.run_action(f))
                 b.set_tooltip_text(f"Key: {tip}")
                 cbox.attach(b, i % 3, i // 3, 1, 1)
                 self.cable_buttons.append(b)
+            # It says what it will do: take talk off, or put it back.
+            self.talk_button = self.cable_buttons[6]
             cbox.set_focus_chain(self.cable_buttons)
             vbox.pack_start(cbox, False, False, 0)
 
@@ -1395,7 +1636,8 @@ def run_gui():
             listen = "listening" if is_active(unit(c["id"], True)) else "not listening"
             if not hears_inputs(c):
                 listen += " to programs only"
-            return f"{c['name']}, {on}, {listen}{self.stream_text(c['id'])}"
+            air = f", {AIR_LINE[air_mode(c)]}" if is_radio(c) else ""
+            return f"{c['name']}, {on}, {listen}{air}{self.stream_text(c['id'])}"
 
         def stream_text(self, cid):
             """The end of a cable's line, while it is sent to Icecast (or
@@ -1463,6 +1705,7 @@ def run_gui():
             self.listbox.select_row(target)
             if had_focus or take_focus:
                 target.grab_focus()
+            self.sync_talk_button(cables)
 
         def update_row(self, cid):
             """Update one row's text in place. The focused row's name changes,
@@ -1734,8 +1977,10 @@ def run_gui():
             if not self.selected_id():
                 return
             menu = Gtk.Menu()
-            # The cable's own actions, and Set Up a Radio Show.
-            for label, cb, key, accel in self.actions[:10]:
+            # The cable's own actions, Set Up a Radio Show, and who is on
+            # the air.
+            for label, cb, key, accel in self.actions[:self.actions.index(
+                    (None, None, None, None), 9)]:
                 if label is None:
                     menu.append(Gtk.SeparatorMenuItem())
                     continue
@@ -2021,9 +2266,14 @@ def run_gui():
             names = (("show", "Show"), ("callers", "Callers"), ("onair", "On air"))
             cables = load_cables()
             found = {}
+            radio = find_radio(cables)
+            if radio and radio[3]:
+                # The show set up before, even if its cables were renamed.
+                found = {"onair": radio[0]["id"], "show": radio[1]["id"],
+                         "callers": radio[2]["id"]}
             for key, name in names:
                 for c in cables:
-                    if c["name"].strip().lower() == name.lower():
+                    if key not in found and c["name"].strip().lower() == name.lower():
                         found[key] = c["id"]
                         break
             try:
@@ -2036,12 +2286,13 @@ def run_gui():
             tt_rec = [x for x in apps if x["kind"] == "rec" and self.is_teamtalk(x)]
             others = [x for x in apps if x["kind"] == "play" and not self.is_teamtalk(x)]
 
-            reused = [n for k, n in names if k in found]
+            reused = [find_cable(cables, found[k])["name"] for k, _ in names if k in found]
             intro = ("Set up a radio show makes three cables. Show: your microphone, "
                      "and the music, which plays into Show Input. Callers: TeamTalk "
-                     "plays into it, and you hear it. On air: Show and Callers "
-                     "together, to send to Icecast. TeamTalk hears Show Output, so "
-                     "callers never hear themselves come back.")
+                     "plays into it, and you hear it. On air: the music, your "
+                     "microphone and the callers, to send to Icecast. F9 takes the "
+                     "talk off the air and puts it back. TeamTalk hears Show Output, "
+                     "so callers never hear themselves come back.")
             if reused:
                 intro += (" These cables are there already and are used as they are: "
                           + ", ".join(reused) + ".")
@@ -2132,24 +2383,22 @@ def run_gui():
                 return
 
             new_feeds = []
-
-            def feed(into, source, desc, monitor=False, cable=None):
-                feeds = into.setdefault("feeds", [])
-                if any(f["source"] == source for f in feeds):
-                    return
-                f = {"id": next_feed_id(into), "source": source, "desc": desc,
-                     "monitor": monitor}
-                if cable:
-                    f["cable"] = cable
-                feeds.append(f)
-                new_feeds.append((into["id"], f["id"]))
-
-            for src in (show, callers):
-                feed(onair, cable_output(src), f"{src['name']} Output, a cable", cable=src["id"])
             mic_desc = None
             if mic_id:
                 mic_desc = next((x["desc"] for x in mics if x["source"] == mic_id), mic_id)
-                feed(show, mic_id, mic_desc)
+                feeds = show.setdefault("feeds", [])
+                if not any(f["source"] == mic_id for f in feeds):
+                    f = {"id": next_feed_id(show), "source": mic_id, "desc": mic_desc,
+                         "monitor": False}
+                    feeds.append(f)
+                    new_feeds.append((show["id"], f["id"]))
+            # On air takes the music, the microphone and the callers apart,
+            # so that the talk can be taken off the air on its own.
+            for other in cables:
+                if other is not onair and is_radio(other):
+                    del other["radio"]  # only one radio show
+            was_radio = is_radio(onair)
+            added, removed = wire_radio(cables, onair, show, callers)
             if hear_on:
                 show["listen_inputs"] = False
             self.save(cables)
@@ -2159,6 +2408,14 @@ def run_gui():
                     turn_on(unit(c["id"]))
             for cid, fid in new_feeds:
                 turn_on(feed_unit(cid, fid))
+            if was_radio:
+                for cid, fid in removed:
+                    turn_off(feed_unit(cid, fid))
+                for cid, fid in added:
+                    turn_on(feed_unit(cid, fid))
+            else:
+                self.restart_feeds(onair, added, removed)
+            self.mute_air(onair["id"])
             turn_on(unit(callers["id"], True))
             if hear_on:
                 if is_active(unit(show["id"], True)):
@@ -2200,14 +2457,123 @@ def run_gui():
                 parts.append("TeamTalk is not running. When it is, choose Callers Input "
                              "as its sound output and Show Output as its microphone, or "
                              "set up the radio show again.")
-            parts.append("On air has Show and the callers. To go on the air, select On "
-                         "air and press S.")
+            parts.append("On air has the music, your microphone and the callers. To go "
+                         "on the air, select On air and press S. F9 takes the talk off "
+                         "the air, so listeners hear only the music, and puts it back.")
+            if air_mode(onair) != "everyone":
+                parts.append(AIR_SAID[air_mode(onair)])
             if hear_on:
                 parts.append("You hear the music and the callers, not yourself. Use "
                              "headphones, or your microphone picks up the callers.")
             self.say(" ".join(parts))
             self.refresh(focus_id=onair["id"], take_focus=True)
             self.poll_apps()
+
+        # ---------- who is on the air ----------
+        def sync_talk_button(self, cables=None):
+            radio = find_radio(load_cables() if cables is None else cables)
+            off = bool(radio and radio[3] and air_mode(radio[0]) == "music")
+            self.talk_button.set_label("Tal_k back on the air" if off else "Tal_k off the air")
+
+        def mute_air(self, cid):
+            """Mute, at once, the feeds of On air that its mode keeps off the
+            air, and unmute the others. The feed runners also stop playing
+            them within a tenth of a second (run_air_feed); this is so that
+            not even that tenth goes out."""
+            cables = load_cables()
+            c = find_cable(cables, cid)
+            if not is_radio(c):
+                return
+            want = {feed_node(cid, f["id"]): on_the_air(cables, c, f)
+                    for f in c.get("feeds", [])}
+            try:
+                streams = self.pactl_json("sink-inputs")
+            except subprocess.TimeoutExpired:
+                return  # the runners still do it
+            for st in streams:
+                props = st.get("properties") or {}
+                node = props.get("node.name")
+                # Only a stream WirePlumber does not remember the mute of. A
+                # feed started before this cable was a radio show is started
+                # again first (restart_feeds).
+                if node in want and props.get("state.restore-props") == "false":
+                    run_cmd(["pactl", "set-sink-input-mute", str(st["index"]),
+                             "0" if want[node] else "1"])
+
+        def set_air(self, mode, toggle=False):
+            """Who is on the air, on the radio show's On air cable, whichever
+            cable or list is selected."""
+            cables = load_cables()
+            radio = find_radio(cables)
+            if not radio:
+                self.say("There is no radio show. Set it up first, with the "
+                         "\"Set up a radio show\" button, Alt+W.")
+                return
+            onair, show, callers, marked = radio
+            said, added, removed = [], [], []
+            if not marked:
+                # Set up before talk could be taken off the air: On air took
+                # Show's Output, the microphone and the music in one.
+                if any(f.get("monitor") for f in show.get("feeds", [])) or \
+                        cable_feeds_reach(cables, callers["id"], show["id"]):
+                    self.error(f"Talk could not be taken off the air: {show['name']} "
+                               "takes other sound besides your microphone and the music. "
+                               "Set up the radio show again.")
+                    return
+                added, removed = wire_radio(cables, onair, show, callers)
+                said.append(f"{onair['name']} was set up before talk could be taken off "
+                            f"the air, so it was changed: it now takes the music from "
+                            f"{show['name']} Input, your microphone, and {callers['name']}, "
+                            f"each on its own. {show['name']} and {callers['name']} are as "
+                            "they were.")
+            now = air_mode(onair)
+            if toggle:
+                if now == "music":
+                    back = onair.get("air_back")
+                    mode = back if back in ("everyone", "dj") else "everyone"
+                else:
+                    mode = "music"
+            if mode == "music" and now != "music":
+                onair["air_back"] = now  # where the toggle goes back to
+            onair["air"] = mode
+            # The mode is written before any new feed starts, so a new feed
+            # never plays talk that should be off the air.
+            self.save(cables)
+            if not marked:
+                self.restart_feeds(onair, added, removed)
+            self.mute_air(onair["id"])
+            said.append(AIR_SAID[mode])
+            self.say(" ".join(said))
+            self.update_row(onair["id"])
+            self.sync_talk_button()
+
+        def restart_feeds(self, onair, added, removed):
+            """After On air was wired for the modes: the feeds taken away
+            stop, the new ones start, and the ones it had already start
+            again, now as feeds that follow the mode (run_air_feed)."""
+            for cid, fid in removed:
+                turn_off(feed_unit(cid, fid))
+            if not is_active(unit(onair["id"])):
+                return  # they start with the cable
+            new = {fid for _, fid in added}
+            for f in onair.get("feeds", []):
+                u = feed_unit(onair["id"], f["id"])
+                if f["id"] in new:
+                    turn_on(u)
+                elif is_active(u):
+                    restart(u)
+
+        def toggle_talk(self):
+            self.set_air(None, toggle=True)
+
+        def air_everyone(self):
+            self.set_air("everyone")
+
+        def air_dj(self):
+            self.set_air("dj")
+
+        def air_music(self):
+            self.set_air("music")
 
         # ---------- apps ----------
         def pactl_json(self, what):
@@ -2535,7 +2901,37 @@ def run_gui():
                     warn = (" Listening is on, so you will hear it. "
                             "Press H on the cable to hear only programs.")
                 self.say(f"{d['desc']} now feeds {c['name']}.{warn}")
+            self.mirror_mic(d)
             self.poll_devices()
+
+        def mirror_mic(self, d):
+            """A microphone fed into the radio show's Show, or taken out of
+            it, is fed into its On air too, or taken out, so that the modes
+            can take it off the air. (On air takes Show's music without
+            the microphones.)"""
+            if d["monitor"] or d.get("cable"):
+                return
+            cables = load_cables()
+            radio = find_radio(cables)
+            if not radio or not radio[3]:
+                return
+            onair, show = radio[0], radio[1]
+            in_show = any(f["source"] == d["source"] for f in show.get("feeds", []))
+            mine = [f for f in onair.get("feeds", []) if f["source"] == d["source"]]
+            if in_show and not mine:
+                f = {"id": next_feed_id(onair), "source": d["source"], "desc": d["desc"],
+                     "monitor": False, "air": "mic"}
+                onair.setdefault("feeds", []).append(f)
+                self.save(cables)
+                if is_active(unit(onair["id"])):
+                    turn_on(feed_unit(onair["id"], f["id"]))
+                self.say(f"It feeds {onair['name']} too, apart, so that F9 can take it "
+                         "off the air.", speak=False)
+            elif not in_show and mine and all(f.get("air") == "mic" for f in mine):
+                for f in mine:
+                    turn_off(feed_unit(onair["id"], f["id"]))
+                onair["feeds"] = [f for f in onair["feeds"] if f not in mine]
+                self.save(cables)
 
         def on_dev_key(self, widget, event):
             which = "dev"
@@ -2728,6 +3124,17 @@ def run_gui():
                 return True
             if ctrl and (event.state & Gdk.ModifierType.SHIFT_MASK) and key in ("s", "S"):
                 self.stream_settings_dialog()
+                return True
+            # Who is on the air: these work whatever is selected.
+            alt = event.state & (Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SHIFT_MASK)
+            if key == "F9" and not ctrl and not alt:
+                self.toggle_talk()
+                return True
+            modes = {"1": self.air_everyone, "KP_1": self.air_everyone, "KP_End": self.air_everyone,
+                     "2": self.air_dj, "KP_2": self.air_dj, "KP_Down": self.air_dj,
+                     "3": self.air_music, "KP_3": self.air_music, "KP_Next": self.air_music}
+            if ctrl and not alt and key in modes:
+                modes[key]()
                 return True
             if key == "Escape" and self.messages.has_focus():
                 row = self.listbox.get_selected_row()

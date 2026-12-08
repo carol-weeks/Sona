@@ -32,6 +32,11 @@
     station.url = "github:chasecichorz/station";
     station.flake = false;
 
+    # SonoBus, for playing music and talking together over the internet,
+    # from Sona's copy with a control socket (sonobus.nix). Optional.
+    sonobus.url = "github:chasecichorz/sonobus";
+    sonobus.flake = false;
+
     # GitHub Notifier: tells people who use GitHub what happens in their
     # repositories, from its own GitHub. Its package.nix says how it is built.
     github-notifier.url = "github:chasecichorz/github-notifier";
@@ -54,7 +59,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, github-notifier, open-road-trucker, road-ready, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-road-trucker, road-ready, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -65,7 +70,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station github-notifier open-road-trucker road-ready home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-road-trucker road-ready home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -87,7 +92,7 @@
       };
       # What Sona's files are handed besides the usual: where Linda and
       # Sona's own programs come from.
-      sonaArgs = { inherit linda postroom station github-notifier open-road-trucker road-ready; };
+      sonaArgs = { inherit linda postroom station sonobus github-notifier open-road-trucker road-ready; };
       # The files a Sona computer is made of. (The test in a virtual machine
       # further down is made of the same ones.)
       sonaModules = { name ? "sona", dir, users ? [ ], modules ? [ ], homeModules ? { } }:
@@ -186,7 +191,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station github-notifier open-road-trucker road-ready;
+          inherit linda postroom station sonobus github-notifier open-road-trucker road-ready;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -222,7 +227,7 @@
       nixosConfigurations.sona-kids-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station github-notifier open-road-trucker road-ready;
+          inherit linda postroom station sonobus github-notifier open-road-trucker road-ready;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -266,6 +271,10 @@
         {
           sona-iso = self.nixosConfigurations.sona-iso.config.system.build.isoImage;
           sona-netinst-iso = self.nixosConfigurations.sona-netinst-iso.config.system.build.isoImage;
+          # What the Sona Linux Installer for Windows takes from the network
+          # installer's disc, besides its store (netinst.nix, "Started from
+          # Windows"): the kernel, its own initrd, the boot loader and boot.json.
+          sona-wininst-files = self.nixosConfigurations.sona-netinst-iso.config.system.build.sonaWininst;
           sona-kids-iso = self.nixosConfigurations.sona-kids-iso.config.system.build.isoImage;
           # A whole installed Sona system. The daily version refresh on
           # GitHub builds this before it lets new versions of Linda or
@@ -465,6 +474,54 @@
             };
             testScript = builtins.readFile ./checks/touch-test.py;
           };
+          # Every key of the Sona desktop, in the same virtual machine, with
+          # the screen reader running and writing down what it says: each
+          # key must do what it is for, and what happens must be spoken.
+          # Also keys pressed twice, keys while a window or menu is open,
+          # other keyboard layouts, Num Lock and Caps Lock, and Linda's own
+          # keys (checks/desktop-keys-test.py). Not run by GitHub; by hand,
+          # after a change to the desktop's keys:
+          #     nix build -L .#sona-desktop-keys-test
+          sona-desktop-keys-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-desktop-keys";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            node.specialArgs = sonaArgs;
+            nodes.machine = { pkgs, ... }: {
+              imports = sonaModules {
+                dir = ./.;
+                users = [ "sona" ];
+                modules = [ testPerson ];
+              };
+              virtualisation.memorySize = 4096;
+              virtualisation.cores = 4;
+              virtualisation.diskSize = 8192;
+              virtualisation.qemu.options = [
+                "-audiodev none,id=nowhere"
+                "-device intel-hda"
+                "-device hda-output,audiodev=nowhere"
+              ];
+              environment.systemPackages = [
+                (pkgs.writeShellScriptBin "sona-test-as" ''
+                  uid=$(id -u sona)
+                  file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                  {
+                    echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                    echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                    echo "rm -f $file"
+                    printf '%s\n' "$1"
+                  } > "$file"
+                  ${pkgs.coreutils}/bin/chown sona "$file"
+                  exec su - sona -c ". $file"
+                '')
+                (pkgs.writeShellScriptBin "sona-test-loudness" ''
+                  ${pkgs.sox}/bin/sox "$1" -n stat 2>&1 | ${pkgs.gawk}/bin/awk '/RMS +amplitude/ { print $3 }'
+                '')
+                # (xprop, xset and setxkbmap come with every Sona.)
+                pkgs.xdotool
+              ];
+            };
+            testScript = builtins.readFile ./checks/desktop-keys-test.py;
+          };
           # Sona Kids, in a virtual machine nobody sees (checks/kids-test.py):
           # it must boot straight into the locked kids launcher, show the
           # tiles, have no way to a terminal, browser or the normal menu,
@@ -521,6 +578,7 @@
           xp-theme = pkgs.callPackage ./xp-theme.nix { };
           postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
           station = pkgs.sona-station;
+          sonobus = pkgs.sona-sonobus;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
           audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
