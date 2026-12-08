@@ -10,6 +10,17 @@ says.
 December 7, 2026
 ----------------
 
+- Sona Main Menu: arrange it your way. On any program, setting or group,
+  press the Menu key or Shift+F10 (or right click, or hold a finger on
+  it) for a menu of actions: rename, edit (name, command, description,
+  group, words to find it by), move up or down, move to another group,
+  Add to Desktop, hide, and make new program entries and new groups.
+  Quick keys: F2 renames, Alt+Enter edits, Alt+Up and Alt+Down move,
+  Delete hides, Control+N makes a new entry. Every change is said aloud.
+  Show a hidden entry brings back what you hid, and Restore the original
+  menu undoes everything (entries you made yourself are kept). Nothing
+  changes until you do it: the menu looks as it did before.
+
 - Virtual Cables: set up a radio show in one step. In the Actions menu
   (F10), or with the "Set up a radio show" button, Virtual Cables makes
   three cables: Show (your microphone and the music; play Sona Media

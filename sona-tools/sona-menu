@@ -5,7 +5,9 @@
     sona-menu --search      open straight on the search window
     sona-menu --background  start without a window, so it opens at once later
     sona-menu --list [WORDS]  print what the search would find (for testing)
-    sona-menu --tree        print the classic menu (for testing)
+    sona-menu --tree        print the classic menu as you have arranged it
+                            (for testing)
+    sona-menu --hidden      print the entries you have hidden (for testing)
 
 Tapping the Super key (the Windows key) opens it; so does Super+Space.
 
@@ -38,17 +40,52 @@ Search is one list of everything with a search box:
   - Escape closes it. Opening another window closes it too.
 
 The programs are the ones that have a menu entry (the .desktop files).
+
+Changing the menu. On any entry, the Menu key, Shift+F10, a right click
+or a finger held on it opens its own menu of things to do:
+    on a program or setting: Open, Rename, Edit (name, command,
+      description, group, words to find it by), Move up, Move down,
+      Move to group, Add to Desktop, Hide from the menu, and Delete for
+      an entry you made yourself;
+    on a group: New entry here, Rename group, Move group up or down,
+      Delete group (only a group you made; its programs go back to the
+      groups they came from);
+    and everywhere: New program entry, New group, Show a hidden entry,
+      Restore the original menu.
+Keys that do the same straight away, in the menu and the search list:
+    F2 rename, Alt+Enter edit, Alt+Up and Alt+Down move, Delete hides
+    (or deletes an entry you made), Control+N a new program entry.
+Every change is said aloud, and the menu opens again on the entry.
+
+Where the changes are kept:
+  - Names, commands, descriptions, groups (Categories), words to find
+    a program by (Keywords) and hidden entries (NoDisplay) are written
+    the standard way, as a .desktop file with the same name in
+    ~/.local/share/applications, so every program that lists programs
+    agrees. The system's own files are never changed. A copy made by
+    the menu says "X-Sona-Menu=changed"; an entry you made yourself is
+    called sona-menu-NAME.desktop and says "X-Sona-Menu=own".
+  - What no .desktop file can say is kept in
+    ~/.config/sona/menu-layout.json: your own order, the groups you
+    made, groups you renamed, which program sits in a group you made,
+    and which entries you hid (so they can be shown again).
+  Restore the original menu takes all of this away: the copies the menu
+  made and menu-layout.json. Entries you made yourself are kept; they go
+  back to the group their kind puts them in.
 """
 
 import json
 import os
-
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 
 TITLE = "Sona Main Menu"
 HINT = "Type to search"
 CONFIG = os.path.expanduser("~/.config/sona/menu.json")
+LAYOUT = os.path.expanduser("~/.config/sona/menu-layout.json")
 STYLES = ("classic", "search")
 
 # The groups under Programs, in the order a program is tried against them:
@@ -68,6 +105,24 @@ GROUPS = [
     ("Accessories", {"Utility"}),
 ]
 OTHER = "Other"
+# The category written into a program's .desktop file when it is moved to
+# one of the groups above.
+MAIN_CATEGORY = {
+    "Universal Access": "Accessibility", "Games": "Game", "Sound and Video": "AudioVideo",
+    "Graphics": "Graphics", "Internet": "Network", "Office": "Office",
+    "Programming": "Development", "Education": "Education", "System Tools": "System",
+    "Accessories": "Utility",
+}
+STANDARD = [g for g, c in GROUPS] + [OTHER]
+GROUP_CATEGORIES = set().union(*(c for g, c in GROUPS)) | {"Settings"}
+
+# Where an entry is, in menu-layout.json: a group's name (above), one of
+# these, or "custom:" and the name of a group the person made.
+SETTINGS_KEY = "@settings"
+LIST_KEY = "@list"          # Programs as one list, A to Z
+CUSTOM = "custom:"
+MARK = "X-Sona-Menu"        # "changed": a copy made by the menu; "own": made by the person
+TRANSLATED = {"Name", "Comment", "Keywords", "GenericName"}
 
 # The classic menu's entries that are not programs.
 # (name, command)
@@ -98,16 +153,21 @@ def programs_view():
     return chosen if chosen in VIEWS else VIEWS[0]
 
 
-def save_setting(key, value):
-    """Change one setting, keeping the others. Written to a new file that
-    then replaces the old one, so it is never left half-written."""
-    data = settings()
-    data[key] = value
-    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
-    with open(CONFIG + ".new", "w") as f:
+def write_json(path, data):
+    """Written to a new file that then replaces the old one, so it is never
+    left half-written."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as f:
         json.dump(data, f, indent=2)
         f.write("\n")
-    os.replace(CONFIG + ".new", CONFIG)
+    os.replace(path + ".new", path)
+
+
+def save_setting(key, value):
+    """Change one setting, keeping the others."""
+    data = settings()
+    data[key] = value
+    write_json(CONFIG, data)
 
 # Entries that are not programs, at the end of the list.
 # (name, what it does, command, extra words to find it by)
@@ -121,16 +181,21 @@ SESSION = [
 
 
 class Item:
-    """One line of the menu."""
+    """One line of the menu. id and filename are the program's .desktop file
+    (its name, as XDG names it, and where the one in use is); entries that
+    are not programs have neither."""
 
     def __init__(self, name, comment="", words="", app=None, command=None, icon=None,
-                 categories=()):
+                 categories=(), id=None, filename=None, own=False):
         self.name = name
         self.categories = set(categories)
         self.comment = comment or ""
         self.app = app
         self.command = command
         self.icon = icon
+        self.id = id
+        self.filename = filename
+        self.own = own
         self.low_name = name.lower()
         self.low_rest = " ".join([self.comment, words]).lower()
 
@@ -181,41 +246,555 @@ def load_items():
         # starts a silent slide show, not the folder.
         if "Screensaver" in categories:
             continue
+        filename = app.get_filename() if hasattr(app, "get_filename") else None
+        own = bool(filename) and app.get_string(MARK) == "own"
         items.append(Item(name, app.get_description(), " ".join(words), app=app,
-                          icon=app.get_icon(), categories=categories))
+                          icon=app.get_icon(), categories=categories,
+                          id=app.get_id(), filename=filename, own=own))
     items.sort(key=lambda i: i.low_name)
     for name, comment, command, words in SESSION:
         items.append(Item(name, comment, words, command=command))
     return items
 
 
-def classic_tree(items):
+# ----- the person's own layout (menu-layout.json) -----
+
+def load_layout():
+    try:
+        with open(LAYOUT) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_layout(layout):
+    write_json(LAYOUT, layout)
+
+
+def part(layout, key, kind):
+    """One part of the layout, made if missing, mended if it was spoiled."""
+    value = layout.get(key)
+    if not isinstance(value, kind):
+        value = kind()
+        layout[key] = value
+    return value
+
+
+def custom_groups(layout):
+    return [k for k in layout.get("custom", []) if isinstance(k, str) and k.startswith(CUSTOM)] \
+        if isinstance(layout.get("custom"), list) else []
+
+
+def group_name(layout, key):
+    if key == SETTINGS_KEY:
+        return "Settings"
+    names = layout.get("names") if isinstance(layout.get("names"), dict) else {}
+    name = names.get(key)
+    if isinstance(name, str) and name.strip():
+        return name
+    return key[len(CUSTOM):] if key.startswith(CUSTOM) else key
+
+
+def default_group(categories):
+    """Where a program's kind puts it: SETTINGS_KEY or a group in GROUPS."""
+    if "Settings" in categories:
+        return SETTINGS_KEY
+    for name, cats in GROUPS:
+        if set(categories) & cats:
+            return name
+    return OTHER
+
+
+def group_of(item, layout):
+    place = layout.get("place") if isinstance(layout.get("place"), dict) else {}
+    placed = place.get(item.id)
+    if placed in custom_groups(layout):
+        return placed
+    return default_group(item.categories)
+
+
+def ordered(members, order, ident=lambda m: m.id):
+    """members in the person's order: the ones in it first, in its order,
+    then the others as they were (A to Z)."""
+    if not isinstance(order, list):
+        return list(members)
+    pos = {i: n for n, i in reversed(list(enumerate(order)))}
+    listed = sorted((m for m in members if ident(m) in pos), key=lambda m: pos[ident(m)])
+    return listed + [m for m in members if ident(m) not in pos]
+
+
+def classic_tree(items, layout=None):
     """The classic menu's two submenus: (programs, settings). programs is a
-    list of (group name, its items), groups A to Z with Other last and
-    empty groups left out; settings is a list of items. Items stay A to Z."""
-    groups, settings = {}, []
+    list of (group key, group name, its items); settings is a list of
+    items. Groups are A to Z with Other last, empty groups left out except
+    the person's own, and items A to Z, unless the person put them in
+    another order."""
+    layout = layout if layout is not None else {}
+    groups = {k: [] for k in custom_groups(layout)}
+    settings = []
     for item in items:
-        if item.app is None:
+        if not item.id:
             continue
-        if "Settings" in item.categories:
+        key = group_of(item, layout)
+        if key == SETTINGS_KEY:
             settings.append(item)
-            continue
-        for name, categories in GROUPS:
-            if item.categories & categories:
-                break
         else:
-            name = OTHER
-        groups.setdefault(name, []).append(item)
-    programs = sorted((g for g in groups.items() if g[0] != OTHER), key=lambda g: g[0])
-    if OTHER in groups:
-        programs.append((OTHER, groups[OTHER]))
+            groups.setdefault(key, []).append(item)
+    order = layout.get("order") if isinstance(layout.get("order"), dict) else {}
+    settings = ordered(settings, order.get(SETTINGS_KEY))
+    keys = sorted(groups, key=lambda k: (k == OTHER, group_name(layout, k).lower()))
+    keys = ordered(keys, layout.get("group_order"), ident=lambda k: k)
+    programs = [(k, group_name(layout, k), ordered(groups[k], order.get(k))) for k in keys]
     return programs, settings
 
 
 def one_list(programs):
     """classic_tree's groups as one list of programs, A to Z."""
-    return sorted((i for group, members in programs for i in members),
+    return sorted((i for key, group, members in programs for i in members),
                   key=lambda i: i.low_name)
+
+
+def all_groups(layout, programs=()):
+    """Every group a program can be put in, as (key, name): the groups as
+    they are shown, then the standard ones not shown (being empty), then
+    Settings."""
+    keys = [k for k, name, members in programs]
+    keys += [k for k in STANDARD + custom_groups(layout) if k not in keys]
+    return [(k, group_name(layout, k)) for k in keys] + [(SETTINGS_KEY, "Settings")]
+
+
+def moved(seq, x, delta):
+    """seq with x moved delta places; None if it can't go further."""
+    seq = list(seq)
+    if x not in seq:
+        return None
+    n = seq.index(x)
+    if not 0 <= n + delta < len(seq):
+        return None
+    seq.insert(n + delta, seq.pop(n))
+    return seq
+
+
+def move_item(layout, where, member_ids, item_id, delta):
+    """Move a program up (-1) or down (+1) among member_ids, the programs of
+    its group (or SETTINGS_KEY) as shown. False if it is already at the end."""
+    new = moved(member_ids, item_id, delta)
+    if new is None:
+        return False
+    part(layout, "order", dict)[where] = new
+    return True
+
+
+def move_group(layout, keys, key, delta):
+    new = moved(keys, key, delta)
+    if new is None:
+        return False
+    layout["group_order"] = new
+    return True
+
+
+def check_group_name(layout, name, keep=None):
+    """The problem with a new group name, or None."""
+    name = name.strip()
+    if not name:
+        return "Type a name for the group."
+    taken = {group_name(layout, k).lower() for k in STANDARD + custom_groups(layout) if k != keep}
+    taken.add("settings")
+    if name.lower() in taken:
+        return f"There is already a group called {name}."
+    return None
+
+
+def new_group(layout, name):
+    """Make a group; its key. ValueError says what is wrong with the name."""
+    problem = check_group_name(layout, name)
+    if problem:
+        raise ValueError(problem)
+    name = name.strip()
+    custom = custom_groups(layout)
+    key, n = CUSTOM + name, 2
+    while key in custom:
+        key, n = f"{CUSTOM}{name} {n}", n + 1
+    layout["custom"] = custom + [key]
+    if key != CUSTOM + name:
+        part(layout, "names", dict)[key] = name
+    return key
+
+
+def rename_group(layout, key, name):
+    problem = check_group_name(layout, name, keep=key)
+    if problem:
+        raise ValueError(problem)
+    name = name.strip()
+    names = part(layout, "names", dict)
+    names.pop(key, None)
+    if group_name(layout, key) != name:
+        names[key] = name
+
+
+def delete_group(layout, key):
+    """Take away a group the person made. Its programs go back to where
+    their kind puts them. The ids of those programs."""
+    if key not in custom_groups(layout):
+        raise ValueError("Only a group you made can be deleted.")
+    layout["custom"] = [k for k in custom_groups(layout) if k != key]
+    part(layout, "names", dict).pop(key, None)
+    part(layout, "order", dict).pop(key, None)
+    if isinstance(layout.get("group_order"), list):
+        layout["group_order"] = [k for k in layout["group_order"] if k != key]
+    place = part(layout, "place", dict)
+    gone = [i for i, k in place.items() if k == key]
+    for i in gone:
+        del place[i]
+    return gone
+
+
+def place_in(layout, item_id, key):
+    """Remember that a program goes in a group the person made (or forget
+    it, for any other group: there the .desktop file's Categories decide)."""
+    place = part(layout, "place", dict)
+    if key.startswith(CUSTOM):
+        place[item_id] = key
+    else:
+        place.pop(item_id, None)
+
+
+def categories_for(categories, key):
+    """A program's categories, changed so that it lands in group key."""
+    keep = [c for c in categories if c not in GROUP_CATEGORIES]
+    if key == SETTINGS_KEY:
+        keep.append("Settings")
+    elif key in MAIN_CATEGORY:
+        keep.append(MAIN_CATEGORY[key])
+    return keep
+
+
+def forget(layout, item_id):
+    """Take an entry out of the layout altogether (it was deleted)."""
+    part(layout, "place", dict).pop(item_id, None)
+    for key, ids in list(part(layout, "order", dict).items()):
+        if isinstance(ids, list) and item_id in ids:
+            ids.remove(item_id)
+    part(layout, "hidden", dict).pop(item_id, None)
+
+
+def hidden_entries(layout):
+    """(id, name) of the entries the person hid, A to Z."""
+    hidden = layout.get("hidden") if isinstance(layout.get("hidden"), dict) else {}
+    return sorted(((i, str(n)) for i, n in hidden.items()), key=lambda e: e[1].lower())
+
+
+# ----- .desktop files -----
+
+def apps_dir():
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "applications")
+
+
+def desktop_folder():
+    """The Desktop folder, as xdg-user-dir DESKTOP says."""
+    home = os.path.expanduser("~")
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    try:
+        with open(os.path.join(config, "user-dirs.dirs")) as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("XDG_DESKTOP_DIR="):
+                    value = line.split("=", 1)[1].strip().strip('"').replace("$HOME", home)
+                    if value.startswith("/"):
+                        return value
+    except OSError:
+        pass
+    return os.path.join(home, "Desktop")
+
+
+def read_lines(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read().splitlines()
+
+
+def write_lines(path, lines, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(path + ".new", mode)
+    os.replace(path + ".new", path)
+
+
+def entry_get(lines, key):
+    """A key of the [Desktop Entry] group, or None."""
+    group = None
+    for line in lines:
+        s = line.strip()
+        if s.startswith("["):
+            group = s
+        elif group == "[Desktop Entry]" and "=" in s and not s.startswith("#"):
+            k, v = s.split("=", 1)
+            if k.strip() == key:
+                return v.strip()
+    return None
+
+
+def one_line(value):
+    return " ".join(str(value).split())
+
+
+def entry_set(lines, key, value):
+    """lines with a key of the [Desktop Entry] group set (None takes it
+    away). Setting a name, description or words takes away their
+    translations, or another language would still show the old ones."""
+    out, group, done = [], None, False
+    new = None if value is None else f"{key}={one_line(value)}"
+
+    def put():
+        n = len(out)
+        while n and not out[n - 1].strip():
+            n -= 1
+        out.insert(n, new)
+
+    for line in lines:
+        s = line.strip()
+        if s.startswith("["):
+            if group == "[Desktop Entry]" and not done and new:
+                put()
+                done = True
+            group = s
+            out.append(line)
+            continue
+        if group == "[Desktop Entry]" and "=" in s and not s.startswith("#"):
+            k = s.split("=", 1)[0].strip()
+            if k == key:
+                if new and not done:
+                    out.append(new)
+                    done = True
+                continue
+            if key in TRANSLATED and k.startswith(key + "["):
+                continue
+        out.append(line)
+    if not done and new:
+        if group == "[Desktop Entry]":
+            put()
+        elif "[Desktop Entry]" not in (s.strip() for s in lines):
+            out = ["[Desktop Entry]", new] + out
+    return out
+
+
+def keywords_value(text):
+    """Words typed as "a, b c" (commas or semicolons between them) as a
+    .desktop Keywords value, or None if there are none."""
+    words = [w.strip() for w in re.split(r"[,;]", text) if w.strip()]
+    return ";".join(words) + ";" if words else None
+
+
+def keywords_text(value):
+    return ", ".join(w for w in (value or "").split(";") if w)
+
+
+def desktop_quote(path):
+    """A file name as one word of an Exec line."""
+    path = path.replace("%", "%%")
+    if re.fullmatch(r"[\w./+-]+", path):
+        return path
+    return '"' + re.sub(r'(["`$\\])', r"\\\1", path) + '"'
+
+
+def check_command(text):
+    """(problem, warning) about a command typed for Exec. A problem stops it
+    being saved; a warning is asked about."""
+    text = text.strip()
+    if not text:
+        return "Type the command that starts the program.", None
+    try:
+        words = shlex.split(text.replace("%%", "%"))
+    except ValueError:
+        return "The command has a quotation mark that is not closed.", None
+    if not words:
+        return "Type the command that starts the program.", None
+    program = words[0]
+    if "/" in program:
+        path = os.path.expanduser(program)
+        found = os.path.isfile(path) and os.access(path, os.X_OK)
+    else:
+        found = shutil.which(program) is not None
+    if not found:
+        return None, f"{program} was not found on this computer."
+    return None, None
+
+
+def under(path, folder):
+    try:
+        return os.path.commonpath([os.path.abspath(path), os.path.abspath(folder)]) \
+            == os.path.abspath(folder)
+    except ValueError:
+        return False
+
+
+def user_file(item_id):
+    """The person's own .desktop file with this id, or None. (A file in a
+    folder inside, such as wine/Programs/Game.desktop, has the id
+    wine-Programs-Game.desktop.)"""
+    top = apps_dir()
+    direct = os.path.join(top, item_id)
+    if os.path.isfile(direct):
+        return direct
+    for root, dirs, files in os.walk(top):
+        for f in files:
+            path = os.path.join(root, f)
+            if os.path.relpath(path, top).replace(os.sep, "-") == item_id:
+                return path
+    return None
+
+
+def change_entry(item, changes):
+    """Change keys of a program's .desktop file, the person's way: their
+    own copy in ~/.local/share/applications, with the same id, made from
+    the one in use. A file that is theirs already is changed where it is.
+    The path written."""
+    if item.filename and under(item.filename, apps_dir()):
+        path = item.filename
+        lines = read_lines(path)
+    else:
+        path = user_file(item.id) or os.path.join(apps_dir(), item.id)
+        if os.path.exists(path):
+            lines = read_lines(path)
+        else:
+            lines = entry_set(read_lines(item.filename), MARK, "changed")
+    for key, value in changes.items():
+        lines = entry_set(lines, key, value)
+    write_lines(path, lines)
+    item.filename = path
+    return path
+
+
+def command_changes(command):
+    """The keys to change for a new command. TryExec and D-Bus starting
+    would still use the old program, so they go."""
+    return {"Exec": command, "TryExec": None, "DBusActivatable": None}
+
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "program"
+
+
+def new_entry(name, command, comment="", key=OTHER, keywords=""):
+    """Make a program entry of the person's own. Its id and path."""
+    top = apps_dir()
+    base, n = slug(name), 1
+    item_id = f"sona-menu-{base}.desktop"
+    while os.path.exists(os.path.join(top, item_id)):
+        n += 1
+        item_id = f"sona-menu-{base}-{n}.desktop"
+    lines = ["[Desktop Entry]", "Type=Application", f"Name={one_line(name)}",
+             f"Exec={one_line(command)}", "Terminal=false"]
+    if comment.strip():
+        lines.append(f"Comment={one_line(comment)}")
+    cats = categories_for([], key)
+    if cats:
+        lines.append("Categories=" + ";".join(cats) + ";")
+    words = keywords_value(keywords)
+    if words:
+        lines.append(f"Keywords={words}")
+    lines.append(f"{MARK}=own")
+    path = os.path.join(top, item_id)
+    write_lines(path, lines)
+    return item_id, path
+
+
+def hide(layout, item):
+    change_entry(item, {"NoDisplay": "true"})
+    part(layout, "hidden", dict)[item.id] = item.name
+
+
+def unhide(layout, item_id):
+    """Show a hidden entry again. False if its file is gone."""
+    part(layout, "hidden", dict).pop(item_id, None)
+    path = user_file(item_id)
+    if path is None:
+        return False
+    lines = entry_set(read_lines(path), "NoDisplay", None)
+    write_lines(path, lines)
+    return True
+
+
+def delete_own(layout, item):
+    """Delete an entry the person made. False if it is not theirs."""
+    path = item.filename if item.filename and under(item.filename, apps_dir()) else None
+    if path is None or entry_get(read_lines(path), MARK) != "own":
+        return False
+    os.remove(path)
+    forget(layout, item.id)
+    return True
+
+
+def restore():
+    """The original menu again: the copies the menu made are deleted, a
+    hidden entry in a file of the person's own is shown again, and the
+    layout goes. Entries the person made are kept. The number of files
+    deleted."""
+    layout = load_layout()
+    hidden = layout.get("hidden") if isinstance(layout.get("hidden"), dict) else {}
+    top, count = apps_dir(), 0
+    for root, dirs, files in os.walk(top):
+        for f in files:
+            if not f.endswith(".desktop"):
+                continue
+            path = os.path.join(root, f)
+            try:
+                lines = read_lines(path)
+            except OSError:
+                continue
+            mark = entry_get(lines, MARK)
+            if mark == "changed":
+                os.remove(path)
+                count += 1
+            elif os.path.relpath(path, top).replace(os.sep, "-") in hidden:
+                write_lines(path, entry_set(lines, "NoDisplay", None))
+    try:
+        os.remove(LAYOUT)
+    except FileNotFoundError:
+        pass
+    return count
+
+
+def on_desktop(item, folder=None):
+    """The launcher for this program on the Desktop, or None."""
+    folder = folder or desktop_folder()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return None
+    for f in names:
+        if not f.endswith(".desktop"):
+            continue
+        path = os.path.join(folder, f)
+        if f == item.id:
+            return path
+        try:
+            if entry_get(read_lines(path), "Name") == item.name:
+                return path
+        except OSError:
+            pass
+    return None
+
+
+def add_to_desktop(item, folder=None):
+    """Put a launcher for the program on the Desktop: (path, True), or
+    (the one there, False) if it is there already."""
+    folder = folder or desktop_folder()
+    there = on_desktop(item, folder)
+    if there:
+        return there, False
+    lines = read_lines(item.filename)
+    for key in ("NoDisplay", "Hidden", "OnlyShowIn", "NotShowIn", MARK):
+        lines = entry_set(lines, key, None)
+    # The program's name as shown here, whatever the language.
+    lines = entry_set(lines, "Name", item.name)
+    path = os.path.join(folder, item.id)
+    # Executable, as file managers want a launcher to be before they
+    # start it without asking.
+    write_lines(path, lines, mode=0o755)
+    return path, True
 
 
 def search(items, text):
@@ -250,18 +829,40 @@ def run_gui(argv):
     gi.require_version("Gdk", "3.0")
     from gi.repository import Gdk, Gio, GLib, Gtk
 
+    def can_announce():
+        try:
+            gi.require_version("Atk", "1.0")
+            from gi.repository import Atk, GObject
+            return "announcement" in GObject.signal_list_names(Atk.Object)
+        except (ImportError, ValueError):
+            return False
+
+    announce_ok = can_announce()
+    MENU_KEYS = (Gdk.KEY_Menu,)
+
     class Menu(Gtk.Application):
         def __init__(self):
             super().__init__(application_id="org.sona.Menu",
                              flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
             self.win = None
             self.config_time = 0
+            self.layout_time = 0
+            self.layout = {}
             self.anchor = None
             self.menu = None
             self.items = []
+            self.by_id = {}
+            self.mi_index = {}      # what an entry is -> its menu entry
+            self.holds = []
             self.stale = True       # the list of programs needs reading again
             self.shown_at = 0
             self.say_timer = 0
+            self.editing = False    # the menu is closed only for a moment, to change something
+            self.busy = False       # a menu of actions or a question is open
+            self.mode = "classic"
+            self.ctx = None
+            self.ctx_chosen = False
+            self.to_search = False
 
         # ----- starting and opening -----
 
@@ -270,9 +871,12 @@ def run_gui(argv):
             self.build()
             # Programs added or removed: read the list again next time.
             self.monitor = Gio.AppInfoMonitor.get()
-            self.monitor.connect("changed", lambda m: setattr(self, "stale", True))
+            self.monitor.connect("changed", self.on_programs_changed)
             # Stay running with no window, so the menu opens at once.
             self.hold()
+
+        def on_programs_changed(self, monitor):
+            self.stale = True
 
         def do_command_line(self, command_line):
             args = command_line.get_arguments()[1:]
@@ -290,16 +894,19 @@ def run_gui(argv):
         def refresh(self):
             if self.stale:
                 self.items = load_items()
+                self.by_id = {i.id: i for i in self.items if i.id}
                 self.stale = False
                 self.menu = None
             # Settings changed (in Sona Manager, say): build the menu again.
-            try:
-                changed = os.stat(CONFIG).st_mtime
-            except OSError:
-                changed = 0
-            if changed != self.config_time:
-                self.config_time = changed
-                self.menu = None
+            for attr, path in (("config_time", CONFIG), ("layout_time", LAYOUT)):
+                try:
+                    changed = os.stat(path).st_mtime
+                except OSError:
+                    changed = 0
+                if changed != getattr(self, attr):
+                    setattr(self, attr, changed)
+                    self.menu = None
+            self.layout = load_layout()
 
         def front(self, window):
             """Bring one of our windows forward, asking for the keyboard the
@@ -313,9 +920,22 @@ def run_gui(argv):
                 pass
             window.present_with_time(stamp)
 
+        def say(self, text, where=None):
+            """Said by the screen reader (an announcement), or by spd-say
+            where none can be sent."""
+            if where is None:
+                where = self.win if self.win.get_visible() else self.anchor
+            if announce_ok and where is not None and where.get_visible():
+                try:
+                    where.get_accessible().emit("announcement", text)
+                    return
+                except Exception:  # noqa: BLE001
+                    pass
+            speak(text)
+
         # ----- the classic menu -----
 
-        def open_classic(self):
+        def open_classic(self, focus=None):
             self.refresh()
             if self.menu is None:
                 self.menu = self.build_classic()
@@ -323,24 +943,86 @@ def run_gui(argv):
             # to the window that has the keyboard and screen readers read it.
             self.anchor.show_all()
             self.front(self.anchor)
-            GLib.timeout_add(120, self.pop_classic)
+            GLib.timeout_add(120, self.pop_classic, focus)
 
-        def pop_classic(self):
+        def pop_classic(self, focus=None):
+            self.editing = False
             if self.anchor.get_visible():
                 self.menu.popup_at_widget(self.anchor_label, Gdk.Gravity.SOUTH_WEST,
                                           Gdk.Gravity.NORTH_WEST, None)
                 self.menu.select_first(True)
+                chain = self.chain_for(focus)
+                if chain:
+                    GLib.timeout_add(60, self.walk, chain)
+            return False
+
+        def chain_for(self, focus):
+            """The entries to go through, from the top, to reach focus."""
+            if not focus:
+                return []
+            kind = focus[0]
+            if kind == "find":
+                item = self.by_id.get(focus[1])
+                if item is None:
+                    return self.chain_for(("top", "Programs"))
+                where = group_of(item, self.layout)
+                if where != SETTINGS_KEY and programs_view() == "list":
+                    where = LIST_KEY
+                return self.chain_for(("item", where, item.id))
+            if kind == "item":
+                where = focus[1]
+                top = "Settings" if where == SETTINGS_KEY else "Programs"
+                steps = [("top", top)]
+                if where not in (SETTINGS_KEY, LIST_KEY):
+                    steps.append(("group", where))
+                steps.append(focus)
+            elif kind == "group":
+                steps = [("top", "Programs"), focus]
+            else:
+                steps = [focus]
+            chain = []
+            for step in steps:
+                mi = self.mi_index.get(step)
+                if mi is None:
+                    break
+                chain.append(mi)
+            return chain
+
+        def walk(self, chain):
+            """Open the submenus down to the last entry of chain, as the arrow
+            keys would, and stay on it."""
+            shell = self.menu
+            for n, mi in enumerate(chain):
+                if shell is None:
+                    break
+                shell.select_item(mi)
+                if n < len(chain) - 1:
+                    shell.emit("move-current", Gtk.MenuDirectionType.CHILD)
+                    shell = mi.get_submenu()
             return False
 
         def close_classic(self):
+            self.editing = False
             if self.menu is not None:
                 self.menu.popdown()
             self.anchor.hide()
 
-        def build_classic(self):
-            programs, settings = classic_tree(self.items)
+        def wire(self, menu):
+            """The keys, right click and long press that change the menu."""
+            menu.connect("key-press-event", self.on_menu_key)
+            menu.connect("button-press-event", self.on_menu_button)
+            hold = Gtk.GestureLongPress.new(menu)
+            hold.set_touch_only(True)
+            hold.connect("pressed", self.on_menu_held, menu)
+            self.holds.append(hold)
+            return menu
 
-            def entry(name, action=None, submenu=None):
+        def build_classic(self):
+            self.mi_index = {}
+            self.holds = []
+            programs, settings = classic_tree(self.items, self.layout)
+
+            def entry(name, action=None, submenu=None, info=None):
                 # The first letter is the entry's key: pressing it jumps to
                 # the entries that start with it.
                 mi = Gtk.MenuItem.new_with_mnemonic("_" + name.replace("_", "__"))
@@ -348,41 +1030,56 @@ def run_gui(argv):
                     mi.set_submenu(submenu)
                 elif action is not None:
                     mi.connect("activate", lambda w: action())
+                mi.sona = info
+                if info is not None:
+                    self.mi_index[info] = mi
                 return mi
 
-            def program(item):
-                mi = entry(item.name, lambda: self.start(item))
+            def program(item, where):
+                mi = entry(item.name, lambda: self.start(item), info=("item", where, item.id))
                 if item.comment:
                     mi.get_accessible().set_description(item.comment)
                 return mi
 
             def submenu(entries):
-                m = Gtk.Menu()
+                m = self.wire(Gtk.Menu())
                 for e in entries:
                     m.append(e)
                 return m
 
             def command(name, argv):
-                return entry(name, lambda: self.start(Item(name, command=argv)))
+                return entry(name, lambda: self.start(Item(name, command=argv)),
+                             info=("top", name))
 
-            menu = Gtk.Menu()
+            def group(key, name, members):
+                inside = [program(i, key) for i in members]
+                if not inside:
+                    # A group of your own with nothing in it yet.
+                    inside = [entry("Empty. Press Enter to add a program here",
+                                    lambda: self.run_edit(self.act_new, ("group", key)),
+                                    info=("empty", key))]
+                return entry(name, submenu=submenu(inside), info=("group", key))
+
+            menu = self.wire(Gtk.Menu())
             # A screen reader adds the word "menu" itself, so the name leaves
             # it out: "Sona Main, menu", not "Sona Main Menu, menu".
             menu.get_accessible().set_name("Sona Main")
             if programs_view() == "list":
-                inside = [program(i) for i in one_list(programs)]
-                switch = entry("View in Groups", lambda: self.switch_view("groups"))
+                inside = [program(i, LIST_KEY) for i in one_list(programs)]
+                switch = entry("View in Groups", lambda: self.switch_view("groups"),
+                               info=("top", "switch"))
             else:
-                inside = [entry(group, submenu=submenu([program(i) for i in members]))
-                          for group, members in programs]
-                switch = entry("View as One List, A to Z", lambda: self.switch_view("list"))
+                inside = [group(k, name, members) for k, name, members in programs]
+                switch = entry("View as One List, A to Z", lambda: self.switch_view("list"),
+                               info=("top", "switch"))
             menu.append(entry("Programs", submenu=submenu(
-                inside + [Gtk.SeparatorMenuItem(), switch])))
-            menu.append(entry("Settings", submenu=submenu([program(i) for i in settings])))
+                inside + [Gtk.SeparatorMenuItem(), switch]), info=("top", "Programs")))
+            menu.append(entry("Settings", submenu=submenu(
+                [program(i, SETTINGS_KEY) for i in settings]), info=("top", "Settings")))
             menu.append(Gtk.SeparatorMenuItem())
             menu.append(command(*FILES))
             menu.append(Gtk.SeparatorMenuItem())
-            menu.append(entry("Search", self.search_from_classic))
+            menu.append(entry("Search", self.search_from_classic, info=("top", "Search")))
             menu.append(command(*HELP))
             menu.append(command(*RUN))
             menu.append(Gtk.SeparatorMenuItem())
@@ -408,7 +1105,8 @@ def run_gui(argv):
             GLib.timeout_add(300, lambda: self.open_classic() and False)
 
         def after_classic(self):
-            self.anchor.hide()
+            if not self.editing:
+                self.anchor.hide()
             if self.to_search:
                 self.to_search = False
                 self.open()
@@ -417,6 +1115,7 @@ def run_gui(argv):
         # ----- the search window -----
 
         def open(self):
+            self.mode = "search"
             self.refresh()
             self.entry.set_text("")
             self.fill()
@@ -429,6 +1128,7 @@ def run_gui(argv):
             if self.say_timer:
                 GLib.source_remove(self.say_timer)
                 self.say_timer = 0
+            self.busy = False
             self.win.hide()
 
         # ----- the window -----
@@ -488,6 +1188,10 @@ def run_gui(argv):
             lb.get_accessible().set_name("Programs")
             lb.connect("row-activated", lambda box_, row: self.start(row.item))
             lb.connect("key-press-event", self.on_list_key)
+            lb.connect("button-press-event", self.on_list_button)
+            self.list_hold = Gtk.GestureLongPress.new(lb)
+            self.list_hold.set_touch_only(True)
+            self.list_hold.connect("pressed", self.on_list_held)
             scroll.add(lb)
             self.listbox = lb
             self.matches = []
@@ -548,7 +1252,17 @@ def run_gui(argv):
                 return True
             return False
 
+        def row_info(self, row=None):
+            row = row or self.listbox.get_selected_row()
+            if row is None:
+                return ("top", "Search")
+            if row.item.id:
+                return ("item", "@search", row.item.id)
+            return ("top", row.item.name)
+
         def on_list_key(self, listbox, event):
+            if self.edit_key(event, self.row_info()):
+                return True
             key = event.keyval
             row = listbox.get_selected_row()
             if key in (Gdk.KEY_Up, Gdk.KEY_KP_Up) and row is not None and row.get_index() == 0:
@@ -571,6 +1285,24 @@ def run_gui(argv):
                 return True
             return False
 
+        def on_list_button(self, listbox, event):
+            if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+                row = listbox.get_row_at_y(int(event.y))
+                if row is not None:
+                    listbox.select_row(row)
+                    row.grab_focus()
+                    self.context(self.row_info(row), event)
+                return True
+            return False
+
+        def on_list_held(self, gesture, x, y):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            row = self.listbox.get_row_at_y(int(y))
+            if row is not None:
+                self.listbox.select_row(row)
+                row.grab_focus()
+                self.context(self.row_info(row))
+
         def on_window_key(self, win, event):
             if event.keyval == Gdk.KEY_Escape:
                 self.close()
@@ -579,10 +1311,690 @@ def run_gui(argv):
 
         def on_active(self, win, param):
             # Another window took the keyboard: close, as a menu does. (Not
-            # in the first moment, while the menu is still coming forward.)
-            if win.get_visible() and not win.is_active() \
+            # in the first moment, while the menu is still coming forward,
+            # and not while one of our own questions is open.)
+            if win.get_visible() and not win.is_active() and not self.busy \
                     and GLib.get_monotonic_time() - self.shown_at > 500000:
                 self.close()
+
+        # ----- changing the menu: keys, right click, long press -----
+
+        def on_menu_key(self, menu, event):
+            mi = self.deepest() if self.menu is not None else None
+            if mi is None:
+                mi = menu.get_selected_item()
+            return self.edit_key(event, getattr(mi, "sona", None) if mi else None)
+
+        def deepest(self):
+            """The entry the person is on: the selected one in the last
+            submenu that is open. (A key can reach a menu other than the one
+            in front, after a submenu was opened for them.)"""
+            mi = self.menu.get_selected_item()
+            while mi is not None:
+                sub = mi.get_submenu()
+                if sub is None or not sub.get_mapped():
+                    break
+                inner = sub.get_selected_item()
+                if inner is None:
+                    break
+                mi = inner
+            return mi
+
+        def item_at(self, menu, y):
+            mi = menu.get_selected_item()
+            if mi is not None:
+                return mi
+            for child in menu.get_children():
+                a = child.get_allocation()
+                if a.y <= y < a.y + a.height and getattr(child, "sona", None):
+                    return child
+            return None
+
+        def on_menu_button(self, menu, event):
+            if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+                mi = self.item_at(menu, event.y)
+                self.context(getattr(mi, "sona", None) if mi else None)
+                return True
+            return False
+
+        def on_menu_held(self, gesture, x, y, menu):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            mi = self.item_at(menu, y)
+            self.context(getattr(mi, "sona", None) if mi else None)
+
+        def edit_key(self, event, info):
+            """The keys that change the menu, wherever they are pressed. True
+            if the key was one of them."""
+            key = event.keyval
+            state = event.state & Gtk.accelerator_get_default_mod_mask()
+            shift = Gdk.ModifierType.SHIFT_MASK
+            ctrl = Gdk.ModifierType.CONTROL_MASK
+            alt = Gdk.ModifierType.MOD1_MASK
+            if (key in MENU_KEYS and not state) or (key == Gdk.KEY_F10 and state == shift):
+                self.context(info)
+                return True
+            if info is None:
+                return False
+            kind = info[0]
+            if key == Gdk.KEY_F2 and not state:
+                self.run_edit(self.act_rename if kind == "item" else self.act_rename_group, info)
+            elif key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and state == alt:
+                self.run_edit(self.act_edit if kind == "item" else self.act_rename_group, info)
+            elif key in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete) and not state:
+                self.run_edit(self.act_delete_key if kind == "item" else self.act_delete_group,
+                              info)
+            elif key in (Gdk.KEY_Up, Gdk.KEY_Down) and state == alt:
+                delta = -1 if key == Gdk.KEY_Up else 1
+                self.run_edit(self.act_move if kind == "item" else self.act_move_group,
+                              info, delta)
+            elif key in (Gdk.KEY_n, Gdk.KEY_N) and state == ctrl:
+                self.run_edit(self.act_new, info)
+            else:
+                return False
+            return True
+
+        def run_edit(self, action, info, *args):
+            """Close the menu for a moment (the search window stays) and do
+            action; it opens the menu again on the entry when it is done."""
+            if self.win.get_visible():
+                self.mode = "search"
+                self.busy = True
+            else:
+                self.mode = "classic"
+                self.editing = True
+                if self.menu is not None:
+                    self.menu.deactivate()
+            GLib.idle_add(lambda: action(info, *args) and False)
+
+        def context(self, info, event=None):
+            """The menu of things to do with an entry."""
+            self.mode = "search" if self.win.get_visible() else "classic"
+            ctx = self.build_context(info)
+            self.ctx = ctx
+            self.ctx_chosen = False
+            self.busy = True
+            ctx.connect("deactivate", lambda m: GLib.idle_add(self.after_context, info))
+            if self.mode == "classic":
+                self.editing = True
+                if self.menu is not None:
+                    self.menu.deactivate()
+                ctx.attach_to_widget(self.anchor, None)
+                GLib.idle_add(self.pop_context, ctx, self.anchor_label, None)
+            else:
+                ctx.attach_to_widget(self.win, None)
+                row = self.listbox.get_selected_row()
+                self.pop_context(ctx, row or self.entry, event)
+            return True
+
+        def pop_context(self, ctx, widget, event):
+            if event is not None:
+                ctx.popup_at_pointer(event)
+            else:
+                ctx.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+            ctx.select_first(False)
+            return False
+
+        def after_context(self, info):
+            if not self.ctx_chosen:
+                self.finish(info)
+            return False
+
+        def build_context(self, info):
+            ctx = Gtk.Menu()
+            ctx.get_accessible().set_name("Change the menu")
+
+            def add(menu, label, action, *args, key=None, mods=0, submenu=None):
+                mi = Gtk.MenuItem.new_with_mnemonic(label)
+                if submenu is not None:
+                    mi.set_submenu(submenu)
+                else:
+                    mi.connect("activate", lambda w: self.choose(action, info, *args))
+                if key is not None:
+                    mi.get_child().set_accel(key, mods)
+                menu.append(mi)
+                return mi
+
+            alt = Gdk.ModifierType.MOD1_MASK
+            kind = info[0] if info else None
+            item = self.by_id.get(info[2]) if kind == "item" else None
+            programs, settings = classic_tree(self.items, self.layout)
+            if item is not None:
+                where = info[1]
+                add(ctx, "_Open", self.act_open)
+                add(ctx, "_Rename...", self.act_rename, key=Gdk.KEY_F2)
+                add(ctx, "_Edit...", self.act_edit, key=Gdk.KEY_Return, mods=alt)
+                if where not in (LIST_KEY, "@search"):
+                    add(ctx, "Move _up", self.act_move, -1, key=Gdk.KEY_Up, mods=alt)
+                    add(ctx, "Move do_wn", self.act_move, 1, key=Gdk.KEY_Down, mods=alt)
+                to = Gtk.Menu()
+                here = group_of(item, self.layout)
+                for k, name in all_groups(self.layout, programs):
+                    if k != here:
+                        mi = Gtk.MenuItem.new_with_mnemonic("_" + name.replace("_", "__"))
+                        mi.connect("activate", lambda w, k=k: self.choose(self.act_move_to, info, k))
+                        to.append(mi)
+                add(ctx, "Move _to group", None, submenu=to)
+                add(ctx, "Add to _Desktop", self.act_desktop)
+                ctx.append(Gtk.SeparatorMenuItem())
+                if item.own:
+                    add(ctx, "_Hide from the menu", self.act_hide)
+                    add(ctx, "De_lete...", self.act_delete, key=Gdk.KEY_Delete)
+                else:
+                    add(ctx, "_Hide from the menu", self.act_hide, key=Gdk.KEY_Delete)
+                ctx.append(Gtk.SeparatorMenuItem())
+                add(ctx, "_New program entry...", self.act_new, key=Gdk.KEY_n,
+                    mods=Gdk.ModifierType.CONTROL_MASK)
+            elif kind in ("group", "empty"):
+                key = info[1]
+                custom = key.startswith(CUSTOM)
+                add(ctx, "New _entry here...", self.act_new, key=Gdk.KEY_n,
+                    mods=Gdk.ModifierType.CONTROL_MASK)
+                add(ctx, "_Rename group...", self.act_rename_group, key=Gdk.KEY_F2)
+                add(ctx, "Move group _up", self.act_move_group, -1, key=Gdk.KEY_Up, mods=alt)
+                add(ctx, "Move group do_wn", self.act_move_group, 1, key=Gdk.KEY_Down, mods=alt)
+                if custom:
+                    add(ctx, "_Delete group...", self.act_delete_group, key=Gdk.KEY_Delete)
+            else:
+                add(ctx, "_New program entry...", self.act_new, key=Gdk.KEY_n,
+                    mods=Gdk.ModifierType.CONTROL_MASK)
+            add(ctx, "New _group...", self.act_new_group)
+            hidden = [(i, n) for i, n in hidden_entries(self.layout) if user_file(i)]
+            if hidden:
+                sub = Gtk.Menu()
+                for i, n in hidden:
+                    mi = Gtk.MenuItem.new_with_mnemonic("_" + n.replace("_", "__"))
+                    mi.connect("activate", lambda w, i=i, n=n: self.choose(self.act_unhide, info, i, n))
+                    sub.append(mi)
+                add(ctx, "_Show a hidden entry", None, submenu=sub)
+            else:
+                add(ctx, "_Show a hidden entry", self.act_no_hidden)
+            add(ctx, "Restore the original _menu...", self.act_restore)
+            ctx.show_all()
+            return ctx
+
+        def choose(self, action, info, *args):
+            self.ctx_chosen = True
+            GLib.idle_add(lambda: action(info, *args) and False)
+
+        def finish(self, focus, text=None, files=False):
+            """After a change (or none): open the menu again on focus, and say
+            text once the screen reader has said where it is."""
+            self.busy = False
+            if files:
+                self.stale = True
+            self.menu = None if files or text else self.menu
+            if self.mode == "search" and self.win.get_visible():
+                self.reopen_search(focus)
+                if text:
+                    GLib.timeout_add(300, lambda: self.say(text) and False)
+            else:
+                self.open_classic(focus)
+                if text:
+                    GLib.timeout_add(700, lambda: self.say(text) and False)
+            return False
+
+        def reopen_search(self, focus):
+            self.refresh()
+            self.fill()
+            self.front(self.win)
+            want = None
+            if focus and focus[0] in ("item", "find"):
+                want = focus[-1]
+            row = self.find_row(want)
+            if row is None and want and self.entry.get_text():
+                self.entry.set_text("")
+                self.fill()
+                row = self.find_row(want)
+            if row is None:
+                self.entry.grab_focus()
+                return
+            self.listbox.select_row(row)
+            row.grab_focus()
+
+        def find_row(self, item_id):
+            for row in self.listbox.get_children():
+                if item_id and row.item.id == item_id:
+                    return row
+            return None
+
+        # ----- questions -----
+
+        def parent(self):
+            return self.win if self.mode == "search" else self.anchor
+
+        def ask(self, title, fields, ok, check=None):
+            """A window with labelled fields: fields is a list of (key, label,
+            value, kind[, choices]), kind "text", "command" (with a button to
+            choose a program file) or "group" (a list of choices). The values
+            typed, or None if it was cancelled (Escape). check(values, dialog)
+            says what is wrong (the window stays) or None."""
+            d = Gtk.Dialog(title=title, transient_for=self.parent(), modal=True)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button(ok, Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            grid = Gtk.Grid(row_spacing=6, column_spacing=8)
+            grid.set_border_width(10)
+            d.get_content_area().pack_start(grid, True, True, 0)
+            widgets = {}
+            for row, field in enumerate(fields):
+                key, label, value, kind = field[:4]
+                lab = Gtk.Label.new_with_mnemonic(label)
+                lab.set_xalign(0)
+                if kind == "group":
+                    w = Gtk.ComboBoxText()
+                    for k, name in field[4]:
+                        w.append(k, name)
+                    w.set_active_id(value)
+                    if w.get_active_id() is None:
+                        w.set_active(0)
+                else:
+                    w = Gtk.Entry()
+                    w.set_text(value or "")
+                    w.set_activates_default(True)
+                    w.set_width_chars(40)
+                lab.set_mnemonic_widget(w)
+                # The label's words as the field's name, for every screen
+                # reader: "Name", not an unnamed text field.
+                w.get_accessible().set_name(label.replace("_", "").rstrip(":"))
+                grid.attach(lab, 0, row, 1, 1)
+                grid.attach(w, 1, row, 1, 1)
+                if kind == "command":
+                    b = Gtk.Button.new_with_mnemonic("C_hoose a program file...")
+                    b.connect("clicked", lambda b, e=w: self.choose_file(d, e))
+                    grid.attach(b, 2, row, 1, 1)
+                widgets[key] = w
+            problem_label = Gtk.Label(xalign=0)
+            problem_label.set_line_wrap(True)
+            grid.attach(problem_label, 0, len(fields), 3, 1)
+            d.show_all()
+            first = widgets[fields[0][0]]
+            first.grab_focus()
+            d.present()
+            try:
+                while True:
+                    if d.run() != Gtk.ResponseType.OK:
+                        return None
+                    values = {k: (w.get_active_id() if isinstance(w, Gtk.ComboBoxText)
+                                  else w.get_text()) for k, w in widgets.items()}
+                    problem = check(values, d) if check else None
+                    if problem is None:
+                        return values
+                    # A problem can name the field it is about: (key, words).
+                    field, problem = problem if isinstance(problem, tuple) else (None, problem)
+                    if problem:
+                        problem_label.set_text(problem)
+                        self.say(problem, d)
+                    widgets.get(field, first).grab_focus()
+            finally:
+                d.destroy()
+
+        def choose_file(self, dialog, entry):
+            fc = Gtk.FileChooserDialog(title="Choose a program file", transient_for=dialog,
+                                       action=Gtk.FileChooserAction.OPEN)
+            fc.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            fc.add_button("_Choose", Gtk.ResponseType.OK)
+            fc.set_default_response(Gtk.ResponseType.OK)
+            if fc.run() == Gtk.ResponseType.OK and fc.get_filename():
+                entry.set_text(desktop_quote(fc.get_filename()))
+            fc.destroy()
+            entry.grab_focus()
+
+        def confirm(self, text, yes, safe=False, parent=None):
+            """A yes or no question. safe: Enter says yes; otherwise Enter
+            is Cancel and yes must be chosen."""
+            d = Gtk.MessageDialog(transient_for=parent or self.parent(), modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.NONE, text=text)
+            d.set_title(TITLE)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button(yes, Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK if safe else Gtk.ResponseType.CANCEL)
+            d.present()
+            answer = d.run() == Gtk.ResponseType.OK
+            d.destroy()
+            return answer
+
+        def check_program(self, values, dialog):
+            if not values["name"].strip():
+                return ("name", "Type a name.")
+            problem, warning = check_command(values["command"])
+            if problem:
+                return ("command", problem)
+            if warning and not self.confirm(warning + " Keep this command anyway?",
+                                            "_Keep it", parent=dialog):
+                return ("command", "")
+            return None
+
+        # ----- the changes -----
+
+        def item_of(self, info):
+            return self.by_id.get(info[2]) if info and info[0] == "item" else None
+
+        def place_ids(self, where):
+            """The programs shown in a group (or Settings), in order."""
+            programs, settings = classic_tree(self.items, self.layout)
+            if where == SETTINGS_KEY:
+                return [i.id for i in settings]
+            for k, name, members in programs:
+                if k == where:
+                    return [i.id for i in members]
+            return []
+
+        def group_keys(self):
+            return [k for k, name, members in classic_tree(self.items, self.layout)[0]]
+
+        def neighbour(self, info):
+            """Where to stand once this entry is gone from where it is."""
+            if info[0] == "item":
+                if info[1] == "@search":
+                    ids = [m.id for m in self.matches if m.id]
+                elif info[1] == LIST_KEY:
+                    ids = [i.id for i in one_list(classic_tree(self.items, self.layout)[0])]
+                else:
+                    ids = self.place_ids(info[1])
+                if info[2] in ids and len(ids) > 1:
+                    n = ids.index(info[2])
+                    other = ids[n + 1] if n + 1 < len(ids) else ids[n - 1]
+                    return ("find", other)
+                if info[1] not in (SETTINGS_KEY, LIST_KEY, "@search"):
+                    return ("group", info[1])
+                return ("top", "Settings" if info[1] == SETTINGS_KEY else "Programs")
+            if info[0] == "group":
+                keys = self.group_keys()
+                if info[1] in keys and len(keys) > 1:
+                    n = keys.index(info[1])
+                    return ("group", keys[n + 1] if n + 1 < len(keys) else keys[n - 1])
+            return ("top", "Programs")
+
+        def save(self):
+            save_layout(self.layout)
+            self.menu = None
+
+        def cannot(self, info):
+            self.finish(info, "This entry can't be changed.")
+
+        def act_open(self, info):
+            item = self.item_of(info)
+            self.editing = False
+            self.busy = False
+            if item is not None:
+                self.start(item)
+
+        def act_rename(self, info):
+            item = self.item_of(info)
+            if item is None or not item.filename:
+                return self.cannot(info)
+            values = self.ask(f"Rename {item.name}", [("name", "_Name:", item.name, "text")],
+                              "_Rename",
+                              lambda v, d: None if v["name"].strip() else "Type a name.")
+            if values is None or values["name"].strip() == item.name:
+                return self.finish(info)
+            name = values["name"].strip()
+            try:
+                change_entry(item, {"Name": name})
+            except OSError as e:
+                return self.finish(info, f"{item.name} could not be renamed: {e.strerror}")
+            if item.id in part(self.layout, "hidden", dict):
+                self.layout["hidden"][item.id] = name
+                self.save()
+            self.finish(("find", item.id), f"Renamed to {name}.", files=True)
+
+        def to_group(self, item, key):
+            """The .desktop changes that put item in group key, and the
+            layout changed to match."""
+            place_in(self.layout, item.id, key)
+            if key.startswith(CUSTOM) or default_group(item.categories) == key:
+                return {}
+            cats = categories_for(item.categories, key)
+            return {"Categories": ";".join(cats) + ";" if cats else None}
+
+        def act_edit(self, info):
+            item = self.item_of(info)
+            if item is None or not item.filename:
+                return self.cannot(info)
+            try:
+                lines = read_lines(item.filename)
+            except OSError:
+                return self.cannot(info)
+            command = entry_get(lines, "Exec") or ""
+            comment = item.comment
+            words = keywords_text(entry_get(lines, "Keywords"))
+            here = group_of(item, self.layout)
+            groups = all_groups(self.layout, classic_tree(self.items, self.layout)[0])
+            values = self.ask(f"Edit {item.name}", [
+                ("name", "_Name:", item.name, "text"),
+                ("command", "Co_mmand:", command, "command"),
+                ("comment", "_Description:", comment, "text"),
+                ("group", "_Group:", here, "group", groups),
+                ("words", "Words to find it _by, with commas between:", words, "text"),
+            ], "_Save", self.check_program)
+            if values is None:
+                return self.finish(info)
+            changes = {}
+            if values["name"].strip() != item.name:
+                changes["Name"] = values["name"].strip()
+            if values["command"].strip() != command:
+                changes.update(command_changes(values["command"].strip()))
+            if values["comment"].strip() != comment:
+                changes["Comment"] = values["comment"].strip() or None
+            if values["words"].strip() != words:
+                changes["Keywords"] = keywords_value(values["words"])
+            group = values["group"] or here
+            if group != here:
+                changes.update(self.to_group(item, group))
+                self.save()
+            name = changes.get("Name", item.name)
+            if changes:
+                try:
+                    change_entry(item, changes)
+                except OSError as e:
+                    return self.finish(info, f"{item.name} could not be changed: {e.strerror}")
+            if not changes and group == here:
+                return self.finish(info, "Nothing was changed.")
+            text = f"Saved {name}."
+            if group != here:
+                text += f" It is now in {group_name(self.layout, group)}."
+            self.finish(("find", item.id), text, files=bool(changes))
+
+        def act_move(self, info, delta):
+            item = self.item_of(info)
+            if item is None:
+                return self.cannot(info)
+            where = info[1]
+            if where in (LIST_KEY, "@search"):
+                return self.finish(info, "This list is in its own order. Programs can be put "
+                                         "in order inside their groups.")
+            ids = self.place_ids(where)
+            if not move_item(self.layout, where, ids, item.id, delta):
+                return self.finish(info, f"{item.name} is already at the "
+                                         f"{'top' if delta < 0 else 'bottom'}.")
+            self.save()
+            n = self.layout["order"][where].index(item.id) + 1
+            self.finish(info, f"{item.name} moved {'up' if delta < 0 else 'down'}, "
+                              f"{n} of {len(ids)}.")
+
+        def act_move_to(self, info, key):
+            item = self.item_of(info)
+            if item is None:
+                return self.cannot(info)
+            changes = self.to_group(item, key)
+            self.save()
+            if changes:
+                try:
+                    change_entry(item, changes)
+                except OSError as e:
+                    return self.finish(info, f"{item.name} could not be moved: {e.strerror}")
+            self.finish(("find", item.id),
+                        f"{item.name} moved to {group_name(self.layout, key)}.",
+                        files=bool(changes))
+
+        def act_desktop(self, info):
+            item = self.item_of(info)
+            if item is None or not item.filename:
+                return self.cannot(info)
+            try:
+                path, made = add_to_desktop(item)
+            except OSError as e:
+                return self.finish(info, f"{item.name} could not be added to the Desktop: "
+                                         f"{e.strerror}")
+            self.finish(info, f"Added {item.name} to the Desktop." if made
+                        else f"{item.name} is already on the Desktop.")
+
+        def act_hide(self, info):
+            item = self.item_of(info)
+            if item is None or not item.filename:
+                return self.cannot(info)
+            if not self.confirm(f"Hide {item.name} from the menu? To bring it back, open "
+                                "this same menu of actions and choose Show a hidden entry.",
+                                "_Hide", safe=True):
+                return self.finish(info)
+            after = self.neighbour(info)
+            try:
+                hide(self.layout, item)
+            except OSError as e:
+                return self.finish(info, f"{item.name} could not be hidden: {e.strerror}")
+            self.save()
+            self.finish(after, f"{item.name} is hidden.", files=True)
+
+        def act_delete(self, info):
+            item = self.item_of(info)
+            if item is None or not item.own:
+                return self.cannot(info)
+            if not self.confirm(f"Delete {item.name}? You made this entry; it is removed "
+                                "for good.", "_Delete"):
+                return self.finish(info)
+            after = self.neighbour(info)
+            try:
+                gone = delete_own(self.layout, item)
+            except OSError:
+                gone = False
+            if not gone:
+                return self.finish(info, f"{item.name} could not be deleted.")
+            self.save()
+            self.finish(after, f"Deleted {item.name}.", files=True)
+
+        def act_delete_key(self, info):
+            item = self.item_of(info)
+            if item is not None and item.own:
+                return self.act_delete(info)
+            return self.act_hide(info)
+
+        def act_new(self, info):
+            kind = info[0] if info else None
+            if kind == "item":
+                item = self.item_of(info)
+                key = group_of(item, self.layout) if item else OTHER
+            elif kind in ("group", "empty"):
+                key = info[1]
+            elif info == ("top", "Settings"):
+                key = SETTINGS_KEY
+            else:
+                key = OTHER
+            groups = all_groups(self.layout, classic_tree(self.items, self.layout)[0])
+            values = self.ask("New program entry", [
+                ("name", "_Name:", "", "text"),
+                ("command", "Co_mmand:", "", "command"),
+                ("comment", "_Description:", "", "text"),
+                ("group", "_Group:", key, "group", groups),
+                ("words", "Words to find it _by, with commas between:", "", "text"),
+            ], "_Make", self.check_program)
+            if values is None:
+                return self.finish(info)
+            key = values["group"] or OTHER
+            try:
+                item_id, path = new_entry(values["name"].strip(), values["command"].strip(),
+                                          values["comment"], OTHER if key.startswith(CUSTOM)
+                                          else key, values["words"])
+            except OSError as e:
+                return self.finish(info, f"The entry could not be made: {e.strerror}")
+            if key.startswith(CUSTOM):
+                place_in(self.layout, item_id, key)
+                self.save()
+            self.finish(("find", item_id), f"Made {values['name'].strip()} in "
+                                            f"{group_name(self.layout, key)}.", files=True)
+
+        def act_new_group(self, info):
+            values = self.ask("New group", [("name", "_Name of the group:", "", "text")],
+                              "_Make", lambda v, d: check_group_name(self.layout, v["name"]))
+            if values is None:
+                return self.finish(info)
+            key = new_group(self.layout, values["name"])
+            self.save()
+            name = group_name(self.layout, key)
+            if programs_view() == "list":
+                return self.finish(info, f"Made the group {name}. Programs are shown as one "
+                                         "list; choose View in Groups to see it.")
+            self.finish(("group", key), f"Made the group {name}. It is empty: press Enter "
+                                        "in it to add a program, or move one there.")
+
+        def act_rename_group(self, info):
+            if not info or info[0] not in ("group", "empty"):
+                return self.cannot(info)
+            key = info[1]
+            old = group_name(self.layout, key)
+            values = self.ask(f"Rename the group {old}",
+                              [("name", "_Name of the group:", old, "text")], "_Rename",
+                              lambda v, d: check_group_name(self.layout, v["name"], keep=key))
+            if values is None or values["name"].strip() == old:
+                return self.finish(info)
+            rename_group(self.layout, key, values["name"])
+            self.save()
+            self.finish(("group", key), f"Renamed the group to {values['name'].strip()}.")
+
+        def act_move_group(self, info, delta):
+            if not info or info[0] not in ("group", "empty"):
+                return self.cannot(info)
+            key = info[1]
+            keys = self.group_keys()
+            name = group_name(self.layout, key)
+            if not move_group(self.layout, keys, key, delta):
+                return self.finish(("group", key), f"{name} is already at the "
+                                                   f"{'top' if delta < 0 else 'bottom'}.")
+            self.save()
+            n = self.layout["group_order"].index(key) + 1
+            self.finish(("group", key), f"{name} moved {'up' if delta < 0 else 'down'}, "
+                                        f"{n} of {len(keys)}.")
+
+        def act_delete_group(self, info):
+            if not info or info[0] not in ("group", "empty"):
+                return self.cannot(info)
+            key = info[1]
+            name = group_name(self.layout, key)
+            if key not in custom_groups(self.layout):
+                return self.finish(("group", key), "Only a group you made can be deleted.")
+            if not self.confirm(f"Delete the group {name}? Its programs go back to the "
+                                "groups they came from.", "_Delete"):
+                return self.finish(("group", key))
+            after = self.neighbour(("group", key))
+            delete_group(self.layout, key)
+            self.save()
+            self.finish(after if after != ("group", key) else ("top", "Programs"),
+                        f"Deleted the group {name}.")
+
+        def act_no_hidden(self, info):
+            self.finish(info, "No entries are hidden.")
+
+        def act_unhide(self, info, item_id, name):
+            try:
+                found = unhide(self.layout, item_id)
+            except OSError:
+                found = False
+            self.save()
+            self.finish(("find", item_id) if found else info,
+                        f"{name} is back in the menu." if found else f"{name} is gone.",
+                        files=True)
+
+        def act_restore(self, info):
+            if not self.confirm("Restore the original menu? Your names, order, groups and "
+                                "hidden entries are undone. Entries you made yourself are "
+                                "kept.", "_Restore"):
+                return self.finish(info)
+            try:
+                restore()
+            except OSError as e:
+                return self.finish(info, f"The menu could not be restored: {e.strerror}")
+            self.layout = {}
+            self.finish(("top", "Programs"), "The original menu is back.", files=True)
 
         # ----- starting a program -----
 
@@ -615,25 +2027,36 @@ def main():
     if args[:1] == ["--tree"]:
         import gi
         gi.require_version("Gtk", "3.0")
-        programs, settings = classic_tree(load_items())
-        print("Programs")
-        if programs_view() == "list":
-            for item in one_list(programs):
-                print("    " + item.name)
-        for group, members in ([] if programs_view() == "list" else programs):
-            print("    " + group)
-            for item in members:
-                print("        " + item.name)
-        print("Settings")
-        for item in settings:
-            print("    " + item.name)
-        for name in [FILES[0], "Search", HELP[0], RUN[0]] + [e[0] for e in SESSION]:
-            print(name)
+        print_tree(load_items(), load_layout(), programs_view())
+        return 0
+    if args[:1] == ["--hidden"]:
+        for item_id, name in hidden_entries(load_layout()):
+            print(f"{name}    ({item_id})")
         return 0
     if args[:1] in (["-h"], ["--help"]):
         print(__doc__)
         return 0
     return run_gui(sys.argv)
+
+
+def print_tree(items, layout, view, out=None):
+    """The classic menu as text, as the person has arranged it."""
+    out = out or sys.stdout
+    programs, settings = classic_tree(items, layout)
+    print("Programs", file=out)
+    if view == "list":
+        for item in one_list(programs):
+            print("    " + item.name, file=out)
+    else:
+        for key, group, members in programs:
+            print("    " + group, file=out)
+            for item in members:
+                print("        " + item.name, file=out)
+    print("Settings", file=out)
+    for item in settings:
+        print("    " + item.name, file=out)
+    for name in [FILES[0], "Search", HELP[0], RUN[0]] + [e[0] for e in SESSION]:
+        print(name, file=out)
 
 
 if __name__ == "__main__":

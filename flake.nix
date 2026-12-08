@@ -567,6 +567,10 @@
               # How notifications are turned into the words that are
               # spoken and listed (checks/notify-test.py).
               python3 ${./checks/notify-test.py} ${self}
+              # Changing the Sona Main Menu: renamed, moved, hidden and new
+              # entries, own groups and order, Add to Desktop and Restore,
+              # in a scratch folder (checks/menu-edit-test.py).
+              python3 ${./checks/menu-edit-test.py} ${self}
               # Dictation: writing down while the person talks, cut only in
               # pauses, and the graphics card used only when it has shown
               # it works (checks/dictate-test.py).
