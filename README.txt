@@ -300,7 +300,8 @@ Installing Sona
    again. The installer starts by itself once the internet works, and so
    it does if you plug in a network cable instead. Keys: Alt+W the list,
    Alt+P the password, Alt+C Connect, Alt+L look for networks again,
-   Escape cancels. A network that doesn't show its name: choose "Other
+   Escape stops installing, after asking once (the question's first
+   answer is Go back). A network that doesn't show its name: choose "Other
    network" at the end of the list and type its name (Alt+N) and password.
    It also works with a mouse or a touchscreen: double click or double tap
    a network, or choose it and press Connect. The Wi-Fi network you join

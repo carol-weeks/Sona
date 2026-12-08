@@ -23,7 +23,7 @@ bindir = os.path.join(scratch, "bin")
 os.makedirs(bindir)
 
 STANDIN = r'''
-import json, os, sys
+import json, os, sys, time
 state_file, calls_file = os.environ["NMCLI_STATE"], os.environ["NMCLI_CALLS"]
 st = json.load(open(state_file))
 args = sys.argv[1:]
@@ -42,9 +42,7 @@ if st.get("nm_down", 0) > 0:
 wait = None
 if args[:1] == ["--wait"]:
     wait, args = args[1], args[2:]
-ask = False
-if args[:1] == ["--ask"]:
-    ask, args = True, args[1:]
+profiles = st.setdefault("profiles", {})
 if args == ["-t", "-f", "RUNNING", "general"]:
     print("running")
 elif args[:4] == ["-t", "-f", "TYPE,STATE", "device"]:
@@ -66,7 +64,6 @@ elif args == ["radio", "wifi", "on"]:
         st["radio"] = "on"
     save()
 elif args[:4] == ["device", "wifi", "rescan", "ssid"]:
-    # A directed look: a hidden network that answers to that name shows.
     st.setdefault("revealed", [])
     if any(h[0] == args[4] for h in st.get("hidden", [])) and args[4] not in st["revealed"]:
         st["revealed"].append(args[4])
@@ -85,55 +82,69 @@ elif args[:5] == ["-t", "-f", "NAME", "connection", "show"]:
         print(esc(name))
 elif args == ["-t", "networking", "connectivity", "check"]:
     print(st.get("connectivity", "none"))
-elif args[:3] == ["device", "wifi", "connect"]:
-    name = args[3]
-    hidden = args[4:] == ["hidden", "yes"]
-    if len(args) > 4 and not hidden:
-        print("password on the command line", file=sys.stderr)
+elif args[:3] == ["connection", "add", "type"]:
+    opts = dict(zip(args[2::2], args[3::2]))
+    if st.get("add_fails"):
+        print("Error: Failed to add connection: something went wrong.", file=sys.stderr)
+        sys.exit(1)
+    name = opts["con-name"]
+    if name in st.get("saved", []):
+        print("duplicate name", file=sys.stderr)
         sys.exit(99)
-    if ask:
-        # What the real nmcli prints when it asks, on its output.
-        print(f"Passwords or encryption keys are required to access the wireless network '{name}'.")
-        print("Password (802-11-wireless-security.psk): ", end="", flush=True)
-    password = sys.stdin.readline().rstrip("\n") if ask else None
+    profiles[name] = {"ssid": opts["ssid"], "hidden": opts.get("802-11-wireless.hidden") == "yes",
+                      "kmgmt": opts.get("802-11-wireless-security.key-mgmt"), "psk": None}
+    st.setdefault("saved", []).append(name)
+    save()
+    print(f"Connection '{name}' (abc) successfully added.")
+elif args[:3] == ["connection", "edit", "id"]:
+    name = args[3]
+    for line in sys.stdin.read().splitlines():
+        print("nmcli> " + line)       # as the real one: it repeats what it is given
+        if line.startswith("set 802-11-wireless-security.psk "):
+            value = line[len("set 802-11-wireless-security.psk "):]
+            if st.get("edit_rejects"):
+                print("Error: failed to set 'psk' property: invalid psk.")
+            else:
+                profiles[name]["psk"] = value
+    save()
+elif args[:3] == ["connection", "up", "id"]:
+    name = args[3]
+    p = profiles[name]
     if st.get("connect_delay"):
-        import time
         time.sleep(st["connect_delay"])
     if st.get("connect_timeout"):
-        print(f"Error: Timeout {wait} sec expired.")
+        print(f"Error: Timeout expired ({wait} seconds)", file=sys.stderr)
         sys.exit(3)
-    st.setdefault("saved", [])
-    if name not in st["saved"]:
-        st["saved"].append(name)
-    # As the real nmcli: a hidden network only once a directed look found it.
-    names = [n[0] for n in st["networks"]] + [n for n in st.get("revealed", [])]
-    if name not in names:
-        save()
-        print(f"Error: No network with SSID '{name}' found.", file=sys.stderr)
-        sys.exit(10)
-    want = st.get("passwords", {}).get(name)
-    if want is not None and password != want and st.get("asks_again"):
-        # What the real nmcli does with a wrong password and --ask: asks
-        # again (reading nothing more), until its time is up.
-        save()
-        import time
-        for _ in range(int(wait or 45)):
-            print(f"Passwords or encryption keys are required to access the wireless network '{name}'.",
-                  flush=True)
-            print("Password (802-11-wireless-security.psk): ", flush=True)
-            time.sleep(0.2)
-        print(f"Error: Timeout {wait} sec expired.", file=sys.stderr)
-        sys.exit(3)
-    if want is not None and password != want:
-        save()
-        print("Error: Connection activation failed: Secrets were required, but not provided.",
+    visible = [n[0] for n in st["networks"]] + [h[0] for h in st.get("hidden", [])
+                                                if p["hidden"]]
+    if p["ssid"] not in visible:
+        print("Error: Connection activation failed: The Wi-Fi network could not be found",
               file=sys.stderr)
         sys.exit(4)
-    st["online"] = st.get("online_after", {}).get(name, True)
+    want = st.get("passwords", {}).get(p["ssid"])
+    need_kmgmt = st.get("kmgmt", {}).get(p["ssid"])
+    if st.get("sae_wrong_is_not_found") and want is not None and p["psk"] != want:
+        print("Error: Connection activation failed: The Wi-Fi network could not be found",
+              file=sys.stderr)
+        sys.exit(4)
+    if (want is not None and p["psk"] != want) or (need_kmgmt and p["kmgmt"] != need_kmgmt):
+        print(f"Passwords or encryption keys are required to access the wireless network '{p['ssid']}'.")
+        print("Warning: password for '802-11-wireless-security.psk' not given in 'passwd-file' "
+              "and nmcli cannot ask without '--ask' option.")
+        print("Error: Connection activation failed: Secrets were required, but not provided",
+              file=sys.stderr)
+        print("Hint: use 'journalctl -xe NM_CONNECTION=abc' to get more details.", file=sys.stderr)
+        sys.exit(4)
+    st["online"] = st.get("online_after", {}).get(p["ssid"], True)
+    st["active"] = name
     save()
-    print("Device 'wlan0' successfully activated with 'abc'.")
+    print("Connection successfully activated (D-Bus active path: /x/1)")
 elif args[:3] == ["connection", "delete", "id"]:
     st["saved"] = [n for n in st.get("saved", []) if n != args[3]]
+    profiles.pop(args[3], None)
+    if st.get("active") == args[3]:
+        st["active"] = None
+        st["online"] = False
     save()
 else:
     print("stand-in nmcli: unknown " + repr(args), file=sys.stderr)
@@ -154,6 +165,15 @@ os.chmod(os.path.join(bindir, "nmcli"), 0o755)
 with open(os.path.join(bindir, "rfkill"), "w") as f:
     f.write("#!" + sys.executable + "\n" + RFKILL)
 os.chmod(os.path.join(bindir, "rfkill"), 0o755)
+SPD = r'''
+import json, os, sys
+with open(os.environ["NMCLI_CALLS"], "a") as f:
+    f.write(json.dumps(["spd-say"] + sys.argv[1:]) + "\n")
+'''
+with open(os.path.join(bindir, "spd-say"), "w") as f:
+    f.write("#!" + sys.executable + "\n" + SPD)
+os.chmod(os.path.join(bindir, "spd-say"), 0o755)
+os.environ["XDG_RUNTIME_DIR"] = scratch
 os.environ["PATH"] = bindir + os.pathsep + os.environ.get("PATH", "")
 os.environ["NMCLI_STATE"] = state_file
 os.environ["NMCLI_CALLS"] = calls_file
@@ -187,8 +207,14 @@ def check(what, ok, detail=""):
 
 
 def setup(**kw):
+    # The lock a main() before took is let go of (it is held until the
+    # program ends, and here the program goes on).
+    fd = getattr(m.only_one, "fd", None)
+    if fd is not None:
+        os.close(fd)
+        del m.only_one.fd
     st = {"devices": [["ethernet", "unavailable"], ["wifi", "disconnected"]],
-          "radio": "on", "networks": [], "saved": [], "online": False}
+          "radio": "on", "networks": [], "saved": [], "profiles": {}, "online": False}
     st.update(kw)
     json.dump(st, open(state_file, "w"))
     open(calls_file, "w").close()
@@ -213,6 +239,7 @@ started = []
 m.start = lambda argv: started.append(argv) or 0
 m.window_main = lambda installer: started.append(["window"]) or 0
 m.main([])
+setup(online=True)
 check("online: installer started at once", started == [["pkexec", "calamares"]], repr(started))
 started.clear()
 m.main(["stand-in-installer", "--x"])
@@ -259,63 +286,132 @@ check("described: open", m.describe(("B", 40, "")) == "B, fair signal, open, no 
 check("described: weak", m.describe(("C", 10, "WPA3")) == "C, weak signal, secured")
 check("described: work network", "user name" in m.describe(("W", 70, "WPA2 802.1X")))
 
-# 7. A work or school network: not tried, and said why.
+# 7. A work or school network, and WEP: not tried, and said why.
 setup(networks=[["Work", 70, "WPA2 802.1X"]])
-ok, said = m.connect("Work", "WPA2 802.1X", "x")
-check("802.1X: not joined", not ok and "user name" in said, said)
-check("802.1X: nmcli not asked to connect",
-      not any(c[:1] == ["--wait"] for c in calls()), repr(calls()))
-
-# 8. A wrong password: said so, the half-made connection forgotten, and the
-#    password never on a command line.
-setup(networks=[["Home", 80, "WPA2"]], passwords={"Home": "right one"})
-ok, said = m.connect("Home", "WPA2", "wrong")
-check("wrong password: not joined", not ok)
-check("wrong password: said as such", "password was not accepted" in said, said)
-check("wrong password: connection forgotten", "Home" not in state()["saved"], repr(state()))
-check("password never on a command line",
-      not any("wrong" in a for c in calls() for a in c), repr(calls()))
-
-# 8b. The way the real nmcli answers a wrong password with --ask: it asks
-#     again and again until its time is up. Stopped at the second question.
-setup(networks=[["Home", 80, "WPA2"]], passwords={"Home": "right one"}, asks_again=True)
-began = time.monotonic()
-ok, said = m.connect("Home", "WPA2", "wrong")
-check("asked again: wrong password said", not ok and "password was not accepted" in said, said)
-check("asked again: stopped at once, not after the whole wait", time.monotonic() - began < 10,
-      str(time.monotonic() - began))
-check("asked again: connection forgotten", "Home" not in state()["saved"], repr(state()))
-
-# 9. A network saved before is not forgotten after a failed try.
-setup(networks=[["Home", 80, "WPA2"]], passwords={"Home": "right one"}, saved=["Home"])
-m.connect("Home", "WPA2", "wrong")
-check("a network saved before is kept", "Home" in state()["saved"])
-
-# 10. The right password: joined, and the internet works.
-setup(networks=[["Home: 5G", 80, "WPA2"]], passwords={"Home: 5G": "right one"})
-ok, said = m.connect("Home: 5G", "WPA2", "right one")
-check("right password: joined", ok, said)
-check("right password: said", said == "Connected to Home: 5G. The internet works.", said)
-check("right password: through nmcli's question",
-      ["--wait", str(m.CONNECT_WAIT), "--ask", "device", "wifi", "connect", "Home: 5G"] in calls(),
+r = m.connect("Work", "WPA2 802.1X", "x")
+check("802.1X: not joined", not r.ok and "user name" in r.text, r.text)
+check("802.1X: nothing noted down", not any(c[:2] == ["connection", "add"] for c in calls()),
       repr(calls()))
+r = m.connect("Old", "WEP", "12345678")
+check("WEP: said", not r.ok and "WEP" in r.text, r.text)
 
-# 11. An open network.
+
+def adds():
+    return [c for c in calls() if c[:2] == ["connection", "add"]]
+
+
+# 8. A wrong password: said once, at once, the noted-down network forgotten,
+#    and the password on no command line.
+setup(networks=[["Home", 80, "WPA2"]], passwords={"Home": "right one"})
+r = m.connect("Home", "WPA2", "wrong pass")
+check("wrong password: not joined", not r.ok)
+check("wrong password: kind is password", r.kind == "password", r.kind)
+check("wrong password: said as such", "password was not accepted" in r.text, r.text)
+check("wrong password: noted-down network forgotten", state()["saved"] == []
+      and state()["profiles"] == {}, repr(state()))
+check("password never on a command line",
+      not any("wrong pass" in a for c in calls() for a in c), repr(calls()))
+check("password given through the editor, then saved",
+      ["connection", "edit", "id", "Home"] in calls(), repr(calls()))
+check("switched on with no one to ask for another password",
+      ["--wait", str(m.CONNECT_WAIT), "connection", "up", "id", "Home"] in calls(), repr(calls()))
+
+# 8b. Too short for WPA: said before trying.
+setup(networks=[["Home", 80, "WPA2"]], passwords={"Home": "right one"})
+r = m.connect("Home", "WPA2", "short")
+check("too short: said, nothing tried", r.kind == "password" and "8 to 63" in r.text
+      and adds() == [], r.text)
+setup(networks=[["Home", 80, "WPA2"]], edit_rejects=True)
+r = m.connect("Home", "WPA2", "x" * 10)
+check("editor turns it down: said, forgotten", r.kind == "password"
+      and state()["saved"] == [], r.text)
+
+# 9. A network saved before is kept; this try gets a name of its own.
+setup(networks=[["Home", 80, "WPA2"]], passwords={"Home": "right one"}, saved=["Home"])
+r = m.connect("Home", "WPA2", "wrong pass")
+check("a network saved before is kept", state()["saved"] == ["Home"], repr(state()))
+check("this try had its own name", adds() and adds()[0][adds()[0].index("con-name") + 1]
+      == "Home (2)", repr(adds()))
+
+# 10. The right password: joined, and the internet works; it is kept.
+setup(networks=[["Home: 5G", 80, "WPA2"]], passwords={"Home: 5G": "right one"})
+r = m.connect("Home: 5G", "WPA2", "right one")
+check("right password: joined", r.ok and r.kind == "ok", r.text)
+check("right password: said", r.text == "Connected to Home: 5G. The internet works.", r.text)
+check("right password: kept, password and all, for the new computer",
+      state()["profiles"].get("Home: 5G", {}).get("psk") == "right one", repr(state()))
+check("WPA2: wpa-psk", "wpa-psk" in adds()[0], repr(adds()))
+
+# 10b. WPA3 only: SAE. Mixed WPA2/WPA3: wpa-psk. Enhanced open: owe.
+setup(networks=[["New", 80, "WPA3"]], passwords={"New": "pw3 secret"}, kmgmt={"New": "sae"})
+r = m.connect("New", "WPA3", "pw3 secret")
+check("WPA3 only: joined with sae", r.ok and "sae" in adds()[0], repr(adds()))
+# What the real NetworkManager says of a wrong WPA3 password: "could not be
+# found", though the network is right there.
+setup(networks=[["New", 80, "WPA3"]], passwords={"New": "pw3 secret"}, kmgmt={"New": "sae"},
+      sae_wrong_is_not_found=True)
+r = m.connect("New", "WPA3", "wrong pw3")
+check("WPA3, wrong password: said as a password, not as gone", r.kind == "password"
+      and "password was not accepted" in r.text, r.text)
+setup(networks=[["Mixed", 80, "WPA2 WPA3"]], passwords={"Mixed": "pw3 secret"})
+m.connect("Mixed", "WPA2 WPA3", "pw3 secret")
+check("WPA2/WPA3 mixed: wpa-psk", "wpa-psk" in adds()[0], repr(adds()))
+setup(networks=[["Lib", 80, "OWE"]])
+r = m.connect("Lib", "OWE", None)
+check("enhanced open: no password asked, owe", r.ok and "owe" in adds()[0], repr(adds()))
+check("enhanced open: described as open", "open, no password" in m.describe(("Lib", 80, "OWE")))
+
+# 11. An open network: no security at all.
 setup(networks=[["Library", 60, ""]])
-ok, said = m.connect("Library", "", None)
-check("open network: joined", ok, said)
+r = m.connect("Library", "", None)
+check("open network: joined", r.ok, r.text)
+check("open network: no key management", not any("802-11-wireless-security.key-mgmt" in c
+                                                  for c in adds()), repr(adds()))
+check("open network: no editor", not any(c[:2] == ["connection", "edit"] for c in calls()))
 
-# 12. Joined, but no internet through it (a sign-in page, say).
+# 11b. A secured network without a password: asked for, nothing tried.
+setup(networks=[["Home", 80, "WPA2"]])
+r = m.connect("Home", "WPA2", None)
+check("no password: asked for", r.kind == "password" and "needs a password" in r.text, r.text)
+
+# 12. Joined, but no internet through it.
 setup(networks=[["Hotel", 60, ""]], online_after={"Hotel": False})
-ok, said = m.connect("Hotel", "", None)
-check("no internet: not taken as done", not ok)
+r = m.connect("Hotel", "", None)
+check("no internet: not taken as done", not r.ok and r.kind == "other")
 check("no internet: said apart from a wrong password",
-      "can't be reached" in said and "password" not in said, said)
+      "can't be reached" in r.text and "password" not in r.text, r.text)
+check("no internet: forgotten again", state()["saved"] == [], repr(state()))
 
 # 13. A network gone out of range meanwhile.
 setup(networks=[])
-ok, said = m.connect("Gone", "WPA2", "pw")
-check("gone: said", not ok and "can't be found any more" in said, said)
+r = m.connect("Gone", "WPA2", "password1")
+check("gone: said", not r.ok and "can't be found any more" in r.text, r.text)
+check("gone: forgotten", state()["saved"] == [], repr(state()))
+
+# 13b. A network whose name has the words the window looks out for: the
+#      window goes by the kind, not the words.
+setup(networks=[["password called", 60, ""]], online_after={"password called": False})
+r = m.connect("password called", "", None)
+check("a name with 'password' in it: kind still other", r.kind == "other", r.kind)
+
+# 13c. Called off while joining: nmcli stopped, the network forgotten.
+setup(networks=[["Slow", 60, "WPA2"]], passwords={"Slow": "password1"}, connect_delay=3)
+job = m.Job()
+box = []
+import threading
+t = threading.Thread(target=lambda: box.append(m.connect("Slow", "WPA2", "password1", job=job)))
+t.start()
+for _ in range(50):
+    if job.proc is not None:
+        break
+    time.sleep(0.1)
+time.sleep(0.5)
+began = time.monotonic()
+job.cancel()
+t.join(10)
+check("called off: stops at once", time.monotonic() - began < 3, str(time.monotonic() - began))
+check("called off: not joined", box and not box[0].ok, repr(box))
+check("called off: the network forgotten", state()["saved"] == [], repr(state()))
 
 # 14. Why a card finds nothing.
 setup(devices=[["wifi", "unavailable"]], hard_blocked=True)
@@ -343,8 +439,8 @@ check("NetworkManager down: nothing found", nets == [])
 check("NetworkManager down: said, not taken for no card",
       "isn't answering" in why and "no Wi-Fi card" not in why, why)
 setup(nm_down=1000, networks=[["Home", 80, "WPA2"]])
-ok, text = m.connect("Home", "WPA2", "pw")
-check("NetworkManager down while joining: said", not ok and "isn't answering" in text, text)
+r = m.connect("Home", "WPA2", "password1")
+check("NetworkManager down while joining: said", not r.ok and "isn't answering" in r.text, r.text)
 
 # 17. A card that shows only after some seconds (USB, a slow driver).
 setup(card_after=3, networks=[["Home", 80, "WPA2"]])
@@ -370,46 +466,76 @@ setup(networks=[])
 check("none at all: nothing", m.scan() == [])
 check("none at all: said, with Other network", "Other network" in m.trouble(), m.trouble())
 
-# 20. A hidden network: found by its name, with "hidden yes".
-setup(hidden=[["Secret", 60, "WPA2"]], passwords={"Secret": "pw1"})
+# 20. A hidden network: noted down as hidden, looked for by its name.
+setup(hidden=[["Secret", 60, "WPA2"]], passwords={"Secret": "password1"})
 check("hidden networks are not listed by an empty name", m.read_networks() == [])
-ok, text = m.connect("Secret", "hidden", "pw1")
-check("hidden: joined", ok, text)
+r = m.connect("Secret", "hidden", "password1")
+check("hidden: joined", r.ok, r.text)
 check("hidden: looked for by its name first", ["device", "wifi", "rescan", "ssid", "Secret"]
       in calls(), repr(calls()))
-check("hidden: asked for with hidden yes",
-      ["--wait", str(m.CONNECT_WAIT), "--ask", "device", "wifi", "connect", "Secret", "hidden",
-       "yes"] in calls(), repr(calls()))
-setup(hidden=[["Secret", 60, "WPA2"]], passwords={"Secret": "pw1"})
-ok, text = m.connect("Secrit", "hidden", "pw1")
-check("hidden, wrong name: said", not ok and "No network called Secrit" in text, text)
-setup(hidden=[["Secret", 60, "WPA2"]], passwords={"Secret": "pw1"})
-ok, text = m.connect("Secret", "hidden", None)
-check("hidden, no password: asked for", not ok and "needs a password" in text, text)
-setup(hidden=[["Secret", 60, "WPA2"]], passwords={"Secret": "pw1"})
-ok, text = m.connect("Secret", "hidden", "nope")
-check("hidden, wrong password: said", not ok and "password was not accepted" in text, text)
+check("hidden: noted down as hidden", "802-11-wireless.hidden" in adds()[0], repr(adds()))
+setup(hidden=[["Secret", 60, "WPA2"]], passwords={"Secret": "password1"})
+r = m.connect("Secrit", "hidden", "password1")
+check("hidden, wrong name: said, kind name", not r.ok and r.kind == "name"
+      and "No network called Secrit" in r.text, r.text)
+setup(hidden=[["Open Secret", 60, ""]])
+r = m.connect("Open Secret", "hidden", None)
+check("hidden, open: joined without a password", r.ok, r.text)
+setup(hidden=[["Secret", 60, "WPA2"]], passwords={"Secret": "password1"})
+r = m.connect("Secret", "hidden", "nopenope")
+check("hidden, wrong password: said", not r.ok and r.kind == "password", r.text)
 
 # 21. A join that takes too long.
 setup(networks=[["Far", 10, "WPA2"]], connect_timeout=True)
-ok, text = m.connect("Far", "WPA2", "pw")
-check("too long: said, not as a wrong password",
-      not ok and "took too long" in text and "not accepted" not in text, text)
-check("too long: the half-made connection forgotten or never made", "Far" not in state()["saved"])
+r = m.connect("Far", "WPA2", "password1")
+check("too long: said", not r.ok and "took too long" in r.text, r.text)
+check("too long: forgotten", state()["saved"] == [])
 
 # 22. A sign-in page (captive portal).
 setup(networks=[["Hotel", 60, ""]], online_after={"Hotel": False}, connectivity="portal")
-ok, text = m.connect("Hotel", "", None)
-check("portal: said", not ok and "sign in on a web page" in text, text)
+r = m.connect("Hotel", "", None)
+check("portal: said", not r.ok and "sign in on a web page" in r.text, r.text)
 
 # 23. Every wait while joining is said, with how long.
-setup(networks=[["Home", 80, "WPA2"]], passwords={"Home": "pw"})
+setup(networks=[["Home", 80, "WPA2"]], passwords={"Home": "password1"})
 spoken.clear()
-m.connect("Home", "WPA2", "pw", spoken.append)
+m.connect("Home", "WPA2", "password1", spoken.append)
 check("joining: said with how long", heard(f"Joining Home. This can take up to {m.CONNECT_WAIT} "
                                            "seconds."), repr(spoken))
 check("waiting for the internet: said with how long",
       heard(f"Waiting for the internet, up to {m.ONLINE_TURNS * 2} seconds."), repr(spoken))
+
+# 24. More than one Wi-Fi card: the one that works counts.
+setup(devices=[["wifi", "unavailable"], ["wifi", "disconnected"]], networks=[["Home", 80, "WPA2"]])
+check("two cards: the usable one counts", m.wifi_state() == "disconnected", m.wifi_state())
+
+# 25. Only one copy at a time.
+import subprocess as sp
+holder = sp.Popen([sys.executable, "-c", (
+    "import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); "
+    "fcntl.flock(fd, fcntl.LOCK_EX); print('held', flush=True); time.sleep(30)"),
+    os.path.join(scratch, f"sona-start-installer-{os.getuid()}.lock")], stdout=sp.PIPE, text=True)
+holder.stdout.readline()
+setup(online=False)
+started.clear()
+code = m.main([])
+check("second copy: no window, no installer", started == [] and code == 0, repr(started))
+check("second copy: says it is already open",
+      any("already open" in " ".join(c) for c in calls()), repr(calls()))
+holder.kill()
+holder.wait()
+
+# 26. The internet check itself: a real web request with the certificate
+#     checked, never longer than its deadline (here against addresses that
+#     go nowhere, so nothing leaves this computer).
+fresh = importlib.util.module_from_spec(spec)
+loader.exec_module(fresh)
+fresh.CHECK_URLS = ("https://127.0.0.1:9/", "https://[::1]:9/")
+fresh.ONLINE_DEADLINE = 3
+began = time.monotonic()
+check("online check: nothing there, no", fresh.online() is False)
+check("online check: within its deadline", time.monotonic() - began < 4,
+      str(time.monotonic() - began))
 
 print(f"installer Wi-Fi: {count - failures} of {count} checks passed")
 sys.exit(1 if failures else 0)

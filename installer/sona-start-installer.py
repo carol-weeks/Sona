@@ -33,19 +33,23 @@
 # come back, and the password is never shown or spoken. It works by mouse
 # and touch too: a double click or the Connect button connects.
 
+import fcntl
 import os
 import re
-import socket
+import ssl
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
 
 INSTALLER = ["pkexec", "calamares"]
 
 # Where the internet is looked for: where installing gets Sona's parts and
-# Sona itself.
-HOSTS = (("cache.nixos.org", 443), ("github.com", 443))
+# Sona itself. Real web requests, with the certificate checked: a hotel's
+# or school's sign-in page answers every address, and must not count.
+CHECK_URLS = ("https://cache.nixos.org/nix-cache-info", "https://github.com/robots.txt")
+ONLINE_DEADLINE = 8     # seconds for the whole check, finding the names included
 
 # How long the steps may take. Tests make the pauses short.
 NM_WAIT = 10            # NetworkManager not answering: seconds to wait for it
@@ -106,15 +110,49 @@ def nmcli_fields(line):
     return fields
 
 
+def tls_context():
+    """Certificates checked against the system's list (NixOS keeps it in
+    /etc/ssl/certs; SSL_CERT_FILE, when set, names another)."""
+    for cafile in (os.environ.get("SSL_CERT_FILE"), "/etc/ssl/certs/ca-certificates.crt"):
+        if cafile and os.path.isfile(cafile):
+            return ssl.create_default_context(cafile=cafile)
+    return ssl.create_default_context()
+
+
+def reaches(url, ctx):
+    try:
+        with urllib.request.urlopen(url, timeout=5, context=ctx) as r:
+            r.read(64)
+            return 200 <= r.status < 400
+    except Exception:  # noqa: BLE001  (no network, no name, a bad certificate ...)
+        return False
+
+
 def online():
-    """Whether the internet can be reached: what installing needs."""
-    for host, port in HOSTS:
-        try:
-            with socket.create_connection((host, port), timeout=4):
-                return True
-        except OSError:
-            continue
-    return False
+    """Whether the internet can be reached: what installing needs. At most
+    ONLINE_DEADLINE seconds, also when looking up the names hangs (a
+    timeout on the connection doesn't cover that), so each address is
+    tried in a thread of its own and the first yes counts."""
+    try:
+        ctx = tls_context()
+    except (OSError, ssl.SSLError):
+        return False
+    done = threading.Event()
+    answers = []
+
+    def one(url):
+        if reaches(url, ctx):
+            answers.append(url)
+            done.set()
+    threads = [threading.Thread(target=one, args=(u,), daemon=True) for u in CHECK_URLS]
+    for t in threads:
+        t.start()
+    end = time.monotonic() + ONLINE_DEADLINE
+    while not done.is_set() and time.monotonic() < end:
+        if not any(t.is_alive() for t in threads):
+            break
+        done.wait(0.2)
+    return bool(answers)
 
 
 def nm_answering():
@@ -125,17 +163,23 @@ def nm_answering():
 
 
 def wifi_state():
-    """What NetworkManager says of the first Wi-Fi card: "disconnected" when
-    it is ready to look for networks, "unavailable" when it is there but
-    can't be used, "unmanaged", "connected" and so on; "" when there is no
-    Wi-Fi card at all; None when NetworkManager didn't answer."""
+    """What NetworkManager says of this computer's Wi-Fi: "disconnected"
+    when a card is ready to look for networks, "connected" and so on;
+    "unavailable" when there is a card but it can't be used, "unmanaged";
+    "" when there is no Wi-Fi card at all; None when NetworkManager didn't
+    answer. With more than one card (a built-in one that doesn't work and a
+    USB one that does, say), the one that can be used counts."""
     code, said, _err = run(["nmcli", "-t", "-f", "TYPE,STATE", "device"], timeout=10)
     if code != 0:
         return None
-    for line in said.splitlines():
-        f = nmcli_fields(line)
-        if len(f) >= 2 and f[0] == "wifi":
-            return f[1]
+    states = [f[1] for f in (nmcli_fields(line) for line in said.splitlines())
+              if len(f) >= 2 and f[0] == "wifi"]
+    for state in states:
+        if state not in ("unavailable", "unmanaged"):
+            return state
+    for state in ("unavailable", "unmanaged"):
+        if state in states:
+            return state
     return ""
 
 
@@ -312,7 +356,7 @@ def describe(net):
     if net == HIDDEN:
         return "Other network, one that doesn't show its name"
     name, signal, security = net
-    if not security:
+    if not needs_password(security) and "802.1X" not in security:
         lock = "open, no password"
     elif "802.1X" in security:
         lock = "needs a user name and password"
@@ -322,7 +366,38 @@ def describe(net):
 
 
 def needs_password(security):
-    return bool(security) and security != "hidden" and "802.1X" not in security
+    """Secured with a password. "Enhanced open" (OWE) networks are open:
+    they need no password, the radio link is just encrypted."""
+    if not security or security == "hidden" or "802.1X" in security:
+        return False
+    return any(w in security for w in ("WPA", "WEP", "SAE", "PSK"))
+
+
+def key_management(security, password):
+    """NetworkManager's key-mgmt for joining: wpa-psk for WPA and WPA2
+    (and WPA2/WPA3 mixed), sae for networks that are WPA3 only, owe for
+    enhanced open; None for open networks. A hidden network's kind isn't
+    known: with a password it is tried as WPA2."""
+    if "OWE" in security and not password:
+        return "owe"
+    if not password:
+        return None
+    words = security.split()
+    if "WPA3" in words and not any(w in ("WPA1", "WPA2", "WPA") for w in words):
+        return "sae"
+    return "wpa-psk"
+
+
+def password_problem(password, kmgmt):
+    """Why a password can't be right before trying it, or None. WPA and
+    WPA2 passwords are 8 to 63 letters long (or 64 hexadecimal digits)."""
+    if kmgmt == "wpa-psk" and not (8 <= len(password) <= 63
+                                   or re.fullmatch(r"[0-9a-fA-F]{64}", password)):
+        return ("A Wi-Fi password has 8 to 63 letters, numbers or signs. The one typed has "
+                f"{len(password)}.")
+    if "\n" in password:
+        return "The password can't have a line break in it."
+    return None
 
 
 def takes_password(security):
@@ -340,168 +415,238 @@ def saved_names():
     return names
 
 
-WRONG_PASSWORD = re.compile(r"secrets were required|password|802-1x|psk|"
-                            r"no secrets|wrong key|authentication", re.I)
 NOT_ANSWERING = re.compile(r"networkmanager is not running|could not create nmclient|"
                            r"not authorized|no such interface", re.I)
 TOO_LONG = re.compile(r"timeout.{0,20}expired|timed out|took too long", re.I)
-
-
-ASKED = "Passwords or encryption keys are required"
-
-
-def join(cmd, password):
-    """Run nmcli's connect. (exit code, its output, its errors, whether it
-    asked for the password more than once). With --ask, nmcli prints its
-    question each time NetworkManager wants the password; a second time
-    means the first was turned down, and nmcli is stopped there."""
-    env = dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C")
-    try:
-        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, errors="replace", env=env)
-    except OSError as e:
-        return 127, "", str(e), False
-    try:
-        if password:
-            p.stdin.write(password + "\n")
-        p.stdin.close()
-    except OSError:
-        pass
-    lines, errors, asked = [], [], [0]
-
-    def read_out():
-        for line in p.stdout:
-            lines.append(line)
-            if ASKED in line:
-                asked[0] += 1
-                if asked[0] >= 2:
-                    p.terminate()
-
-    def read_err():
-        errors.append(p.stderr.read())
-    readers = [threading.Thread(target=read_out, daemon=True),
-               threading.Thread(target=read_err, daemon=True)]
-    for t in readers:
-        t.start()
-    try:
-        code = p.wait(timeout=CONNECT_WAIT + 15)
-    except subprocess.TimeoutExpired:
-        p.kill()
-        p.wait()
-        code = 124
-    for t in readers:
-        t.join(5)
-    return code, "".join(lines), "".join(errors), asked[0] >= 2
+NOT_FOUND = re.compile(r"could not be found|no network with ssid|no suitable device|"
+                       r"not available|ssid-not-found", re.I)
 
 
 def connectivity():
     """NetworkManager's own word for the internet: full, limited, portal
-    (a sign-in page wants you first), none or unknown."""
+    (a sign-in page wants you first), none or unknown. installer.nix
+    switches NetworkManager's check on for the live disc."""
     return out(["nmcli", "-t", "networking", "connectivity", "check"], timeout=20).strip()
 
 
-def connect(name, security, password=None, progress=quiet):
+class Job:
+    """One try at joining a network, which the window can call off: the
+    nmcli that is running is stopped and the network noted down for this
+    try is forgotten."""
+
+    def __init__(self):
+        self.proc = None
+        self.profile = None
+        self.cancelled = False
+        self.lock = threading.Lock()
+
+    def forget(self):
+        with self.lock:
+            profile, self.profile = self.profile, None
+        if profile:
+            run(["nmcli", "connection", "delete", "id", profile], timeout=15)
+
+    def cancel(self):
+        self.cancelled = True
+        proc = self.proc
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        self.forget()
+
+
+class Result:
+    """How a try went. kind says what the window does next, whatever the
+    words (a network's name can have any word in it):
+      ok           the internet works
+      password     the password was turned down, or isn't right yet
+      name         a hidden network of that name didn't answer
+      other        anything else (the words say what)"""
+
+    def __init__(self, ok, kind, text):
+        self.ok, self.kind, self.text = ok, kind, text
+
+
+def profile_name(name):
+    """A name for the network NetworkManager notes down, that no other has:
+    the network's own, or "Home (2)" and so on. It becomes the file name on
+    the new computer too, so it is kept plain."""
+    taken = saved_names()
+    candidate, n = name, 2
+    while candidate in taken:
+        candidate = f"{name} ({n})"
+        n += 1
+    return candidate
+
+
+def connect(name, security, password=None, progress=quiet, job=None):
     """Join a Wi-Fi network, then wait for the internet through it.
-    (True, what to say) when the internet works, (False, why not).
-    progress is told each wait, in words to say."""
+    Returns a Result. progress is told each wait, in words to say.
+
+    The network is noted down in NetworkManager first (nmcli connection
+    add), with its password put in through nmcli's editor on its input, so
+    that it is on no command line, where every program could read it. Then
+    it is switched on (nmcli connection up) with no one to ask for another
+    password: a wrong one fails at once, with "Secrets were required",
+    instead of nmcli asking again until its time is up. On any failure the
+    noted-down network is forgotten; when it works, it stays, password and
+    all, and the installer copies it to the new computer."""
+    job = job or Job()
     hidden = security == "hidden"
     if "802.1X" in security:
-        return False, (f"{name} needs a user name as well as a password, as work and school "
-                       "networks do. The installer can't join those. Choose another network, "
-                       "or use a network cable.")
+        return Result(False, "other", (
+            f"{name} needs a user name as well as a password, as work and school networks "
+            "do. The installer can't join those. Choose another network, or use a "
+            "network cable."))
+    if "WEP" in security.split():
+        return Result(False, "other", (
+            f"{name} uses WEP, an old kind of Wi-Fi security that the installer can't join. "
+            "Choose another network, or use a network cable."))
+    kmgmt = key_management(security, password)
+    if password:
+        problem = password_problem(password, kmgmt)
+        if problem:
+            return Result(False, "password", problem)
+    elif needs_password(security):
+        return Result(False, "password", f"{name} needs a password. Type it, then press "
+                      "Connect.")
     if not wait_for_nm(progress):
-        return False, ("The network program isn't answering, so the network couldn't be "
-                       "joined. Wait a moment and try again, or use a network cable.")
+        return Result(False, "other", (
+            "The network program isn't answering, so the network couldn't be joined. Wait "
+            "a moment and try again, or use a network cable."))
+    if job.cancelled:
+        return Result(False, "other", "Stopped.")
     if hidden:
-        # NetworkManager only joins a hidden network it has seen answer to
-        # its name: without this, nmcli says "No network with SSID" even
-        # when it is right there.
+        # NetworkManager finds a hidden network faster once it has been
+        # asked for by its name.
         progress(f"Looking for {name}, up to ten seconds.")
         for turn in range(10):
             if turn in (0, 5):
                 run(["nmcli", "device", "wifi", "rescan", "ssid", name], timeout=15)
             sleep(1)
-            if any(n[0] == name for n in read_networks()):
+            if job.cancelled or any(n[0] == name for n in read_networks()):
                 break
     progress(f"Joining {name}. This can take up to {CONNECT_WAIT} seconds.")
-    before = saved_names()
-    cmd = ["nmcli", "--wait", str(CONNECT_WAIT)]
-    if password:
-        # The password goes in through nmcli's question, not on its command
-        # line, where every program could read it.
-        cmd += ["--ask"]
-    cmd += ["device", "wifi", "connect", name]
+    profile = profile_name(name)
+    add = ["nmcli", "connection", "add", "type", "wifi", "con-name", profile, "ssid", name]
     if hidden:
-        cmd += ["hidden", "yes"]
-    code, said, err, asked_again = join(cmd, password)
-    if asked_again:
-        # NetworkManager asked for the password a second time: the network
-        # turned the first one down. (Left alone, nmcli goes on asking
-        # until its time is up, and then only says "Timeout".)
-        if name not in before and name in saved_names():
-            run(["nmcli", "connection", "delete", "id", name], timeout=15)
-        return False, (f"Couldn't join {name}: the password was not accepted. "
-                       "Check it and try again.")
+        add += ["802-11-wireless.hidden", "yes"]
+    if kmgmt:
+        add += ["802-11-wireless-security.key-mgmt", kmgmt]
+    code, said, err = run(add, timeout=20)
     if code != 0:
-        # Only nmcli's errors are looked at. With --ask it also prints its
-        # question ("Passwords or encryption keys are required ...
-        # Password (802-11-wireless-security.psk):"), every time, which
-        # would read as a wrong password whatever really happened.
-        text = "\n".join([err] + [ln for ln in said.splitlines()
-                                  if ln.lstrip().startswith("Error")]).strip()
-        # What NetworkManager noted down for this try is forgotten, so that
-        # the next try starts afresh with the new password. (Only if this
-        # try made it: one that was there before is left alone.)
-        if name not in before and name in saved_names():
-            run(["nmcli", "connection", "delete", "id", name], timeout=15)
-        # nmcli says "Error: Timeout 45 sec expired." (exit code 3).
-        if code in (3, 124) or (TOO_LONG.search(text) and not WRONG_PASSWORD.search(text)):
+        if code == 8 or NOT_ANSWERING.search(err):
+            return Result(False, "other", (
+                "The network program isn't answering, so the network couldn't be joined. "
+                "Wait a moment and try again, or use a network cable."))
+        why = last_error(err or said)
+        return Result(False, "other", f"Couldn't join {name}: {why}.")
+    with job.lock:
+        job.profile = profile
+    if password:
+        code, said, err = run(["nmcli", "connection", "edit", "id", profile], timeout=20,
+                              stdin=f"set 802-11-wireless-security.psk {password}\n"
+                                    "save persistent\nquit\n")
+        # (What the editor printed is never shown: it repeats the password.)
+        if code != 0 or "Error" in said or "Error" in err:
+            job.forget()
+            return Result(False, "password", (
+                f"Couldn't join {name}: the network program didn't take this password. "
+                "Check it and try again."))
+    if job.cancelled:
+        job.forget()
+        return Result(False, "other", "Stopped.")
+    up = ["nmcli", "--wait", str(CONNECT_WAIT), "connection", "up", "id", profile]
+    try:
+        job.proc = subprocess.Popen(up, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True, errors="replace",
+                                    env=dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C"))
+        said, err = job.proc.communicate(timeout=CONNECT_WAIT + 15)
+        code = job.proc.returncode
+    except subprocess.TimeoutExpired:
+        job.proc.kill()
+        said, err = job.proc.communicate()
+        code = 124
+    except OSError as e:
+        said, err, code = "", str(e), 127
+    if job.cancelled:
+        job.forget()
+        return Result(False, "other", "Stopped.")
+    if code != 0:
+        job.forget()
+        text = (err + "\n" + said).strip()
+        if code == 8 or NOT_ANSWERING.search(text):
+            return Result(False, "other", (
+                "The network program isn't answering, so the network couldn't be joined. "
+                "Wait a moment and try again, or use a network cable."))
+        if re.search(r"secrets were required", text, re.I):
+            return Result(False, "password", (
+                f"Couldn't join {name}: the password was not accepted. Check it and try "
+                "again."))
+        if code in (3, 124) or TOO_LONG.search(text):
             # (A mistyped password does not always come back as one: some
             # networks just stop answering.)
-            return False, (f"Joining {name} took too long, more than {CONNECT_WAIT} seconds. "
-                           + ("If the password may have been mistyped, type it again. "
-                              if password else "")
-                           + "Or move nearer to the router and try again, or choose another "
-                           "network.")
-        if code == 8 or NOT_ANSWERING.search(text):
-            return False, ("The network program isn't answering, so the network couldn't be "
-                           "joined. Wait a moment and try again, or use a network cable.")
-        if hidden and re.search(r"no network with ssid|not found|no suitable", text, re.I):
-            return False, (f"No network called {name} answered. Check the name, which must "
-                           "be typed exactly, with capitals as they are, and try again.")
-        if re.search(r"no network with ssid", text, re.I):
-            return False, (f"{name} can't be found any more. Press Look for networks "
-                           "again.")
-        if (needs_password(security) or hidden) and WRONG_PASSWORD.search(text):
-            if not password:
-                return False, f"{name} needs a password. Type it, then press Connect."
-            return False, (f"Couldn't join {name}: the password was not accepted. "
-                           "Check it and try again.")
-        last = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        why = last[-1].removeprefix("Error: ").rstrip(".") if last else "no reason was given"
-        hint = (" If the password may have been mistyped, try it again."
-                if password else "")
-        return False, f"Couldn't join {name}: {why}.{hint}"
+            return Result(False, "password" if password else "other", (
+                f"Joining {name} took too long, more than {CONNECT_WAIT} seconds. "
+                + ("If the password may have been mistyped, type it again. "
+                   if password else "")
+                + "Or move nearer to the router and try again, or choose another network."))
+        if NOT_FOUND.search(text):
+            # A WPA3 network turns a wrong password down in a way
+            # NetworkManager reports as "could not be found": when the
+            # network is still in range, it was the password.
+            if password and any(n[0] == name for n in read_networks()):
+                return Result(False, "password", (
+                    f"Couldn't join {name}: the password was not accepted. Check it and "
+                    "try again."))
+            if hidden:
+                return Result(False, "name", (
+                    f"No network called {name} answered. Check the name, which must be "
+                    "typed exactly, with capitals as they are, and try again."))
+            return Result(False, "other", (
+                f"{name} can't be found any more. Press Look for networks again."))
+        return Result(False, "other", f"Couldn't join {name}: {last_error(text)}.")
     # On the network now. Getting an address, and with it the internet, can
     # take some seconds more.
     progress(f"Joined {name}. Waiting for the internet, up to {ONLINE_TURNS * 2} seconds.")
     for _ in range(ONLINE_TURNS):
+        if job.cancelled:
+            break
         if online():
-            return True, f"Connected to {name}. The internet works."
+            with job.lock:
+                job.profile = None       # kept: it goes to the new computer
+            return Result(True, "ok", f"Connected to {name}. The internet works.")
         sleep(2)
-    if connectivity() == "portal":
-        return False, (f"Joined {name}, but it wants you to sign in on a web page first, "
-                       "which the installer can't show. Choose another network, or use a "
-                       "network cable.")
-    return False, (f"Joined {name}, but the internet can't be reached through it. "
-                   "Choose another network, or use a network cable.")
+    portal = connectivity() == "portal"
+    job.forget()
+    if job.cancelled:
+        return Result(False, "other", "Stopped.")
+    if portal:
+        return Result(False, "other", (
+            f"Joined {name}, but it wants you to sign in on a web page first, which the "
+            "installer can't show. Choose another network, or use a network cable."))
+    return Result(False, "other", (
+        f"Joined {name}, but the internet can't be reached through it. Choose another "
+        "network, or use a network cable."))
+
+
+def last_error(text):
+    lines = [ln.strip() for ln in text.splitlines()
+             if ln.strip() and not ln.strip().startswith("Hint:")]
+    if not lines:
+        return "no reason was given"
+    return lines[-1].removeprefix("Error: ").rstrip(".")
 
 
 # ---------- the window ----------
 
 INTRO = ("Installing Sona needs the internet. Choose your Wi-Fi network in the list "
          "and press Enter, then type its password. Or plug in a network cable. The "
-         "installer starts as soon as the internet works. Escape cancels.")
+         "installer starts as soon as the internet works. Escape stops installing, after "
+         "asking.")
 
 
 def window_main(installer):
@@ -522,6 +667,7 @@ def window_main(installer):
             self.watching = False
             self.set_default_size(600, 500)
             self.set_position(Gtk.WindowPosition.CENTER)
+            self.job = None          # the join that is going on, if any
             self.connect("delete-event", lambda *_: self.cancel() or True)
             self.connect("key-press-event", self.on_key)
             self.connect("notify::is-active", self.on_active)
@@ -786,21 +932,27 @@ def window_main(installer):
                 return
             self.set_busy(True)
             self.doing = f"Joining {name}."
+            job = self.job = Job()
 
             def work():
-                ok, said = connect(name, security, password or None, self.progress)
-                GLib.idle_add(done, ok, said)
+                result = connect(name, security, password or None, self.progress, job)
+                GLib.idle_add(done, result)
 
-            def done(ok, said):
-                self.set_busy(False)
-                if ok:
-                    self.ready(said)
+            def done(result):
+                if job is not self.job or job.cancelled:
                     return False
-                self.say(said)
-                if takes_password(security) and "password" in said:
+                self.job = None
+                self.set_busy(False)
+                if result.ok:
+                    self.ready(result.text)
+                    return False
+                self.say(result.text)
+                # What comes next is decided by the kind of result, not by
+                # its words: a network's name can have any word in it.
+                if result.kind == "password" and takes_password(security):
                     self.password.set_text("")
                     self.password.grab_focus()
-                elif net == HIDDEN and "called" in said:
+                elif result.kind == "name":
                     self.name.grab_focus()
                 else:
                     self.focus_list()
@@ -837,6 +989,30 @@ def window_main(installer):
             GLib.timeout_add(2500, lambda: (Gtk.main_quit(), False)[1])
 
         def cancel(self):
+            """Escape, Cancel installing, or closing the window: asked once,
+            as it ends the installing. A join that is going on is called
+            off, and the network it noted down is forgotten."""
+            if self.go:
+                return
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.QUESTION,
+                                  buttons=Gtk.ButtonsType.NONE,
+                                  text="Stop installing Sona?")
+            d.set_title("Stop installing Sona?")
+            d.format_secondary_text("Nothing on this computer has been changed. You can start "
+                                    "again with Install Sona in the menu, under System Tools.")
+            d.add_button("_Go back", Gtk.ResponseType.NO)
+            d.add_button("_Stop installing", Gtk.ResponseType.YES)
+            d.set_default_response(Gtk.ResponseType.NO)
+            answer = d.run()
+            d.destroy()
+            if answer != Gtk.ResponseType.YES:
+                self.focus_list()
+                return
+            job, self.job = self.job, None
+            if job:
+                self.say("Stopping.")
+                job.cancel()
             Gtk.main_quit()
 
         def on_key(self, _w, event):
@@ -873,8 +1049,33 @@ def start(installer):
     return code
 
 
+def only_one():
+    """A lock, so that a second copy (the installer's own menu entry and
+    Install Sona, or two presses) doesn't open a second window or a second
+    installer. Held as long as this program runs, the installer included.
+    False when another copy holds it."""
+    folder = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    path = os.path.join(folder, f"sona-start-installer-{os.getuid()}.lock")
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except OSError:
+        return True          # no lock to be had: better a second window than none
+    only_one.fd = fd         # kept open, and so locked, until this program ends
+    return True
+
+
 def main(argv):
     installer = argv or INSTALLER
+    if not only_one():
+        try:
+            subprocess.call(["spd-say", "-w", "Install Sona is already open."])
+        except OSError:
+            pass
+        print("Install Sona is already open.", file=sys.stderr)
+        return 0
     if online():
         return start(installer)
     return window_main(installer)

@@ -119,6 +119,17 @@ in
 
   environment.systemPackages = [ sona-install sona-start-installer install-sona-menu test-computer-menu ];
 
+  # NetworkManager's check for a sign-in page (a hotel's or school's Wi-Fi
+  # that wants you to sign in on a web page first), on the live disc only,
+  # so that "Install Sona" can say that instead of just "no internet". It
+  # asks GNOME's check page, as Fedora and Ubuntu do.
+  networking.networkmanager.settings.connectivity = {
+    enabled = true;
+    uri = "http://nmcheck.gnome.org/check_network_status.txt";
+    response = "NetworkManager is online";
+    interval = 300;
+  };
+
   # Spoken progress in the installer: says each step (partitioning,
   # formatting, installing Sona and how far along) after Install is
   # pressed, instead of silence until it finishes.
