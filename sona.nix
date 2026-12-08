@@ -894,6 +894,12 @@ in
   # The Sona README, at /etc/sona/README.txt, and how Sona Assist works,
   # at /etc/sona/sona-assist.txt (the README points there).
   environment.etc."sona/README.txt".source = ./README.txt;
+  # The rules every AI helper on a Sona computer follows (Claude Code,
+  # Codex, Gemini, Antigravity): how not to break the screen reader, and how
+  # to fix it. Claude Code reads /etc/claude-code/CLAUDE.md by itself; for
+  # the others, home.nix puts the same text into their own rules files.
+  environment.etc."sona/ai-rules.md".source = ./ai-rules/on-a-sona-computer.md;
+  environment.etc."claude-code/CLAUDE.md".source = ./ai-rules/on-a-sona-computer.md;
   environment.etc."sona/sona-assist.txt".source = ./assist/README.txt;
 
   # Turns on flakes, the way this setup is organized.
