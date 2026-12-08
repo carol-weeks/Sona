@@ -16,6 +16,9 @@ What it can do:
   or back to real hardware. PipeWire remembers the choice.
 - Devices list: feed any microphone, line in, or "everything playing on"
   an output into one or more cables.
+- Cables can feed other cables (a loop is refused).
+- Listen can leave out the microphones (H on a cable): you hear only
+  the programs, while the microphones still go into the cable.
 - Volume for every app and device: Left and Right arrows on a line, or
   the Volume slider after each list. Control+M mutes.
 - Refresh button (Alt+R, Control+R); the lists also update every 2 seconds.

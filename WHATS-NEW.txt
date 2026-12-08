@@ -10,6 +10,25 @@ says.
 December 7, 2026
 ----------------
 
+- Virtual Cables: a cable can now feed another cable. In the Devices
+  list, every cable's Output is listed after the other devices; press
+  Enter on it and check the cable it should go into. A cable cannot
+  feed itself, and two cables cannot feed each other round in a loop:
+  Virtual Cables says why and does nothing.
+
+- Virtual Cables: you can stream your microphone through a cable and
+  still listen to that cable without hearing yourself. On a cable,
+  press H to switch "hear microphones when listening" off. Then Listen
+  plays only what programs play into the cable (and other cables and
+  "Everything playing on" a device), while the microphones still go
+  into the cable for whoever records from it. Press H again to hear
+  everything. Your cables hear everything, as before, until you press
+  H. The cable line says "listening to programs only" while it is off.
+  Inside, each cable now has a mixer of its own; it shows up in sound
+  settings as "<name> mixer, used by Virtual Cables". Leave it alone.
+  Your cables keep their names, and programs that use them keep doing
+  so. The change takes effect at your next log in.
+
 - New: "How Sona works underneath", a plain-English explanation of what
   in Sona is NixOS and what is Sona's own: how Sona Manager's choices
   become NixOS settings, how the Main Menu finds programs, and how
