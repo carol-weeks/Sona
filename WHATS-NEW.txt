@@ -10,6 +10,19 @@ says.
 December 8, 2026
 ----------------
 
+- New game, Open World, and updated Road Ready, both under Games in the
+  Sona Main Menu. Open World (version 2.2.0, by Josh, starting from
+  Open Road Trucker) adds apartment leases, career jobs, a Municipal Bank
+  Account, in-game phones with calls and texts, two houses you can
+  furnish, friends and marriage, street vehicle break-ins and hotwiring,
+  police chases, jail, the courthouse, and 58 spatial stereo sounds; any
+  existing Open Road Trucker save is copied in automatically on first run.
+  Open Road Trucker stays in Games as before. Road Ready (version 1.1.0)
+  adds the Corvette Stingray, Ford Mustang GT and Chevy Impala, stop light
+  audio cues, apartment rent, jobs, bank account, in-game phones, and
+  spatial stereo sounds. Both are ordinary desktop programs you can open
+  or leave alone; nothing starts by itself.
+
 - Sona has its own server now, sonalinux.com. Getting help (Sona Assist
   and Linda Remote), the ready-built parts that make updates quicker,
   and the install disc all come from there. Until now they came from

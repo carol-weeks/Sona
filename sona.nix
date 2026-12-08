@@ -8,7 +8,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, postroom, station, sonobus, github-notifier, open-road-trucker, road-ready, ... }:
+{ config, lib, pkgs, linda, postroom, station, sonobus, github-notifier, open-road-trucker, open-world, road-ready, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -252,14 +252,26 @@ let
     '';
   });
   # Josh's audio games, from their own GitHub. To bring new versions in:
-  #     nix flake update open-road-trucker road-ready
+  #     nix flake update open-world road-ready
   # Open Road Trucker's recipe was package.nix and is default.nix since
   # Carol's version (December 6); either is taken, so a rename there does
   # not stop Sona's daily refresh again.
   open-road-trucker-game =
-    if builtins.pathExists "${open-road-trucker}/package.nix"
-    then pkgs.callPackage "${open-road-trucker}/package.nix" { }
-    else import "${open-road-trucker}/default.nix" { inherit pkgs; };
+    let
+      base =
+        if builtins.pathExists "${open-road-trucker}/package.nix"
+        then pkgs.callPackage "${open-road-trucker}/package.nix" { }
+        else import "${open-road-trucker}/default.nix" { inherit pkgs; };
+    in
+    base.overrideAttrs (old: {
+      postFixup = (old.postFixup or "") + ''
+        rm -f $out/bin/open-world
+      '';
+    });
+  open-world-game =
+    if builtins.pathExists "${open-world}/package.nix"
+    then pkgs.callPackage "${open-world}/package.nix" { }
+    else import "${open-world}/default.nix" { inherit pkgs; };
   road-ready-game = pkgs.callPackage "${road-ready}/sona/package.nix" { };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
@@ -752,6 +764,7 @@ in
     # computer.)
     github-notifier-app
     open-road-trucker-game
+    open-world-game
     road-ready-game
     sona-dictate
     sona-reader
@@ -806,8 +819,9 @@ in
     sona-studio-app
     # GitHub Notifier, in the background, for people who use GitHub.
     github-notifier-app
-    # Josh's audio games: Open Road Trucker and Road Ready.
+    # Josh's audio games: Open Road Trucker, Open World, and Road Ready.
     open-road-trucker-game
+    open-world-game
     road-ready-game
     # Carol's programs (the carol folder): LifePulse Atlas and Purple Desserts
     # in Games, Story Shelf in Office.
