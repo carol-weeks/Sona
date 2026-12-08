@@ -62,6 +62,13 @@ RESTART_KEYS = ("X-Sona-AutoRestart", "X-MATE-AutoRestart", "X-GNOME-AutoRestart
 ENABLED_KEYS = ("X-MATE-Autostart-enabled", "X-Sona-Autostart-enabled",
                 "X-GNOME-Autostart-enabled")
 
+# The keys program. "-m -1": it looks again at which key is where every
+# time the keyboard layout changes (another layout chosen in the settings,
+# a keyboard plugged in). Without it, it went on listening to the keys
+# where the letters were at log in: with a French layout, Control+Alt+W
+# was the key marked Z.
+KEYS = ["sxhkd", "-m", "-1", "-c"]
+
 BUS_NAME = "org.gnome.SessionManager"
 BUS_PATH = "/org/gnome/SessionManager"
 OWN_NAME = "org.sona.Session"
@@ -467,7 +474,7 @@ class Session:
         self.add("settings", ["sona-settings", "daemon"], restart=True)
         kids_keys = "/etc/sona/kids-keys"
         if os.path.isfile(kids_keys):
-            self.add("the keys", ["sxhkd", "-c", kids_keys], restart=True)
+            self.add("the keys", KEYS + [kids_keys], restart=True)
         if self.kid_wants_reader():
             self.add("the screen reader", ["sona-reader", "start"])
         self.add("Sona Kids", ["sona-kids"], restart=True)
@@ -499,7 +506,7 @@ class Session:
         self.add("settings", ["sona-settings", "daemon"], restart=True)
         # Sona's keys (sona-desktop.nix), and after them the person's own.
         sona_keys = os.environ.get("SONA_KEYS", "/etc/sona/keys")
-        keys = ["sxhkd", "-c", sona_keys]
+        keys = KEYS + [sona_keys]
         own_keys = os.path.join(os.environ.get("XDG_CONFIG_HOME")
                                 or os.path.expanduser("~/.config"), "sona", "keys")
         if os.path.isfile(own_keys):
@@ -848,9 +855,43 @@ def unsaved():
 
 
 def quit_window(what):
+    """The window that asks. Opened once: asked for again while it is open
+    (Control+Alt+Delete pressed twice, or the power button), the window
+    that is open comes back to the front instead of a second one."""
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk
 
+    app = Gtk.Application(application_id="org.sona.LeaveWindow")
+    chosen = []
+
+    def activate(app):
+        open_now = app.get_windows()
+        if open_now:
+            to_front(open_now[0])
+            return
+        make_quit_window(Gtk, app, what, chosen)
+
+    app.connect("activate", activate)
+    app.run([])
+    if chosen:
+        leave(chosen[0])
+    return 0
+
+
+def to_front(window):
+    """Shows the window and gives it the keyboard, also when another
+    program had it: the window manager is told that this is the newest
+    thing the person asked for (the X server's own clock says "now")."""
+    window.show_all()
+    try:
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import GdkX11
+        window.present_with_time(GdkX11.x11_get_server_time(window.get_window()))
+    except (ValueError, ImportError, TypeError, AttributeError):
+        window.present()
+
+
+def make_quit_window(Gtk, app, what, chosen):
     choices = [("shutdown", "Shut _down"), ("restart", "_Restart"),
                ("logout", "_Log out"), ("sleep", "_Sleep")]
     if what not in dict(choices):
@@ -867,6 +908,7 @@ def quit_window(what):
                 + ". Shutting down, restarting or logging out closes it. " + more)
     dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION,
                                buttons=Gtk.ButtonsType.NONE, text=text)
+    dialog.set_application(app)
     dialog.set_title("Leave Sona")
     dialog.format_secondary_text(more)
     dialog.set_keep_above(True)
@@ -880,18 +922,20 @@ def quit_window(what):
     button = dialog.get_widget_for_response([n for n, k in numbers.items() if k == what][0])
     if button:
         button.grab_focus()
-    dialog.present()
-    answer = dialog.run()
-    dialog.destroy()
-    while Gtk.events_pending():
-        Gtk.main_iteration()
-    if answer in numbers:
-        # With automatic login, Log out here logs straight back in: the
-        # person may never have typed their password since installing,
-        # and logging out is mostly for starting the desktop fresh. With
-        # automatic login off it goes to the login screen (see relogin).
-        leave("relogin" if numbers[answer] == "logout" and not talking else numbers[answer])
-    return 0
+
+    def answered(dialog, answer):
+        if answer in numbers:
+            # With automatic login, Log out here logs straight back in: the
+            # person may never have typed their password since installing,
+            # and logging out is mostly for starting the desktop fresh. With
+            # automatic login off it goes to the login screen (see relogin).
+            chosen.append("relogin" if numbers[answer] == "logout" and not talking
+                          else numbers[answer])
+        # Done once the window is gone (quit_window).
+        dialog.destroy()
+
+    dialog.connect("response", answered)
+    to_front(dialog)
 
 
 def main():
