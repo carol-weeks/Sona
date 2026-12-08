@@ -6,7 +6,10 @@
     sona-settings brightness N    set it (5 to 100); "up" and "down" move it
                                   by ten
     sona-settings volume up       the volume keys: up, down or mute
+    sona-settings media next      the music keys: play-pause, pause, stop,
+                                  next or previous
     sona-settings lock            lock the screen now
+    sona-settings screenshot      a picture of the screen, into Pictures
     sona-settings button power    the power button was pressed
     sona-settings carry-over      carry a person's MATE settings over to
                                   Sona's own (done once, by home.nix)
@@ -31,9 +34,11 @@ MATE's settings daemon, power manager and screensaver used to do all this.
 """
 
 import ctypes
+import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -76,8 +81,34 @@ def start(argv):
         log(f"{argv[0]}: {e}")
 
 
+def to_reader(text):
+    """Hands the text to the screen reader, which says it in its own voice
+    (Linda's agentSpeech add-on, as sona-notify does). False if no screen
+    reader took it."""
+    folder = os.environ.get("XDG_RUNTIME_DIR")
+    if not folder:
+        return False
+    request = json.dumps({"kind": "alert", "text": text, "source": "Sona",
+                          "pids": []}).encode() + b"\n"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1.0)
+            s.connect(os.path.join(folder, "sona-agent-speech.sock"))
+            s.sendall(request)
+            return s.recv(16) == b"ok\n"
+    except OSError:
+        return False
+
+
 def speak(text):
     start(["spd-say", "-P", "important", "--", text])
+
+
+def say(text):
+    """For what a key did: the screen reader says it (one voice, and its
+    key for stopping speech works), speech-dispatcher if none is running."""
+    if not to_reader(text):
+        speak(text)
 
 
 def sound(*events):
@@ -85,7 +116,7 @@ def sound(*events):
     start(["sona-sounds", "play", *events])
 
 
-def notify(summary, body="", urgent=False):
+def notify(summary, body="", urgent=False, icon="battery"):
     """A notification, which sona-notify says aloud and keeps in its list."""
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -93,7 +124,7 @@ def notify(summary, body="", urgent=False):
         bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
                       "org.freedesktop.Notifications", "Notify",
                       GLib.Variant("(susssasa{sv}i)",
-                                   ("Sona", 0, "battery", summary, body, [], hints, -1)),
+                                   ("Sona", 0, icon, summary, body, [], hints, -1)),
                       None, Gio.DBusCallFlags.NONE, 3000, None)
     except GLib.Error:
         speak(summary + " " + body)
@@ -189,6 +220,50 @@ def volume(what):
     ok(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
     ok(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{level}%"])
     sound("audio-volume-change")
+
+
+# ---------- the music keys ----------
+
+def media(what):
+    """Play, pause, stop, next and previous for the player that is playing
+    (any that offers them: Sona Media Center, web browsers, Spotify...).
+    With none, that is said: the key would otherwise do nothing at all."""
+    try:
+        r = subprocess.run(["playerctl", what], capture_output=True, text=True,
+                           timeout=5, stdin=subprocess.DEVNULL)
+        failed = r.returncode != 0
+    except (OSError, subprocess.TimeoutExpired):
+        failed = True
+    if failed:
+        say("No music or video program is open.")
+    return 1 if failed else 0
+
+
+# ---------- the Print Screen key ----------
+
+def screenshot():
+    """A picture of the whole screen, saved in Pictures, and said."""
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import Gdk
+    root = Gdk.get_default_root_window()
+    picture = Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height()) \
+        if root is not None else None
+    folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) \
+        or os.path.expanduser("~/Pictures")
+    path = os.path.join(folder, time.strftime("Screenshot %Y-%m-%d %H-%M-%S.png"))
+    try:
+        if picture is None:
+            raise OSError("the screen could not be read")
+        os.makedirs(folder, exist_ok=True)
+        picture.savev(path, "png", [], [])
+    except (GLib.Error, OSError) as e:
+        notify("The screenshot could not be saved.", str(getattr(e, "message", e)),
+               icon="applets-screenshooter")
+        return 1
+    notify("Screenshot saved", f"It is in your {os.path.basename(folder)} folder.",
+           icon="applets-screenshooter")
+    return 0
 
 
 # ---------- the screen lock ----------
@@ -288,6 +363,8 @@ class Daemon:
         self.warned = 0             # 0 none, 1 low, 2 critical, 3 acted
         self.empty_since = None
         self.numlock = None
+        self.own_layout = None          # (layout, variant, options)
+        self.own_layout_changed = False
 
     def get(self, group, key):
         st = self.groups.get(group)
@@ -408,15 +485,44 @@ class Daemon:
             ok(["xset", "r", "off"])
         # Layouts someone set up for themselves to switch between.
         layouts = self.get("keyboard", "layouts") or []
+        options = self.get("keyboard", "options") or []
+        if self.own_layout is None:
+            # The computer's own layout (Sona Manager's Keyboard layout),
+            # as the screen started with it, to go back to.
+            self.own_layout = self.layout_now()
         if layouts:
             names = [item.split("\t")[0] for item in layouts]
             variants = [(item.split("\t") + [""])[1] for item in layouts]
             cmd = ["setxkbmap", "-layout", ",".join(names)]
-            if any(variants):
-                cmd += ["-variant", ",".join(variants)]
-            for option in self.get("keyboard", "options") or []:
-                cmd += ["-option", option.split("\t")[-1]]
+            cmd += ["-variant", ",".join(variants)]
+            # (An empty -option first, then the computer's own options and
+            # the person's: so that options are not added again and again
+            # each time the settings change.)
+            cmd += ["-option", ""]
+            own = self.own_layout[2] if self.own_layout else ""
+            for option in [o for o in own.split(",") if o] + \
+                    [o.split("\t")[-1] for o in options]:
+                cmd += ["-option", option]
             ok(cmd)
+            self.own_layout_changed = True
+        elif self.own_layout_changed and self.own_layout:
+            # The list was emptied: back to the computer's own layout, at
+            # once, not only at the next log in.
+            layout, variant, option = self.own_layout
+            ok(["setxkbmap", "-layout", layout, "-variant", variant, "-option", ""]
+               + (["-option", option] if option else []))
+            self.own_layout_changed = False
+
+    @staticmethod
+    def layout_now():
+        """(layout, variant, options) as setxkbmap -query says them."""
+        found = {}
+        for line in run(["setxkbmap", "-query"]).splitlines():
+            name, _, value = line.partition(":")
+            found[name.strip()] = value.strip()
+        if not found.get("layout"):
+            return None
+        return found["layout"], found.get("variant", ""), found.get("options", "")
 
     def numlock_at_login(self):
         state = self.get("keyboard", "numlock-state")
@@ -993,17 +1099,29 @@ def main():
     if args[0] == "daemon":
         return Daemon().run()
     if args[0] == "brightness":
-        level = brightness(args[1] if len(args) > 1 else None)
+        change = args[1] if len(args) > 1 else None
+        level = brightness(change)
         if level is None:
+            if change in ("up", "down"):
+                # A desktop computer's screen: its own buttons do it.
+                say("The brightness of this screen can't be changed from the computer. "
+                    "Use the buttons on the screen.")
             print("none")
             return 1
+        if change in ("up", "down"):
+            say(f"Brightness {level} percent.")
         print(level)
         return 0
+    if args[0] == "media" and len(args) > 1 and args[1] in (
+            "play-pause", "pause", "stop", "next", "previous"):
+        return media(args[1])
     if args[0] == "volume" and len(args) > 1 and args[1] in ("up", "down", "mute"):
         volume(args[1])
         return 0
     if args[0] == "lock":
         return lock()
+    if args[0] == "screenshot":
+        return screenshot()
     if args[0] == "button" and len(args) > 1 and args[1] == "power":
         st = settings("power")
         do_action(st.get_string("button-power") if st else "interactive", "the power button")
