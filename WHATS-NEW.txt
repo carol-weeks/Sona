@@ -16,6 +16,16 @@ December 8, 2026
   keys now also close it again. When it opens, its name is said once
   ("Sona Main Menu"), not three times in pieces.
 
+- AI helpers on Sona now all follow the same safety rules. Claude Code,
+  Codex, Gemini and Antigravity are told how not to break your screen
+  reader (for example: never start a second Linda, never stop programs by
+  name, never test on your real screen) and how to bring speech back if
+  it stops. The rules are in /etc/sona/ai-rules.md. Sona puts them at the
+  top of ~/.codex/AGENTS.md and ~/.gemini/GEMINI.md between two marker
+  lines and keeps that part up to date; anything else you wrote in those
+  files stays as it is. If one of those files is a link to somewhere
+  else, Sona leaves it alone, so making it a link is the way to opt out.
+
 
 December 7, 2026
 ----------------

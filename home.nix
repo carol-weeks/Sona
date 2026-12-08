@@ -321,6 +321,40 @@ in
     fi
   '';
 
+  # ===== Rules for AI helpers =====
+  #
+  # Codex reads ~/.codex/AGENTS.md, Gemini and Antigravity read
+  # ~/.gemini/GEMINI.md. Sona keeps its rules for AI helpers
+  # (/etc/sona/ai-rules.md: how not to break the screen reader) in those
+  # files, between two marker lines, and brings that part up to date at each
+  # update. Everything outside the markers is the person's own and is never
+  # touched. A file that is a link somewhere else is left alone.
+  home.activation.aiRules = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    rules=/etc/sona/ai-rules.md
+    if [ -r "$rules" ]; then
+      begin="<!-- Sona's rules for AI helpers: kept up to date by Sona, do not edit between these lines -->"
+      end="<!-- End of Sona's rules for AI helpers -->"
+      for f in "$HOME/.codex/AGENTS.md" "$HOME/.gemini/GEMINI.md"; do
+        [ -L "$f" ] && continue
+        mkdir -p "$(dirname "$f")"
+        tmp=$(mktemp "$f.XXXXXX")
+        if [ -f "$f" ]; then
+          ${pkgs.gawk}/bin/awk -v b="$begin" -v e="$end" '
+            $0 == b { skip = 1; next }
+            $0 == e { skip = 0; next }
+            !skip' "$f" > "$tmp"
+        fi
+        { printf '%s\n' "$begin"; cat "$rules"; printf '%s\n' "$end"; cat "$tmp"; } > "$tmp.new"
+        rm -f "$tmp"
+        if [ -f "$f" ] && cmp -s "$tmp.new" "$f"; then
+          rm -f "$tmp.new"
+        else
+          mv "$tmp.new" "$f"
+        fi
+      done
+    fi
+  '';
+
   # ===== The sound pack, log in and log out sounds, USB sounds =====
 
   # Home Manager's own settings step (dconfSettings) starts the settings
