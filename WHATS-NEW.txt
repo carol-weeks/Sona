@@ -10,6 +10,22 @@ says.
 December 8, 2026
 ----------------
 
+- New: Maker Tuning, in Sona Manager (Devices, Maker Tuning; or the
+  command sona-tune). Computer makers tune each model in its Windows
+  drivers: Lenovo, for one, ships a Dolby equalizer that makes small
+  laptop speakers sound full instead of tinny. Check this computer looks
+  your computer up in its maker's own driver list, downloads the sound
+  driver made for your exact model, reads what Linux can use from it,
+  and deletes the download. Nothing from the driver is run. Then you can
+  listen to a short sample with and without the tuning, and Apply it if
+  you like it. It only changes the built-in speakers: headphones, USB
+  headsets and Bluetooth never change, and when headphones are plugged
+  into the laptop's socket the tuning steps aside. Undo turns it off.
+  It also says what else it noticed, such as a newer BIOS, or a battery
+  charge limit Linux supports, without changing any of it. Works with
+  ASUS and Lenovo computers so far; HP and Dell will come later. Nothing
+  changes unless you choose Apply.
+
 - The install disc carries more drivers and picks the right one by
   itself when it starts. Nothing to choose, and the USB stick's boot
   menu is the same as before. New: NVIDIA's 580 driver, for GTX 750, GTX

@@ -49,6 +49,9 @@ let
       # startup and in an update, by home.nix), so the tools they call
       # are found even there.
       gappsWrapperArgs+=(--suffix PATH : "${lib.makeBinPath [ pkgs.dconf pkgs.dbus ]}:/run/current-system/sw/bin")
+      # Maker Tuning (sona-tune) opens the maker's Windows driver to read
+      # it; these only unpack files, nothing in the driver is run.
+      gappsWrapperArgs+=(--suffix PATH : "${lib.makeBinPath [ pkgs.innoextract pkgs.cabextract pkgs._7zz ]}")
     '';
     installPhase = ''
       install -Dm755 sona $out/bin/sona
@@ -73,6 +76,11 @@ let
       install -Dm755 sona-menu $out/bin/sona-menu
       install -Dm755 sona-sound $out/bin/sona-sound
       install -Dm755 sona-wifi $out/bin/sona-wifi
+      # Maker Tuning: what this computer's maker put in its Windows sound
+      # driver for this model, for Linux (sona-tune; Sona Manager's Maker
+      # Tuning page reads it from share/sona).
+      install -Dm755 sona-tune $out/bin/sona-tune
+      install -Dm644 sona-tune $out/share/sona/sona_tune.py
       install -Dm755 sona-keyring $out/bin/sona-keyring
       install -Dm755 sona-super-tap $out/bin/sona-super-tap
       # Talking Clock's sound packs (clock-sounds/SOURCES.txt says where
@@ -243,6 +251,7 @@ let
       tab bluetooth "Bluetooth" "Pair and connect headphones, speakers, keyboards and other devices" bluetooth "Settings;HardwareSettings;"
       tab braille "Braille Display" "Use a braille display over USB or Bluetooth" preferences-desktop-accessibility "Settings;HardwareSettings;"
       tab hardware "Hardware" "Find and fix hardware problems, like graphics or Wi-Fi drivers" computer "Settings;HardwareSettings;"
+      tab tuning "Maker Tuning" "Tune this computer's sound from its maker's own drivers for this model" audio-speakers "Settings;HardwareSettings;"
       tab keyboard "Keyboard and Mouse" "Key repeat, mouse speed, and touchpad settings like tap to click" input-keyboard "Settings;HardwareSettings;"
       tab menu "Main Menu" "The Sona Main Menu's style, and how its programs are shown" start-here "Settings;DesktopSettings;"
       tab display "Display" "Screen resolution and the main screen" video-display "Settings;HardwareSettings;"
@@ -261,7 +270,7 @@ let
       install -Dm644 sona-welcome.desktop $out/etc/xdg/autostart/sona-welcome.desktop
     '';
     postFixup = ''
-      for f in .sona-wrapped .sona-claude-wrapped .sona-codex-wrapped .sona-antigravity-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped .sona-keyring-wrapped .sona-session-wrapped .sona-settings-wrapped .sona-desktop-wrapped .sona-notify-wrapped .sona-switch-wrapped; do
+      for f in .sona-wrapped .sona-claude-wrapped .sona-codex-wrapped .sona-antigravity-wrapped .sona-clock-wrapped .sona-agent-speech-wrapped .sona-menu-wrapped .sona-sound-wrapped .sona-wifi-wrapped .sona-tune-wrapped .sona-keyring-wrapped .sona-session-wrapped .sona-settings-wrapped .sona-desktop-wrapped .sona-notify-wrapped .sona-switch-wrapped; do
         [ -e $out/bin/$f ] && sed -i '1s|.*|#!${python}/bin/python3|' $out/bin/$f
       done
     '';

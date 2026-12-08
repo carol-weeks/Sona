@@ -60,6 +60,15 @@ Run these from inside your worktree:
   nix build -L --no-link .#sona-desktop-keys-test
 - Windows are tested on a private Xvfb display with stand-ins for every
   command that would change something, never on the real display.
+- Stand-ins on PATH are not enough for Sona Manager (sona-tools/sona): it
+  puts /run/wrappers/bin and /run/current-system/sw/bin first on its own
+  PATH when it starts, so it finds the real sudo, pactl and systemctl.
+  On December 8, 2026 a window test pressed a button that ran the real
+  "sudo sona ..." and rebuilt the computer. Cover the real programs in a
+  private view of the files instead (bubblewrap: --ro-bind STAND-IN
+  "$(readlink -f /run/wrappers/bin/sudo)", and the same for each program
+  in /run/current-system/sw/bin), and check inside that the real paths
+  now are the stand-ins before the window starts.
 
 Say plainly in the pull request what was tested and what was not (real
 hardware, a real screen reader, a real account).

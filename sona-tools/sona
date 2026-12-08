@@ -1973,6 +1973,62 @@ def do_hardware_fix(fix_id, log):
     raise RuntimeError("That didn't work, so nothing was changed. The log says why.")
 
 
+# ---------- Maker Tuning (sona-tune) ----------
+
+def tune_module():
+    """Maker Tuning's program (sona-tune), to use its parts here."""
+    import importlib.machinery
+    import importlib.util
+    here = os.path.dirname(os.path.realpath(__file__))
+    for path in (os.path.join(here, "..", "share", "sona", "sona_tune.py"),
+                 os.path.join(here, "sona-tune")):
+        if os.path.exists(path):
+            loader = importlib.machinery.SourceFileLoader("sona_tune", path)
+            spec = importlib.util.spec_from_loader("sona_tune", loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+            return module
+    raise RuntimeError("Sona's Maker Tuning is missing.")
+
+
+def do_maker_pins(text, log):
+    """Put the sound chip's pin settings from the maker's driver into the
+    system (runs as root), and rebuild. text is checked line by line first:
+    only a chip and its pins, nothing else, can get in."""
+    need_flake()
+    try:
+        patch = tune_module().parse_patch(text)
+    except ValueError as e:
+        raise RuntimeError(f"Those pin settings can't be used ({e}). Nothing was "
+                           "changed.") from None
+    old = load_json(HARDWARE_FILE, {})
+    new = dict(old, **{"maker-pins": {"patch": patch}})
+    had_file = os.path.exists(HARDWARE_FILE)
+    save_json(HARDWARE_FILE, new)
+    if rebuild(log):
+        return ("Done. The sound chip's pins are set the way the maker's driver sets them, "
+                "from the next restart on. Restart the computer to finish. Undo the pin "
+                "settings, or Updates, puts them back.")
+    if had_file:
+        save_json(HARDWARE_FILE, old)
+    else:
+        os.remove(HARDWARE_FILE)
+    raise RuntimeError("That didn't work, so nothing was changed. The log says why.")
+
+
+def undo_maker_pins(log):
+    need_flake()
+    old = load_json(HARDWARE_FILE, {})
+    if "maker-pins" not in old:
+        return "Nothing to undo: the pins were not set by Maker Tuning."
+    new = {k: v for k, v in old.items() if k != "maker-pins"}
+    save_json(HARDWARE_FILE, new)
+    if rebuild(log):
+        return "Done. The pins are as the BIOS sets them again. Restart the computer to finish."
+    save_json(HARDWARE_FILE, old)
+    raise RuntimeError("That didn't work, so nothing was changed. The log says why.")
+
+
 # ---------- sign-in and security: face recognition, password ----------
 
 def ir_camera():
@@ -7275,6 +7331,15 @@ def cli(argv):
                     print(f"Problem ({f['id']}): {f['title']} Fix: {f['fix']}")
                 if not found:
                     print("No hardware problems found.")
+        elif cmd == "maker-pins" and args[:1] in (["apply"], ["undo"]):
+            # The pin settings come on standard input: sona-tune writes
+            # them, and Sona Manager's Maker Tuning page hands them over.
+            code = as_root(argv)
+            if code is not None:
+                return code
+            text = sys.stdin.read(65536) if args[0] == "apply" else ""
+            result_out(do_maker_pins(text, log) if args[0] == "apply"
+                       else undo_maker_pins(log))
         elif cmd == "face" and args[:1] in (["on"], ["off"], ["add"]):
             code = as_root(argv)
             if code is not None:
@@ -8242,6 +8307,7 @@ def run_gui(update=False, tab=None):
             self.build_headset()
             self.build_braille()
             self.build_hardware()
+            self.build_tuning()
             self.build_advanced()
             self.build_games()
             self.build_teamtalk()
@@ -10296,7 +10362,7 @@ def run_gui(update=False, tab=None):
                                       "defaults", "games", "teamtalk"]),
             ("soundspeech", "Sound and Speech", ["sound", "speech"]),
             ("devices", "Devices", ["keyboard", "display", "bluetooth", "braille",
-                                    "headset", "printers", "hardware"]),
+                                    "headset", "printers", "hardware", "tuning"]),
             ("network", "Network and Accounts", ["network", "cloud", "accounts",
                                                  "security"]),
             ("system", "System", ["system", "power", "startup", "disk", "menu",
@@ -12708,6 +12774,126 @@ def run_gui(update=False, tab=None):
                 self.work("Fixing. This can take a few minutes. You may be asked for "
                           "your password.", self.as_root(["hardware", "fix", fid]),
                           lambda r, e: (self.tell(r, e), self.refresh_hardware()))
+
+        # ----- Maker Tuning category (sona-tune) -----
+
+        def build_tuning(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "Tune this computer from its maker's drivers. Makers tune each "
+                      "model in its Windows sound driver: an equalizer that makes small "
+                      "laptop speakers sound full, and how the sound chip is wired. Check "
+                      "this computer looks it up in its maker's own driver list, downloads "
+                      "that driver and reads it; nothing is changed. Then listen with and "
+                      "without the tuning, and Apply it if you like it. Only the built-in "
+                      "speakers are changed: headphones, USB headsets and Bluetooth never "
+                      "are. Undo puts everything back.")
+            self.tune_list = self.make_list("What was found", None,
+                                            "Not checked yet. Use Check this computer.")
+            page.pack_start(self.titled("What was found", self.tune_list), True, True, 0)
+            btns = self.buttons(page, [
+                ("Check this computer", self.tune_check),
+                ("Listen without the tuning", lambda: self.tune_listen("before")),
+                ("Listen with the tuning", lambda: self.tune_listen("after")),
+                ("Apply the speaker tuning", self.tune_apply),
+                ("Undo the speaker tuning", self.tune_undo),
+                ("Apply the pin settings", self.tune_pins),
+                ("Undo the pin settings", self.tune_pins_undo),
+            ])
+            page.on_show = self.refresh_tuning
+            self.add_tab(page, "Maker Tuning", [self.tune_list] + btns, "tuning")
+
+        def refresh_tuning(self, found=None):
+            def read():
+                t = tune_module()
+                return t, (found or t.load()), t.is_on()
+
+            def done(result, error):
+                if error:
+                    self.say("Couldn't read Maker Tuning: " + str(result))
+                    return
+                t, f, on = result
+                self.tune_found = f
+                lines = ["The speaker tuning is on." if on else "The speaker tuning is off."]
+                if f:
+                    lines += t.summary(f)
+                    lines.append(f"Checked {f.get('checked', '')}.")
+                keep = self.selected(self.tune_list)
+                self.fill(self.tune_list, [(str(i), line) for i, line in enumerate(lines)])
+                self.reselect(self.tune_list, keep)
+            self.background(read, done)
+
+        def tune_check(self):
+            if not self.ask("Check this computer?\n\nSona looks this computer up in its "
+                            "maker's own driver list, downloads the sound driver made for "
+                            "it (usually 100 to 500 MB) from the maker's website, reads "
+                            "what Linux can use, and deletes the download. Nothing is "
+                            "changed and nothing from the driver is run."):
+                return
+
+            def done(result, error):
+                if error:
+                    self.tell(result, True)
+                    return
+                self.refresh_tuning(result)
+                t = result
+                said = ("Speaker tuning was found. Listen with and without it, then Apply "
+                        "it if you like it." if t.get("tuning") else
+                        "No speaker tuning to use was found. The list says what was found.")
+                if t.get("pins"):
+                    said += " The maker's driver also sets the sound chip's pins differently."
+                self.tell(said)
+            self.work("Checking this computer. This can take a few minutes.",
+                      lambda log: tune_module().check(log=log), done)
+
+        def tune_listen(self, which):
+            def done(result, error):
+                self.tell(result, error)
+            self.work("Playing a short sample on the built-in speakers.",
+                      lambda log: tune_module().listen(which), done)
+
+        def tune_apply(self):
+            f = getattr(self, "tune_found", None)
+            if not f or not f.get("tuning"):
+                self.tell("No speaker tuning was found for this computer. Use Check this "
+                          "computer first.", True)
+                return
+            if not self.ask("Use the maker's speaker tuning on the built-in speakers?\n\n"
+                            "Headphones, USB headsets and Bluetooth are not changed. "
+                            "Undo the speaker tuning turns it off again."):
+                return
+            self.work("Turning the speaker tuning on.",
+                      lambda log: tune_module().apply(log=log),
+                      lambda r, e: (self.tell(r, e), self.refresh_tuning()))
+
+        def tune_undo(self):
+            self.work("Turning the speaker tuning off.",
+                      lambda log: tune_module().undo(log=log),
+                      lambda r, e: (self.tell(r, e), self.refresh_tuning()))
+
+        def tune_pins(self):
+            f = getattr(self, "tune_found", None)
+            if not f or not f.get("pins"):
+                self.tell("There are no pin settings to apply: the maker's driver sets the "
+                          "pins as this computer already does, or the computer hasn't been "
+                          "checked yet.", True)
+                return
+            if not self.need_installed():
+                return
+            p = f["pins"][0]
+            if self.ask("Set the sound chip's pins the way the maker's driver does?\n\n"
+                        + "\n".join(p["said"]) + "\n\nIt takes a few minutes, works "
+                        "after a restart, and can be undone here or in Updates."):
+                self.work("Setting the pins. This can take a few minutes. You may be asked "
+                          "for your password.",
+                          self.as_root(["maker-pins", "apply"], stdin=p["patch"]),
+                          lambda r, e: (self.tell(r, e), self.refresh_tuning()))
+
+        def tune_pins_undo(self):
+            if not self.need_installed():
+                return
+            self.work("Putting the pins back. You may be asked for your password.",
+                      self.as_root(["maker-pins", "undo"]),
+                      lambda r, e: (self.tell(r, e), self.refresh_tuning()))
 
         # ----- Bluetooth category -----
 
