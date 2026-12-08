@@ -10,6 +10,12 @@ says.
 December 8, 2026
 ----------------
 
+- Getting help through Linda Remote now goes through Sona's help server
+  at paralleledition.xyz. The old server is no longer used. Nothing to
+  do: the next time you ask for help, Sona sets Linda up for the new
+  server by itself, and Linda doesn't ask about its certificate.
+  Helpers: point your Linda Remote at paralleledition.xyz, port 6837.
+
 - The network installer is no longer offered. It kept failing on real
   computers, and the full install disc works, so the full disc is now
   the one download. Nothing changes on a computer that already runs
