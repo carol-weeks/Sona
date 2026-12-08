@@ -314,6 +314,53 @@ The installer writes what it found into configuration.nix, under headings
 that say "found by the installer".
 
 
+Installing from Windows, without a USB stick
+--------------------------------------------
+
+The Sona Linux Installer is a Windows program that installs Sona from a
+running Windows 10 or 11, with no USB stick: next to Windows, or in place
+of it. It works with NVDA and Narrator, and speaks each step itself when
+no screen reader is running. It is at
+https://github.com/chasecichorz/sona-linux-installer.
+
+1. Run SonaLinuxInstaller.exe and say yes when Windows asks to let it make
+   changes. It checks the computer and says plainly what is in the way:
+   it needs a UEFI computer with a GPT disk, Secure Boot off (a sighted
+   helper switches it off in the firmware settings; the program can
+   restart straight into them), the charger plugged in, and the internet.
+2. Choose "Next to Windows" (pick how many gigabytes Sona gets, at least
+   40) or "Replace Windows" (it asks twice, naming the disk, and offers to
+   copy your Documents, Desktop, Music, Pictures, Videos and Downloads to
+   a USB drive first). Then your user name, password and computer name.
+   If Windows is on Wi-Fi, it offers to carry that network over.
+3. It downloads Sona's network installer (about 1.7 GB) and checks its
+   fingerprint, reads you a summary, and only then changes anything: it
+   shrinks drive C with Windows' own tools, makes a 4 GB partition called
+   SONAWIN for the installer, and adds a startup entry used once. If
+   anything goes wrong before the restart, it puts everything back.
+4. The computer restarts into Sona's network installer, which talks
+   through Fenrir as usual. It says what it is going to do and gives you
+   30 seconds to press Escape and stop before it changes anything. Then
+   it installs without asking again, removes the SONAWIN partition, gives
+   its space to Sona, and restarts into Sona.
+
+Next to Windows, every start of the computer beeps (on computers that
+pass the beep on) and shows a boot menu for 5 seconds: Sona first (the
+menu calls it NixOS), then Windows. To start Windows, press W (or the Down arrow),
+then Enter. Easier: in Sona, the window that asks "Shut down, restart, log
+out or sleep?" (Control+Alt+Delete) also has "Restart into Windows"
+(Alt+W), which restarts straight into Windows once; the next start is
+Sona again. In a terminal:
+sona-session windows. From Windows, just restart to come back to Sona.
+
+Sona's kernels next to Windows live on a 1 GB partition of Sona's own
+(mounted at /boot), because Windows' EFI partition is often only 100 MB;
+the boot menu itself is on Windows' EFI partition (mounted at /efi).
+If BitLocker is on, Windows may ask for its recovery key when started
+from Sona's boot menu: save the key first, or turn BitLocker off (the
+program has buttons for both).
+
+
 If you hear nothing: more than one sound card
 ---------------------------------------------
 

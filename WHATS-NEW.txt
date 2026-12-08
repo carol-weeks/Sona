@@ -10,6 +10,22 @@ says.
 December 7, 2026
 ----------------
 
+- Sona can now be installed from Windows, with no USB stick: next to
+  Windows, or in place of it. The new Sona Linux Installer is a Windows
+  program (github.com/chasecichorz/sona-linux-installer) that works with
+  NVDA and Narrator and speaks each step itself. It checks the computer,
+  shrinks drive C with Windows' own tools, downloads Sona's network
+  installer and checks its fingerprint, and restarts into it. Sona's
+  network installer then talks as usual, gives you 30 seconds to press
+  Escape before it changes anything, and installs without asking again.
+  See "Installing from Windows, without a USB stick" in README.txt.
+
+- Next to Windows, the window that asks "Shut down, restart, log out or
+  sleep?" (Control+Alt+Delete) has a new button, "Restart into Windows"
+  (Alt+W): it starts Windows once, without having to catch the boot menu
+  at the right moment. The next start is Sona again. It only shows on
+  computers where the boot menu has Windows in it.
+
 - Virtual Cables: set up a radio show in one step. In the Actions menu
   (F10), or with the "Set up a radio show" button, Virtual Cables makes
   three cables: Show (your microphone and the music; play Sona Media
