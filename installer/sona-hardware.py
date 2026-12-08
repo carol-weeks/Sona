@@ -105,9 +105,24 @@ def newest_nvidia(cards):
     which is the one with the highest device id. Only one driver is set up
     for all of them. The driver for a new card leaves an old card unused; but
     what an old card needs leaves a new card on nouveau, which stops
-    responding on new cards. (iso.nix chooses the same way for the live
-    system.)"""
+    responding on new cards. (live_graphics chooses the same way for the
+    install disc.)"""
     return max(cards, key=lambda c: c[1])
+
+
+def live_graphics(sysfs="/sys"):
+    """Which graphics driver the install disc loads at startup
+    (mega-hardware.nix, sona-live-graphics): "stable" (NVIDIA's current
+    driver), "legacy_580" (NVIDIA's 580 driver), "nouveau" (an NVIDIA card
+    too old for both), or "none" (no NVIDIA card: the usual drivers load
+    by themselves). The newest NVIDIA card decides, as for the installed
+    computer. A virtual machine with an NVIDIA card handed to it gets the
+    driver too, as before."""
+    nvidia = [c for c in graphics(sysfs) if c[0] == NVIDIA]
+    if not nvidia:
+        return "none"
+    driver = nvidia_driver(newest_nvidia(nvidia)[1])
+    return driver[0] if driver else "nouveau"
 
 
 def sona_hardware(sysfs="/sys"):
@@ -124,12 +139,12 @@ def sona_hardware(sysfs="/sys"):
             out.append(
                 "  # The NVIDIA card here is too old for NVIDIA's current drivers, so it\n"
                 "  # uses the free nouveau driver.\n\n")
-        elif not (module_loaded("nvidia", sysfs) and driver[0] == "stable"):
-            # The live system (iso.nix) runs NVIDIA's current driver on the
-            # cards it supports, and that driver is on the ISO. When it isn't
-            # the one running (the card needs the older driver, or the driver
-            # didn't load), setting it up would mean downloading and building
-            # it in the middle of the install, so that is left to Sona Manager
+        elif not module_loaded("nvidia", sysfs):
+            # The install disc (mega-hardware.nix) runs NVIDIA's current
+            # driver or its 580 driver, whichever the card needs, and both
+            # are on the disc. When neither is running (it didn't load),
+            # setting it up would mean downloading and building it in the
+            # middle of the install, so that is left to Sona Manager
             # afterwards.
             out.append(
                 "  # This computer has NVIDIA graphics. The installer couldn't set\n"
@@ -317,6 +332,8 @@ if __name__ == "__main__":
         print(json.dumps(findings()))
     elif sys.argv[1:] == ["--json"]:
         print(json.dumps(hardware_json()))
+    elif sys.argv[1:] == ["--live-graphics"]:
+        print(live_graphics())
     elif sys.argv[1:] == ["--wl-cards"]:
         # One PCI address a line.
         for card in wl_cards():
