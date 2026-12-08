@@ -103,6 +103,9 @@ F10: the menus.
 Control+O: play an address: a radio station's stream, or a YouTube,
 SoundCloud or other page whose sound can be played. Keep it in
 Favorites if you like.
+Control+Shift+O: play a file. Choose one or more sound or video files
+anywhere on the computer (hold Control or Shift to choose several);
+they play at once, one after another, whatever was playing before.
 
 In a list of stations:
   Enter plays the selected station.
@@ -6917,6 +6920,7 @@ def run_gui():
             menubar.append(self.make_menu("Me_dia", accel, [
                 ("_Play Selected", self.play_selected, None),
                 ("Play an Add_ress...", self.play_address, "<Control>o"),
+                ("Play a _File...", self.play_file, "<Control><Shift>o"),
                 ("_Add Selected Station to Favorites", self.favorite_selected, "<Control>d"),
                 (None, None, None),
                 (self.vlc_item, None, None),
@@ -8933,6 +8937,47 @@ def run_gui():
             """Whether the length mpv gave kept growing as it played: a live
             stream, not a file."""
             return getattr(player, "lengths", 0) >= 5
+
+        def play_file(self):
+            """Control+Shift+O: choose sound or video files anywhere, and
+            play them at once, in the order of their names. Whatever was
+            playing stops. The folder is remembered for next time."""
+            d = Gtk.FileChooserDialog(title="Play a file", transient_for=self, modal=True,
+                                      action=Gtk.FileChooserAction.OPEN)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Play", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            d.set_select_multiple(True)
+            media = Gtk.FileFilter()
+            media.set_name("Sound and video files")
+            for ending in sorted(AUDIO_TYPES | VIDEO_TYPES):
+                media.add_pattern("*" + ending)
+                media.add_pattern("*" + ending.upper())
+            anything = Gtk.FileFilter()
+            anything.set_name("All files")
+            anything.add_pattern("*")
+            d.add_filter(media)
+            d.add_filter(anything)
+            start = self.prefs.get("file_folder")
+            if not (isinstance(start, str) and os.path.isdir(start)):
+                dirs = music_dirs()
+                start = dirs[0] if dirs else os.path.expanduser("~")
+            d.set_current_folder(start)
+            chosen = d.get_filenames() if d.run() == Gtk.ResponseType.OK else []
+            d.destroy()
+            chosen = sorted((f for f in chosen if os.path.isfile(f)),
+                            key=lambda f: natural(os.path.basename(f)))
+            if not chosen:
+                self.say("Nothing chosen.")
+                return
+            self.prefs["file_folder"] = os.path.dirname(chosen[0])
+            save_json(PREFS, self.prefs)
+            items = []
+            for path in chosen:
+                title = os.path.splitext(os.path.basename(path))[0]
+                items.append({"source": path, "title": title,
+                              "playing": {"service": "music", "name": title,
+                                          "about": os.path.basename(os.path.dirname(path))}})
+            self.play_queue(items, 0)
 
         def play_address(self):
             """Control+O: play a web address: a station's stream, or a page

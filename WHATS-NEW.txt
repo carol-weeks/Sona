@@ -10,6 +10,13 @@ says.
 December 7, 2026
 ----------------
 
+- Sona Media Center: Play a File, Control+Shift+O (also in the Media
+  menu). Choose one or more sound or video files anywhere on the
+  computer, and they play at once, whatever was playing before, one
+  after another in the order of their names. Control+N and Control+B
+  move between them. The folder you chose from is offered again next
+  time. Video files play their sound.
+
 - Virtual Cables: a cable can now feed another cable. In the Devices
   list, every cable's Output is listed after the other devices; press
   Enter on it and check the cable it should go into. A cable cannot
