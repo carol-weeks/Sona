@@ -862,11 +862,34 @@ def hardware_json():
         return ""
 
 
-def write_config(mnt, host, tz, keymap, full, user, pwhash):
+# Next to Windows (the Sona Linux Installer for Windows, see
+# sona_fromwindows.py): Windows' own EFI partition is often only 100 MB,
+# too small for Sona's kernels, so only the boot menu goes there (/efi)
+# and the kernels go on a partition of Sona's own (/boot, an "XBOOTLDR"
+# partition, which the boot menu finds by itself). The boot menu offers
+# Windows too: it finds Windows Boot Manager on the same EFI partition.
+BOOT_NEXT_TO_WINDOWS = (
+    '  boot.loader.systemd-boot.enable = true;\n'
+    '  boot.loader.efi.canTouchEfiVariables = true;\n'
+    '  # Next to Windows: the boot menu is on Windows\' EFI partition (/efi),\n'
+    '  # Sona\'s kernels on a partition of their own (/boot).\n'
+    '  boot.loader.efi.efiSysMountPoint = "/efi";\n'
+    '  boot.loader.systemd-boot.xbootldrMountPoint = "/boot";\n'
+    '  boot.loader.systemd-boot.configurationLimit = 10;\n')
+
+LOCALE_RE = re.compile(r"^[a-z]{2,3}_[A-Z]{2}\.UTF-8$")
+
+
+def write_config(mnt, host, tz, keymap, full, user, pwhash, boot=None,
+                 locale="en_US.UTF-8"):
     nixdir = os.path.join(mnt, "etc/nixos")
     extras = hardware_extras()
     extras = ("\n" + extras + "\n") if extras and "(nothing" not in extras else ""
-    if uefi():
+    if not LOCALE_RE.match(locale or ""):
+        locale = "en_US.UTF-8"
+    if boot:
+        pass
+    elif uefi():
         boot = ('  boot.loader.systemd-boot.enable = true;\n'
                 '  boot.loader.efi.canTouchEfiVariables = true;\n')
     else:
@@ -894,7 +917,7 @@ def write_config(mnt, host, tz, keymap, full, user, pwhash):
   time.timeZone = "{nix_str(tz)}";
   console.keyMap = "{nix_str(keymap)}";
 {xkb}
-  i18n.defaultLocale = "en_US.UTF-8";
+  i18n.defaultLocale = "{locale}";
 
   # Your account.
   users.users."{user}" = {{
@@ -1002,6 +1025,16 @@ def main():
     if "--check" in args:
         return self_check()
     DRY_RUN = "--dry-run" in args
+
+    # Started by the Sona Linux Installer for Windows: its answers are
+    # used, and nothing it already asked is asked again
+    # (sona_fromwindows.py). If they can't be used, the questions below
+    # are asked as usual.
+    sys.path.insert(0, SHARE)
+    import sona_fromwindows
+    if sona_fromwindows.from_windows() and not DRY_RUN:
+        if sona_fromwindows.run(sys.modules[__name__]):
+            return
 
     # The sound card comes before the welcome: whoever could not hear the
     # first card hears the welcome once they have found one they can.

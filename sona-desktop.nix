@@ -5,13 +5,15 @@
 #
 #   sona-session    starts everything at log in, and asks about shutting
 #                   down, restarting and logging out   (sona-tools/sona-session)
-#   Metacity        the window manager: windows, Alt+Tab, Alt+F4
+#   Metacity        the window manager: windows, Alt+F4
 #   sxhkd           the keys: Control+Alt+N and the rest (the list is below)
 #   sona-settings   makes the settings take effect: the look, keyboard,
 #                   mouse, touchpad, power, the lock   (sona-tools/sona-settings)
 #   sona-notify     says notifications aloud and keeps a list of them
 #   sona-desktop    the Desktop: your Desktop folder as one plain list. It
 #                   also makes USB sticks and drives ready when plugged in
+#   sona-switch     Alt+Tab: the list of open windows, read by the screen
+#                   reader as you go   (sona-tools/sona-switch)
 #   Thunar          the file manager
 #
 # There is no panel. What the panel showed is said by keys instead: the
@@ -66,9 +68,13 @@ let
     '';
   }).overrideAttrs (_: { passthru.providedSessions = [ "sona" ]; });
 
-  # Opens the program chosen in Sona Manager's Default Programs for a kind
-  # of link (web pages, email).
-  openDefault = kind: ''gtk-launch "$(xdg-mime query default x-scheme-handler/${kind})"'';
+  # The window manager, with two small changes (metacity-sona.patch):
+  # Alt+F4 on the Desktop asks whether to shut down, as on Windows (it did
+  # nothing there, and said nothing), and the window menu (Alt+Space)
+  # opens with its first line chosen, so the screen reader reads it.
+  metacity = pkgs.metacity.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ./metacity-sona.patch ];
+  });
 
   # ===== The keys =====
   #
@@ -96,11 +102,25 @@ let
         sona-clock now
 
     # Super+Space: the Sona Main Menu. A tap of the Super (Windows) key
-    # alone does the same (xcape, sona-tools.nix). Alt+F1 too, as in MATE.
+    # alone does the same (sona-super-tap, sona-tools.nix). Alt+F1 too, as in MATE.
     super + space
         sona-menu
     alt + F1
         sona-menu
+
+    # Alt+Tab: Sona's window switcher. Hold Alt: each Tab goes to the next
+    # window in the list (the one used last first), Shift+Tab back, and the
+    # screen reader reads each one. Letting go of Alt goes there; Escape
+    # stays where you were. Super+Tab does the same. Metacity's own
+    # switcher, which screen readers can't read, is let go of in home.nix.
+    alt + Tab
+        sona-switch next
+    alt + shift + Tab
+        sona-switch previous
+    super + Tab
+        sona-switch next
+    super + shift + Tab
+        sona-switch previous
 
     # Alt+F2: run a command.
     alt + F2
@@ -128,14 +148,15 @@ let
     super + ctrl + n
         sona-notify quiet toggle
 
-    # Control+Alt+E opens email, Control+Alt+W the web browser and
-    # Control+Shift+Alt+H your home folder.
+    # Control+Alt+E opens email, Control+Alt+W the web browser (the ones
+    # chosen in Sona Manager's Default Programs) and Control+Shift+Alt+H
+    # your home folder.
     ctrl + alt + e
-        ${openDefault "mailto"}
+        sona-desktop open email
     ctrl + alt + w
-        ${openDefault "https"}
+        sona-desktop open web
     ctrl + shift + alt + h
-        xdg-open "$HOME"
+        sona-desktop open home
 
     # Control+Alt+Delete: shut down, restart, log out or sleep?
     ctrl + alt + Delete
@@ -147,7 +168,7 @@ let
 
     # The Print Screen key: a picture of the screen, saved in Pictures.
     Print
-        f="$HOME/Pictures/Screenshot $(date '+%Y-%m-%d %H-%M-%S').png"; mkdir -p "$HOME/Pictures"; maim -u "$f" && notify-send "Screenshot saved" "It is in your Pictures folder."
+        sona-settings screenshot
 
     # The keys some keyboards have for volume, music, brightness and
     # programs.
@@ -158,15 +179,15 @@ let
     XF86AudioMute
         sona-settings volume mute
     XF86AudioPlay
-        playerctl play-pause
+        sona-settings media play-pause
     XF86AudioPause
-        playerctl pause
+        sona-settings media pause
     XF86AudioStop
-        playerctl stop
+        sona-settings media stop
     XF86AudioNext
-        playerctl next
+        sona-settings media next
     XF86AudioPrev
-        playerctl previous
+        sona-settings media previous
     XF86MonBrightnessUp
         sona-settings brightness up
     XF86MonBrightnessDown
@@ -176,13 +197,13 @@ let
     XF86Calculator
         gnome-calculator
     XF86Mail
-        ${openDefault "mailto"}
+        sona-desktop open email
     XF86HomePage
-        ${openDefault "https"}
+        sona-desktop open web
     XF86WWW
-        ${openDefault "https"}
+        sona-desktop open web
     XF86Explorer
-        xdg-open "$HOME"
+        sona-desktop open home
   '';
 in
 {
@@ -204,8 +225,7 @@ in
 
     # ===== What the desktop is made of =====
 
-    environment.systemPackages = with pkgs; [
-      metacity
+    environment.systemPackages = [ metacity ] ++ (with pkgs; [
       sxhkd
       xsettingsd
       xkbset            # sticky keys and the other typing help
@@ -213,7 +233,6 @@ in
       numlockx
       xsecurelock       # the screen lock, for those who switch it on
       playerctl         # the keyboard's music keys
-      maim              # the Print Screen key
       libnotify         # notify-send
       dconf
       polkit_gnome
@@ -239,7 +258,7 @@ in
       xviewer           # pictures
       xarchiver         # archives (.zip, .tar.gz, .7z...)
       gnome-calculator
-    ];
+    ]);
 
     # Thunar, the file manager, with its archive menu entries. xfconf is
     # where it keeps its own settings.

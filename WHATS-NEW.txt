@@ -31,6 +31,110 @@ December 7, 2026
   menu undoes everything (entries you made yourself are kept). Nothing
   changes until you do it: the menu looks as it did before.
 
+- Alt+Tab is read by the screen reader now, and reaches every window.
+  Hold Alt and press Tab: a small list of your open windows appears, and
+  the window you would go to is read at once, for example "notes.txt -
+  Xed". Each Tab while you hold Alt reads the next one, Shift+Tab goes
+  back, and the arrow keys work too. Let go of Alt to go there, or press
+  Escape first to stay where you were. A quick Alt+Tab still goes back
+  to the window you were in before. Before, two windows of the same
+  program (two terminals, two text files) showed as one, so the second
+  could not be reached, and nothing was read while Alt was held. Now
+  every window is its own line, minimized ones too (they are restored
+  when you choose them). With a mouse or a touchscreen, click or tap a
+  line. Super+Tab does the same as Alt+Tab.
+
+- The Sona desktop's keys were all tried, one by one, with Linda
+  listening, and these were put right:
+
+  - Control+Alt with the arrow keys is Linda's again, for moving through
+    the rows and columns of a table. The desktop used to take those keys
+    to move to another workspace, an empty screen, with nothing said.
+    Workspaces are still there, on Super+Page Up and Super+Page Down.
+
+  - With another keyboard layout (French, German and others), Sona's keys
+    now stay on the letters they are named after. Before, after the
+    layout changed, Control+Alt+W on a French keyboard was the key marked
+    Z.
+
+  - Taking all layouts out of the list of your own keyboard layouts now
+    goes back to the computer's own layout at once, not only at the next
+    log in.
+
+  - Alt+F4 on the Desktop now asks whether to shut down, restart, log
+    out or sleep, as on Windows. Before, it did nothing and said nothing.
+
+  - Alt+F2 or Control+Alt+Delete pressed twice opens one window, not two
+    on top of each other. Pressed while the window is open, it brings
+    that window back to the front.
+
+  - The Run window (Alt+F2), the shut down window (Control+Alt+Delete)
+    and the home folder (Control+Shift+Alt+H) now always get the
+    keyboard, also when you were typing in another program.
+
+  - The menu of the Desktop (the Menu key or Shift+F10) and the window
+    menu (Alt+Space) open with their first line chosen, so Linda reads
+    it straight away, not only "menu". Down Arrow then goes to the
+    second line: in the Desktop's menu for a USB drive, "Safely remove"
+    is now one Down Arrow away, not two.
+
+  - A tap of the Super key alone opens the Sona Main Menu through a small
+    part of Sona's own now. The old helper typed a made-up key press for
+    every tap, which went to whatever had the keyboard. Nothing changes
+    in how you use it.
+
+  - The brightness keys say the new brightness, or that this screen's
+    brightness can't be changed from the computer.
+
+  - The music keys (play, pause, next...) say "No music or video program
+    is open" when there is nothing for them to control. Before, they did
+    nothing and said nothing.
+
+  - Control+Alt+E and Control+Alt+W say so when no email program or web
+    browser is chosen in Sona Manager's Default Programs, instead of
+    doing nothing.
+
+  - Print Screen takes its picture with Sona's own code, and says so if
+    it could not be saved.
+
+- New, to install if you want it: SonoBus, for playing music and
+  talking together over the internet with very little delay, in a
+  window made for screen readers. Add it with Sona Manager, Popular
+  Software, Music and video, SonoBus (or "sona add sona-sonobus"). Save
+  your groups, join one with Enter, and hear who is there. Each person
+  has a line with their volume (Left and Right arrows), mute
+  (Control+M) and delay. Your microphone, hearing yourself, recording
+  (Control+R) and the chat are in the same window, and new messages
+  and people coming and going are spoken. F1 lists every key. Nothing
+  changes for anyone who does not install it.
+
+- Sona can now be installed from Windows, with no USB stick: next to
+  Windows, or in place of it. The new Sona Linux Installer is a Windows
+  program (github.com/chasecichorz/sona-linux-installer) that works with
+  NVDA and Narrator and speaks each step itself. It checks the computer,
+  shrinks drive C with Windows' own tools, downloads Sona's network
+  installer and checks its fingerprint, and restarts into it. Sona's
+  network installer then talks as usual, gives you 30 seconds to press
+  Escape before it changes anything, and installs without asking again.
+  See "Installing from Windows, without a USB stick" in README.txt.
+
+- Next to Windows, the window that asks "Shut down, restart, log out or
+  sleep?" (Control+Alt+Delete) has a new button, "Restart into Windows"
+  (Alt+W): it starts Windows once, without having to catch the boot menu
+  at the right moment. The next start is Sona again. It only shows on
+  computers where the boot menu has Windows in it.
+
+- Virtual Cables: talk off the air with one key. During a radio show,
+  press F9 (or the "Talk off the air" button) and listeners hear only
+  the music, while you chat with your callers on TeamTalk; press F9
+  again to put the talk back. Control+2 keeps only your microphone and
+  the music on the air, with the callers off it; Control+1 puts
+  everyone back on. TeamTalk always hears you and the music, you always
+  hear the callers, and song titles keep going. The On air line says
+  who is on the air, and the choice stays after a restart. A radio show
+  you set up earlier is changed for this the first time you use it, and
+  Virtual Cables says so.
+
 - Virtual Cables: set up a radio show in one step. In the Actions menu
   (F10), or with the "Set up a radio show" button, Virtual Cables makes
   three cables: Show (your microphone and the music; play Sona Media

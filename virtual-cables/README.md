@@ -39,6 +39,14 @@ What it can do:
 - Set up a radio show: makes the cables Show, Callers and On air for a
   live show with TeamTalk callers, and moves TeamTalk to them, so that
   callers are on the air but never hear themselves back.
+- Who is on the air, for the radio show: F9 takes the talk off the air
+  so listeners hear only the music, and puts it back; Control+1 puts
+  everyone on the air, Control+2 only your microphone and the music,
+  Control+3 music only. TeamTalk still hears you and the music, and you
+  still hear the callers. On air takes the music (Show's Input), the
+  microphone and Callers as three separate feeds; a feed that is off
+  the air is muted at once and is not played into On air at all, also
+  when it starts again at login, so talk never slips onto the air.
 - Buttons under the cable list for all of the cable actions, for the
   mouse and touch too.
 

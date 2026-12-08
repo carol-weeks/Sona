@@ -386,7 +386,7 @@ with subtest("A USB stick is made ready when plugged in, said aloud, and removed
     record("usb-remove")
     machine.succeed(person("xdotool key Menu"))
     machine.sleep(2)
-    machine.succeed(person("xdotool key Down"))
+    # (The menu opens on its first line, Open; Safely remove is next.)
     machine.succeed(person("xdotool key Down"))
     machine.succeed(person("xdotool key Return"))
     machine.wait_until_fails("findmnt -n /run/media/sona/STICK", timeout=60)

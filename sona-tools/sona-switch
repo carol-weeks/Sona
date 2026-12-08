@@ -1,0 +1,554 @@
+#!/usr/bin/env python3
+"""Sona's window switcher: Alt+Tab, made so that a screen reader reads it.
+
+    sona-switch next       Alt+Tab or Super+Tab (Sona's keys,
+                           sona-desktop.nix): the switcher opens on the
+                           window you were in before, or, when it is open,
+                           goes to the next window
+    sona-switch previous   Shift+Alt+Tab or Shift+Super+Tab: the same,
+                           backwards
+    sona-switch show       opens it and keeps it open without Alt held
+                           (for a mouse or a touchscreen): Enter or a click
+                           chooses, Escape closes
+    sona-switch daemon     runs from login (sona-session) and waits, so
+                           that the switcher opens at once
+
+Hold Alt and press Tab: a small window lists every window on this
+workspace, one line each (two windows of the same program are two lines,
+minimized ones too), the window used most recently first. The line that is
+picked is the window you were in before, so Alt+Tab, pressed quickly, goes
+back to it. Each further Tab while Alt is held goes down one line,
+Shift+Tab up, and the arrow keys work too. Letting go of Alt goes to the
+window picked; Escape goes back to where you were. Each line is read by
+the screen reader as it is picked: it is the focused line of a list.
+
+Why Sona has its own: Metacity's Alt+Tab is not read by any screen reader,
+and it puts all the windows of one program together, so the second
+Terminator window could not be reached with it at all.
+
+How it hangs together. The keys come from sxhkd, which runs this program
+with "next" or "previous". That part only sends the word to the running
+switcher (a datagram on a socket in $XDG_RUNTIME_DIR), which takes a few
+milliseconds; Python starts without loading GTK for it. If no switcher is
+running, this one becomes it. While it is open, the switcher holds the
+keyboard (as Metacity's own switcher does), so the further Tabs and the
+letting go of Alt come to it directly. Every 40 milliseconds it also asks
+the X server whether Alt is still down, so a release it did not see (Alt
+let go before it could take the keyboard) still ends it. When it closes it
+lets go of the keyboard; and the grab goes with the process if it ever
+stops, so the keyboard can not be left stuck.
+
+Which window was used last comes from the window manager's "active window"
+(_NET_ACTIVE_WINDOW), watched all the time through libwnck. Windows that
+were never active while the switcher was running (those already open when
+it started) follow, in the window manager's stacking order, top first.
+"""
+
+import os
+import socket
+import sys
+
+
+def socket_path():
+    folder = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/sona-switch-{os.getuid()}"
+    display = os.environ.get("DISPLAY", ":0").replace("/", "_")
+    return os.path.join(folder, f"sona-switch{display}.sock")
+
+
+def send(word):
+    """Hands a word to the running switcher. False when none is running."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(word.encode(), socket_path())
+        return True
+    except OSError:
+        return False
+
+
+WORDS = ("next", "previous", "show")
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    word = args[0] if args else "show"
+    if word in WORDS:
+        if send(word):
+            return 0
+        # Nobody is running it yet: this one becomes the switcher.
+        return run_switcher(first=word)
+    if word == "daemon":
+        return run_switcher(first=None)
+    print(f"sona-switch: I don't know \"{word}\".\n{__doc__}", file=sys.stderr)
+    return 2
+
+
+# ---------- the switcher (GTK is loaded only from here on) ----------
+
+def run_switcher(first):
+    import fcntl
+    folder = os.path.dirname(socket_path())
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    lock = open(socket_path() + ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        # Another switcher is running or starting. Hand it the word.
+        if first:
+            import time
+            for _ in range(40):
+                if send(first):
+                    return 0
+                time.sleep(0.05)
+            return 1
+        # Started from login while one started by a key is running: wait
+        # and take over if that one ever stops (so the session does not
+        # see this one stop and start it again and again).
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkX11", "3.0")
+    gi.require_version("Wnck", "3.0")
+    from gi.repository import Gdk, GdkX11, Gio, GLib, Gtk, Pango, Wnck
+    try:
+        gi.require_version("GioUnix", "2.0")
+        from gi.repository import GioUnix
+        DesktopAppInfo = GioUnix.DesktopAppInfo
+    except (ImportError, ValueError):
+        DesktopAppInfo = Gio.DesktopAppInfo
+
+    # Activating a window from a pager is taken by the window manager as the
+    # person's own choice, so it is never refused.
+    Wnck.set_client_type(Wnck.ClientType.PAGER)
+
+    def log(text):
+        path = os.environ.get("SONA_SWITCH_LOG")
+        if path:
+            import time
+            with open(path, "a") as f:
+                f.write(f"{time.time():.4f} {text}\n")
+
+    def to_reader(text):
+        """Hands the text to the screen reader (Linda's agentSpeech add-on,
+        as sona-notify does). Only used when the switcher did not get the
+        focus, so that the focused line could not be read."""
+        import json
+        run = os.environ.get("XDG_RUNTIME_DIR")
+        if run:
+            request = json.dumps({"kind": "alert", "text": text, "source": "Windows",
+                                  "pids": []}).encode() + b"\n"
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.settimeout(1.0)
+                    s.connect(os.path.join(run, "sona-agent-speech.sock"))
+                    s.sendall(request)
+                    if s.recv(16) == b"ok\n":
+                        return
+            except OSError:
+                pass
+        try:
+            import subprocess
+            subprocess.Popen(["spd-say", "-P", "message", "-C"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).wait(2)
+            subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:  # noqa: BLE001
+            pass
+
+    ALT = Gdk.ModifierType.MOD1_MASK
+    SUPER = Gdk.ModifierType.MOD4_MASK | Gdk.ModifierType.SUPER_MASK
+    ALT_KEYS = (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R, Gdk.KEY_Meta_L, Gdk.KEY_Meta_R)
+    SUPER_KEYS = (Gdk.KEY_Super_L, Gdk.KEY_Super_R, Gdk.KEY_Hyper_L, Gdk.KEY_Hyper_R)
+
+    program_names = {}
+
+    def program_of(w):
+        """The program's name, from its .desktop file when there is one
+        ("Text Editor"), otherwise from the window (WM_CLASS: "Xed")."""
+        cls = w.get_class_group_name() or ""
+        inst = w.get_class_instance_name() or ""
+        key = (cls, inst)
+        if key not in program_names:
+            name = None
+            for guess in (inst, inst.lower(), cls, cls.lower()):
+                if not guess:
+                    continue
+                try:
+                    info = DesktopAppInfo.new(guess + ".desktop")
+                except (TypeError, GLib.Error):
+                    info = None
+                if info is not None and info.get_name():
+                    name = info.get_name()
+                    break
+            program_names[key] = name or cls or inst or "a program"
+        return program_names[key], cls
+
+    def line_of(w):
+        """What a line says: the window's title, then the program, unless
+        the title already says it ("notes.txt - Xed" is not followed by
+        "Xed" again), then "minimized" for a minimized window."""
+        title = (w.get_name() or "").strip() or "A window with no name"
+        program, cls = program_of(w)
+        low = title.lower()
+        parts = [title]
+        if program.lower() not in low and (not cls or cls.lower() not in low):
+            parts.append(program)
+        if w.is_minimized():
+            parts.append("minimized")
+        return ", ".join(parts)
+
+    class Switcher(Gtk.Window):
+        def __init__(self):
+            super().__init__(title="Windows")
+            self.set_keep_above(True)
+            self.set_skip_taskbar_hint(True)
+            self.set_skip_pager_hint(True)
+            self.set_decorated(False)
+            self.set_resizable(False)
+            self.set_position(Gtk.WindowPosition.CENTER_ALWAYS)
+            self.set_border_width(8)
+            self.listbox = Gtk.ListBox()
+            self.listbox.set_selection_mode(Gtk.SelectionMode.BROWSE)
+            self.listbox.set_activate_on_single_click(True)
+            self.listbox.get_accessible().set_name("Open windows")
+            self.listbox.connect("row-activated", self.clicked)
+            self.scroll = Gtk.ScrolledWindow()
+            self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            self.scroll.set_propagate_natural_height(True)
+            self.scroll.set_max_content_height(480)
+            self.scroll.set_min_content_width(560)
+            self.scroll.add(self.listbox)
+            self.add(self.scroll)
+            self.connect("key-press-event", self.key_pressed)
+            self.connect("key-release-event", self.key_released)
+            self.connect("notify::is-active", self.active_changed)
+            self.connect("delete-event", lambda *_: self.cancel() or True)
+            self.connect("map-event", lambda *_: log("shown"))
+
+            self.showing = False
+            self.hold_alt = True
+            self.held = ALT
+            self.was_active = False
+            self.grabbed = False
+            self.windows = []
+            self.before = None      # the window that was active when it opened
+            self.opening = 0
+            self.history = []       # window ids, the one used last first
+
+            self.screen = Wnck.Screen.get_default()
+            self.screen.force_update()
+            self.screen.connect("active-window-changed", self.window_changed)
+            self.screen.connect("window-closed", self.window_closed)
+            self.window_changed(self.screen, None)
+            self.realize()
+
+        # ----- which windows, in which order -----
+
+        def own(self, w):
+            gdk = self.get_window()
+            return gdk is not None and w.get_xid() == gdk.get_xid()
+
+        def window_changed(self, screen, _old):
+            w = screen.get_active_window()
+            if w is None or self.own(w):
+                return
+            xid = w.get_xid()
+            if xid in self.history:
+                self.history.remove(xid)
+            self.history.insert(0, xid)
+            log(f"active {w.get_name()}")
+
+        def window_closed(self, _screen, w):
+            xid = w.get_xid()
+            if xid in self.history:
+                self.history.remove(xid)
+            if self.showing:
+                rows = [r for r in self.listbox.get_children() if getattr(r, "window", None) is w]
+                for row in rows:
+                    at = row.get_index()
+                    was_picked = self.listbox.get_selected_row() is row
+                    self.listbox.remove(row)
+                    self.windows = [x for x in self.windows if x is not w]
+                    if was_picked:
+                        self.pick(min(at, len(self.windows) - 1))
+
+        def listed(self, w, workspace):
+            if self.own(w) or w.is_skip_tasklist():
+                return False
+            if w.get_window_type() not in (Wnck.WindowType.NORMAL, Wnck.WindowType.DIALOG):
+                return False
+            return workspace is None or w.is_on_workspace(workspace)
+
+        def gather(self):
+            workspace = self.screen.get_active_workspace()
+            stacked = list(reversed(self.screen.get_windows_stacked() or []))
+            height = {w.get_xid(): n for n, w in enumerate(stacked)}
+            used = {xid: n for n, xid in enumerate(self.history)}
+            found = [w for w in stacked if self.listed(w, workspace)]
+            found.sort(key=lambda w: (0, used[w.get_xid()]) if w.get_xid() in used
+                       else (1, height.get(w.get_xid(), 0)))
+            return found
+
+        # ----- opening and moving -----
+
+        def command(self, word):
+            log(f"got {word}")
+            if self.showing:
+                if word == "show":
+                    self.hold_alt = False
+                else:
+                    self.move(-1 if word == "previous" else 1)
+                return
+            self.open(word)
+
+        def open(self, word):
+            self.screen.force_update()
+            active = self.screen.get_active_window()
+            self.before = active if active is not None and not self.own(active) else None
+            self.windows = self.gather()
+            for row in self.listbox.get_children():
+                self.listbox.remove(row)
+            for w in self.windows:
+                self.listbox.add(self.make_row(w))
+            if not self.windows:
+                row = Gtk.ListBoxRow()
+                row.window = None
+                row.add(Gtk.Label(label="No windows are open.", xalign=0, margin=6))
+                row.get_accessible().set_name("No windows are open.")
+                self.listbox.add(row)
+            self.listbox.show_all()
+
+            n = len(self.windows)
+            first_is_current = n > 0 and self.before is not None and self.windows[0] is self.before
+            if word == "previous":
+                at = n - 1
+            elif first_is_current and n > 1:
+                at = 1
+            else:
+                at = 0
+            self.hold_alt = word != "show"
+            # Alt+Tab ends when Alt is let go, Super+Tab when Super is.
+            down = self.modifiers()
+            self.held = SUPER if (down & SUPER and not down & ALT) else ALT
+            self.showing = True
+            self.was_active = False
+            self.grabbed = False
+            self.pick(max(at, 0), speak=False)
+            self.resize(1, 1)
+            stamp = GdkX11.x11_get_server_time(self.get_window())
+            self.show_all()
+            self.present_with_time(stamp)
+            # Each opening has its own number; the checks of an earlier one
+            # stop by themselves.
+            self.opening += 1
+            n = self.opening
+            GLib.timeout_add(10, lambda: n == self.opening and self.take_keyboard())
+            GLib.timeout_add(40, lambda: n == self.opening and self.check_alt())
+            GLib.timeout_add(300, lambda: n == self.opening and self.check_focus())
+
+        def make_row(self, w):
+            row = Gtk.ListBoxRow()
+            row.window = w
+            text = line_of(w)
+            box = Gtk.Box(spacing=8, margin=4)
+            icon = w.get_mini_icon()
+            if icon is not None:
+                box.pack_start(Gtk.Image.new_from_pixbuf(icon), False, False, 0)
+            label = Gtk.Label(label=text, xalign=0)
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            box.pack_start(label, True, True, 0)
+            row.add(box)
+            row.get_accessible().set_name(text)
+            return row
+
+        def pick(self, at, speak=True):
+            rows = self.listbox.get_children()
+            if not rows:
+                return
+            at %= len(rows)
+            row = rows[at]
+            row.grab_focus()
+            self.listbox.select_row(row)
+            name = row.get_accessible().get_name()
+            log(f"picked {at} {name}")
+            if speak and not self.is_active():
+                # Not focused (the window manager did not give it the
+                # focus): the screen reader would not hear the line.
+                to_reader(name)
+
+        def move(self, step):
+            row = self.listbox.get_selected_row()
+            at = row.get_index() if row is not None else 0
+            self.pick(at + step)
+
+        # ----- keys -----
+
+        def key_pressed(self, _w, event):
+            k = event.keyval
+            shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
+            if k == Gdk.KEY_Tab:
+                self.move(-1 if shift else 1)
+            elif k == Gdk.KEY_ISO_Left_Tab:
+                self.move(-1)
+            elif k in (Gdk.KEY_Down, Gdk.KEY_Right, Gdk.KEY_KP_Down):
+                self.move(1)
+            elif k in (Gdk.KEY_Up, Gdk.KEY_Left, Gdk.KEY_KP_Up):
+                self.move(-1)
+            elif k in (Gdk.KEY_Home, Gdk.KEY_KP_Home):
+                self.pick(0)
+            elif k in (Gdk.KEY_End, Gdk.KEY_KP_End):
+                self.pick(-1)
+            elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter, Gdk.KEY_space):
+                self.choose()
+            elif k == Gdk.KEY_Escape:
+                self.cancel()
+            return True
+
+        def key_released(self, _w, event):
+            keys = SUPER_KEYS if self.held == SUPER else ALT_KEYS
+            if self.hold_alt and event.keyval in keys:
+                self.choose()
+            return True
+
+        def take_keyboard(self):
+            if not self.showing or self.grabbed:
+                return False
+            gdk = self.get_window()
+            if gdk is None or not gdk.is_viewable():
+                return True
+            seat = Gdk.Display.get_default().get_default_seat()
+            status = seat.grab(gdk, Gdk.SeatCapabilities.KEYBOARD, False,
+                               None, None, None, None)
+            if status == Gdk.GrabStatus.SUCCESS:
+                self.grabbed = True
+                log("keyboard taken")
+                return False
+            # sxhkd still holds it until Tab is let go. Try again shortly;
+            # check_alt ends the switcher anyway if Alt goes up meanwhile.
+            return True
+
+        def modifiers(self):
+            """The modifier keys down right now, asked of the X server."""
+            display = Gdk.Display.get_default()
+            pointer = display.get_default_seat().get_pointer()
+            root = Gdk.get_default_root_window()
+            return root.get_device_position(pointer)[3]
+
+        def check_alt(self):
+            if not self.showing:
+                return False
+            if self.hold_alt and not self.modifiers() & self.held:
+                log("alt is up")
+                self.choose()
+                return False
+            return True
+
+        def check_focus(self):
+            if self.showing and not self.is_active():
+                log("not focused: said through the reader")
+                row = self.listbox.get_selected_row()
+                if row is not None:
+                    to_reader(row.get_accessible().get_name())
+            return False
+
+        def active_changed(self, *_):
+            if not self.showing:
+                return
+            if self.is_active():
+                if not self.was_active:
+                    log("focused")
+                self.was_active = True
+            elif self.was_active:
+                # Something else took the focus (a click on another window).
+                log("lost the focus")
+                self.close()
+
+        # ----- ending -----
+
+        def close(self):
+            """Hides the switcher and lets go of the keyboard."""
+            self.showing = False
+            self.opening += 1
+            if self.grabbed:
+                Gdk.Display.get_default().get_default_seat().ungrab()
+                self.grabbed = False
+            self.hide()
+
+        def go_to(self, w):
+            stamp = GdkX11.x11_get_server_time(self.get_window())
+            if w.is_minimized():
+                w.unminimize(stamp)
+            w.activate_transient(stamp)
+            log(f"went to {w.get_name()}")
+
+        def choose(self, row=None):
+            if not self.showing:
+                return
+            row = row or self.listbox.get_selected_row()
+            w = getattr(row, "window", None) if row is not None else None
+            # Let go of the keyboard first, then go to the window, then hide:
+            # hiding first would let the window manager focus some other
+            # window for a moment, and the screen reader would read it.
+            self.showing = False
+            if self.grabbed:
+                Gdk.Display.get_default().get_default_seat().ungrab()
+                self.grabbed = False
+            if w is not None:
+                self.go_to(w)
+            self.close()
+
+        def cancel(self):
+            if not self.showing:
+                return
+            before = self.before
+            self.showing = False
+            if self.grabbed:
+                Gdk.Display.get_default().get_default_seat().ungrab()
+                self.grabbed = False
+            if before is not None and before in self.screen.get_windows():
+                self.go_to(before)
+            self.close()
+            log("cancelled")
+
+        def clicked(self, _box, row):
+            self.choose(row)
+
+    switcher = Switcher()
+
+    # The socket the keys' "next" and "previous" come in on.
+    path = socket_path()
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    server.bind(path)
+    os.chmod(path, 0o600)
+    server.setblocking(False)
+
+    def incoming(*_):
+        while True:
+            try:
+                word = server.recv(64).decode(errors="replace").strip()
+            except BlockingIOError:
+                break
+            except OSError:
+                break
+            if word in WORDS:
+                switcher.command(word)
+        return True
+
+    GLib.io_add_watch(server.fileno(), GLib.PRIORITY_HIGH, GLib.IO_IN, incoming)
+    if first:
+        GLib.idle_add(lambda: switcher.command(first) and False)
+    log("ready")
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

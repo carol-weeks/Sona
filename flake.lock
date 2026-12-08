@@ -213,7 +213,24 @@
         "open-road-trucker": "open-road-trucker",
         "postroom": "postroom",
         "road-ready": "road-ready",
+        "sonobus": "sonobus",
         "station": "station"
+      }
+    },
+    "sonobus": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796697077,
+        "narHash": "sha256-6Vr04BiECkLlSmhmdrZTO3du4/E0plz3G8xkFvwaxkA=",
+        "owner": "chasecichorz",
+        "repo": "sonobus",
+        "rev": "a0e1629ffecb6c2961b60c02c5a3814df89d399c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "chasecichorz",
+        "repo": "sonobus",
+        "type": "github"
       }
     },
     "station": {

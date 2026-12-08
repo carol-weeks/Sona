@@ -148,14 +148,31 @@ These work anywhere on the desktop.
 - Super+D: the Desktop, where this README and What's new in Sona are.
 - Super+N: the list of notifications. Super+Shift+N says the newest one
   again. Super+Control+N switches "do not disturb" on and off.
-- Alt+Tab: the next window. Alt+F4: close the window. Alt+F2: run a
-  command. Alt+F1: the Sona Main Menu, like the Super key.
+- Alt+Tab: go to another window. Hold Alt and press Tab: a list of every
+  open window appears, the one you used last first, and the screen
+  reader reads the window you would go to. Each Tab goes one further,
+  Shift+Tab goes back, the arrow keys work too. Let go of Alt to go
+  there; Escape (with Alt still held) stays where you were. A quick
+  Alt+Tab goes back to the window you were in before. Two windows of the
+  same program are two lines, and minimized windows are there too.
+  Super+Tab does the same.
+- Alt+F4: close the window; on the Desktop it asks about shutting down,
+  as on Windows. Alt+F2: run a command. Alt+F1: the Sona Main Menu, like
+  the Super key.
+- Super+Page Down and Super+Page Up: the next and the previous
+  workspace, for those who use more than one. Control+Alt with the arrow
+  keys is left to Linda, which uses it to move through tables.
 - Control+Alt+Delete: shut down, restart, log out or sleep.
 - Control+Alt+L: lock the screen. Sona says "Screen locked"; type your
   password and press Enter to unlock.
 - Print Screen: a picture of the screen, saved in your Pictures folder.
+- The keyboard's volume keys change the volume. Its music keys (play,
+  pause, next, previous) work for the program that is playing, and say
+  so when nothing is open to play. Its brightness keys say the new
+  brightness.
 - Shift+F10: the context menu (the right-click menu), in every program,
-  for keyboards with no Applications key.
+  for keyboards with no Applications key. While a menu is open, the keys
+  in this list wait: press Escape to close the menu first.
 - Control+Alt+F2: a text console, where Fenrir talks. Control+Alt+F1 goes
   back to the desktop.
 - When the computer starts, the boot menu beeps. Down Arrow and then
@@ -312,6 +329,53 @@ graphics and so on.
   that machine's guest tools: shared clipboard and screen resizing.
 The installer writes what it found into configuration.nix, under headings
 that say "found by the installer".
+
+
+Installing from Windows, without a USB stick
+--------------------------------------------
+
+The Sona Linux Installer is a Windows program that installs Sona from a
+running Windows 10 or 11, with no USB stick: next to Windows, or in place
+of it. It works with NVDA and Narrator, and speaks each step itself when
+no screen reader is running. It is at
+https://github.com/chasecichorz/sona-linux-installer.
+
+1. Run SonaLinuxInstaller.exe and say yes when Windows asks to let it make
+   changes. It checks the computer and says plainly what is in the way:
+   it needs a UEFI computer with a GPT disk, Secure Boot off (a sighted
+   helper switches it off in the firmware settings; the program can
+   restart straight into them), the charger plugged in, and the internet.
+2. Choose "Next to Windows" (pick how many gigabytes Sona gets, at least
+   40) or "Replace Windows" (it asks twice, naming the disk, and offers to
+   copy your Documents, Desktop, Music, Pictures, Videos and Downloads to
+   a USB drive first). Then your user name, password and computer name.
+   If Windows is on Wi-Fi, it offers to carry that network over.
+3. It downloads Sona's network installer (about 1.7 GB) and checks its
+   fingerprint, reads you a summary, and only then changes anything: it
+   shrinks drive C with Windows' own tools, makes a 4 GB partition called
+   SONAWIN for the installer, and adds a startup entry used once. If
+   anything goes wrong before the restart, it puts everything back.
+4. The computer restarts into Sona's network installer, which talks
+   through Fenrir as usual. It says what it is going to do and gives you
+   30 seconds to press Escape and stop before it changes anything. Then
+   it installs without asking again, removes the SONAWIN partition, gives
+   its space to Sona, and restarts into Sona.
+
+Next to Windows, every start of the computer beeps (on computers that
+pass the beep on) and shows a boot menu for 5 seconds: Sona first (the
+menu calls it NixOS), then Windows. To start Windows, press W (or the Down arrow),
+then Enter. Easier: in Sona, the window that asks "Shut down, restart, log
+out or sleep?" (Control+Alt+Delete) also has "Restart into Windows"
+(Alt+W), which restarts straight into Windows once; the next start is
+Sona again. In a terminal:
+sona-session windows. From Windows, just restart to come back to Sona.
+
+Sona's kernels next to Windows live on a 1 GB partition of Sona's own
+(mounted at /boot), because Windows' EFI partition is often only 100 MB;
+the boot menu itself is on Windows' EFI partition (mounted at /efi).
+If BitLocker is on, Windows may ask for its recovery key when started
+from Sona's boot menu: save the key first, or turn BitLocker off (the
+program has buttons for both).
 
 
 If you hear nothing: more than one sound card
@@ -478,7 +542,8 @@ settings, keys you made) was carried over.
   key on it on the Desktop and choose Safely remove; Sona says when it
   can be unplugged.
 - There is no panel. The time: Control+Alt+K. Sound, network, Bluetooth
-  and the battery: Sona Manager. Open windows: Alt+Tab.
+  and the battery: Sona Manager. Open windows: Alt+Tab (hold Alt, and
+  each Tab reads the next window).
 - The look (theme, icons, window borders, text size) is in Sona
   Manager's Display category. High Contrast themes are there.
 - The programs: Xed for text files, Xreader for PDFs, Xviewer for
@@ -846,6 +911,53 @@ Software, Music and video, Station. Or in a terminal: sona add
 sona-station. It then appears in the menu under Sound and Video. Press h
 inside it for every key, one per line, and capital Q to quit. Its guide
 is /run/current-system/sw/share/doc/station/README.txt.
+
+
+SonoBus: playing music and talking together
+-------------------------------------------
+
+SonoBus (sonobus.net) sends high-quality sound between people over the
+internet with very little delay, so a band can rehearse, or friends can
+sing or talk together, each at home. Everyone joins the same "group" by
+name, with a password if the group has one. SonoBus's own window cannot
+be read by a screen reader, so Sona has a window of its own for it,
+called SonoBus in the menu. It runs SonoBus in the background, from
+Sona's copy of SonoBus with a control socket
+(github.com/chasecichorz/sonobus).
+
+It is not installed by default. To add it: Sona Manager, Popular
+Software, Music and video, SonoBus. Or in a terminal: sona add
+sona-sonobus. It then appears in the menu under Sound and Video.
+
+The window has views; Tab moves between them: your saved Groups, the
+People in the group, your own sound (microphone volume, mute, hearing
+yourself, recording), the Chat, and Messages. F10 opens the menus, F1
+lists every key, and every action also has a button for the mouse.
+
+- Control+N adds a group: a name for your list, the group name everyone
+  uses, the password, your name as the others see it, and the server
+  (normally aoo.sonobus.net, the free public SonoBus server). Enter on a
+  group joins it, or leaves it.
+- In People, each line says the person, their volume, whether you muted
+  them, and the delay to them. Left and Right arrows change their
+  volume, Control+M mutes them for you, S is solo, B their buffer
+  (Automatic is right almost always), P a private message.
+- Control+Shift+M mutes your microphone, Control+Shift+Up and Down make
+  it louder or quieter, Control+Shift+H lets you hear yourself.
+- Control+T goes to the message box; Enter sends. New messages are
+  spoken.
+- Control+R starts and stops recording, into Music, SonoBus.
+
+SonoBus uses your default microphone and speakers. Audio, Sound Device
+lets you choose devices for SonoBus alone, which can be a little faster.
+Use headphones: with speakers, the others hear themselves back. Your
+saved groups, with their passwords, are in ~/.config/sona/sonobus.json,
+which only you can read.
+
+For a group on your own network, sonobus-aooserver (installed with it)
+is a connection server of your own: run "sonobus-aooserver -p 10998" on
+one computer, and give the others its address as the server, for
+example 192.168.1.20:10998.
 
 
 Windows audio games
