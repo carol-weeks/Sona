@@ -30,6 +30,15 @@ Pandora, YouTube, Google or Apple.
   M4A or Opus, or as an MP4 video.
 - Music Library: the music in your Music folder, by artist and album,
   with search and shuffle.
+- Show Queue: run a radio show. Build the running order ahead of time
+  (files, folders, or songs from the Music Library), move songs up and
+  down, play one next, and play it in order. Each line says the song,
+  the artist, the length and whether it has played. Save and load it as
+  an M3U8 playlist. Every song that plays is written in a play log, one
+  plain text file a day, for music licences.
+- Crossfade: off, or 2 to 10 seconds. Songs played one after another
+  (Music Library, Play a File, Show Queue) fade into each other, as on
+  the radio. Books, podcasts, films, CDs and the radio never overlap.
 - Audiobooks: one folder for each book in your Audiobooks folder. Each
   book carries on from where you stopped.
 - LibriVox (Alt+X): free audiobooks. Search a title or author; Enter
@@ -170,6 +179,15 @@ The window has a list of categories on the left and a page for each.
   Alt+Q Spotify, Alt+Z SiriusXM, Alt+K Bandcamp, Alt+C CD, Alt+L Log.
   Apple Music, Convert Music and TeamTalk Bot have no Alt key (every
   letter is taken): choose them in the list of categories.
+- Show Queue (in the list of categories; no Alt key): Enter plays from
+  the selected song, Delete removes it, Alt+Up and Alt+Down move it,
+  Insert adds files, Control+Shift+N plays the selected song next,
+  Control+Shift+S saves, Control+Shift+L loads. Control+E adds the
+  Music Library's selection from anywhere. The Menu key, Shift+F10 or a
+  right click lists everything; so do the Show Queue menu and the
+  buttons on the page.
+- Crossfade: in the Media menu and the Show Queue menu. With it on,
+  Control+N and Control+B fade quickly into the next or previous song.
 - Control+O: play an address. Control+Shift+O: play a file (one or
   more, from anywhere). Control+Shift+C: copy the address of what is
   playing.
@@ -213,6 +231,14 @@ Everything Sona Media Center says is also written in the Log category.
 - The Audio Vault sign in: `~/.config/sona-media-center/audiovault.json`
   (your email address and password) and `audiovault-cookies.txt`, both
   readable only by you. Sign out of Audio Vault deletes them.
+- The Show Queue as it is now (so it is there next time):
+  `~/.config/sona-media-center/show.json`. Saved running orders: the
+  `Shows` folder in your Music folder at first (M3U8 playlists, which
+  other players read too). Play logs: `Shows/Play logs` in your Music
+  folder, one file a day named by the date, such as `2026-12-07.txt`:
+  a heading, then one line for each song that started playing from the
+  Show Queue, with the time, title, artist, album, length and file,
+  separated by tabs (a spreadsheet opens it as a table).
 - What the Music Library found (so it starts quickly):
   `~/.cache/sona-media-center/library.json`
 - SiriusXM sign in: `~/.config/sona-media-center/siriusxm.json` (your

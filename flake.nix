@@ -609,6 +609,10 @@
               python3 ${./checks/agent-windows-test.py} ${self}
               # Play an Address: only web addresses (checks/play-address-test.py).
               python3 ${./checks/play-address-test.py} ${self}
+              # Sona Media Center's Show Queue and Crossfade: saving and
+              # loading a running order (M3U8), the day's play log, and when
+              # and how two songs overlap (checks/show-queue-test.py).
+              python3 ${./checks/show-queue-test.py} ${self}
               # Apple Music search against a stand-in for Apple's search,
               # and Convert Music (checks/apple-convert-test.py; the part
               # that converts real files needs ffmpeg and skips itself here).
