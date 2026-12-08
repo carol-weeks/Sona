@@ -10,6 +10,19 @@ says.
 December 7, 2026
 ----------------
 
+- Alt+Tab is read by the screen reader now, and reaches every window.
+  Hold Alt and press Tab: a small list of your open windows appears, and
+  the window you would go to is read at once, for example "notes.txt -
+  Xed". Each Tab while you hold Alt reads the next one, Shift+Tab goes
+  back, and the arrow keys work too. Let go of Alt to go there, or press
+  Escape first to stay where you were. A quick Alt+Tab still goes back
+  to the window you were in before. Before, two windows of the same
+  program (two terminals, two text files) showed as one, so the second
+  could not be reached, and nothing was read while Alt was held. Now
+  every window is its own line, minimized ones too (they are restored
+  when you choose them). With a mouse or a touchscreen, click or tap a
+  line. Super+Tab does the same as Alt+Tab.
+
 - The Sona desktop's keys were all tried, one by one, with Linda
   listening, and these were put right:
 

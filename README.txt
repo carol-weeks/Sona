@@ -148,9 +148,17 @@ These work anywhere on the desktop.
 - Super+D: the Desktop, where this README and What's new in Sona are.
 - Super+N: the list of notifications. Super+Shift+N says the newest one
   again. Super+Control+N switches "do not disturb" on and off.
-- Alt+Tab: the next window. Alt+F4: close the window; on the Desktop it
-  asks about shutting down, as on Windows. Alt+F2: run a command.
-  Alt+F1: the Sona Main Menu, like the Super key.
+- Alt+Tab: go to another window. Hold Alt and press Tab: a list of every
+  open window appears, the one you used last first, and the screen
+  reader reads the window you would go to. Each Tab goes one further,
+  Shift+Tab goes back, the arrow keys work too. Let go of Alt to go
+  there; Escape (with Alt still held) stays where you were. A quick
+  Alt+Tab goes back to the window you were in before. Two windows of the
+  same program are two lines, and minimized windows are there too.
+  Super+Tab does the same.
+- Alt+F4: close the window; on the Desktop it asks about shutting down,
+  as on Windows. Alt+F2: run a command. Alt+F1: the Sona Main Menu, like
+  the Super key.
 - Super+Page Down and Super+Page Up: the next and the previous
   workspace, for those who use more than one. Control+Alt with the arrow
   keys is left to Linda, which uses it to move through tables.
@@ -505,7 +513,8 @@ settings, keys you made) was carried over.
   key on it on the Desktop and choose Safely remove; Sona says when it
   can be unplugged.
 - There is no panel. The time: Control+Alt+K. Sound, network, Bluetooth
-  and the battery: Sona Manager. Open windows: Alt+Tab.
+  and the battery: Sona Manager. Open windows: Alt+Tab (hold Alt, and
+  each Tab reads the next window).
 - The look (theme, icons, window borders, text size) is in Sona
   Manager's Display category. High Contrast themes are there.
 - The programs: Xed for text files, Xreader for PDFs, Xviewer for

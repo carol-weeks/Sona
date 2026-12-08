@@ -125,6 +125,8 @@ parts, plus Sona's own programs to join them:
   sona-settings   applies your settings (Part 3)
   sona-desktop    the Desktop as a list, the Run window, USB drives
   sona-notify     notifications, said aloud and kept
+  sona-switch     Alt+Tab: the list of open windows, which the screen
+                  reader reads (Metacity's own switcher can't be read)
   sona-super-tap  a tap of the Super key alone opens the Main Menu
 
 The Main Menu (sona-menu) is Sona's own too, but what it lists isn't made
