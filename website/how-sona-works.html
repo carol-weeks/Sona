@@ -45,6 +45,9 @@
   pre { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem 1rem; overflow-x: auto; }
   ul, ol { padding-left: 1.4rem; }
   li { margin: 0.3rem 0; }
+  figure.shot { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem; margin: 1rem 0 1.4rem; }
+  figure.shot img { display: block; max-width: 100%; height: auto; margin: 0 auto; border: 1px solid var(--border); border-radius: 4px; }
+  figure.shot figcaption { font-size: 1rem; margin-top: 0.5rem; }
   footer { margin-top: 3rem; border-top: 2px solid var(--border); padding-top: 1rem; font-size: 1rem; }
 </style>
 </head>
@@ -95,6 +98,11 @@ nixos-rebuild list-generations</code></pre>
     <li><code>sona-users.json</code>: people from the Accounts tab</li>
     <li><code>sona-hardware.json</code>: hardware fixes, like the NVIDIA choice</li>
   </ul>
+  <figure class="shot">
+    <img src="images/sona-manager-popular.png" width="910" height="672" loading="lazy"
+         alt="Sona Manager. On the left are its categories: Software (with Find New Software, Popular Software, Installed Programs, Default Programs, Audio Games and TeamTalk), then Sound and Speech, Devices, Network and Accounts, System, and Updates and Help. Popular Software is selected. On the right, each program says whether it is installed and what it is for, such as “Signal, not installed: private messages and calls”. Below are the buttons Pick or unpick the selected one, Uninstall, Try it, and Install picked programs.">
+    <figcaption>Programs picked here are written into <code>sona-apps.json</code>, and NixOS builds the new system from it.</figcaption>
+  </figure>
   <p>Sona's NixOS modules read those files when the system is built and turn them into real NixOS options. For example, <code>"services.jellyfin"</code> in <code>sona-extra-services.json</code> becomes <code>services.jellyfin.enable = true</code>, exactly as if it had been typed into <code>configuration.nix</code>.</p>
   <p>Then Sona Manager runs NixOS's own command and reads its progress aloud:</p>
   <pre><code>nixos-rebuild switch --flake /etc/nixos#sona</code></pre>
@@ -131,10 +139,25 @@ nixos-rebuild list-generations</code></pre>
     <li><strong>sona-notify:</strong> notifications, said aloud and kept</li>
     <li><strong>sona-super-tap:</strong> a tap of the Super key alone opens the Main Menu</li>
   </ul>
-  <p>The Main Menu (<code>sona-menu</code>) is Sona's own, but what it lists is not made up by Sona. It reads the standard <code>.desktop</code> files every Linux program installs, and each file's categories decide its group (Internet, Office, Games and so on). A program added in Sona Manager, or by hand, shows up in the menu by itself. Only Settings, Run, Help and Shut Down are Sona's own entries.</p>
+  <figure class="shot">
+    <img src="images/notifications.png" width="650" height="512" loading="lazy"
+         alt="The Notifications window, newest first: Talking Maps says light rain is expected in about 30 minutes, Postroom has a new email from the book club, Sona Manager says Sona is up to date, and the Talking Clock says the pizza timer is done. Below are the buttons Remove and Clear all, a Do not disturb check box, and Close.">
+    <figcaption>sona-notify speaks each notification as it arrives and keeps it in this list; Super+N opens it.</figcaption>
+  </figure>
+  <figure class="shot">
+    <img src="images/leave-sona.png" width="538" height="158" loading="lazy"
+         alt="The Leave Sona window. It asks: Shut down, restart, log out or sleep? It says that Log out closes every program and logs you straight back in, so save your work in other programs first, and that Escape closes the window. The buttons are Shut down, Restart, Log out, Sleep and Cancel.">
+    <figcaption>This small window is part of sona-session, not a separate program.</figcaption>
+  </figure>
+  <p>The Main Menu (<code>sona-menu</code>) is Sona's own, but what it lists is not made up by Sona. It reads the standard <code>.desktop</code> files every Linux program installs, and each file's categories decide its group (Internet, Office, Games and so on). A program added in Sona Manager, or by hand, shows up in the menu by itself. Only the entries around the programs (Settings, Files, Search, Help, Run, Log Out, and Shut Down or Restart) are Sona's own. Changes you make to the menu yourself are written the standard way too, as <code>.desktop</code> files in <code>~/.local/share/applications</code>; only what such a file cannot hold (your own order, your own groups and what you hid) goes in <code>~/.config/sona/menu-layout.json</code>.</p>
   <p>To see what the menu sees:</p>
   <pre><code>sona-menu --tree
 sona-menu --list vlc</code></pre>
+  <figure class="shot">
+    <img src="images/desktop-main-menu.png" width="960" height="600" loading="lazy"
+         alt="The Sona desktop. At the top, the Desktop is one plain list: Home folder, Trash, Banana bread recipe.txt, Book club notes.txt, Shopping list.txt and What&#x27;s new in Sona.txt. In the bottom left corner the Main Menu is open, laid out like the Windows 2000 Start menu: Programs, Settings, Files, Search, Help, Run, Log Out, and Shut Down or Restart. Programs shows its groups, and Sound and Video is open on AudioVault, Sona Jukebox, Sona Media Center, Sona Studio, Spotify and VLC media player.">
+    <figcaption>The groups under Programs come from each program's own <code>.desktop</code> file.</figcaption>
+  </figure>
 </section>
 
 <section aria-labelledby="programs">
@@ -151,6 +174,11 @@ sona-menu --list vlc</code></pre>
     <li>the sound card chooser</li>
     <li>the Claude Code, Codex and Antigravity windows</li>
   </ul>
+  <figure class="shot">
+    <img src="images/sona-studio.png" width="830" height="672" loading="lazy"
+         alt="Sona Studio with an example song at 100 beats a minute in A minor. At the top are the kinds of loop and a list of drum loops, such as Basic beat, Four on the floor and Hip hop beat. Below is the song at bar 9, one line per track: Warm pad, Electric piano, Drum kit (selected, with Busy hi-hats), Electric bass, Lead synth, and Pluck, which has nothing there. Then come the tempo, the key and a Messages box.">
+    <figcaption>Sona Studio: copy a loop, move to a bar, paste. Each line is one track at that bar.</figcaption>
+  </figure>
   <p>Most are Python with GTK 3, because GTK works well with the screen reader. Where they need software from the wider Linux world, they drive the real program instead of copying it:</p>
   <ul>
     <li>Media Center uses mpv and yt-dlp.</li>
