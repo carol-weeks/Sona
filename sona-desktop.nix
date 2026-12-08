@@ -5,13 +5,15 @@
 #
 #   sona-session    starts everything at log in, and asks about shutting
 #                   down, restarting and logging out   (sona-tools/sona-session)
-#   Metacity        the window manager: windows, Alt+Tab, Alt+F4
+#   Metacity        the window manager: windows, Alt+F4
 #   sxhkd           the keys: Control+Alt+N and the rest (the list is below)
 #   sona-settings   makes the settings take effect: the look, keyboard,
 #                   mouse, touchpad, power, the lock   (sona-tools/sona-settings)
 #   sona-notify     says notifications aloud and keeps a list of them
 #   sona-desktop    the Desktop: your Desktop folder as one plain list. It
 #                   also makes USB sticks and drives ready when plugged in
+#   sona-switch     Alt+Tab: the list of open windows, read by the screen
+#                   reader as you go   (sona-tools/sona-switch)
 #   Thunar          the file manager
 #
 # There is no panel. What the panel showed is said by keys instead: the
@@ -101,6 +103,20 @@ let
         sona-menu
     alt + F1
         sona-menu
+
+    # Alt+Tab: Sona's window switcher. Hold Alt: each Tab goes to the next
+    # window in the list (the one used last first), Shift+Tab back, and the
+    # screen reader reads each one. Letting go of Alt goes there; Escape
+    # stays where you were. Super+Tab does the same. Metacity's own
+    # switcher, which screen readers can't read, is let go of in home.nix.
+    alt + Tab
+        sona-switch next
+    alt + shift + Tab
+        sona-switch previous
+    super + Tab
+        sona-switch next
+    super + shift + Tab
+        sona-switch previous
 
     # Alt+F2: run a command.
     alt + F2

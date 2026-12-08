@@ -67,6 +67,13 @@ let
     ctrl + alt + n
         sona-reader restart
 
+    # Alt+Tab: from a game back to Sona Kids and on (sona-switch, the same
+    # window switcher as on the Sona desktop).
+    alt + Tab
+        sona-switch next
+    alt + shift + Tab
+        sona-switch previous
+
     XF86AudioRaiseVolume
         sona-settings volume up
     XF86AudioLowerVolume
