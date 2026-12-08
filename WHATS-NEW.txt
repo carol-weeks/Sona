@@ -10,6 +10,19 @@ says.
 December 8, 2026
 ----------------
 
+- Google Drive can now be quick. Until now it signed in with a key that
+  rclone shares with everybody, which Google slows down, so folders
+  could look empty for up to a minute, and Google means to close that
+  key one day. Now you can use a Google key of your own: it is free and
+  made once, in about ten minutes, in your web browser. Sona Manager,
+  Cloud Storage: when you add Google Drive, choose "With my own Google
+  key"; for an account you already have, select it and press "Use my
+  own Google key". The window has the steps, and so does README.txt
+  ("Faster Google Drive with your own Google key"). Each Google Drive
+  line in the list says which key it uses. Nothing changes for your
+  accounts unless you choose it, and you can go back to the shared key
+  with the same button.
+
 - The install disc carries more drivers and picks the right one by
   itself when it starts. Nothing to choose, and the USB stick's boot
   menu is the same as before. New: NVIDIA's 580 driver, for GTX 750, GTX
