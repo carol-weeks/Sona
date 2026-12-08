@@ -331,6 +331,44 @@ The installer writes what it found into configuration.nix, under headings
 that say "found by the installer".
 
 
+Installing from Windows, without a USB stick
+--------------------------------------------
+
+The Sona Linux Installer is a Windows program that installs Sona from a
+running Windows 10 or 11, with no USB stick: next to Windows, or in place
+of it. It works with NVDA and Narrator, and speaks each step itself when
+no screen reader is running. It is at
+https://github.com/chasecichorz/sona-linux-installer.
+
+1. Run SonaLinuxInstaller.exe and say yes when Windows asks to let it make
+   changes. It checks the computer and says plainly what is in the way:
+   it needs a UEFI computer with a GPT disk, Secure Boot off (a sighted
+   helper switches it off in the firmware settings; the program can
+   restart straight into them), the charger plugged in, the internet for
+   the download, and about 9 GB free on drive C.
+2. Choose "Next to Windows" (pick how many gigabytes Sona gets, at least
+   40) or "Replace Windows" (it asks twice, naming the disk, and offers to
+   copy your Documents, Desktop, Music, Pictures, Videos and Downloads to
+   a USB drive first). Then your user name, password and computer name.
+   If Windows is on Wi-Fi, it offers to carry that network over to Sona.
+3. It downloads Sona's install disc (about 8 GB, from SourceForge) and
+   checks its fingerprint, reads you a summary, and only then changes
+   anything: it shrinks drive C with Windows' own tools, makes a 9 GB
+   partition called SONAWIN, copies the disc onto it, deletes the download
+   from drive C, and adds a startup entry used once. If anything goes
+   wrong before the restart, it puts everything back.
+4. The computer restarts into the install disc, which starts as from a
+   USB stick: the Sona desktop with Linda talking. Instead of the usual
+   installer, a window opens that says what is going to happen and gives
+   you 30 seconds to press Escape and stop before anything is changed.
+   Then Sona installs from that partition by itself, says how far it is,
+   and restarts into Sona. A few small pieces still come from the
+   internet, so the disc connects first, by cable or to the Wi-Fi network
+   carried over from Windows; with no internet it stops before changing
+   anything.
+5. At Sona's first start, the SONAWIN partition is removed and Sona gets
+   its space. (It can't go sooner: the install runs from it.)
+
 Sona next to Windows
 --------------------
 

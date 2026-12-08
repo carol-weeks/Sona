@@ -10,6 +10,16 @@ says.
 December 8, 2026
 ----------------
 
+- Sona can be installed from Windows again, with no USB stick, now from
+  the full install disc. The Sona Linux Installer (a Windows program, at
+  github.com/chasecichorz/sona-linux-installer) downloads the disc, puts
+  it on a partition of its own and restarts into it. The disc starts with
+  the Sona desktop and Linda talking, says what it will do, gives you 30
+  seconds to press Escape, then installs Sona next to Windows or in place
+  of it by itself. The computer must be on the internet while it
+  installs. README.txt, "Installing from Windows, without a USB stick",
+  says how. Nothing changes on a computer that already runs Sona.
+
 - The network installer is no longer offered. It kept failing on real
   computers, and the full install disc works, so the full disc is now
   the one download. Nothing changes on a computer that already runs

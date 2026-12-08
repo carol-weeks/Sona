@@ -7,7 +7,7 @@
 #     nix build .#sona-iso
 # The ISO ends up in the "result/iso" folder, named sona-....iso.
 
-{ config, lib, pkgs, modulesPath, ... }:
+{ config, lib, pkgs, modulesPath, sona-linux-installer, ... }:
 
 {
   imports = [
@@ -18,7 +18,18 @@
     # Broadcom's Wi-Fi driver, for Intel Macs (hold Option at the chime to
     # start from the disc).
     ./broadcom-wifi.nix
+    # Starting this disc from Windows, with no USB stick: the Sona Linux
+    # Installer (github:chasecichorz/sona-linux-installer) puts the disc on
+    # a partition of its own and restarts into it, and the disc then
+    # installs Sona with the answers given in Windows.
+    sona-linux-installer.nixosModules.sona-from-windows
   ];
+
+  sona.fromWindows = {
+    enable = true;
+    # The same hardware finder the Calamares installer uses.
+    hardwareScript = ./installer/sona-hardware.py;
+  };
 
   networking.hostName = "sona-live";
 

@@ -213,8 +213,29 @@
         "open-road-trucker": "open-road-trucker",
         "postroom": "postroom",
         "road-ready": "road-ready",
+        "sona-linux-installer": "sona-linux-installer",
         "sonobus": "sonobus",
         "station": "station"
+      }
+    },
+    "sona-linux-installer": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796728350,
+        "narHash": "sha256-a7glBVQfCGKbhy5XdelX/e1CguOLB4Z/joe+2SD+jH4=",
+        "owner": "chasecichorz",
+        "repo": "sona-linux-installer",
+        "rev": "cadf517c0d20b345ed5f11cc3a7eeff27ba1391d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "chasecichorz",
+        "repo": "sona-linux-installer",
+        "type": "github"
       }
     },
     "sonobus": {

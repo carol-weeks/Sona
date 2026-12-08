@@ -51,6 +51,13 @@
     road-ready.url = "github:jhdrummer3/road-ready";
     road-ready.flake = false;
 
+    # The Sona Linux Installer: a Windows program that installs Sona with
+    # no USB stick. Its Sona side is a NixOS module that the live disc
+    # imports (iso.nix), so the disc can be started from Windows and install
+    # Sona by itself. Only the live disc uses it.
+    sona-linux-installer.url = "github:chasecichorz/sona-linux-installer";
+    sona-linux-installer.inputs.nixpkgs.follows = "nixpkgs";
+
     # Home Manager looks after the settings in each person's home folder.
     # The release that goes with the NixOS release above. Home Manager's
     # main branch moves on to the next release and then warns that its
@@ -59,7 +66,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-road-trucker, road-ready, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-road-trucker, road-ready, sona-linux-installer, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -70,7 +77,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-road-trucker road-ready home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-road-trucker road-ready sona-linux-installer home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -191,7 +198,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sonobus github-notifier open-road-trucker road-ready;
+          inherit linda postroom station sonobus github-notifier open-road-trucker road-ready sona-linux-installer;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -261,6 +268,11 @@
         in
         {
           sona-iso = self.nixosConfigurations.sona-iso.config.system.build.isoImage;
+          # What the Sona Linux Installer for Windows takes from the live
+          # disc besides its store: the kernel, the initrd that finds the
+          # store on the SONAWIN partition, the boot loader and boot.json
+          # (sona-from-windows.nix in the installer's repository).
+          sona-from-windows-files = self.nixosConfigurations.sona-iso.config.system.build.sonaFromWindows;
           sona-kids-iso = self.nixosConfigurations.sona-kids-iso.config.system.build.isoImage;
           # A whole installed Sona system. The daily version refresh on
           # GitHub builds this before it lets new versions of Linda or
