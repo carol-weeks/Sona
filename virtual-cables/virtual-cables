@@ -15,9 +15,14 @@ Usage:
   virtual-cables run <id>     (used by systemd) run a cable
   virtual-cables listen <id>  (used by systemd) run a cable's listen link
   virtual-cables feed <cable>-<feed>  (used by systemd) feed a device into a cable
+
+Inside, a cable has a mixer: "<name> Input" goes into it, input devices
+that feed the cable go straight into it, and it plays out on "<name>
+Output". Listen hears the mixer, or only the Input when "hear
+microphones when listening" is off.
 """
 
-__version__ = "1.1"
+__version__ = "1.2"
 
 import json
 import os
@@ -112,17 +117,67 @@ def unknown(what):
     sys.exit(EXIT_UNKNOWN)
 
 
+def hears_inputs(c):
+    """Whether listening to this cable also plays the microphones and
+    other input devices that feed it. Cables made before this choice
+    existed hear everything, as they always did."""
+    return c.get("listen_inputs", True) is not False
+
+
+def cable_output(c):
+    """The node name of a cable's Output, the microphone programs record from."""
+    return c["node"] + "_output"
+
+
+def source_cable(cables, f):
+    """The cable a feed comes from, when it comes from another cable's
+    Output, or None."""
+    for c in cables:
+        if f.get("cable") == c["id"] or f["source"] == cable_output(c):
+            return c
+    return None
+
+
 def run_cable(cid):
+    """A cable is two links. Programs play into "<name> Input"; the first
+    link carries that into the cable's mixer. Microphones and other input
+    devices that feed the cable go straight into the mixer. The second
+    link carries the mixer to "<name> Output". So Listen can play only
+    what programs play (it listens to the Input), or everything (it
+    listens to the mixer), and Output always has everything."""
     c = find_cable(load_cables(), cid)
     if not c:
         unknown(f"no cable with id {cid}")
     base, name = c["node"], c["name"]
-    cap = (f"node.name={base}_input node.description={spa_str(name + ' Input')} "
-           f"media.class=Audio/Sink audio.position=[FL,FR] priority.session=100")
+    mix = (f"node.name={base}_mix node.description={spa_str(name + ' mixer, used by Virtual Cables')} "
+           f"media.class=Audio/Sink audio.position=[FL,FR] priority.session=1")
     play = (f"node.name={base}_output node.description={spa_str(name + ' Output')} "
             f"media.class=Audio/Source audio.position=[FL,FR] priority.session=100")
-    os.execvp("pw-loopback", ["pw-loopback", "-n", base,
-                              "--capture-props", cap, "--playback-props", play])
+    cap = (f"node.name={base}_input node.description={spa_str(name + ' Input')} "
+           f"media.class=Audio/Sink audio.position=[FL,FR] priority.session=100")
+    # Never to the default output: what is played into a cable must not
+    # come out of the headset while the mixer is not there yet.
+    link = (f"node.name={base}_input_link node.description={spa_str(name + ' Input')} "
+            f"target.object={base}_mix node.dont-fallback=true audio.position=[FL,FR]")
+    procs = [subprocess.Popen(["pw-loopback", "-n", base + "_mix",
+                               "--capture-props", mix, "--playback-props", play])]
+    procs.append(subprocess.Popen(["pw-loopback", "-n", base,
+                                   "--capture-props", cap, "--playback-props", link]))
+    # When one link ends, end the other too, so systemd starts the cable
+    # again whole.
+    try:
+        pid, status = os.wait()
+    except KeyboardInterrupt:
+        pid, status = 0, 0
+    for p in procs:
+        if p.pid != pid and p.poll() is None:
+            p.terminate()
+    for p in procs:
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    sys.exit(os.waitstatus_to_exitcode(status) or 1 if pid else 0)
 
 
 def run_listen(cid):
@@ -130,9 +185,12 @@ def run_listen(cid):
     if not c:
         unknown(f"no cable with id {cid}")
     base, name = c["node"], c["name"]
+    # The Input has only what programs play; the mixer has the input
+    # devices too.
+    tap = f"{base}_mix" if hears_inputs(c) else f"{base}_input"
     cap = (f"node.name={base}_listen_in node.description={spa_str('Listen to ' + name)} "
-           f"stream.capture.sink=true target.object={base}_input node.passive=true "
-           f"audio.position=[FL,FR]")
+           f"stream.capture.sink=true target.object={tap} node.passive=true "
+           f"node.dont-fallback=true audio.position=[FL,FR]")
     play = (f"node.name={base}_listen_out node.description={spa_str('Listen to ' + name)} "
             f"audio.position=[FL,FR]")
     os.execvp("pw-loopback", ["pw-loopback", "-n", base + "_listen",
@@ -146,16 +204,28 @@ def find_feed(c, fid):
     return None
 
 
+def feeds_mixer(cables, f):
+    """Whether a feed goes straight into the cable's mixer, past its Input.
+    Microphones and other input devices do, so that Listen can leave them
+    out. Sound that programs play does not: "Everything playing on" an
+    output, and another cable."""
+    return not f.get("monitor") and source_cable(cables, f) is None
+
+
 def run_feed(inst):
-    """Feed an input device (or everything playing on an output) into a cable."""
+    """Feed an input device, everything playing on an output, or another
+    cable into a cable."""
     cid, _, fid = inst.partition("-")
-    c = find_cable(load_cables(), cid)
+    cables = load_cables()
+    c = find_cable(cables, cid)
     f = find_feed(c, fid) if c else None
     if not f:
         unknown(f"no feed {inst}")
     base = c["node"]
     tag = f"vcfeed_{cid}_{fid}"
-    desc = spa_str(f"{f['desc']} into {c['name']}")
+    src = source_cable(cables, f)
+    what = f"{src['name']} Output" if src else f["desc"]
+    desc = spa_str(f"{what} into {c['name']}")
     if f.get("monitor"):
         # capture what an output device is playing
         target = f["source"][:-len(".monitor")] if f["source"].endswith(".monitor") else f["source"]
@@ -164,11 +234,31 @@ def run_feed(inst):
     else:
         cap = (f"node.name={tag}_in node.description={desc} "
                f"target.object={f['source']} node.dont-fallback=true audio.position=[FL,FR]")
+    into = f"{base}_mix" if feeds_mixer(cables, f) else f"{base}_input"
     # never fall back to the default output: a mic must not leak into the headset
-    play = (f"node.name={tag}_out node.description={desc} target.object={base}_input "
+    play = (f"node.name={tag}_out node.description={desc} target.object={into} "
             f"node.dont-fallback=true audio.position=[FL,FR]")
     os.execvp("pw-loopback", ["pw-loopback", "-n", tag,
                               "--capture-props", cap, "--playback-props", play])
+
+
+def cable_feeds_reach(cables, start, goal):
+    """Whether sound in cable start gets to cable goal, through cables
+    feeding cables. Used to refuse a loop, which would howl."""
+    seen, todo = set(), [start]
+    while todo:
+        cid = todo.pop()
+        if cid == goal:
+            return True
+        if cid in seen:
+            continue
+        seen.add(cid)
+        for c in cables:
+            for f in c.get("feeds", []):
+                src = source_cable(cables, f)
+                if src and src["id"] == cid:
+                    todo.append(c["id"])
+    return False
 
 
 # ---------- systemd helpers ----------
@@ -235,15 +325,20 @@ In the Apps list:
   the next time it starts.
 
 In the Devices list:
-  Every microphone and input device, plus "Everything playing on"
-  each output device. Each line says which cables it feeds.
+  Every microphone and input device, then "Everything playing on"
+  each output device, then the Output of every cable. Each line says
+  which cables it feeds.
   Enter or M: a menu of cables. Check a cable to feed this device
   into it, uncheck it to stop. A device can feed several cables,
   and several devices can feed one cable (they are mixed).
   Feeds come back after you log in again. If a cable is turned off,
   its feeds stop and start again when it is turned back on.
+  A cable can feed another cable: choose its Output line. A cable
+  cannot feed itself, and two cables cannot feed each other round
+  in a loop.
   Careful: feeding your microphone into a cable that is listening
-  means you hear yourself.
+  means you hear yourself, unless you press H on that cable (see
+  below).
 
 Volume:
   Every line in the Apps and Devices lists ends with its volume.
@@ -261,6 +356,11 @@ In the cable list:
   Up and Down arrows, Home, End: move between cables.
   Enter: turn the cable on or off.
   L: turn listening on or off (hear the cable on your default output).
+  H: hear microphones when listening, on or off. Off means Listen
+    plays only what programs play into the cable, and the sound of
+    other cables and of "Everything playing on" a device. Microphones
+    and other input devices still go into the cable, so the programs
+    recording from it get them; you just do not hear them.
   F2: rename the cable.
   Control+N: add a cable. This works anywhere in the window.
   Delete: delete the cable.
@@ -334,6 +434,7 @@ def run_gui():
                 ("_Listen On or Off", self.toggle_listen, "l", None),
                 ("Re_name", self.rename_cable, "F2", None),
                 ("_Delete", self.delete_cable, "Delete", None),
+                ("_Hear Microphones When Listening, On or Off", self.toggle_hear_inputs, "h", None),
                 (None, None, None, None),
                 ("_Move Selected App", self.move_app_menu, "m", None),
                 ("_Feed Selected Device", self.device_menu, "m", None),
@@ -464,6 +565,8 @@ def run_gui():
         def row_text(self, c):
             on = "on" if is_active(unit(c["id"])) else "off"
             listen = "listening" if is_active(unit(c["id"], True)) else "not listening"
+            if not hears_inputs(c):
+                listen += " to programs only"
             return f"{c['name']}, {on}, {listen}"
 
         def set_row(self, row, label, text):
@@ -672,6 +775,27 @@ def run_gui():
             self.say(msg)
             self.update_row(cid)
 
+        def toggle_hear_inputs(self):
+            cid = self.need_selection()
+            if not cid:
+                return
+            cables = load_cables()
+            c = find_cable(cables, cid)
+            c["listen_inputs"] = not hears_inputs(c)
+            self.save(cables)
+            if is_active(unit(cid, True)):
+                # Only the listen link starts again; the cable itself, and
+                # what programs play into it, are not touched.
+                restart(unit(cid, True))
+            if c["listen_inputs"]:
+                msg = (f"Listening to {c['name']} now plays microphones "
+                       "and other input devices too.")
+            else:
+                msg = (f"Listening to {c['name']} now plays only what programs "
+                       "play. Microphones still go into the cable.")
+            self.say(msg)
+            self.update_row(cid)
+
         def rename_cable(self):
             cid = self.need_selection()
             if not cid:
@@ -712,7 +836,15 @@ def run_gui():
             for f in c.get("feeds", []):
                 turn_off(feed_unit(cid, f["id"]))
             turn_off(unit(cid))
-            self.save([x for x in cables if x["id"] != cid])
+            rest = [x for x in cables if x["id"] != cid]
+            for other in rest:
+                gone = [f for f in other.get("feeds", [])
+                        if source_cable([c], f)]
+                for f in gone:
+                    turn_off(feed_unit(other["id"], f["id"]))
+                if gone:
+                    other["feeds"] = [f for f in other["feeds"] if f not in gone]
+            self.save(rest)
             self.say(f"Deleted {c['name']}.")
             self.refresh(focus_id="", focus_index=index, take_focus=True)
 
@@ -746,7 +878,7 @@ def run_gui():
             if not self.selected_id():
                 return
             menu = Gtk.Menu()
-            for label, cb, key, accel in self.actions[:5]:
+            for label, cb, key, accel in self.actions[:6]:
                 mi = Gtk.MenuItem.new_with_mnemonic(label)
                 mi.connect("activate", lambda w, f=cb: GLib.idle_add(self.run_action, f))
                 menu.append(mi)
@@ -781,7 +913,9 @@ def run_gui():
                          if s.get("monitor_source") in (None, "", "n/a")
                          and not s["name"].endswith(".monitor")]
             out = [{"index": d["index"], "name": d["name"],
-                    "desc": d.get("description") or d["name"]} for d in items]
+                    "desc": d.get("description") or d["name"]} for d in items
+                   if not (d["name"].startswith("virtual_cable")
+                           and d["name"].endswith("_mix"))]
             # cables first, then hardware
             out.sort(key=lambda d: (not d["name"].startswith("virtual_cable"), d["desc"]))
             return out
@@ -913,12 +1047,22 @@ def run_gui():
         # ---------- devices (feeds) ----------
         def input_devices(self):
             out = []
+            outputs = {cable_output(c): c for c in load_cables()}
             for s in self.pactl_json("sources"):
                 name = s["name"]
-                if name.startswith("virtual_cable"):
-                    continue  # the cables themselves
                 desc = s.get("description") or name
                 monitor = name.endswith(".monitor")
+                cable = outputs.get(name)
+                if cable:
+                    # Another cable, to feed into this one.
+                    out.append({"source": name, "desc": f"{cable['name']} Output, a cable",
+                                "monitor": False, "cable": cable["id"],
+                                "vol": vol_of(s), "mute": bool(s.get("mute")),
+                                "vcmd": "source", "vid": name,
+                                "label": f"{cable['name']} Output"})
+                    continue
+                if name.startswith("virtual_cable"):
+                    continue  # the cables' insides: their Inputs and mixers
                 if monitor:
                     label = "Everything playing on " + (
                         desc[len("Monitor of "):] if desc.startswith("Monitor of ") else desc)
@@ -927,7 +1071,8 @@ def run_gui():
                 out.append({"source": name, "desc": label, "monitor": monitor,
                             "vol": vol_of(s), "mute": bool(s.get("mute")),
                             "vcmd": "source", "vid": name, "label": label})
-            out.sort(key=lambda d: (d["monitor"], d["desc"]))
+            # input devices, then everything playing on an output, then cables
+            out.sort(key=lambda d: ("cable" in d, d["monitor"], d["desc"]))
             return out
 
         def feeds_for(self, source, cables=None):
@@ -1036,24 +1181,39 @@ def run_gui():
                 self.save(cables)
                 self.say(f"{d['desc']} no longer feeds {c['name']}.")
             else:
+                src = find_cable(cables, d.get("cable", ""))
+                if src and cable_feeds_reach(cables, cid, src["id"]):
+                    if src["id"] == cid:
+                        self.say(f"{c['name']} cannot feed itself.")
+                    else:
+                        self.say(f"{src['name']} cannot feed {c['name']}: "
+                                 f"{c['name']} already feeds {src['name']}, "
+                                 "and the sound would go round and round.")
+                    return
                 n = 1
                 ids = {f["id"] for f in feeds}
                 while f"f{n}" in ids:
                     n += 1
                 fid = f"f{n}"
-                feeds.append({"id": fid, "source": d["source"],
-                              "desc": d["desc"], "monitor": d["monitor"]})
+                feed = {"id": fid, "source": d["source"],
+                        "desc": d["desc"], "monitor": d["monitor"]}
+                if src:
+                    feed["cable"] = src["id"]
+                feeds.append(feed)
                 self.save(cables)
-                if not is_active(unit(cid)):
-                    turn_on(unit(cid))
-                    self.update_row(cid)
+                for on in (cid, src["id"] if src else None):
+                    if on and not is_active(unit(on)):
+                        turn_on(unit(on))
+                        self.update_row(on)
                 ok, err = turn_on(feed_unit(cid, fid))
                 if not ok:
                     self.error(f"Could not connect {d['desc']}: {err}")
                     return
                 warn = ""
-                if not d["monitor"] and is_active(unit(cid, True)):
-                    warn = " Listening is on, so you will hear it."
+                if (not d["monitor"] and not src and is_active(unit(cid, True))
+                        and hears_inputs(c)):
+                    warn = (" Listening is on, so you will hear it. "
+                            "Press H on the cable to hear only programs.")
                 self.say(f"{d['desc']} now feeds {c['name']}.{warn}")
             self.poll_devices()
 
@@ -1261,6 +1421,8 @@ def run_gui():
                 self.toggle_cable()
             elif key in ("l", "L"):
                 self.toggle_listen()
+            elif key in ("h", "H"):
+                self.toggle_hear_inputs()
             elif key == "F2":
                 self.rename_cable()
             elif key in ("Delete", "KP_Delete"):

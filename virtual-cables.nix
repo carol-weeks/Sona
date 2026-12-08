@@ -21,7 +21,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "virtual-cables";
-  version = "2026.11.15";
+  version = "2026.12.07";
 
   # The app's files, from the folder next to this file.
   src = ./virtual-cables;
