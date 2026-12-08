@@ -10,6 +10,17 @@ says.
 December 7, 2026
 ----------------
 
+- New, to install if you want it: SonoBus, for playing music and
+  talking together over the internet with very little delay, in a
+  window made for screen readers. Add it with Sona Manager, Popular
+  Software, Music and video, SonoBus (or "sona add sona-sonobus"). Save
+  your groups, join one with Enter, and hear who is there. Each person
+  has a line with their volume (Left and Right arrows), mute
+  (Control+M) and delay. Your microphone, hearing yourself, recording
+  (Control+R) and the chat are in the same window, and new messages
+  and people coming and going are spoken. F1 lists every key. Nothing
+  changes for anyone who does not install it.
+
 - Sona can now be installed from Windows, with no USB stick: next to
   Windows, or in place of it. The new Sona Linux Installer is a Windows
   program (github.com/chasecichorz/sona-linux-installer) that works with

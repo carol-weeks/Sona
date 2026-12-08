@@ -32,6 +32,11 @@
     station.url = "github:chasecichorz/station";
     station.flake = false;
 
+    # SonoBus, for playing music and talking together over the internet,
+    # from Sona's copy with a control socket (sonobus.nix). Optional.
+    sonobus.url = "github:chasecichorz/sonobus";
+    sonobus.flake = false;
+
     # GitHub Notifier: tells people who use GitHub what happens in their
     # repositories, from its own GitHub. Its package.nix says how it is built.
     github-notifier.url = "github:chasecichorz/github-notifier";
@@ -54,7 +59,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, github-notifier, open-road-trucker, road-ready, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-road-trucker, road-ready, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -65,7 +70,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station github-notifier open-road-trucker road-ready home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-road-trucker road-ready home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -87,7 +92,7 @@
       };
       # What Sona's files are handed besides the usual: where Linda and
       # Sona's own programs come from.
-      sonaArgs = { inherit linda postroom station github-notifier open-road-trucker road-ready; };
+      sonaArgs = { inherit linda postroom station sonobus github-notifier open-road-trucker road-ready; };
       # The files a Sona computer is made of. (The test in a virtual machine
       # further down is made of the same ones.)
       sonaModules = { name ? "sona", dir, users ? [ ], modules ? [ ], homeModules ? { } }:
@@ -186,7 +191,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station github-notifier open-road-trucker road-ready;
+          inherit linda postroom station sonobus github-notifier open-road-trucker road-ready;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -222,7 +227,7 @@
       nixosConfigurations.sona-kids-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station github-notifier open-road-trucker road-ready;
+          inherit linda postroom station sonobus github-notifier open-road-trucker road-ready;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -525,6 +530,7 @@
           xp-theme = pkgs.callPackage ./xp-theme.nix { };
           postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
           station = pkgs.sona-station;
+          sonobus = pkgs.sona-sonobus;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
           audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
