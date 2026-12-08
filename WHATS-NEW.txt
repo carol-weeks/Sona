@@ -10,6 +10,19 @@ says.
 December 7, 2026
 ----------------
 
+- Sona Manager: "Get help from the developer" and "Stop getting help"
+  are taken out, with the Control+H key. To get help from a person,
+  press Control+Alt+H as before and choose Sona Assist, or a sighted
+  helper. If help from the developer was still switched on, it is
+  switched off at your next log in, and the key that was given out
+  stops working.
+
+- Sona Manager: the "Stable or testing version" button in Updates is
+  taken out. The testing version had fallen far behind, so a computer on
+  it got no updates. Every Sona computer now gets the same version; the
+  next update moves a computer that was on testing back to it. Your own
+  settings and files are not touched.
+
 - Sona Media Center: a Show Queue, for running a radio show. It is in
   the list of categories, after Music Library (it has no Alt key: every
   letter is taken), and in a new Show Queue menu (F10, then Right). Build
