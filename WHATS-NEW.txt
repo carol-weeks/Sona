@@ -10,6 +10,16 @@ says.
 December 8, 2026
 ----------------
 
+- Sona has its own server now, sonalinux.com. Getting help (Sona Assist
+  and Linda Remote), the ready-built parts that make updates quicker,
+  and the install disc all come from there. Until now they came from
+  paralleledition.xyz, a server Kevin lent to Sona; thank you, Kevin.
+  Nothing to do: the next time you ask for help, Sona sets Linda up for
+  the new server by itself, and Linda doesn't ask about its certificate.
+  A computer that has not updated yet keeps using the old server, which
+  stays on. Helpers: Sona computers meet you on sonalinux.com, port
+  6837, from now on.
+
 - Google Drive can now be quick. Until now it signed in with a key that
   rclone shares with everybody, which Google slows down, so folders
   could look empty for up to a minute, and Google means to close that

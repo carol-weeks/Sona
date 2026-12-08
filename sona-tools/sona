@@ -5198,15 +5198,17 @@ def flatpak_remove(app_id, log):
 # ---------- getting help with Linda Remote ----------
 
 LINDA_INI = os.path.expanduser("~/.config/linda/nvda.ini")
-HELP_SERVER = "paralleledition.xyz"
+HELP_SERVER = "sonalinux.com"
 # The help server's certificate (its SHA-256), trusted in advance, so that
 # Linda asks no question about it at the moment someone needs help.
-HELP_CERT = "cadcf428488da20bad30e86f0aac46a94a3733b9cf8677b301e94e2e58cab5ae"
-# Where Sona's help relay used to be. Computers set up before the move
-# still have it in Linda's settings; it counts as Sona's own, so that a
+HELP_CERT = "c15db20d4f88d6e741d166c5aefab2931036b1738a900937dc4f3560df766369"
+# Where Sona's help relay used to be (95alive.net until December 8, 2026,
+# then paralleledition.xyz, Kevin's server, until Sona moved to its own
+# server). Computers set up before a move still have one of them in
+# Linda's settings; it counts as Sona's own, so that a
 # help connection left on there is still switched off, and Get Help moves
 # it to HELP_SERVER without calling it "a server of your own".
-FORMER_HELP_SERVERS = ("95alive.net",)
+FORMER_HELP_SERVERS = ("paralleledition.xyz", "95alive.net")
 HELP_HOSTS = r"(?:" + "|".join(re.escape(h) for h in (HELP_SERVER, *FORMER_HELP_SERVERS)) + r")"
 
 
