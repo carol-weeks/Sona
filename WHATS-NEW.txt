@@ -10,6 +10,17 @@ says.
 December 8, 2026
 ----------------
 
+- The install disc carries more drivers and picks the right one by
+  itself when it starts. Nothing to choose, and the USB stick's boot
+  menu is the same as before. New: NVIDIA's 580 driver, for GTX 750, GTX
+  900 and GTX 1000 graphics cards. These cards used to start on the free
+  driver, which is slow, and got NVIDIA's driver only later, over the
+  internet, through Sona Manager. Now they run on NVIDIA's driver from
+  the first start, and the installed computer keeps it, with nothing to
+  download. Newer NVIDIA cards get NVIDIA's current driver as before,
+  and every other computer starts exactly as before. Nothing changes on
+  a computer that already runs Sona.
+
 - Getting help through Linda Remote now goes through Sona's help server
   at paralleledition.xyz. The old server is no longer used. Nothing to
   do: the next time you ask for help, Sona sets Linda up for the new

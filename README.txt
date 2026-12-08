@@ -315,16 +315,22 @@ Security. F12 picks the USB stick to start from.
 The installer finds your hardware by itself: disks, Wi-Fi, sound,
 graphics and so on.
 - AMD and Intel graphics work as they are.
-- NVIDIA graphics from the GTX 16 series, RTX and newer get NVIDIA's own
-  driver. On a laptop that also has Intel or AMD graphics, the installer
-  sets up PRIME offload: the built-in graphics run the desktop, which
-  saves battery, and a program started with nvidia-offload (for example
-  "nvidia-offload steam") runs on the NVIDIA card.
-- GTX 900 and GTX 1000 cards start on the free driver. They need an
-  older NVIDIA driver that is not on the USB stick: Sona Manager's
-  Hardware category sets it up after installing, when the internet is
-  connected. NVIDIA cards older than the GTX 900 series stay on the free
-  driver.
+- NVIDIA graphics get NVIDIA's own driver, already on the USB stick, both
+  while Sona runs from the stick and on the installed computer. The stick
+  carries two NVIDIA drivers and picks the right one by itself when it
+  starts; there is nothing to choose. GTX 16, RTX and newer cards get
+  NVIDIA's current driver. GTX 750, GTX 900 and GTX 1000 cards get
+  NVIDIA's 580 driver, the last one made for them. On a laptop that also
+  has Intel or AMD graphics, the installer sets up PRIME offload: the
+  built-in graphics run the desktop, which saves battery, and a program
+  started with nvidia-offload (for example "nvidia-offload steam") runs
+  on the NVIDIA card.
+- NVIDIA cards older than the GTX 750 and GTX 900 series stay on the free
+  nouveau driver. Their last NVIDIA driver no longer works with Sona's
+  Linux kernel.
+- If NVIDIA's driver didn't load from the stick, the computer starts on
+  the free driver, and Sona Manager's Hardware category sets NVIDIA's
+  driver up after installing, when the internet is connected.
 - In a virtual machine (VMware, VirtualBox, QEMU/KVM or Hyper-V), Sona gets
   that machine's guest tools: shared clipboard and screen resizing.
 The installer writes what it found into configuration.nix, under headings
@@ -1283,6 +1289,16 @@ configuration.nix:
     services.xserver.videoDrivers = [ "nvidia" ];
     hardware.nvidia.open = true;
     hardware.nvidia.modesetting.enable = true;
+
+For a GTX 750, GTX 900 or GTX 1000 card, NVIDIA's 580 driver with its
+closed modules instead:
+
+    services.xserver.videoDrivers = [ "nvidia" ];
+    hardware.nvidia.open = false;
+    hardware.nvidia.modesetting.enable = true;
+    hardware.nvidia.package = config.boot.kernelPackages.nvidiaPackages.legacy_580;
+
+(Sona Manager's Hardware category does either for you.)
 
 
 Trying a program without installing it
