@@ -96,9 +96,10 @@ Alt and a category's underlined letter goes straight to it:
   Alt+Z SiriusXM, Alt+K Bandcamp.
   (Spotify is Alt+Q, SiriusXM Alt+Z and Bandcamp Alt+K because every
   letter of their names is taken.)
-  Apple Music, Convert Music and TeamTalk Bot have no Alt key, as every
-  letter is taken: choose them in the list of categories, or with
-  Control+Page Down.
+  Show Queue, Apple Music, Convert Music and TeamTalk Bot have no Alt
+  key, as every letter is taken: choose them in the list of categories,
+  or with Control+Page Down. (The Show Queue menu can be reached with F10
+  and the Right arrow; it has Go to the Show Queue.)
 F10: the menus.
 Control+O: play an address: a radio station's stream, or a YouTube,
 SoundCloud or other page whose sound can be played. Keep it in
@@ -180,6 +181,52 @@ Music Library:
   of its album. Play plays everything in what is selected; Shuffle all
   songs plays everything in a random order. Backspace goes back.
   Type in Search music and press Enter to find songs.
+  Control+E adds the selected song, album or artist to the Show Queue.
+  The Menu key, Shift+F10 or a right click lists what can be done.
+
+Crossfade (in the Media menu and the Show Queue menu):
+  Off, or 2, 4, 6, 8 or 10 seconds. When it is on, each song fades into
+  the next, as on the radio: near the end of a song the next one starts
+  silently and comes up while the first goes down. It works for songs
+  played one after another from the Music Library, Play a File and the
+  Show Queue. Books, podcasts, films, CDs and the radio never overlap.
+  A very short song (a jingle) gets a shorter fade: at most a third of
+  its length. With Crossfade on, Control+N and Control+B fade quickly
+  (one second) into the next or previous song instead of cutting.
+  Pausing during a fade ends the fade at once and pauses the new song;
+  Control+S stops both. The new song counts as playing from the start
+  of its fade: Control+I, the music keys and what other programs are
+  told about it (MPRIS) are about the new song from then.
+
+Show Queue (run a radio show):
+  The running order of a show, made ahead of time. Each line says the
+  song, the artist, the length, and whether it is playing now, next,
+  played or not played yet. The frame's title says how many songs and
+  how long they last.
+  Enter plays from the selected song, one after another to the end of
+  the list, with Crossfade if it is on.
+  Insert, or Add files, adds sound files; Add folder adds every sound
+  file in a folder; Add from Music Library (Control+E, from anywhere)
+  adds what is selected in the Music Library.
+  Alt+Up and Alt+Down move a song. Delete removes it (if it is playing,
+  it plays to its end).
+  Control+Shift+N (Play next) moves the selected song to play right
+  after the one playing. Add Files to Play Next, in the menus, adds
+  new files there.
+  Changes made while the show plays take effect at once: what plays
+  next always follows the list as it is.
+  Control+Shift+S saves the list as an M3U8 playlist (other programs
+  read it too), in the Shows folder in your Music folder at first.
+  Control+Shift+L loads one (M3U8 or M3U). The list is also kept by
+  itself, so it is there when Sona Media Center opens again.
+  Every song that starts playing from the Show Queue is written in the
+  play log, one plain text file a day in Shows, Play logs, in your
+  Music folder: the time, title, artist, album, length and file. Open
+  today's play log shows it. Mark All as Not Played (in the menus)
+  starts a new show with the same list.
+  The Menu key, Shift+F10, a right click or a finger held on a song
+  lists everything; so does the Show Queue menu, and the buttons below
+  the list.
 
 Audiobooks:
   Put each book in its own folder inside the Audiobooks folder in your
@@ -852,9 +899,10 @@ def number(text):
     return int(m.group(1)) if m else 0
 
 
-def read_tags(path):
-    """A file's artist, album, title, track and disc numbers and length.
-    Missing tags are filled in from the folder and file names."""
+def file_tags(path):
+    """The tags a file really has (artist, album, title, track and disc
+    numbers, length), with nothing guessed: {} when it has none, or can't
+    be read."""
     info = {}
     try:
         import mutagen
@@ -875,6 +923,13 @@ def read_tags(path):
                     "length": int(getattr(f.info, "length", 0) or 0)}
     except Exception:  # noqa: BLE001  (an unreadable file still gets listed)
         info = {}
+    return info
+
+
+def read_tags(path):
+    """A file's artist, album, title, track and disc numbers and length.
+    Missing tags are filled in from the folder and file names."""
+    info = file_tags(path)
     folder = os.path.basename(os.path.dirname(path))
     parent = os.path.basename(os.path.dirname(os.path.dirname(path)))
     stem = os.path.splitext(os.path.basename(path))[0]
@@ -2906,6 +2961,207 @@ def exit_code(proc, status):
     return proc.returncode
 
 
+# ---------- crossfade, the show queue and its play log ----------
+
+# The lengths Crossfade can be set to, in seconds; 0 is off.
+CROSSFADE_CHOICES = (0, 2, 4, 6, 8, 10)
+# A new mpv takes a moment to start making sound: the next song is started
+# this much before the fade is due.
+CROSSFADE_STARTUP = 0.3
+# Control+N and Control+B with Crossfade on: a quick fade, not a cut, so
+# a song is never chopped off mid-note on the air.
+CROSSFADE_SKIP = 1.0
+# The running order of the show, kept as it is changed, so a show that was
+# being built (or played) is there again after the window was closed.
+SHOW_STATE = os.path.join(CONFIG_DIR, "show.json")
+
+
+def shows_folder():
+    """Where saved running orders (.m3u8) go: Shows in the Music folder."""
+    return os.path.join(user_dir("MUSIC", "~/Music"), "Shows")
+
+
+def play_log_folder():
+    """The play logs, one plain text file a day: Play logs in Shows."""
+    return os.path.join(shows_folder(), "Play logs")
+
+
+def crossfade_length(setting, now_length, next_length=0):
+    """How many seconds two songs overlap: the setting, but never more than
+    a third of either song, so a five second jingle isn't swallowed whole
+    by a ten second fade. 0 when they shouldn't overlap: Crossfade is off,
+    the length of the song playing isn't known, or the overlap would be
+    under a second."""
+    try:
+        setting = float(setting or 0)
+        now_length = float(now_length or 0)
+        next_length = float(next_length or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if setting <= 0 or now_length <= 0:
+        return 0.0
+    fade = min(setting, now_length / 3)
+    if next_length > 0:
+        fade = min(fade, next_length / 3)
+    return round(fade, 2) if fade >= 1 else 0.0
+
+
+def crossfade_due(remaining, fade, startup=CROSSFADE_STARTUP):
+    """Whether the next song should start now: remaining is how many
+    seconds the song playing has left. At its very end (or past it) it is
+    left to finish by itself, and the next one starts then."""
+    return fade > 0 and 0.2 < remaining <= fade + startup
+
+
+def fade_levels(progress, volume):
+    """The two players' volumes, progress of the way through a fade (0 to
+    1): the old song's comes down as the new one's goes up. mpv's volume
+    is cubed to get the loudness, so the cube roots of an equal-power
+    curve are used: halfway through each is at about 89 of 100, and
+    together they sound as loud as one song, with no dip in the middle."""
+    p = min(1.0, max(0.0, float(progress)))
+    old = math.cos(p * math.pi / 2) ** (1 / 3) if p < 1 else 0.0
+    new = math.sin(p * math.pi / 2) ** (1 / 3)
+    return round(volume * old, 1), round(volume * new, 1)
+
+
+def show_length(secs):
+    """3:45, or 1:02:03; "" when the length isn't known."""
+    secs = int(secs or 0)
+    if secs <= 0:
+        return ""
+    h, m, s = secs // 3600, secs % 3600 // 60, secs % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def show_entry(path, tags=None, guess=None):
+    """One line of the show queue for a file. tags: what is known of it
+    already (a Music Library song); otherwise its own tags are read. guess:
+    (artist, title, length) from a playlist's #EXTINF line, for a file
+    with no tags."""
+    if tags is None:
+        tags = file_tags(path)
+    g_artist, g_title, g_length = guess or ("", "", 0)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    stem = re.sub(r"^\d+[\s.\-_]+", "", stem) or stem     # "01 Song" is "Song"
+    return {"path": path,
+            "title": tags.get("title") or g_title or stem,
+            "artist": tags.get("track_artist") or tags.get("artist") or g_artist or "",
+            "album": tags.get("album") or "",
+            "length": int(tags.get("length") or g_length or 0),
+            "played": False}
+
+
+def show_line(entry, state):
+    """What a line of the show queue says: title, artist, length, and
+    state ("playing now", "next", "played" or "not played yet")."""
+    bits = [entry.get("title") or os.path.basename(entry.get("path", ""))]
+    if entry.get("artist"):
+        bits.append(f"by {entry['artist']}")
+    if show_length(entry.get("length")):
+        bits.append(show_length(entry["length"]))
+    bits.append(state)
+    return ", ".join(bits)
+
+
+def show_play_next(entries, chosen, playing):
+    """Move entries[chosen] to just after entries[playing]: it is the next
+    to play. Gives the new list and where the moved one is now."""
+    entries = list(entries)
+    item = entries.pop(chosen)
+    if chosen < playing:
+        playing -= 1
+    entries.insert(playing + 1, item)
+    return entries, playing + 1
+
+
+def m3u8_write(path, entries):
+    """Save a running order as an M3U8 playlist, which other players (and
+    Station) read: #EXTINF with the length and "artist - title", then the
+    file's full path."""
+    lines = ["#EXTM3U"]
+    for e in entries:
+        name = " - ".join(x for x in (e.get("artist"), e.get("title")) if x)
+        name = re.sub(r"[\r\n]+", " ", name)
+        lines.append(f"#EXTINF:{int(e.get('length') or 0) or -1},{name}")
+        lines.append(e["path"])
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.new"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def m3u8_read(path, tags=file_tags):
+    """A playlist's files, as show queue lines. Gives (entries, missing,
+    skipped): missing are files named in it that aren't on this computer
+    (a drive not plugged in), skipped are web addresses, which the show
+    queue doesn't play. Paths may be full, relative to the playlist's
+    folder, or file:// addresses."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1")    # an old .m3u
+    base = os.path.dirname(os.path.abspath(path))
+    entries, missing, skipped, guess = [], [], [], None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            m = re.match(r"#EXTINF:\s*(-?\d+(?:\.\d+)?)[^,]*,(.*)", line)
+            if m:
+                artist, _, title = m.group(2).strip().rpartition(" - ")
+                guess = (artist.strip(), title.strip(), max(0, int(float(m.group(1)))))
+            continue
+        if line.lower().startswith("file://"):
+            where = urllib.parse.unquote(urllib.parse.urlparse(line).path)
+        elif re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", line):
+            skipped.append(line)
+            guess = None
+            continue
+        else:
+            where = os.path.join(base, os.path.expanduser(line))
+        where = os.path.normpath(where)
+        if os.path.isfile(where):
+            entries.append(show_entry(where, tags(where), guess))
+        else:
+            missing.append(where)
+        guess = None
+    return entries, missing, skipped
+
+
+def play_log_add(entry, when=None, folder=None):
+    """Write a song that started playing in a show into the day's play log,
+    one line each (radio stations keep these for their music licences).
+    The columns are separated by tabs, so the file opens as a table in a
+    spreadsheet too. Gives the log file's path."""
+    when = time.localtime(when if when is not None else time.time())
+    folder = folder or play_log_folder()
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, time.strftime("%Y-%m-%d", when) + ".txt")
+    new = not os.path.exists(path)
+
+    def clean(text):
+        return re.sub(r"[\t\r\n]+", " ", str(text or "")).strip()
+    with open(path, "a", encoding="utf-8") as f:
+        if new:
+            day = time.strftime("%A, %B %d, %Y", when).replace(" 0", " ")
+            f.write(f"Sona Media Center play log for {day}\n"
+                    "Time\tTitle\tArtist\tAlbum\tLength\tFile\n")
+        f.write("\t".join([time.strftime("%H:%M:%S", when), clean(entry.get("title")),
+                           clean(entry.get("artist")), clean(entry.get("album")),
+                           show_length(entry.get("length")), clean(entry.get("path"))])
+                + "\n")
+    return path
+
+
 # ---------- mpv: iHeartRadio, TuneIn and podcasts ----------
 
 class Mpv:
@@ -2924,6 +3180,10 @@ class Mpv:
         self.url = url
         self.started = time.monotonic()
         self.position = float(start or 0)
+        self.position_at = None   # when mpv last said where it was (crossfade)
+        # A volume to set as soon as the control socket is there: a fade
+        # can end before a slow mpv has connected.
+        self.want_volume = None
         self.duration = 0.0
         self.rate = float(speed)
         self.size = 0.0           # the file's length in bytes, and how far
@@ -2981,6 +3241,8 @@ class Mpv:
         self.send("observe_property", 5, "speed")
         self.send("observe_property", 6, "duration")
         self.send("observe_property", 7, "file-size")
+        if self.want_volume is not None:
+            self.send("set_property", "volume", self.want_volume)
         self.on_event(self, "connected", None)
         # Where it is, asked every two seconds: watching it would send a
         # message many times a second.
@@ -3030,6 +3292,7 @@ class Mpv:
                 self.on_event(self, "track-set", msg.get("error"))
             elif msg.get("request_id") == 7 and isinstance(msg.get("data"), (int, float)):
                 self.position = float(msg["data"])
+                self.position_at = time.monotonic()
             elif msg.get("request_id") == 8 and isinstance(msg.get("data"), (int, float)):
                 self.read = float(msg["data"])
         return True
@@ -3128,6 +3391,12 @@ class Mpv:
     def seek(self, secs):
         self.send("seek", secs, "relative")
         self.position = max(0.0, self.position + secs)
+        self.position_at = None
+
+    def set_volume(self, volume):
+        """Set the volume now, or as soon as mpv can be told."""
+        self.want_volume = volume
+        self.send("set_property", "volume", volume)
 
     def stop(self, now=False):
         """Stop playing. now: the window is closing, so end mpv before
@@ -6865,6 +7134,12 @@ def run_gui():
         return True
 
     class Window(Gtk.Window):
+        # Set again in __init__; here too, for the checks, which make a
+        # Window without it (checks/video-test.py).
+        fade = None              # a crossfade under way
+        track_serial = 0         # counts what started playing, for MPRIS
+        sh_list = None           # the show queue's list, once built
+
         def __init__(self):
             super().__init__(title=NAME)
             self.set_default_size(820, 600)
@@ -6898,7 +7173,23 @@ def run_gui():
             self.yt_wanted = None     # the YouTube list being fetched
             self.yt_jobs = []         # YouTube downloads running
             self.reconnects = {}      # a station connected again: when (reconnect)
+            # Crossfade: while two songs overlap, the old player, the new
+            # one, when it began, how long it lasts and its timer.
+            self.fade = None
+            self.track_serial = 0     # counts what started playing, for MPRIS
+            # The show queue: the running order of a show (see build_show).
+            self.show_serial = 0
+            self.show_log_failed = False
+            self.crossfade_items = []  # the Crossfade choices in the menus
+            self.crossfade_syncing = False
+            state = load_json(SHOW_STATE, {})
+            self.show_file = state.get("file") if isinstance(state.get("file"), str) else None
+            self.show = []
+            for e in state.get("items") or []:
+                if isinstance(e, dict) and isinstance(e.get("path"), str):
+                    self.show.append(self.show_new(dict(e)))
             GLib.timeout_add_seconds(15, self.keep_position)
+            GLib.timeout_add(250, self.crossfade_tick)
             self.page_of = {}
             self.cat_rows = {}
             self.cat_sync = False
@@ -6924,6 +7215,7 @@ def run_gui():
                 ("_Add Selected Station to Favorites", self.favorite_selected, "<Control>d"),
                 (None, None, None),
                 (self.vlc_item, None, None),
+                (self.crossfade_menu("_Crossfade Between Songs"), None, None),
                 (None, None, None),
                 ("_Quit", self.destroy, "<Control>q"),
             ]))
@@ -6961,6 +7253,30 @@ def run_gui():
                 (None, None, None),
                 (self.say_songs_item, None, None),
             ]))
+            # The show queue's menu has no underlined letter: Alt and every
+            # letter already goes to a category or a menu. F10, then Right.
+            menubar.append(self.make_menu("Show Queue", accel, [
+                ("_Go to the Show Queue", lambda: self.go_to_category("show"), None),
+                ("_Play From the Selected Song (Enter)", self.show_play, None),
+                ("Play the Selected Song _Next", self.show_next, "<Control><Shift>n"),
+                (None, None, None),
+                ("Add _Files...", self.show_add_files, None),
+                ("Add a F_older...", self.show_add_folder, None),
+                ("Add Files to Play N_ext...", lambda: self.show_add_files(after=True), None),
+                ("Add the Music _Library's Selection", self.show_add_library, "<Control>e"),
+                (None, None, None),
+                ("Move _Up (Alt+Up)", lambda: self.show_move(-1), None),
+                ("Move _Down (Alt+Down)", lambda: self.show_move(1), None),
+                ("Re_move the Selected Song (Delete)", self.show_remove, None),
+                ("Mark All as Not Pla_yed", self.show_unplayed, None),
+                ("_Clear the Show Queue...", self.show_clear, None),
+                (None, None, None),
+                ("_Save the Show Queue...", self.show_save, "<Control><Shift>s"),
+                ("Lo_ad a Show Queue...", self.show_load, "<Control><Shift>l"),
+                ("Open _Today's Play Log", self.show_open_log, None),
+                (None, None, None),
+                (self.crossfade_menu("C_rossfade Between Songs"), None, None),
+            ]))
             menubar.append(self.make_menu("_Help", accel, [
                 ("_Keyboard Help", self.show_help, "F1"),
                 ("_About Sona Media Center", self.about, None),
@@ -6992,6 +7308,7 @@ def run_gui():
             self.build_youtube()
             self.build_ttbot()
             self.build_library()
+            self.build_show()
             self.build_convert()
             self.build_audiobooks()
             self.build_described()
@@ -8418,6 +8735,7 @@ def run_gui():
                     "described": self.dm_list, "continue": self.cl_list,
                     "videos": self.vid_list, "cd": self.cd_list,
                     "recordings": self.rec_list, "spotify": self.sp_list,
+                    "show": self.sh_list,
                     "siriusxm": getattr(self, "sxm_list", None),
                     "bandcamp": getattr(self, "bc_list", None),
                     "applemusic": getattr(self, "am_list", None),
@@ -8642,6 +8960,8 @@ def run_gui():
             if page == "music":
                 self.library_enter()
                 return
+            if page == "show":
+                return self.show_play()
             if page == "audiobooks":
                 self.book_play()
                 return
@@ -8715,12 +9035,18 @@ def run_gui():
 
             threading.Thread(target=work, daemon=True).start()
 
-        def start_player(self, source, title, playing, start=0, extra=(), vlc=False):
+        def start_player(self, source, title, playing, start=0, extra=(), vlc=False,
+                         fade_in=False):
             """Play source with mpv, or with VLC when vlc is set (audio CDs)
             or chosen in the Media menu. If mpv can't play it at all, VLC
             is tried once. The player already playing, if any, is stopped
-            first; the queue is left as it is."""
+            first; the queue is left as it is. fade_in: a crossfade is
+            starting it (crossfade_start): it starts silent, and the song
+            fading out is left to the fade."""
             self.keep_position()
+            if not fade_in:
+                # A song still fading out stops with what is playing.
+                self.fade_finish(stopping=True)
             old, self.player = self.player, None
             if old is not None:
                 if isinstance(old, Pianobar):
@@ -8743,12 +9069,14 @@ def run_gui():
                 extra = tuple(extra) + self.player_extras()
             on_event = self.video_event if service == "video" else self.on_mpv
             self.player = kind(GLib, source, title, on_event, start=start,
-                               volume=self.prefs.get("volume", 80), extra=extra,
-                               speed=self.rate)
+                               volume=0 if fade_in else self.prefs.get("volume", 80),
+                               extra=extra, speed=self.rate)
+            self.track_serial += 1
             self.player.retry = None if use_vlc or mpv_only else (
                 source, title, playing, start, extra)
             # For carrying on after a lost connection (on_mpv).
             self.player.again = (source, title, playing, extra, vlc)
+            self.show_marks()
 
         def on_mpv(self, player, kind, data):
             if kind == "paused" and player is self.player:
@@ -8767,6 +9095,9 @@ def run_gui():
             if kind == "ended":
                 if player is not self.player:
                     return
+                # The next song of a crossfade couldn't play: the one
+                # fading out stops too, and what follows is as without one.
+                self.fade_finish(stopping=True)
                 # mpv couldn't play it at all (it never learnt a length or a
                 # title, within a few seconds): VLC may.
                 retry = getattr(player, "retry", None)
@@ -8779,6 +9110,14 @@ def run_gui():
                     self.start_player(source, title, playing, start, extra, vlc=True)
                     return
                 service = (self.playing or {}).get("service")
+                if data and (self.playing or {}).get("show_id") is not None \
+                        and self.qpos + 1 < len(self.queue):
+                    # A song of a show that won't play: the show goes on.
+                    self.say(f"{self.playing['name']} couldn't be played. {data} "
+                             "Going on with the next song.")
+                    self.player = None
+                    self.play_queue_at(self.qpos + 1, auto=True)
+                    return
                 if data and self.reconnect(player):
                     return
                 if data and service == "youtube" and not player.duration:
@@ -8797,6 +9136,7 @@ def run_gui():
                 self.now = None
                 self.queue = []
                 self.status.set_text("Nothing is playing.")
+                self.show_marks()
                 return
             if player is not self.player:
                 return
@@ -8830,6 +9170,7 @@ def run_gui():
             self.wanted = None
             self.rate = 1.0
             self.keep_position()
+            self.fade_finish(stopping=True)   # both songs of a crossfade stop
             self.queue = []
             if self.player is None:
                 if not quiet:
@@ -8845,6 +9186,7 @@ def run_gui():
                 self.pandora = None
             player.stop()
             self.status.set_text("Nothing is playing.")
+            self.show_marks()
             if not quiet:
                 self.say(f"Stopped {name}." if name else "Stopped.")
 
@@ -8852,12 +9194,24 @@ def run_gui():
             if self.player is None:
                 self.say("Nothing is playing.")
                 return
+            # Pausing in the middle of a crossfade: the fade is finished
+            # at once (the old song stops, the new one is at full volume),
+            # and the new song pauses. Resuming then has one song to resume.
+            self.fade_finish()
             self.asked = "pause"
             self.player.pause()
 
         def volume(self, step):
             if self.player is None:
                 self.say("Nothing is playing.")
+                return
+            if self.fade is not None:
+                # In a crossfade the players' volumes are the fade's; the
+                # new volume is what the fade goes up to, and is kept.
+                vol = int(max(0, min(130, self.prefs.get("volume", 80) + step)))
+                self.prefs["volume"] = vol
+                save_json(PREFS, self.prefs)
+                self.say(f"Volume {vol}.")
                 return
             if isinstance(self.player, (Mpv, Vlc)):
                 self.asked = "volume"
@@ -9098,6 +9452,10 @@ def run_gui():
             elif self.queue and self.player is not None:
                 if self.qpos + 1 >= len(self.queue):
                     self.say(f"This is the last {self.queue_word()}.")
+                elif self.can_crossfade(self.qpos + 1):
+                    # Crossfade is on: a quick fade into the next song
+                    # rather than a cut, as on the radio.
+                    self.crossfade_start(self.qpos + 1, CROSSFADE_SKIP)
                 else:
                     self.keep_position(done=True)
                     self.play_queue_at(self.qpos + 1)
@@ -9121,6 +9479,8 @@ def run_gui():
             if self.player.position > 5 or self.qpos == 0:
                 self.player.seek(-self.player.position)
                 self.say(f"Start of {self.playing['name']}.")
+            elif self.can_crossfade(self.qpos - 1):
+                self.crossfade_start(self.qpos - 1, CROSSFADE_SKIP)
             else:
                 self.play_queue_at(self.qpos - 1)
 
@@ -10801,22 +11161,37 @@ def run_gui():
             self.queue = list(items)
             self.play_queue_at(index, start)
 
-        def play_queue_at(self, index, start=0):
+        def play_queue_at(self, index, start=0, fade_in=False, auto=False):
+            """fade_in: started by a crossfade (see start_player). auto: it
+            follows the one before by itself, not because a key was
+            pressed: a song is then only said if Say Each New Song is on."""
+            # A song of the show queue whose file has gone (a drive
+            # unplugged) is passed over, so the show goes on.
+            while (self.queue[index]["playing"].get("show_id") is not None
+                   and not os.path.isfile(self.queue[index]["source"])
+                   and index + 1 < len(self.queue)):
+                self.say(f"Couldn't find {self.queue[index]['title']}. Skipped it.")
+                index += 1
             self.qpos = index
             item = self.queue[index]
             queue = self.queue
             self.start_player(item["source"], item["title"], dict(item["playing"]),
-                              start=start, extra=item.get("extra", ()), vlc=item.get("vlc", False))
+                              start=start, extra=item.get("extra", ()), vlc=item.get("vlc", False),
+                              fade_in=fade_in)
             self.queue = queue
             p = self.playing
             where = f", from {how_long(start)}" if start else ""
             count = f", {self.queue_word()} {index + 1} of {len(queue)}" if len(queue) > 1 else ""
-            self.say(f"{p['name']}{where}{count}.")
+            speak = not auto or p.get("service") != "music" or self.say_songs_item.get_active()
+            self.say(f"{p['name']}{where}{count}.", speak=speak)
             self.status.set_text(f"{p.get('about') or ''}{': ' if p.get('about') else ''}{p['name']}")
+            if p.get("show_id") is not None:
+                self.show_started(p["show_id"])
 
         def finished(self, done):
             """The playing file reached its end: the next in the queue, or
             the end."""
+            self.fade_finish(stopping=True)
             self.player = None
             self.now = None
             if done and done.get("service") == "podcast":
@@ -10831,7 +11206,7 @@ def run_gui():
                 self.save_book_place(done, {"file": 0 if last else done["file"] + 1,
                                             "pos": 0, "finished": last})
             if self.queue and self.qpos + 1 < len(self.queue):
-                self.play_queue_at(self.qpos + 1)
+                self.play_queue_at(self.qpos + 1, auto=True)
                 return
             several = len(self.queue) > 1
             self.playing = None
@@ -10839,10 +11214,13 @@ def run_gui():
             self.status.set_text("Nothing is playing.")
             ends = {"audiobook": "The end of the book.", "described": "The end.",
                     "cd": "The end of the CD.", "video": f"Finished {(done or {}).get('name', '')}.",
-                    "music": "That's the end of the list.",
+                    "music": "That's the end of the show queue." if (done or {}).get(
+                        "show_id") is not None else "That's the end of the list.",
                     "youtube": "That's the end of the list."
                     if several else f"Finished {(done or {}).get('name', '')}."}
             self.say(ends.get((done or {}).get("service"), "Finished."))
+            if done and done.get("show_id") is not None:
+                self.show_refresh()
             if done and done.get("service") == "audiobook":
                 self.refresh_books()
             if done and done.get("service") == "described" and not self.dm_trail:
@@ -10888,6 +11266,25 @@ def run_gui():
                 title = f"{title}: {self.now}" if title else str(self.now)
             return title
 
+        def music_metadata(self):
+            """What is playing, for MPRIS: the title, and for a song its
+            artist, album and length when they are known. (Virtual Cables
+            sends these to a radio station's stream.) Each new song or
+            station has a track id of its own, so that programs watching
+            notice a change even to a song of the same name."""
+            p = self.playing or {}
+            meta = {"mpris:trackid": GLib.Variant(
+                        "o", f"{MPRIS_PATH}/Track/{self.track_serial}"),
+                    "xesam:title": GLib.Variant("s", self.music_title())}
+            if p.get("artist"):
+                meta["xesam:artist"] = GLib.Variant("as", [str(p["artist"])])
+            if p.get("album"):
+                meta["xesam:album"] = GLib.Variant("s", str(p["album"]))
+            length = getattr(self.player, "duration", 0) or p.get("length") or 0
+            if length and (self.playing or {}).get("service") not in SERVICES:
+                meta["mpris:length"] = GLib.Variant("x", int(float(length) * 1_000_000))
+            return meta
+
         def music_key_get(self, _bus, _sender, _path, interface, prop):
             if interface == "org.mpris.MediaPlayer2":
                 return {"CanQuit": GLib.Variant("b", True),
@@ -10909,10 +11306,7 @@ def run_gui():
                 "Volume": GLib.Variant("d", float(self.prefs.get("volume", 80)) / 100.0),
                 "Position": GLib.Variant("x", int(float(getattr(self.player, "position", 0)
                                                         or 0) * 1_000_000)),
-                "Metadata": GLib.Variant("a{sv}", {
-                    "mpris:trackid": GLib.Variant("o", MPRIS_PATH + "/Track/now"),
-                    "xesam:title": GLib.Variant("s", self.music_title())}
-                    if playing else {}),
+                "Metadata": GLib.Variant("a{sv}", self.music_metadata() if playing else {}),
                 "CanGoNext": GLib.Variant("b", playing and several),
                 "CanGoPrevious": GLib.Variant("b", playing and (len(self.queue) > 1 or isinstance(
                     self.player, (Librespot, AppleWeb)))),
@@ -10960,7 +11354,7 @@ def run_gui():
         def music_keys_tell(self):
             """Once a second: if what is playing changed, say so on the bus,
             so that the desktop sends the keys to the program that plays."""
-            now = (self.music_status(), self.music_title())
+            now = (self.music_status(), self.music_title(), self.track_serial)
             if now != self.mpris_said and self.mpris_bus is not None:
                 self.mpris_said = now
                 changed = {"PlaybackStatus": GLib.Variant("s", now[0]),
@@ -11429,6 +11823,13 @@ def run_gui():
                                        ("Back up", self.library_back),
                                        ("Look for new music", lambda: self.library_scan(True))])
             self.add_tab(page, "_Music Library", [self.lib_find, self.lib_list] + btns, "music")
+            self.pointer_menu(self.lib_list, lambda: [
+                ("_Open or Play", self.library_enter),
+                ("Play _All of It", self.library_play),
+                ("Add to the _Show Queue", self.show_add_library),
+                ("Add to the Show Queue, to Play _Next",
+                 lambda: self.show_add_library(after=True)),
+                ("_Back Up", self.library_back)])
             page.on_show = lambda: self.library is None and self.library_scan(False)
 
         def library_scan(self, speak):
@@ -11624,13 +12025,715 @@ def run_gui():
                 return
             items = [{"source": s_["path"], "title": s_["title"],
                       "playing": {"service": "music", "name": s_["title"],
-                                  "about": f"{s_['track_artist']}, {s_['album']}"}}
+                                  "about": f"{s_['track_artist']}, {s_['album']}",
+                                  "artist": s_["track_artist"], "album": s_["album"],
+                                  "length": s_.get("length") or 0}}
                      for s_ in songs]
             self.play_queue(items, index)
 
         def on_library_key(self, widget, event):
             if Gdk.keyval_name(event.keyval) == "BackSpace" and plain(event):
                 self.library_back()
+                return True
+            return False
+
+        # ----- crossfade: songs one after another overlap, as on the radio -----
+        def crossfade_setting(self):
+            secs = self.prefs.get("crossfade", 0)
+            return secs if secs in CROSSFADE_CHOICES else 0
+
+        def crossfade_words(self, secs=None):
+            secs = self.crossfade_setting() if secs is None else secs
+            return f"{secs} seconds" if secs else "off"
+
+        def crossfade_menu(self, title):
+            """The Crossfade choices, as a menu of their own inside a menu
+            (in the Media menu and the Show Queue menu)."""
+            top = Gtk.MenuItem.new_with_mnemonic(title)
+            menu = Gtk.Menu()
+            group = None
+            self.crossfade_syncing = True
+            for secs in CROSSFADE_CHOICES:
+                label = "_Off" if not secs else ("1_0 seconds" if secs == 10 else f"_{secs} seconds")
+                item = Gtk.RadioMenuItem.new_with_mnemonic_from_widget(group, label)
+                group = item
+                item.set_active(secs == self.crossfade_setting())
+                item.connect("toggled", self.on_crossfade_item, secs)
+                menu.append(item)
+                self.crossfade_items.append((secs, item))
+            self.crossfade_syncing = False
+            top.set_submenu(menu)
+            return top
+
+        def on_crossfade_item(self, item, secs):
+            if not self.crossfade_syncing and item.get_active():
+                self.crossfade_set(secs)
+
+        def crossfade_choose(self):
+            """The Crossfade button: the choices as a menu under it, the
+            one in use selected."""
+            button = self.sh_fade_btn
+            menu = Gtk.Menu()
+            chosen = None
+            for secs in CROSSFADE_CHOICES:
+                item = Gtk.CheckMenuItem.new_with_mnemonic(
+                    "_Off" if not secs else ("1_0 seconds" if secs == 10 else f"_{secs} seconds"))
+                item.set_draw_as_radio(True)
+                item.set_active(secs == self.crossfade_setting())
+                item.connect("activate", lambda _i, s=secs: GLib.idle_add(
+                    lambda: self.crossfade_set(s) and False))
+                menu.append(item)
+                if secs == self.crossfade_setting():
+                    chosen = item
+            menu.show_all()
+            menu.attach_to_widget(button)
+            menu.popup_at_widget(button, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+            if chosen is not None:
+                menu.select_item(chosen)
+
+        def crossfade_set(self, secs):
+            self.prefs["crossfade"] = secs
+            save_json(PREFS, self.prefs)
+            self.crossfade_syncing = True
+            for s_, item in self.crossfade_items:
+                item.set_active(s_ == secs)
+            self.crossfade_syncing = False
+            button = getattr(self, "sh_fade_btn", None)
+            if button is not None:
+                button.set_label(f"Crossfade: {self.crossfade_words(secs)}")
+                button.get_accessible().set_name(button.get_label())
+            if secs:
+                self.say(f"Crossfade {secs} seconds: each song fades into the next, in the "
+                         "Music Library, Play a File and the Show Queue.")
+            else:
+                self.say("Crossfade off: each song plays to its end before the next.")
+
+        def can_crossfade(self, index):
+            """Whether the song playing may fade into queue[index]. Only
+            songs: music from the Music Library, Play a File and the Show
+            Queue, played with mpv. Books, podcasts, films and the radio
+            never overlap."""
+            p = self.player
+            if not self.crossfade_setting() or not isinstance(p, Mpv) or p.stopping:
+                return False
+            if self.prefs.get("use_vlc") or (self.playing or {}).get("service") != "music":
+                return False
+            if not 0 <= index < len(self.queue):
+                return False
+            nxt = self.queue[index]
+            return (nxt["playing"].get("service") == "music" and not nxt.get("vlc")
+                    and os.path.isfile(str(nxt["source"])))
+
+        def crossfade_tick(self):
+            """Four times a second: whether the song playing is near enough
+            its end for the next to start fading in."""
+            p = self.player
+            if self.fade is not None or getattr(self, "is_paused", False) \
+                    or not self.can_crossfade(self.qpos + 1):
+                return True
+            if not p.duration or p.sock is None or self.growing(p):
+                return True
+            nxt = self.queue[self.qpos + 1]
+            length = crossfade_length(self.crossfade_setting(), p.duration,
+                                      nxt["playing"].get("length"))
+            if not length:
+                return True
+            # mpv says where it is every two seconds; in between, the time
+            # since is added. Near the end it is asked every time.
+            pos = p.position
+            if p.position_at is not None:
+                pos += min(3.0, time.monotonic() - p.position_at) * p.rate
+            remaining = (p.duration - pos) / max(p.rate, 0.1)
+            if remaining <= length + 3:
+                p.ask_position()
+            if crossfade_due(remaining, length):
+                self.crossfade_start(self.qpos + 1, length, auto=True)
+            return True
+
+        def crossfade_start(self, index, length, auto=False):
+            """Start queue[index] silent in a second mpv and fade it up over
+            length seconds while the song playing fades down; then the old
+            one is stopped. The new song is the one playing from the start
+            of the fade: Control+I, the status line, the music keys and
+            what MPRIS tells (and so the radio station) are about it, and
+            the old player's events are no longer listened to."""
+            self.fade_finish()    # an earlier fade's old song goes now
+            old = self.player
+            self.player = None    # left playing: start_player mustn't stop it
+            self.play_queue_at(index, fade_in=True, auto=auto)
+            self.fade = {"old": old, "new": self.player, "began": time.monotonic(),
+                         "length": float(length), "timer": None}
+            self.fade["timer"] = GLib.timeout_add(50, self.fade_step)
+
+        def fade_step(self):
+            f = self.fade
+            if f is None:
+                return False
+            if self.player is not f["new"]:
+                f["timer"] = None
+                self.fade_finish(stopping=True)
+                return False
+            progress = (time.monotonic() - f["began"]) / f["length"]
+            if progress >= 1:
+                f["timer"] = None
+                self.fade_finish()
+                return False
+            old_v, new_v = fade_levels(progress, self.prefs.get("volume", 80))
+            f["old"].send("set_property", "volume", old_v)
+            f["new"].set_volume(new_v)
+            return True
+
+        def fade_finish(self, stopping=False):
+            """End a crossfade now: the old song stops, and the new one is
+            put at the full volume (unless it is being stopped too)."""
+            f, self.fade = self.fade, None
+            if f is None:
+                return
+            if f["timer"] is not None:
+                GLib.source_remove(f["timer"])
+            f["old"].stop()
+            if not stopping and self.player is f["new"]:
+                f["new"].set_volume(float(self.prefs.get("volume", 80)))
+
+        # ----- right click, a finger held down, or the Menu key on a list -----
+        def pointer_menu(self, lb, entries):
+            """A menu of what can be done in the list lb: entries() gives
+            (label, action) pairs, None for a line between. It opens with a
+            right click or a finger held on a line (selecting it first), or
+            with the Menu key or Shift+F10 on the keyboard."""
+            def popup(row, event):
+                if row is not None and getattr(row, "item", None) is not None:
+                    lb.select_row(row)
+                    row.grab_focus()
+                menu = Gtk.Menu()
+                for entry in entries():
+                    if entry is None:
+                        menu.append(Gtk.SeparatorMenuItem())
+                        continue
+                    label, action = entry
+                    item = Gtk.MenuItem.new_with_mnemonic(label)
+                    item.connect("activate", lambda _i, a=action: GLib.idle_add(
+                        lambda: a() and False))
+                    menu.append(item)
+                menu.show_all()
+                menu.attach_to_widget(lb)
+                if event is not None:
+                    menu.popup_at_pointer(event)
+                else:
+                    target = lb.get_selected_row() or lb
+                    menu.popup_at_widget(target, Gdk.Gravity.SOUTH_WEST,
+                                         Gdk.Gravity.NORTH_WEST, None)
+                    menu.select_first(False)
+
+            def click(_w, event):
+                if event.type == Gdk.EventType.BUTTON_PRESS and event.button == 3:
+                    popup(lb.get_row_at_y(int(event.y)), event)
+                    return True
+                return False
+
+            def held(gesture, _x, y):
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                popup(lb.get_row_at_y(int(y)),
+                      gesture.get_last_event(gesture.get_current_sequence()))
+
+            def key(_w, event):
+                name = Gdk.keyval_name(event.keyval)
+                if name == "Menu" or (name == "F10" and event.state & Gdk.ModifierType.SHIFT_MASK
+                                      and plain(event)):
+                    popup(None, None)
+                    return True
+                return False
+
+            lb.connect("button-press-event", click)
+            lb.connect("key-press-event", key)
+            lb.hold = Gtk.GestureLongPress.new(lb)   # kept: GTK holds no reference
+            lb.hold.set_touch_only(True)
+            lb.hold.connect("pressed", held)
+
+        # ----- the show queue: the running order of a show -----
+        def build_show(self):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.note(page, "The running order of a show. Add songs, put them in order, and "
+                      "press Enter on one to play from there, one after another, with "
+                      "Crossfade if it is on. Each song that plays is written in the day's "
+                      "play log. Delete removes a song, Alt+Up and Alt+Down move it, "
+                      "Control+Shift+N plays the selected song next, Insert adds files. "
+                      "The Menu key or a right click lists everything.")
+            self.sh_list = self.make_list("Show queue", "The show queue is empty. Add songs "
+                                          "with Add files, Add folder or Add from Music "
+                                          "Library.", self.on_show_key)
+            self.sh_frame = self.titled("Running order", self.sh_list)
+            page.pack_start(self.sh_frame, True, True, 0)
+            self.pointer_menu(self.sh_list, self.show_menu_entries)
+            # No Alt letters on these buttons: Alt and every letter goes to
+            # a category. The key that does the same is in each button's
+            # tooltip and description, and in the menus.
+            stops = []
+            for row in ([("Play", "Enter", self.show_play),
+                         ("Play next", "Control+Shift+N", self.show_next),
+                         ("Move up", "Alt+Up", lambda: self.show_move(-1)),
+                         ("Move down", "Alt+Down", lambda: self.show_move(1)),
+                         ("Remove", "Delete", self.show_remove)],
+                        [("Add files", "Insert", self.show_add_files),
+                         ("Add folder", None, self.show_add_folder),
+                         ("Add from Music Library", "Control+E", self.show_add_library)],
+                        [("Save", "Control+Shift+S", self.show_save),
+                         ("Load", "Control+Shift+L", self.show_load),
+                         ("Open today's play log", None, self.show_open_log),
+                         (f"Crossfade: {self.crossfade_words()}", None, self.crossfade_choose)]):
+                btns = self.buttons(page, [(label, cb) for label, _k, cb in row])
+                for b, (label, k, _cb) in zip(btns, row):
+                    b.get_accessible().set_name(label)
+                    if k:
+                        b.set_tooltip_text(f"{label} ({k})")
+                        b.get_accessible().set_description(f"Key: {k}")
+                stops += btns
+            self.sh_fade_btn = stops[-1]
+            self.sh_fade_btn.set_tooltip_text("How long songs overlap; or off")
+            self.add_tab(page, "Show Queue", [self.sh_list] + stops, "show")
+            self.show_refresh()
+
+        def show_menu_entries(self):
+            return [("_Play From Here", self.show_play),
+                    ("Play _Next", self.show_next),
+                    ("Move _Up", lambda: self.show_move(-1)),
+                    ("Move _Down", lambda: self.show_move(1)),
+                    ("_Remove", self.show_remove),
+                    None,
+                    ("Add _Files...", self.show_add_files),
+                    ("Add a F_older...", self.show_add_folder),
+                    ("Add Files to Play N_ext...", lambda: self.show_add_files(after=True)),
+                    ("Add the Music _Library's Selection", self.show_add_library),
+                    None,
+                    ("_Save the Show Queue...", self.show_save),
+                    ("Lo_ad a Show Queue...", self.show_load),
+                    ("Open _Today's Play Log", self.show_open_log),
+                    ("Mark All as Not Pla_yed", self.show_unplayed),
+                    ("_Clear the Show Queue...", self.show_clear),
+                    ("Crossfade _Between Songs...", self.crossfade_choose)]
+
+        def show_new(self, e):
+            """A line of the show queue, tidied, with an id of its own."""
+            self.show_serial += 1
+            e["id"] = self.show_serial
+            e["title"] = str(e.get("title") or os.path.splitext(os.path.basename(e["path"]))[0])
+            e["artist"] = str(e.get("artist") or "")
+            e["album"] = str(e.get("album") or "")
+            try:
+                e["length"] = int(e.get("length") or 0)
+            except (TypeError, ValueError):
+                e["length"] = 0
+            e["played"] = bool(e.get("played"))
+            return e
+
+        def show_marks(self):
+            """What is playing changed: the show queue's "playing now" and
+            "next" follow."""
+            if getattr(self, "sh_list", None) is not None:
+                self.show_refresh()
+
+        def show_keep(self):
+            save_json(SHOW_STATE, {"file": self.show_file,
+                                   "items": [{k: v for k, v in e.items() if k != "id"}
+                                             for e in self.show]})
+
+        def show_now_index(self):
+            """Where the song playing is in the show queue, or None when
+            nothing from it is playing."""
+            sid = (self.playing or {}).get("show_id") if self.player is not None else None
+            return next((i for i, e in enumerate(self.show) if e["id"] == sid), None)
+
+        def show_selected(self):
+            row = self.sh_list.get_selected_row()
+            item = getattr(row, "item", None) if row else None
+            return next((i for i, e in enumerate(self.show) if e is item), None)
+
+        def show_item(self, e):
+            """A show queue line as something for play_queue."""
+            return {"source": e["path"], "title": e["title"],
+                    "playing": {"service": "music", "name": e["title"],
+                                "about": ", ".join(x for x in (e["artist"], e["album"]) if x),
+                                "artist": e["artist"], "album": e["album"],
+                                "length": e["length"], "show_id": e["id"]}}
+
+        def show_refresh(self, select=None, focus=False):
+            """Show the running order. With the same lines in the same order
+            only their words change, so the focus and the selection stay
+            where they are while a show plays."""
+            lb = self.sh_list
+            cur = self.show_now_index()
+
+            def state(i, e):
+                if i == cur:
+                    return "playing now"
+                if cur is not None and i == cur + 1:
+                    return "next"
+                return "played" if e["played"] else "not played yet"
+            texts = [show_line(e, state(i, e)) for i, e in enumerate(self.show)]
+            total = sum(e["length"] for e in self.show)
+            left = sum(e["length"] for i, e in enumerate(self.show)
+                       if not e["played"] and i != cur)
+            title = "Running order"
+            if self.show:
+                title += (f", {len(self.show)} song{'s' * (len(self.show) != 1)}, "
+                          f"{show_length(total) or 'length not known'}")
+                if left and left != total:
+                    title += f", {show_length(left)} not played yet"
+            self.sh_frame.set_label(title)
+            rows = lb.get_children()
+            if select is None and len(rows) == len(self.show) and all(
+                    getattr(r, "item", None) is e for r, e in zip(rows, self.show)):
+                for r, t in zip(rows, texts):
+                    if r.text != t:
+                        r.text = t
+                        r.label.set_text(t)
+                        r.get_accessible().set_name(t)
+                return
+            want = focus or lb.get_focus_child() is not None or lb.is_focus()
+            if select is None:
+                row = lb.get_selected_row()
+                old = getattr(row, "item", None) if row else None
+                select = next((i for i, e in enumerate(self.show) if e is old),
+                              row.get_index() if row else 0)
+            for child in rows:
+                lb.remove(child)
+
+            def add(item, text):
+                row = Gtk.ListBoxRow()
+                row.item, row.text = item, text
+                row.label = Gtk.Label(label=text, xalign=0)
+                row.label.set_line_wrap(True)
+                row.label.set_margin_start(6)
+                row.label.set_margin_top(2)
+                row.label.set_margin_bottom(2)
+                row.add(row.label)
+                row.get_accessible().set_name(text)
+                lb.add(row)
+            for e, t in zip(self.show, texts):
+                add(e, t)
+            if not self.show and want:
+                # The empty list keeps the focus on a line saying so (as fill does).
+                add(None, lb.placeholder_label.get_text())
+            lb.show_all()
+            row = lb.get_row_at_index(max(0, min(select, len(self.show) - 1)))
+            if row:
+                lb.select_row(row)
+            if want:
+                GLib.idle_add(self.focus_list, lb)
+
+        def show_changed(self, before, select=None, focus=False):
+            """After the running order was changed: it is kept, and if a
+            show is playing, what plays after the song playing follows the
+            new order. before: where the song playing was before the
+            change."""
+            self.show_keep()
+            sid = (self.playing or {}).get("show_id") if self.player is not None else None
+            if sid is not None:
+                ids = [e["id"] for e in self.show]
+                current = self.queue[self.qpos] if 0 <= self.qpos < len(self.queue) else None
+                if sid in ids:
+                    self.queue = [self.show_item(e) for e in self.show]
+                    self.qpos = ids.index(sid)
+                else:
+                    # The song playing was taken off the list: it plays to
+                    # its end, then what was after it.
+                    rest = self.show[before or 0:]
+                    self.queue = ([current] if current else []) + [self.show_item(e)
+                                                                   for e in rest]
+                    self.qpos = 0
+            self.show_refresh(select, focus)
+
+        def show_started(self, sid):
+            """A song of the show queue started: it is marked as played, and
+            written in today's play log."""
+            e = next((e for e in self.show if e["id"] == sid), None)
+            if e is None:
+                return
+            e["played"] = True
+            try:
+                play_log_add(e)
+                self.show_log_failed = False
+            except OSError as err:
+                if not self.show_log_failed:
+                    self.say(f"The play log couldn't be written: {plain_error(err)}")
+                self.show_log_failed = True
+            self.show_keep()
+            self.show_refresh()
+
+        def show_play(self):
+            if not self.show:
+                self.say("The show queue is empty. Add songs first: Add files, Add folder, "
+                         "or Add from Music Library.")
+                return
+            i = self.show_selected()
+            self.play_queue([self.show_item(e) for e in self.show], i or 0)
+
+        def show_add(self, entries, after=False):
+            """Put new lines in the show queue: at the end, or (after) to
+            play next, just after the song playing, or after the selected
+            line when the show isn't playing."""
+            if not entries:
+                self.say("There are no sound files there.")
+                return
+            before = self.show_now_index()
+            entries = [self.show_new(e) for e in entries]
+            if after:
+                base = before if before is not None else self.show_selected()
+                at = len(self.show) if base is None else base + 1
+            else:
+                at = len(self.show)
+            self.show[at:at] = entries
+            self.show_changed(before, select=at)
+            what = entries[0]["title"] if len(entries) == 1 else f"{len(entries)} songs"
+            where = (", to play next" if after and before is not None
+                     else f", at number {at + 1}" if after else "")
+            self.say(f"Added {what} to the show queue{where}.")
+
+        def show_take(self, paths, after):
+            """Read the files' tags (away from the window: a big folder
+            takes a while) and add them."""
+            if not paths:
+                self.say("No sound files were chosen.")
+                return
+            if len(paths) > 50:
+                self.say(f"Reading {len(paths)} files.")
+
+            def work():
+                entries = [show_entry(p) for p in paths]
+                GLib.idle_add(lambda: self.show_add(entries, after) and False)
+            threading.Thread(target=work, daemon=True).start()
+
+        def show_chooser(self, title, folder_only):
+            action = (Gtk.FileChooserAction.SELECT_FOLDER if folder_only
+                      else Gtk.FileChooserAction.OPEN)
+            d = Gtk.FileChooserDialog(title=title, transient_for=self, modal=True, action=action)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Add", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            if not folder_only:
+                d.set_select_multiple(True)
+                sound = Gtk.FileFilter()
+                sound.set_name("Sound files")
+                for ending in sorted(AUDIO_TYPES):
+                    sound.add_pattern("*" + ending)
+                    sound.add_pattern("*" + ending.upper())
+                anything = Gtk.FileFilter()
+                anything.set_name("All files")
+                anything.add_pattern("*")
+                d.add_filter(sound)
+                d.add_filter(anything)
+            start = self.prefs.get("show_folder")
+            if not (isinstance(start, str) and os.path.isdir(start)):
+                dirs = music_dirs()
+                start = dirs[0] if dirs else os.path.expanduser("~")
+            d.set_current_folder(start)
+            chosen = d.get_filenames() if d.run() == Gtk.ResponseType.OK else []
+            d.destroy()
+            if chosen:
+                self.prefs["show_folder"] = chosen[0] if folder_only else os.path.dirname(chosen[0])
+                save_json(PREFS, self.prefs)
+            return chosen
+
+        def show_add_files(self, after=False):
+            chosen = self.show_chooser("Add files to the show queue" if not after
+                                       else "Add files to play next", False)
+            files = sorted((f for f in chosen if os.path.isfile(f)),
+                           key=lambda f: natural(os.path.basename(f)))
+            if chosen:
+                self.show_take(files, after)
+
+        def show_add_folder(self, after=False):
+            chosen = self.show_chooser("Add a folder to the show queue", True)
+            if chosen:
+                top = chosen[0]
+                files = sorted(audio_files(top), key=lambda f: natural(os.path.relpath(f, top)))
+                self.show_take(files, after)
+
+        def show_add_library(self, after=False):
+            """The Music Library's selection (a song, an album, an artist)."""
+            item = self.selected_on(self.lib_list) if self.library is not None else None
+            if not item:
+                self.say("Choose a song, an album or an artist in the Music Library first "
+                         "(Alt+M), then add it.")
+                return
+            songs = [item["song"]] if item["kind"] == "song" else self.library_songs_of(item)
+            self.show_add([show_entry(s_["path"], s_) for s_ in songs], after)
+
+        def show_next(self):
+            i, cur = self.show_selected(), self.show_now_index()
+            if i is None:
+                self.say("Select a song in the show queue first.")
+            elif cur is None:
+                self.say("Nothing from the show queue is playing. Play starts it from the "
+                         "selected song.")
+            elif i == cur:
+                self.say("That's the song playing now.")
+            elif i == cur + 1:
+                self.say(f"{self.show[i]['title']} is next already.")
+            else:
+                title = self.show[i]["title"]
+                self.show, at = show_play_next(self.show, i, cur)
+                self.show_changed(cur, select=at)
+                self.say(f"{title} plays next.")
+
+        def show_move(self, step):
+            i = self.show_selected()
+            if i is None:
+                self.say("Select a song in the show queue first.")
+                return
+            j = i + step
+            if not 0 <= j < len(self.show):
+                self.say("It's already at the " + ("top." if step < 0 else "bottom."))
+                return
+            before = self.show_now_index()
+            self.show[i], self.show[j] = self.show[j], self.show[i]
+            self.show_changed(before, select=j)
+            self.say(f"{self.show[j]['title']}, moved to number {j + 1}.")
+
+        def show_remove(self):
+            i = self.show_selected()
+            if i is None:
+                self.say("Select a song in the show queue first.")
+                return
+            before = self.show_now_index()
+            e = self.show.pop(i)
+            self.show_changed(before, select=i)
+            self.say(f"Removed {e['title']}." + (" It plays to its end." if i == before else ""))
+
+        def show_unplayed(self):
+            for e in self.show:
+                e["played"] = False
+            self.show_changed(self.show_now_index())
+            self.say("Every song in the show queue is marked as not played.")
+
+        def show_clear(self):
+            if not self.show:
+                self.say("The show queue is empty already.")
+                return
+            if not self.confirm(f"Take all {len(self.show)} songs off the show queue? "
+                                "The files themselves stay where they are.", "Clear"):
+                return
+            self.show = []
+            self.show_changed(0)
+            self.say("The show queue is empty.")
+
+        def show_save(self):
+            if not self.show:
+                self.say("The show queue is empty: there's nothing to save.")
+                return
+            d = Gtk.FileChooserDialog(title="Save the show queue", transient_for=self,
+                                      modal=True, action=Gtk.FileChooserAction.SAVE)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            d.set_do_overwrite_confirmation(True)
+            if self.show_file and os.path.isdir(os.path.dirname(self.show_file)):
+                d.set_current_folder(os.path.dirname(self.show_file))
+                d.set_current_name(os.path.basename(self.show_file))
+            else:
+                folder = shows_folder()
+                try:
+                    os.makedirs(folder, exist_ok=True)
+                except OSError:
+                    folder = os.path.expanduser("~")
+                d.set_current_folder(folder)
+                d.set_current_name(time.strftime("Show %Y-%m-%d.m3u8"))
+            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            if not path:
+                return
+            if not path.lower().endswith((".m3u8", ".m3u")):
+                path += ".m3u8"
+                if os.path.exists(path) and not self.confirm(
+                        f"{os.path.basename(path)} is there already. Replace it?", "Replace"):
+                    return
+            try:
+                m3u8_write(path, self.show)
+            except OSError as e:
+                self.say(f"Couldn't save the show queue: {plain_error(e)}")
+                return
+            self.show_file = path
+            self.show_keep()
+            n = len(self.show)
+            self.say(f"Saved the show queue as {os.path.basename(path)}, {n} "
+                     f"song{'s' * (n != 1)}.")
+
+        def show_load(self):
+            d = Gtk.FileChooserDialog(title="Load a show queue", transient_for=self,
+                                      modal=True, action=Gtk.FileChooserAction.OPEN)
+            d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Load", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            lists = Gtk.FileFilter()
+            lists.set_name("Playlists (M3U8 and M3U)")
+            for pattern in ("*.m3u8", "*.M3U8", "*.m3u", "*.M3U"):
+                lists.add_pattern(pattern)
+            anything = Gtk.FileFilter()
+            anything.set_name("All files")
+            anything.add_pattern("*")
+            d.add_filter(lists)
+            d.add_filter(anything)
+            if self.show_file and os.path.isfile(self.show_file):
+                d.set_filename(self.show_file)
+            else:
+                start = shows_folder()
+                if not os.path.isdir(start):
+                    dirs = music_dirs()
+                    start = dirs[0] if dirs else os.path.expanduser("~")
+                d.set_current_folder(start)
+            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            if not path:
+                return
+            name = os.path.basename(path)
+            if self.show and not self.confirm(
+                    f"Put {name} in the show queue in place of the {len(self.show)} songs "
+                    "in it now?", "Load"):
+                return
+            try:
+                entries, missing, skipped = m3u8_read(path)
+            except OSError as e:
+                self.say(f"Couldn't read {name}: {plain_error(e)}")
+                return
+            self.show = [self.show_new(e) for e in entries]
+            self.show_file = path
+            # A song playing from the old list plays to its end; then the
+            # new list from its start.
+            self.show_changed(0, select=0, focus=True)
+            said = f"Loaded {name}: {len(entries)} song{'s' * (len(entries) != 1)}."
+            if missing:
+                said += (f" {len(missing)} couldn't be found and were left out: "
+                         + ", ".join(os.path.basename(m) for m in missing[:5])
+                         + (" and others." if len(missing) > 5 else "."))
+            if skipped:
+                said += (f" {len(skipped)} web address{'es' * (len(skipped) != 1)} "
+                         "were left out: the show queue plays files.")
+            self.say(said)
+
+        def show_open_log(self):
+            path = os.path.join(play_log_folder(), time.strftime("%Y-%m-%d") + ".txt")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+            except FileNotFoundError:
+                self.say("Nothing from the show queue has played today. The play logs are "
+                         f"kept in {play_log_folder()}, one file a day.")
+                return
+            except OSError as e:
+                self.say(f"Couldn't read today's play log: {plain_error(e)}")
+                return
+            self.say(f"Today's play log is the file {path}.", speak=False)
+            self.text_dialog("Today's play log", text)
+
+        def on_show_key(self, widget, event):
+            key = Gdk.keyval_name(event.keyval)
+            alt = bool(event.state & Gdk.ModifierType.MOD1_MASK)
+            control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+            if key in ("Delete", "KP_Delete") and plain(event):
+                self.show_remove()
+                return True
+            if alt and not control and key in ("Up", "Down"):
+                self.show_move(-1 if key == "Up" else 1)
+                return True
+            if key in ("Insert", "KP_Insert") and plain(event):
+                self.show_add_files()
                 return True
             return False
 
@@ -14160,6 +15263,9 @@ def run_gui():
                 job["stopped"] = True
                 end_now(job["proc"])
                 shutil.rmtree(job["partial"], ignore_errors=True)
+            if self.fade is not None:
+                self.fade["old"].stop(now=True)
+                self.fade = None
             for player in {self.player, self.pandora, self.spotify, self.apple} - {None}:
                 player.stop(now=True)
             if self.ttbot is not None:
