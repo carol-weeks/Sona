@@ -33,8 +33,13 @@ let
     version = "2026.11.29";
     src = ./sona-tools;
     nativeBuildInputs = [ pkgs.gobject-introspection pkgs.wrapGAppsHook3 pkgs.glib ];
-    buildInputs = [ pkgs.gtk3 python ];
-    dontBuild = true;
+    buildInputs = [ pkgs.gtk3 python pkgs.libX11 pkgs.libXi ];
+    # The one part in C: the tap of the Super key (sona-super-tap.c).
+    buildPhase = ''
+      runHook preBuild
+      $CC -O2 -Wall -Werror -o sona-super-tap sona-super-tap.c -lXi -lX11
+      runHook postBuild
+    '';
     # The Sona desktop's own settings (org.sona.desktop.gschema.xml), so
     # that Sona Manager and sona-settings find them.
     preFixup = ''
@@ -67,6 +72,7 @@ let
       install -Dm755 sona-sound $out/bin/sona-sound
       install -Dm755 sona-wifi $out/bin/sona-wifi
       install -Dm755 sona-keyring $out/bin/sona-keyring
+      install -Dm755 sona-super-tap $out/bin/sona-super-tap
       # Talking Clock's sound packs (clock-sounds/SOURCES.txt says where
       # each sound comes from; all are CC0).
       install -Dm644 -t $out/share/sona-clock/sounds clock-sounds/*
@@ -151,9 +157,9 @@ let
       X-Sona-AutoRestart=true
       EOF
       # Sona Main Menu: kept ready from login on, so it opens at once, and
-      # xcape, which turns a tap of the Super (Windows) key into
-      # Super+Space, the menu's shortcut (home.nix). Holding Super with
-      # another key still works as before.
+      # sona-super-tap, which opens it when the Super (Windows) key is
+      # tapped alone (sona-super-tap.c). Holding Super with another key
+      # still works as before.
       cat > $out/etc/xdg/autostart/sona-menu.desktop <<EOF
       [Desktop Entry]
       Type=Application
@@ -201,8 +207,9 @@ let
       [Desktop Entry]
       Type=Application
       Name=Super key opens the Sona Main Menu
-      Exec=${pkgs.xcape}/bin/xcape -e "Super_L=Super_L|space;Super_R=Super_R|space"
+      Exec=sona-super-tap
       NoDisplay=true
+      X-Sona-AutoRestart=true
       EOF
       install -Dm644 popular.json $out/share/sona/popular.json
       install -Dm644 ${winmm-proxy}/winmm.dll $out/share/sona/winmm-proxy.dll
