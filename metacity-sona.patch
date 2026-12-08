@@ -1,0 +1,31 @@
+diff -ru a/src/core/window.c b/src/core/window.c
+--- a/src/core/window.c	2026-12-07 22:05:27.678995612 -0600
++++ b/src/core/window.c	2026-12-07 22:05:27.728643445 -0600
+@@ -6921,7 +6921,10 @@
+       meta_window_get_frame_type (window) == META_FRAME_TYPE_LAST)
+     {
+       window->decorated = FALSE;
+-      window->has_close_func = FALSE;
++      /* Sona: the desktop window may be closed (Alt+F4); it asks whether
++       * to shut down, as Windows does. */
++      if (window->type != META_WINDOW_DESKTOP || window->override_redirect)
++        window->has_close_func = FALSE;
+       window->has_shade_func = FALSE;
+ 
+       /* FIXME this keeps panels and things from using
+diff -ru a/src/ui/menu.c b/src/ui/menu.c
+--- a/src/ui/menu.c	2026-12-07 22:05:27.682968820 -0600
++++ b/src/ui/menu.c	2026-12-07 22:05:27.738770730 -0600
+@@ -482,6 +482,12 @@
+     {
+       g_warning ("GtkMenu failed to grab the pointer");
+     }
++  else
++    {
++      /* Sona: the first line is chosen at once, so that a screen reader
++       * reads it (Alt+Space), not only "menu". */
++      gtk_menu_shell_select_first (GTK_MENU_SHELL (menu->menu), FALSE);
++    }
+ 
+   gdk_event_free (event);
+ }

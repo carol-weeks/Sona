@@ -148,14 +148,23 @@ These work anywhere on the desktop.
 - Super+D: the Desktop, where this README and What's new in Sona are.
 - Super+N: the list of notifications. Super+Shift+N says the newest one
   again. Super+Control+N switches "do not disturb" on and off.
-- Alt+Tab: the next window. Alt+F4: close the window. Alt+F2: run a
-  command. Alt+F1: the Sona Main Menu, like the Super key.
+- Alt+Tab: the next window. Alt+F4: close the window; on the Desktop it
+  asks about shutting down, as on Windows. Alt+F2: run a command.
+  Alt+F1: the Sona Main Menu, like the Super key.
+- Super+Page Down and Super+Page Up: the next and the previous
+  workspace, for those who use more than one. Control+Alt with the arrow
+  keys is left to Linda, which uses it to move through tables.
 - Control+Alt+Delete: shut down, restart, log out or sleep.
 - Control+Alt+L: lock the screen. Sona says "Screen locked"; type your
   password and press Enter to unlock.
 - Print Screen: a picture of the screen, saved in your Pictures folder.
+- The keyboard's volume keys change the volume. Its music keys (play,
+  pause, next, previous) work for the program that is playing, and say
+  so when nothing is open to play. Its brightness keys say the new
+  brightness.
 - Shift+F10: the context menu (the right-click menu), in every program,
-  for keyboards with no Applications key.
+  for keyboards with no Applications key. While a menu is open, the keys
+  in this list wait: press Escape to close the menu first.
 - Control+Alt+F2: a text console, where Fenrir talks. Control+Alt+F1 goes
   back to the desktop.
 - When the computer starts, the boot menu beeps. Down Arrow and then

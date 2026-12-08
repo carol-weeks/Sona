@@ -122,6 +122,19 @@ in
       # Super+D (Windows+D): show the desktop, as on Windows.
       # Control+Alt+D does the same.
       show-desktop = [ "<Super>d" "<Primary><Alt>d" ];
+      # Control+Alt with the arrow keys belongs to Linda: it moves through
+      # the rows and columns of a table (in a web page, a document). The
+      # window manager took those keys for moving to another workspace,
+      # which left a person on an empty screen with no word said. Moving
+      # between workspaces stays on Super+Page Up and Super+Page Down.
+      switch-to-workspace-left = [ "<Super>Page_Up" "<Super><Alt>Left" ];
+      switch-to-workspace-right = [ "<Super>Page_Down" "<Super><Alt>Right" ];
+      switch-to-workspace-up = lib.hm.gvariant.mkEmptyArray lib.hm.gvariant.type.string;
+      switch-to-workspace-down = lib.hm.gvariant.mkEmptyArray lib.hm.gvariant.type.string;
+      move-to-workspace-left = [ "<Super><Shift>Page_Up" "<Super><Shift><Alt>Left" ];
+      move-to-workspace-right = [ "<Super><Shift>Page_Down" "<Super><Shift><Alt>Right" ];
+      move-to-workspace-up = lib.hm.gvariant.mkEmptyArray lib.hm.gvariant.type.string;
+      move-to-workspace-down = lib.hm.gvariant.mkEmptyArray lib.hm.gvariant.type.string;
     };
 
     # ===== For the desktop that is still running during the update =====

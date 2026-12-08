@@ -5,6 +5,9 @@ list behind every window.
     sona-desktop          the Desktop itself (sona-session starts it)
     sona-desktop run      the Run window (Alt+F2): type a command or the
                           name of a program and press Enter
+    sona-desktop open WHAT  for the keys: open the email program (email),
+                          the web browser (web) chosen in Sona Manager's
+                          Default Programs, or your home folder (home)
 
 The Desktop is where the focus lands when no window is open, or after
 Super+D. Without it the screen reader would have nothing to stand on and
@@ -28,8 +31,10 @@ drive's menu makes it safe to unplug.
 MATE's file manager used to draw the Desktop, as a field of icons.
 """
 
+import json
 import os
 import shlex
+import socket
 import subprocess
 import sys
 import time
@@ -55,6 +60,31 @@ def notify(summary, body=""):
                          ("Sona", 0, "drive-removable-media", summary, body, [], {}, -1)),
             None, Gio.DBusCallFlags.NONE, 3000, None, None, None)
     except GLib.Error:
+        pass
+
+
+def say(text):
+    """Said by the screen reader (Linda's agentSpeech add-on, as
+    sona-notify does), or by speech-dispatcher if none is running. For
+    what a key did, where there is no window to say it."""
+    folder = os.environ.get("XDG_RUNTIME_DIR")
+    request = json.dumps({"kind": "alert", "text": text, "source": "Sona",
+                          "pids": []}).encode() + b"\n"
+    if folder:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(1.0)
+                s.connect(os.path.join(folder, "sona-agent-speech.sock"))
+                s.sendall(request)
+                if s.recv(16) == b"ok\n":
+                    return
+        except OSError:
+            pass
+    try:
+        subprocess.run(["spd-say", "-P", "important", "--", text], timeout=10,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
         pass
 
 
@@ -439,6 +469,9 @@ class Desktop(Gtk.Window):
             menu.popup_at_pointer(event)
         else:
             menu.popup_at_widget(self.view, Gdk.Gravity.CENTER, Gdk.Gravity.CENTER, None)
+            # Opened from the keyboard, the first line is chosen at once,
+            # as on Windows, so the screen reader says it: not only "menu".
+            menu.select_first(False)
 
     def main_menu(self):
         try:
@@ -480,9 +513,95 @@ class Desktop(Gtk.Window):
         return True
 
 
+# What "sona-desktop open" opens: the kind of link a program is chosen
+# for in Sona Manager's Default Programs, and what it is called.
+DEFAULTS = {"email": ("mailto", "email program"), "web": ("https", "web browser")}
+
+
+def server_time():
+    """The X server's time now (0 if it can't be had)."""
+    try:
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import GdkX11
+        window = Gtk.Window()
+        window.realize()
+        stamp = GdkX11.x11_get_server_time(window.get_window())
+        window.destroy()
+        return stamp
+    except (ValueError, ImportError, TypeError, AttributeError):
+        return 0
+
+
+def open_kind(kind):
+    """The email, web and home keys. Said aloud when it can't be done: a
+    key that does nothing says nothing either."""
+    context = Gdk.Display.get_default().get_app_launch_context()
+    # "Now", by the X server's clock: the program that opens (or the one
+    # already running, as the file manager often is) is then given the
+    # keyboard, not left behind the window that had it.
+    stamp = server_time()
+    if stamp:
+        context.set_timestamp(stamp)
+    if kind == "home":
+        try:
+            Gio.AppInfo.launch_default_for_uri(
+                Gio.File.new_for_path(os.path.expanduser("~")).get_uri(), context)
+            return 0
+        except GLib.Error as e:
+            say(f"Your home folder can't be opened: {e.message}")
+            return 1
+    scheme, name = DEFAULTS[kind]
+    app = Gio.AppInfo.get_default_for_uri_scheme(scheme)
+    if app is None:
+        say(f"No {name} is chosen. Choose one in Sona Manager, Default Programs.")
+        return 1
+    try:
+        app.launch([], context)
+    except GLib.Error as e:
+        say(f"The {name} can't be started: {e.message}")
+        return 1
+    return 0
+
+
+def to_front(window):
+    """Shows a window a key opened and gives it the keyboard. A window
+    opened by a key comes from outside the program that had the keyboard,
+    and the window manager may keep the keyboard where it was unless told
+    that this is the newest thing the person asked for; the X server's
+    own clock says "now"."""
+    window.show_all()
+    try:
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import GdkX11
+        window.present_with_time(GdkX11.x11_get_server_time(window.get_window()))
+    except (ValueError, ImportError, TypeError, AttributeError):
+        window.present()
+
+
+def only_once(app_id, make):
+    """Runs a window that a key opens, once. Pressed again while the window
+    is open (twice quickly, say), the key brings that window back to the
+    front instead of opening a second one on top of it."""
+    app = Gtk.Application(application_id=app_id)
+
+    def activate(app):
+        open_now = app.get_windows()
+        if open_now:
+            to_front(open_now[0])
+            return
+        make(app)
+
+    app.connect("activate", activate)
+    return app.run([])
+
+
 def run_window():
     """Alt+F2: run a command, as MATE's Run Application did."""
-    dialog = Gtk.Dialog(title="Run")
+    return only_once("org.sona.RunWindow", make_run_window)
+
+
+def make_run_window(app):
+    dialog = Gtk.Dialog(title="Run", application=app)
     dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
     dialog.add_button("_Run", Gtk.ResponseType.OK)
     dialog.set_default_response(Gtk.ResponseType.OK)
@@ -496,12 +615,12 @@ def run_window():
     area.add(entry)
     dialog.set_keep_above(True)
     dialog.set_position(Gtk.WindowPosition.CENTER)
-    dialog.show_all()
-    while True:
-        answer = dialog.run()
+
+    def answered(dialog, answer):
         text = entry.get_text().strip()
         if answer != Gtk.ResponseType.OK or not text:
-            break
+            dialog.destroy()
+            return
         try:
             words = shlex.split(text)
         except ValueError:
@@ -522,16 +641,21 @@ def run_window():
             except OSError as e:
                 problem = e.strerror
         if not problem:
-            break
+            dialog.destroy()
+            return
         dialog.get_accessible().emit("announcement", f"That didn't work: {problem}.")
         entry.grab_focus()
-    dialog.destroy()
-    return 0
+
+    dialog.connect("response", answered)
+    to_front(dialog)
 
 
 def main():
     if sys.argv[1:2] == ["run"]:
         return run_window()
+    if sys.argv[1:2] == ["open"] and len(sys.argv) == 3 and \
+            sys.argv[2] in ("email", "web", "home"):
+        return open_kind(sys.argv[2])
     if sys.argv[1:]:
         print(__doc__)
         return 2

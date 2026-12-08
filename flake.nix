@@ -474,6 +474,54 @@
             };
             testScript = builtins.readFile ./checks/touch-test.py;
           };
+          # Every key of the Sona desktop, in the same virtual machine, with
+          # the screen reader running and writing down what it says: each
+          # key must do what it is for, and what happens must be spoken.
+          # Also keys pressed twice, keys while a window or menu is open,
+          # other keyboard layouts, Num Lock and Caps Lock, and Linda's own
+          # keys (checks/desktop-keys-test.py). Not run by GitHub; by hand,
+          # after a change to the desktop's keys:
+          #     nix build -L .#sona-desktop-keys-test
+          sona-desktop-keys-test = nixpkgs.lib.nixos.runTest {
+            name = "sona-desktop-keys";
+            hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+            node.specialArgs = sonaArgs;
+            nodes.machine = { pkgs, ... }: {
+              imports = sonaModules {
+                dir = ./.;
+                users = [ "sona" ];
+                modules = [ testPerson ];
+              };
+              virtualisation.memorySize = 4096;
+              virtualisation.cores = 4;
+              virtualisation.diskSize = 8192;
+              virtualisation.qemu.options = [
+                "-audiodev none,id=nowhere"
+                "-device intel-hda"
+                "-device hda-output,audiodev=nowhere"
+              ];
+              environment.systemPackages = [
+                (pkgs.writeShellScriptBin "sona-test-as" ''
+                  uid=$(id -u sona)
+                  file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                  {
+                    echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                    echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                    echo "rm -f $file"
+                    printf '%s\n' "$1"
+                  } > "$file"
+                  ${pkgs.coreutils}/bin/chown sona "$file"
+                  exec su - sona -c ". $file"
+                '')
+                (pkgs.writeShellScriptBin "sona-test-loudness" ''
+                  ${pkgs.sox}/bin/sox "$1" -n stat 2>&1 | ${pkgs.gawk}/bin/awk '/RMS +amplitude/ { print $3 }'
+                '')
+                # (xprop, xset and setxkbmap come with every Sona.)
+                pkgs.xdotool
+              ];
+            };
+            testScript = builtins.readFile ./checks/desktop-keys-test.py;
+          };
           # Sona Kids, in a virtual machine nobody sees (checks/kids-test.py):
           # it must boot straight into the locked kids launcher, show the
           # tiles, have no way to a terminal, browser or the normal menu,
