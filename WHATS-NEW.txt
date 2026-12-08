@@ -63,6 +63,44 @@ December 7, 2026
   - Print Screen takes its picture with Sona's own code, and says so if
     it could not be saved.
 
+- New, to install if you want it: SonoBus, for playing music and
+  talking together over the internet with very little delay, in a
+  window made for screen readers. Add it with Sona Manager, Popular
+  Software, Music and video, SonoBus (or "sona add sona-sonobus"). Save
+  your groups, join one with Enter, and hear who is there. Each person
+  has a line with their volume (Left and Right arrows), mute
+  (Control+M) and delay. Your microphone, hearing yourself, recording
+  (Control+R) and the chat are in the same window, and new messages
+  and people coming and going are spoken. F1 lists every key. Nothing
+  changes for anyone who does not install it.
+
+- Sona can now be installed from Windows, with no USB stick: next to
+  Windows, or in place of it. The new Sona Linux Installer is a Windows
+  program (github.com/chasecichorz/sona-linux-installer) that works with
+  NVDA and Narrator and speaks each step itself. It checks the computer,
+  shrinks drive C with Windows' own tools, downloads Sona's network
+  installer and checks its fingerprint, and restarts into it. Sona's
+  network installer then talks as usual, gives you 30 seconds to press
+  Escape before it changes anything, and installs without asking again.
+  See "Installing from Windows, without a USB stick" in README.txt.
+
+- Next to Windows, the window that asks "Shut down, restart, log out or
+  sleep?" (Control+Alt+Delete) has a new button, "Restart into Windows"
+  (Alt+W): it starts Windows once, without having to catch the boot menu
+  at the right moment. The next start is Sona again. It only shows on
+  computers where the boot menu has Windows in it.
+
+- Virtual Cables: talk off the air with one key. During a radio show,
+  press F9 (or the "Talk off the air" button) and listeners hear only
+  the music, while you chat with your callers on TeamTalk; press F9
+  again to put the talk back. Control+2 keeps only your microphone and
+  the music on the air, with the callers off it; Control+1 puts
+  everyone back on. TeamTalk always hears you and the music, you always
+  hear the callers, and song titles keep going. The On air line says
+  who is on the air, and the choice stays after a restart. A radio show
+  you set up earlier is changed for this the first time you use it, and
+  Virtual Cables says so.
+
 - Virtual Cables: set up a radio show in one step. In the Actions menu
   (F10), or with the "Set up a radio show" button, Virtual Cables makes
   three cables: Show (your microphone and the music; play Sona Media

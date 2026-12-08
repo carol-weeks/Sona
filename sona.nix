@@ -8,7 +8,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, postroom, station, github-notifier, open-road-trucker, road-ready, ... }:
+{ config, lib, pkgs, linda, postroom, station, sonobus, github-notifier, open-road-trucker, road-ready, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -493,6 +493,7 @@ in
     # names are also in SONA_PROGRAMS in sona-tools/sona.
     (final: _: {
       sona-station = final.callPackage ./station.nix { src = station; };
+      sona-sonobus = final.callPackage ./sonobus.nix { src = sonobus; };
     })
   ];
 
@@ -756,6 +757,7 @@ in
     sona-reader
     sona-assist
     pkgs.sona-station
+    pkgs.sona-sonobus
     sonaXkb
   ];
 
