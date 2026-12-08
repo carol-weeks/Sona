@@ -655,6 +655,14 @@ Menu under Sound and Video. F1 in it lists every key; the main ones:
   is playing, to send to someone.
 - Control+Shift+O plays a file: choose one or more sound or video files
   anywhere on the computer, and they play at once, one after another.
+- Show Queue (in the list of categories) is for running a radio show:
+  build the running order ahead of time, move songs, play one next, save
+  and load it as an M3U8 playlist. Each song that plays is written in a
+  play log, one plain text file a day in Music, Shows, Play logs. The
+  Menu key or a right click on the list shows everything it can do.
+- Crossfade (Media menu, or the Show Queue page): off, or 2 to 10
+  seconds of each song fading into the next, for music only. Books,
+  podcasts, films, CDs and the radio never overlap.
 - SiriusXM needs your own subscription; type your SiriusXM email address
   and password on its page. It uses the same way in as SiriusXM's own
   web player, so it may stop working for a while when SiriusXM changes
