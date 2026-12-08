@@ -10,6 +10,12 @@ says.
 December 8, 2026
 ----------------
 
+- Sona Manager's Sound page now says the new level when you change it:
+  Speaker louder, Speaker quieter, Microphone louder and Microphone
+  quieter say, for example, "Speaker volume 45%", and Mute or unmute
+  says "Speaker muted" when it mutes. The Plus, Minus and M keys in the
+  lists say it too. Nothing to do.
+
 - New game, Open World, and updated Road Ready, both under Games in the
   Sona Main Menu. Open World (version 2.2.0, by Josh, starting from
   Open Road Trucker) adds apartment leases, career jobs, a Municipal Bank
