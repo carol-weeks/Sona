@@ -170,8 +170,9 @@ The window has a list of categories on the left and a page for each.
   Alt+Q Spotify, Alt+Z SiriusXM, Alt+K Bandcamp, Alt+C CD, Alt+L Log.
   Apple Music, Convert Music and TeamTalk Bot have no Alt key (every
   letter is taken): choose them in the list of categories.
-- Control+O: play an address. Control+Shift+C: copy the address of what
-  is playing.
+- Control+O: play an address. Control+Shift+O: play a file (one or
+  more, from anywhere). Control+Shift+C: copy the address of what is
+  playing.
 - Control+R: record the station that is playing, or stop.
 - Enter on a station: play it. Control+D: add it to Favorites.
 - Browse TuneIn: Enter opens a folder, Backspace goes back up.

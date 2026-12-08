@@ -677,6 +677,8 @@ Menu under Sound and Video. F1 in it lists every key; the main ones:
 - Control+O plays an address: a radio stream, or a YouTube or other page
   whose sound can be played. Control+Shift+C copies the address of what
   is playing, to send to someone.
+- Control+Shift+O plays a file: choose one or more sound or video files
+  anywhere on the computer, and they play at once, one after another.
 - SiriusXM needs your own subscription; type your SiriusXM email address
   and password on its page. It uses the same way in as SiriusXM's own
   web player, so it may stop working for a while when SiriusXM changes
