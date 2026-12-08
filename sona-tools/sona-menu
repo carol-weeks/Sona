@@ -28,7 +28,8 @@ submenus:
     Search        the search window (below)
     Help, Run, Log Out, Shut Down or Restart
   Arrow keys move, Right Arrow or Enter opens a submenu, Left Arrow goes
-  back, a letter jumps to the entries starting with it, Escape closes.
+  back, a letter jumps to the entries starting with it, Escape closes;
+  so do Alt+F4 and the keys that open it (Super+Space, Alt+F1).
 
 Search is one list of everything with a search box:
   - It opens on the search box. A screen reader says "Sona Main Menu,
@@ -218,43 +219,87 @@ class Item:
         return worst
 
 
-def load_items():
-    """Every program the menu shows, A to Z, then the session entries."""
+def item_from_app(app):
+    """The menu's line for a program, or None if the menu leaves it out."""
+    if not app.should_show():
+        return None
+    name = app.get_display_name() or app.get_name()
+    if not name:
+        return None
+    words = []
+    if hasattr(app, "get_keywords"):    # a .desktop file's extra words
+        words += [app.get_generic_name() or ""]
+        words += list(app.get_keywords() or [])
+    words.append((app.get_executable() or "").rsplit("/", 1)[-1])
+    categories = []
+    if hasattr(app, "get_categories"):
+        categories = [c for c in (app.get_categories() or "").split(";") if c]
+    # Screen savers have entries too, and are left out. They are not
+    # programs: "Pictures folder" among them
+    # starts a silent slide show, not the folder.
+    if "Screensaver" in categories:
+        return None
+    filename = app.get_filename() if hasattr(app, "get_filename") else None
+    own = bool(filename) and app.get_string(MARK) == "own"
+    return Item(name, app.get_description(), " ".join(words), app=app,
+                icon=app.get_icon(), categories=categories,
+                id=app.get_id(), filename=filename, own=own)
+
+
+def load_items(fresh=()):
+    """Every program the menu shows, A to Z, then the session entries.
+    fresh: ids of entries just changed, read again from their files, as
+    GLib's list of programs can lag a moment behind them."""
     from gi.repository import Gio
     items, seen = [], set()
     for app in Gio.AppInfo.get_all():
-        if not app.should_show():
-            continue
-        name = app.get_display_name() or app.get_name()
-        if not name:
+        item = item_from_app(app)
+        if item is None or item.id in fresh:
             continue
         # Two entries with the same name and command are one program.
-        key = (name, app.get_commandline())
+        key = (item.name, app.get_commandline())
         if key in seen:
             continue
         seen.add(key)
-        words = []
-        if hasattr(app, "get_keywords"):    # a .desktop file's extra words
-            words += [app.get_generic_name() or ""]
-            words += list(app.get_keywords() or [])
-        words.append((app.get_executable() or "").rsplit("/", 1)[-1])
-        categories = []
-        if hasattr(app, "get_categories"):
-            categories = [c for c in (app.get_categories() or "").split(";") if c]
-        # Screen savers have entries too, and are left out. They are not
-        # programs: "Pictures folder" among them
-        # starts a silent slide show, not the folder.
-        if "Screensaver" in categories:
-            continue
-        filename = app.get_filename() if hasattr(app, "get_filename") else None
-        own = bool(filename) and app.get_string(MARK) == "own"
-        items.append(Item(name, app.get_description(), " ".join(words), app=app,
-                          icon=app.get_icon(), categories=categories,
-                          id=app.get_id(), filename=filename, own=own))
+        items.append(item)
+    for item_id in fresh:
+        path = entry_file(item_id)
+        try:
+            app = Gio.DesktopAppInfo.new_from_filename(path) if path else None
+        except TypeError:
+            app = None
+        item = item_from_app(app) if app is not None else None
+        if item is not None:
+            # From a file, GLib names it by the file; the menu needs its id.
+            item.id = item_id
+            items.append(item)
     items.sort(key=lambda i: i.low_name)
     for name, comment, command, words in SESSION:
         items.append(Item(name, comment, words, command=command))
     return items
+
+
+def entry_file(item_id):
+    """The .desktop file in use for an id: the person's own, or else the
+    first in the system's folders. None if there is none."""
+    path = user_file(item_id)
+    if path:
+        return path
+    dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    for d in dirs.split(":") + ["/nix/var/nix/profiles/system/sw/share"]:
+        if not d:
+            continue
+        top = os.path.join(d, "applications")
+        direct = os.path.join(top, item_id)
+        if os.path.isfile(direct):
+            return direct
+        # An id with dashes may be a file in a folder inside.
+        parts = item_id.split("-")
+        for n in range(1, len(parts)):
+            path = os.path.join(top, *parts[:n], "-".join(parts[n:]))
+            if os.path.isfile(path):
+                return path
+    return None
 
 
 # ----- the person's own layout (menu-layout.json) -----
@@ -731,10 +776,10 @@ def restore():
     """The original menu again: the copies the menu made are deleted, a
     hidden entry in a file of the person's own is shown again, and the
     layout goes. Entries the person made are kept. The number of files
-    deleted."""
+    deleted, and the ids of every entry changed."""
     layout = load_layout()
     hidden = layout.get("hidden") if isinstance(layout.get("hidden"), dict) else {}
-    top, count = apps_dir(), 0
+    top, count, ids = apps_dir(), 0, []
     for root, dirs, files in os.walk(top):
         for f in files:
             if not f.endswith(".desktop"):
@@ -745,16 +790,19 @@ def restore():
             except OSError:
                 continue
             mark = entry_get(lines, MARK)
+            item_id = os.path.relpath(path, top).replace(os.sep, "-")
             if mark == "changed":
                 os.remove(path)
                 count += 1
-            elif os.path.relpath(path, top).replace(os.sep, "-") in hidden:
+                ids.append(item_id)
+            elif item_id in hidden:
                 write_lines(path, entry_set(lines, "NoDisplay", None))
+                ids.append(item_id)
     try:
         os.remove(LAYOUT)
     except FileNotFoundError:
         pass
-    return count
+    return count, ids
 
 
 def on_desktop(item, folder=None):
@@ -863,6 +911,9 @@ def run_gui(argv):
             self.ctx = None
             self.ctx_chosen = False
             self.to_search = False
+            self.opening = False    # the classic menu is about to come up
+            self.in_event = None
+            self.fresh = {}         # entry id -> when it was changed
 
         # ----- starting and opening -----
 
@@ -882,18 +933,43 @@ def run_gui(argv):
             args = command_line.get_arguments()[1:]
             if "--background" in args:
                 return 0
-            if self.win.get_visible() or self.anchor.get_visible():
+            if self.busy or self.editing:
+                # A question of the menu's own is open (Rename, say): bring
+                # it forward rather than lose what is being typed.
+                for w in Gtk.Window.list_toplevels():
+                    if isinstance(w, Gtk.Dialog) and w.get_visible():
+                        self.front(w)
+                return 0
+            if self.is_open():
                 self.close()
                 self.close_classic()
-            elif "--search" in args or style() == "search":
-                self.open()
             else:
-                self.open_classic()
+                # Whatever was left (a small window whose menu never came,
+                # or was closed some other way) goes first.
+                self.close_classic()
+                if "--search" in args or style() == "search":
+                    self.open()
+                else:
+                    self.open_classic()
             return 0
+
+        def is_open(self):
+            """What is really on the screen: the search window, the classic
+            menu, or the classic menu about to come up. Not the small window
+            the menu hangs from: it can be left there by a menu that never
+            came (the keyboard was held elsewhere) or that was closed by
+            Alt+F4."""
+            if self.win.get_visible() or self.opening:
+                return True
+            return self.menu is not None and self.menu.get_mapped()
 
         def refresh(self):
             if self.stale:
-                self.items = load_items()
+                # Entries changed in the last half minute are read from
+                # their files, not from GLib's list, which can lag.
+                now = GLib.get_monotonic_time()
+                self.fresh = {i: t for i, t in self.fresh.items() if now - t < 30_000_000}
+                self.items = load_items(set(self.fresh))
                 self.by_id = {i.id: i for i in self.items if i.id}
                 self.stale = False
                 self.menu = None
@@ -911,14 +987,7 @@ def run_gui(argv):
         def front(self, window):
             """Bring one of our windows forward, asking for the keyboard the
             way a newly started program would, so the window manager lets it."""
-            stamp = Gdk.CURRENT_TIME
-            try:
-                gi.require_version("GdkX11", "3.0")
-                from gi.repository import GdkX11
-                stamp = GdkX11.x11_get_server_time(window.get_window())
-            except (ValueError, ImportError, TypeError):
-                pass
-            window.present_with_time(stamp)
+            window.present_with_time(self.server_time(window))
 
         def say(self, text, where=None):
             """Said by the screen reader (an announcement), or by spd-say
@@ -943,18 +1012,67 @@ def run_gui(argv):
             # to the window that has the keyboard and screen readers read it.
             self.anchor.show_all()
             self.front(self.anchor)
-            GLib.timeout_add(120, self.pop_classic, focus)
+            self.opening = True
+            GLib.timeout_add(120, self.pop_classic, focus, 0)
 
-        def pop_classic(self, focus=None):
+        def pop_classic(self, focus=None, tries=0):
             self.editing = False
-            if self.anchor.get_visible():
-                self.menu.popup_at_widget(self.anchor_label, Gdk.Gravity.SOUTH_WEST,
-                                          Gdk.Gravity.NORTH_WEST, None)
-                self.menu.select_first(True)
-                chain = self.chain_for(focus)
-                if chain:
-                    GLib.timeout_add(60, self.walk, chain)
+            if not self.anchor.get_visible() or not self.opening:
+                self.opening = False
+                return False
+            self.menu.popup_at_widget(self.anchor_label, Gdk.Gravity.SOUTH_WEST,
+                                      Gdk.Gravity.NORTH_WEST, self.trigger())
+            if not self.menu.get_mapped():
+                # GTK shows no menu when it can't have the keyboard, and a
+                # key that opens the menu holds the keyboard until it is let
+                # go. Try again until it is (three seconds at most).
+                if tries < 30:
+                    GLib.timeout_add(100, self.pop_classic, focus, tries + 1)
+                else:
+                    self.opening = False
+                    self.anchor.hide()
+                    print("sona-menu: the keyboard was held elsewhere; no menu", file=sys.stderr)
+                return False
+            self.opening = False
+            self.as_event(lambda: self.menu.select_first(True))
+            chain = self.chain_for(focus)
+            if chain:
+                GLib.timeout_add(60, lambda: self.as_event(lambda: self.walk(chain)) and False)
             return False
+
+        def as_event(self, fn):
+            """Do fn while GTK handles a key press that means nothing
+            (VoidSymbol). A submenu GTK opens by itself, when an entry with
+            one is chosen, takes its time from the event being handled; with
+            none it has no time and GTK warns."""
+            self.in_event = fn
+            ev = self.trigger()
+            ev.keyval = Gdk.KEY_VoidSymbol
+            Gtk.main_do_event(ev)
+            if self.in_event is not None:     # no menu took the key
+                self.in_event = None
+                fn()
+
+        def server_time(self, window):
+            try:
+                gi.require_version("GdkX11", "3.0")
+                from gi.repository import GdkX11
+                return GdkX11.x11_get_server_time(window.get_window())
+            except (ValueError, ImportError, TypeError):
+                return Gdk.CURRENT_TIME
+
+        def trigger(self):
+            """The event a menu pops up for: as if a key had been pressed on
+            the small window just now. GTK takes the keyboard with its time.
+            A new one each time: the small window can be destroyed from
+            outside and made again, and an old event would still point at
+            the window that is gone."""
+            self.anchor.realize()
+            ev = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+            ev.window = self.anchor.get_window()
+            ev.set_device(Gdk.Display.get_default().get_default_seat().get_keyboard())
+            ev.time = self.server_time(self.anchor)
+            return ev
 
         def chain_for(self, focus):
             """The entries to go through, from the top, to reach focus."""
@@ -1003,6 +1121,7 @@ def run_gui(argv):
 
         def close_classic(self):
             self.editing = False
+            self.opening = False
             if self.menu is not None:
                 self.menu.popdown()
             self.anchor.hide()
@@ -1061,9 +1180,10 @@ def run_gui(argv):
                 return entry(name, submenu=submenu(inside), info=("group", key))
 
             menu = self.wire(Gtk.Menu())
-            # A screen reader adds the word "menu" itself, so the name leaves
-            # it out: "Sona Main, menu", not "Sona Main Menu, menu".
-            menu.get_accessible().set_name("Sona Main")
+            # The name is said once, from the window the menu hangs from
+            # ("Sona Main Menu"); the menu itself has none, or a screen
+            # reader says it again in pieces: "Sona Main Menu, Sona Main, menu".
+            menu.get_accessible().set_name("")
             if programs_view() == "list":
                 inside = [program(i, LIST_KEY) for i in one_list(programs)]
                 switch = entry("View in Groups", lambda: self.switch_view("groups"),
@@ -1136,7 +1256,11 @@ def run_gui(argv):
         def build(self):
             # The classic menu's small window, in the bottom left corner
             # where the Start button was.
-            anchor = Gtk.ApplicationWindow(application=self, title=TITLE)
+            # Plain windows, not GtkApplicationWindows: one of those shown
+            # again after its X window was destroyed from outside crashes
+            # in GTK (it reads its menu bar's model, which is gone).
+            anchor = Gtk.Window(title=TITLE)
+            self.add_window(anchor)
             anchor.set_decorated(False)
             anchor.set_resizable(False)
             anchor.set_skip_taskbar_hint(True)
@@ -1154,7 +1278,8 @@ def run_gui(argv):
                 0, Gdk.Screen.get_default().get_height() - 30))
             self.anchor = anchor
 
-            win = Gtk.ApplicationWindow(application=self, title=TITLE)
+            win = Gtk.Window(title=TITLE)
+            self.add_window(win)
             win.set_default_size(520, 560)
             win.set_position(Gtk.WindowPosition.CENTER)
             win.set_type_hint(Gdk.WindowTypeHint.DIALOG)
@@ -1320,6 +1445,22 @@ def run_gui(argv):
         # ----- changing the menu: keys, right click, long press -----
 
         def on_menu_key(self, menu, event):
+            if event.keyval == Gdk.KEY_VoidSymbol and self.in_event is not None:
+                fn, self.in_event = self.in_event, None
+                fn()
+                return True
+            mods = event.state & Gtk.accelerator_get_default_mod_mask()
+            alt = Gdk.ModifierType.MOD1_MASK
+            super_ = Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.MOD4_MASK
+            if (event.keyval == Gdk.KEY_F4 and mods & alt) \
+                    or (event.keyval == Gdk.KEY_F1 and mods & alt) \
+                    or (event.keyval == Gdk.KEY_space and mods & super_):
+                # Alt+F4 closes the menu as Escape does, and the keys that
+                # open it close it again: while a menu holds the keyboard,
+                # the window manager and the keys program never see them.
+                if self.menu is not None:
+                    self.menu.deactivate()
+                return True
             mi = self.deepest() if self.menu is not None else None
             if mi is None:
                 mi = menu.get_selected_item()
@@ -1430,7 +1571,9 @@ def run_gui(argv):
             if event is not None:
                 ctx.popup_at_pointer(event)
             else:
-                ctx.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+                # From the search list the key press itself is the event.
+                ctx.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST,
+                                    Gtk.get_current_event() or self.trigger())
             ctx.select_first(False)
             return False
 
@@ -1518,10 +1661,14 @@ def run_gui(argv):
 
         def finish(self, focus, text=None, files=False):
             """After a change (or none): open the menu again on focus, and say
-            text once the screen reader has said where it is."""
+            text once the screen reader has said where it is. files: the ids
+            of the entries whose .desktop files were changed."""
             self.busy = False
             if files:
                 self.stale = True
+                now = GLib.get_monotonic_time()
+                for item_id in files:
+                    self.fresh[item_id] = now
             self.menu = None if files or text else self.menu
             if self.mode == "search" and self.win.get_visible():
                 self.reopen_search(focus)
@@ -1737,7 +1884,7 @@ def run_gui(argv):
             if item.id in part(self.layout, "hidden", dict):
                 self.layout["hidden"][item.id] = name
                 self.save()
-            self.finish(("find", item.id), f"Renamed to {name}.", files=True)
+            self.finish(("find", item.id), f"Renamed to {name}.", files=[item.id])
 
         def to_group(self, item, key):
             """The .desktop changes that put item in group key, and the
@@ -1794,7 +1941,7 @@ def run_gui(argv):
             text = f"Saved {name}."
             if group != here:
                 text += f" It is now in {group_name(self.layout, group)}."
-            self.finish(("find", item.id), text, files=bool(changes))
+            self.finish(("find", item.id), text, files=[item.id] if changes else None)
 
         def act_move(self, info, delta):
             item = self.item_of(info)
@@ -1826,7 +1973,7 @@ def run_gui(argv):
                     return self.finish(info, f"{item.name} could not be moved: {e.strerror}")
             self.finish(("find", item.id),
                         f"{item.name} moved to {group_name(self.layout, key)}.",
-                        files=bool(changes))
+                        files=[item.id] if changes else None)
 
         def act_desktop(self, info):
             item = self.item_of(info)
@@ -1854,7 +2001,7 @@ def run_gui(argv):
             except OSError as e:
                 return self.finish(info, f"{item.name} could not be hidden: {e.strerror}")
             self.save()
-            self.finish(after, f"{item.name} is hidden.", files=True)
+            self.finish(after, f"{item.name} is hidden.", files=[item.id])
 
         def act_delete(self, info):
             item = self.item_of(info)
@@ -1871,7 +2018,7 @@ def run_gui(argv):
             if not gone:
                 return self.finish(info, f"{item.name} could not be deleted.")
             self.save()
-            self.finish(after, f"Deleted {item.name}.", files=True)
+            self.finish(after, f"Deleted {item.name}.", files=[item.id])
 
         def act_delete_key(self, info):
             item = self.item_of(info)
@@ -1911,7 +2058,7 @@ def run_gui(argv):
                 place_in(self.layout, item_id, key)
                 self.save()
             self.finish(("find", item_id), f"Made {values['name'].strip()} in "
-                                            f"{group_name(self.layout, key)}.", files=True)
+                                            f"{group_name(self.layout, key)}.", files=[item_id])
 
         def act_new_group(self, info):
             values = self.ask("New group", [("name", "_Name of the group:", "", "text")],
@@ -1982,7 +2129,7 @@ def run_gui(argv):
             self.save()
             self.finish(("find", item_id) if found else info,
                         f"{name} is back in the menu." if found else f"{name} is gone.",
-                        files=True)
+                        files=[item_id])
 
         def act_restore(self, info):
             if not self.confirm("Restore the original menu? Your names, order, groups and "
@@ -1990,11 +2137,11 @@ def run_gui(argv):
                                 "kept.", "_Restore"):
                 return self.finish(info)
             try:
-                restore()
+                count, ids = restore()
             except OSError as e:
                 return self.finish(info, f"The menu could not be restored: {e.strerror}")
             self.layout = {}
-            self.finish(("top", "Programs"), "The original menu is back.", files=True)
+            self.finish(("top", "Programs"), "The original menu is back.", files=ids)
 
         # ----- starting a program -----
 

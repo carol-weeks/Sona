@@ -416,7 +416,9 @@ Start menu:
 - Help, Run, Log Out, and Shut Down or Restart.
 
 Arrow keys move. Right Arrow or Enter opens a submenu and Left Arrow goes
-back. A letter jumps to the entries that start with it. Escape closes.
+back. A letter jumps to the entries that start with it. Escape closes,
+and so do Alt+F4 and the key that opened it (Super, Super+Space or
+Alt+F1).
 
 Sona Manager's Main Menu category chooses the style (this menu, or the
 search list straight away) and how Programs are shown. Alt+F1 opens the

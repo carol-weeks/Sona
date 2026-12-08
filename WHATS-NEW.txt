@@ -7,6 +7,16 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 8, 2026
+----------------
+
+- Sona Main Menu: it opens on the first press of the Super key, Super+Space
+  or Alt+F1. Before, the first press sometimes did nothing and only the
+  second opened it, and after Alt+F4 it might not open at all. The same
+  keys now also close it again. When it opens, its name is said once
+  ("Sona Main Menu"), not three times in pieces.
+
+
 December 7, 2026
 ----------------
 

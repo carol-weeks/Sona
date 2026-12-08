@@ -34,6 +34,7 @@ os.makedirs(HOME)
 os.makedirs(SYSTEM)
 os.environ["HOME"] = HOME
 os.environ.pop("XDG_DATA_HOME", None)
+os.environ["XDG_DATA_DIRS"] = os.path.dirname(SYSTEM)
 os.environ.pop("XDG_CONFIG_HOME", None)
 sys.dont_write_bytecode = True
 
@@ -158,6 +159,10 @@ with open(m.LAYOUT, "w") as f:
     f.write("[1, 2")
 check("a broken layout file reads as empty", m.load_layout(), {})
 os.remove(m.LAYOUT)
+
+check("the file in use: the system's", m.entry_file("calc.desktop"),
+      os.path.join(SYSTEM, "calc.desktop"))
+check("no file for an unknown id", m.entry_file("nothing.desktop"), None)
 
 # ----- .desktop lines -----
 lines = m.read_lines(os.path.join(SYSTEM, "firefox.desktop"))
@@ -319,6 +324,9 @@ with open(wine, "w") as f:
     f.write("[Desktop Entry]\nType=Application\nName=A Hero's Call\nExec=wine hero.exe\n")
 hero = by_id("wine-Programs-Hero.desktop")
 check("a Wine entry is found by its id", hero.filename, wine)
+check("the file in use for it", m.entry_file("wine-Programs-Hero.desktop"), wine)
+check("the file in use once changed: the person's", m.entry_file("firefox.desktop"),
+      os.path.join(m.apps_dir(), "firefox.desktop"))
 m.hide(layout, hero)
 check("hidden where it is", m.entry_get(m.read_lines(wine), "NoDisplay"), "true")
 check("no copy beside it", os.path.exists(os.path.join(m.apps_dir(),
@@ -380,7 +388,10 @@ m.save_layout(layout)
 
 # ----- Restore the original menu -----
 check("before restore: the layout is not empty", m.load_layout() != {}, True)
-m.restore()
+deleted, changed = m.restore()
+check("restore: what it changed", (deleted, sorted(changed)),
+      (4, ["calc.desktop", "firefox.desktop", "odd.desktop", "wine-Programs-Hero.desktop",
+           "xed.desktop"]))
 check("restore: the layout is gone", os.path.exists(m.LAYOUT), False)
 check("restore: copies the menu made are gone",
       [m.user_file(i) for i in ("firefox.desktop", "xed.desktop", "calc.desktop",
