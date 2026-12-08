@@ -35,6 +35,8 @@
 #include <unistd.h>
 
 #define TAP_MS 500
+/* A Super key down longer than this is taken to have come up unheard. */
+#define STALE_MS 5000
 
 static long now_ms(void)
 {
@@ -48,7 +50,10 @@ static long now_ms(void)
  * of the X server each time, so a layout changed since start counts. */
 static int is_super(Display *dpy, int keycode)
 {
-    int per = 0, found = 0;
+    int per = 0, found = 0, low = 0, high = 0;
+    XDisplayKeycodes(dpy, &low, &high);
+    if (keycode < low || keycode > high)
+        return 0;
     KeySym *syms = XGetKeyboardMapping(dpy, (KeyCode)keycode, 1, &per);
     if (!syms)
         return 0;
@@ -99,6 +104,17 @@ static void run(char **argv)
     }
 }
 
+/* An error from the X server (a key that went away meanwhile, say) is
+ * written out, and this program carries on: by default Xlib would end it,
+ * and the Super key would stop working until the next log in. */
+static int on_error(Display *dpy, XErrorEvent *e)
+{
+    char text[128];
+    XGetErrorText(dpy, e->error_code, text, sizeof text);
+    fprintf(stderr, "sona-super-tap: X error: %s\n", text);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static char *menu[] = {"sona-menu", NULL};
@@ -110,6 +126,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "sona-super-tap: no display\n");
         return 1;
     }
+    XSetErrorHandler(on_error);
     int opcode, event, error;
     if (!XQueryExtension(dpy, "XInputExtension", &opcode, &event, &error)) {
         fprintf(stderr, "sona-super-tap: the display has no XInput\n");
@@ -130,7 +147,7 @@ int main(int argc, char **argv)
 
     int held = 0;          /* the Super key that is down, or 0 */
     int spoiled = 0;       /* something else was pressed meanwhile */
-    long down_at = 0;
+    Time down_at = 0;      /* when it went down, by the X server's clock */
     for (;;) {
         XEvent ev;
         XNextEvent(dpy, &ev);
@@ -139,21 +156,29 @@ int main(int argc, char **argv)
             continue;
         XIRawEvent *raw = c->data;
         if (debug)
-            fprintf(stderr, "sona-super-tap: event %d key %d%s\n", c->evtype, raw->detail,
-                    (raw->flags & XIKeyRepeat) ? " (repeat)" : "");
+            fprintf(stderr, "sona-super-tap: event %d key %d%s at %lu, heard at %ld\n",
+                    c->evtype, raw->detail, (raw->flags & XIKeyRepeat) ? " (repeat)" : "",
+                    (unsigned long)raw->time, now_ms());
         if (c->evtype == XI_RawKeyPress) {
+            int super = is_super(dpy, raw->detail);
             if (raw->flags & XIKeyRepeat) {
                 /* Held down: not a tap. */
-            } else if (!held && is_super(dpy, raw->detail)) {
+            } else if (super && (!held || (Time)(raw->time - down_at) > STALE_MS)) {
+                /* (A Super key "down" for a long time is a release that
+                 * never came, after a program typed keys of its own:
+                 * start afresh rather than miss every tap after it.) */
                 held = raw->detail;
                 spoiled = 0;
-                down_at = now_ms();
+                down_at = raw->time;
             } else if (held) {
                 spoiled = 1;
             }
         } else if (c->evtype == XI_RawKeyRelease) {
             if (held && raw->detail == held) {
-                int tap = !spoiled && now_ms() - down_at <= TAP_MS;
+                /* The time the key really went down and up, not when this
+                 * program heard of it: the screen reader may hold keys
+                 * back for a moment while it looks at them. */
+                int tap = !spoiled && (Time)(raw->time - down_at) <= TAP_MS;
                 held = 0;
                 if (tap) {
                     if (keyboard_taken(dpy))
@@ -162,6 +187,10 @@ int main(int argc, char **argv)
                     else
                         run(command);
                 }
+            } else if (held && is_super(dpy, raw->detail)) {
+                /* The other Super key, or the same key under another
+                 * number: not a tap, and nothing is left held. */
+                held = 0;
             }
         } else if (c->evtype == XI_RawButtonPress) {
             if (held)
