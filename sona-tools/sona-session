@@ -62,12 +62,11 @@ RESTART_KEYS = ("X-Sona-AutoRestart", "X-MATE-AutoRestart", "X-GNOME-AutoRestart
 ENABLED_KEYS = ("X-MATE-Autostart-enabled", "X-Sona-Autostart-enabled",
                 "X-GNOME-Autostart-enabled")
 
-# The keys program. "-m -1": it looks again at which key is where every
-# time the keyboard layout changes (another layout chosen in the settings,
-# a keyboard plugged in). Without it, it went on listening to the keys
-# where the letters were at log in: with a French layout, Control+Alt+W
-# was the key marked Z.
-KEYS = ["sxhkd", "-m", "-1", "-c"]
+# The keys program. It learns which key is where when it starts, and
+# keeps that: when the keyboard layout changes, sona-settings asks this
+# session (ReloadKeys) to start it again. Without that, with a French
+# layout chosen, Control+Alt+W was the key marked Z.
+KEYS = ["sxhkd", "-c"]
 
 BUS_NAME = "org.gnome.SessionManager"
 BUS_PATH = "/org/gnome/SessionManager"
@@ -129,6 +128,7 @@ INTERFACE = """
     <method name="Holding">
       <arg type="u" direction="in"/><arg type="a(ss)" direction="out"/>
     </method>
+    <method name="ReloadKeys"/>
   </interface>
 </node>
 """
@@ -330,6 +330,7 @@ class Part:
         self.process = None
         self.starts = []          # when it was started, to notice a loop
         self.gave_up = False
+        self.reloading = False    # stopped on purpose, to start again
 
 
 class Session:
@@ -384,6 +385,12 @@ class Session:
         except (subprocess.TimeoutExpired, OSError):
             pass
         if self.ending or not part.restart or part.process is None or part.process.pid != pid:
+            return
+        if part.reloading:
+            # Stopped on purpose (ReloadKeys): straight back, and not
+            # counted as a part that keeps stopping.
+            part.reloading = False
+            GLib.timeout_add(200, self.start_again, part)
             return
         # Started again, but not for ever: a part that stops five times in
         # a minute is broken, and starting it over and over helps nobody.
@@ -650,6 +657,14 @@ class Session:
                                              "End takes logout, relogin, restart or shutdown.")
                 return
             GLib.idle_add(self.end, args[0])
+            invocation.return_value(None)
+        elif method == "ReloadKeys":
+            # Stopped, and started again a moment later by stopped(), which
+            # learns the keyboard's new layout as it starts.
+            for part in self.parts:
+                if part.name == "the keys" and part.process and part.process.poll() is None:
+                    part.reloading = True
+                    part.process.terminate()
             invocation.return_value(None)
         elif method == "Holding":
             invocation.return_value(GLib.Variant(

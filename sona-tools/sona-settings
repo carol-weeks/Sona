@@ -149,6 +149,17 @@ def settings(name):
     return Gio.Settings.new(SCHEMA + name)
 
 
+def keys_learn_layout():
+    """The keys program (sxhkd) learns where each letter is only when it
+    starts. After the layout changed, the session starts it again."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync("org.gnome.SessionManager", "/org/sona/Session", "org.sona.Session",
+                      "ReloadKeys", None, None, Gio.DBusCallFlags.NONE, 3000, None)
+    except GLib.Error as e:
+        log(f"keys: {e.message}")
+
+
 def dconf_write(path, value):
     ok(["dconf", "write", path, value])
 
@@ -505,6 +516,7 @@ class Daemon:
                 cmd += ["-option", option]
             ok(cmd)
             self.own_layout_changed = True
+            keys_learn_layout()
         elif self.own_layout_changed and self.own_layout:
             # The list was emptied: back to the computer's own layout, at
             # once, not only at the next log in.
@@ -512,6 +524,7 @@ class Daemon:
             ok(["setxkbmap", "-layout", layout, "-variant", variant, "-option", ""]
                + (["-option", option] if option else []))
             self.own_layout_changed = False
+            keys_learn_layout()
 
     @staticmethod
     def layout_now():
