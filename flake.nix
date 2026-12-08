@@ -665,6 +665,10 @@
               # and Convert Music (checks/apple-convert-test.py; the part
               # that converts real files needs ffmpeg and skips itself here).
               python3 ${./checks/apple-convert-test.py} ${self}
+              # "Install Sona" on the live disc joining Wi-Fi first, against a
+              # stand-in nmcli: no card, Wi-Fi off, a wrong password, a
+              # network without internet (checks/installer-wifi-test.py).
+              python3 ${./checks/installer-wifi-test.py} ${self}
               # Apple Music played in Apple's own web player, driven through
               # Firefox's remote control, against a stand-in Firefox
               # (checks/apple-web-test.py; needs Python's websockets).

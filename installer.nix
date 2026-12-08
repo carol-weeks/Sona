@@ -4,8 +4,10 @@
 # Sona is chosen, it puts a small flake.nix (installer/flake.nix) and its
 # flake.lock in the new computer's /etc/nixos and installs from them. That
 # flake gets Sona from github:chasecichorz/Sona, locked to the exact
-# Sona this ISO was built from, so installing needs no download, and
-# "Update everything" later brings new Sona versions.
+# Sona this ISO was built from, and "Update everything" later brings new
+# Sona versions. Installing still needs the internet (the new computer's
+# system has parts the live disc doesn't carry), so "Install Sona" first
+# offers to join a Wi-Fi network (installer/sona-start-installer.py).
 
 { config, lib, pkgs, sonaInputs, sonaSelf, ... }:
 
@@ -48,13 +50,32 @@ let
     cp ${./README.txt} $dest/README.txt
   '';
 
+  # What "Install Sona" runs: when the internet doesn't work yet, a window
+  # to join a Wi-Fi network comes first (installer/sona-start-installer.py),
+  # because installing needs the internet and the installer itself has no
+  # Wi-Fi page. When it works, the installer starts at once.
+  sona-start-installer = pkgs.stdenv.mkDerivation {
+    name = "sona-start-installer";
+    dontUnpack = true;
+    nativeBuildInputs = [ pkgs.wrapGAppsHook3 pkgs.gobject-introspection ];
+    buildInputs = [ pkgs.gtk3 ];
+    installPhase = ''
+      install -Dm755 ${./installer/sona-start-installer.py} $out/bin/sona-start-installer
+      sed -i '1s|.*|#!${pkgs.python3.withPackages (ps: [ ps.pygobject3 ])}/bin/python3|' $out/bin/sona-start-installer
+    '';
+    preFixup = ''
+      gappsWrapperArgs+=(--prefix PATH : "${lib.makeBinPath [ pkgs.networkmanager pkgs.speechd ]}")
+    '';
+  };
+
   # "Install Sona" in the menu, under System Tools. The installer also
-  # opens by itself when the live ISO starts.
+  # opens by itself when the live ISO starts (the calamares-nixos change
+  # below sends that through sona-start-installer too).
   install-sona-menu = pkgs.makeDesktopItem {
     name = "install-sona";
     desktopName = "Install Sona";
     comment = "Install Sona on this computer";
-    exec = "pkexec calamares";
+    exec = "sona-start-installer";
     icon = "system-software-install";
     categories = [ "System" ];
   };
@@ -78,10 +99,25 @@ in
           ${final.python3}/bin/python3 ${./installer/patch-calamares.py} $out ${./installer/sona-hardware.py}
         '';
       });
+      # NixOS starts the installer when the live disc starts, and lists it
+      # as "Install System", with calamares-nixos's own menu entry. Both now
+      # go through sona-start-installer, so that a computer that isn't
+      # online yet can join Wi-Fi first.
+      calamares-nixos = final.symlinkJoin {
+        name = "calamares-nixos-sona";
+        paths = [ prev.calamares-nixos ];
+        postBuild = ''
+          entry=$out/share/applications/calamares.desktop
+          cp --remove-destination "$(readlink -f $entry)" $entry
+          sed -i 's|^Exec=.*|Exec=sona-start-installer|' $entry
+          grep -qx 'Exec=sona-start-installer' $entry
+        '';
+        inherit (prev.calamares-nixos) meta;
+      };
     })
   ];
 
-  environment.systemPackages = [ sona-install install-sona-menu test-computer-menu ];
+  environment.systemPackages = [ sona-install sona-start-installer install-sona-menu test-computer-menu ];
 
   # Spoken progress in the installer: says each step (partitioning,
   # formatting, installing Sona and how far along) after Install is
