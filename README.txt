@@ -480,11 +480,40 @@ Start menu:
 - Help, Run, Log Out, and Shut Down or Restart.
 
 Arrow keys move. Right Arrow or Enter opens a submenu and Left Arrow goes
-back. A letter jumps to the entries that start with it. Escape closes.
+back. A letter jumps to the entries that start with it. Escape closes,
+and so do Alt+F4 and the key that opened it (Super, Super+Space or
+Alt+F1).
 
 Sona Manager's Main Menu category chooses the style (this menu, or the
 search list straight away) and how Programs are shown. Alt+F1 opens the
 Sona Main Menu too.
+
+Arranging the menu your way. On any program, setting or group, press the
+Menu key or Shift+F10 (or right click, or hold a finger on it). A small
+menu of actions opens:
+
+- On a program or setting: Open; Rename; Edit (its name, the command that
+  starts it, its description, its group, and words to find it by); Move
+  up and Move down; Move to group; Add to Desktop; Hide from the menu; and
+  Delete, for an entry you made yourself.
+- On a group: New entry here; Rename group; Move group up and down; and
+  Delete group, for a group you made (its programs go back to the groups
+  they came from).
+- Everywhere: New program entry; New group; Show a hidden entry; and
+  Restore the original menu, which undoes all of it. Entries you made
+  yourself are kept.
+
+Keys that do the same at once: F2 renames, Alt+Enter edits, Alt+Up and
+Alt+Down move, Delete hides (or deletes an entry you made, after asking),
+and Control+N makes a new program entry. They work in the search list
+too. Each change is said aloud, and the menu opens again on the entry you
+were on.
+
+Your changes are kept the standard way, so every program that lists
+programs agrees: a .desktop file of your own in ~/.local/share/applications
+(Sona's own files are never changed). Your own order and your own groups
+are in ~/.config/sona/menu-layout.json. Add to Desktop puts a launcher in
+your Desktop folder; the Desktop starts it with Enter.
 
 
 The Sona desktop

@@ -10,6 +10,12 @@ says.
 December 8, 2026
 ----------------
 
+- Sona Main Menu: it opens on the first press of the Super key, Super+Space
+  or Alt+F1. Before, the first press sometimes did nothing and only the
+  second opened it, and after Alt+F4 it might not open at all. The same
+  keys now also close it again. When it opens, its name is said once
+  ("Sona Main Menu"), not three times in pieces.
+
 - AI helpers on Sona now all follow the same safety rules. Claude Code,
   Codex, Gemini and Antigravity are told how not to break your screen
   reader (for example: never start a second Linda, never stop programs by
@@ -23,6 +29,17 @@ December 8, 2026
 
 December 7, 2026
 ----------------
+
+- Sona Main Menu: arrange it your way. On any program, setting or group,
+  press the Menu key or Shift+F10 (or right click, or hold a finger on
+  it) for a menu of actions: rename, edit (name, command, description,
+  group, words to find it by), move up or down, move to another group,
+  Add to Desktop, hide, and make new program entries and new groups.
+  Quick keys: F2 renames, Alt+Enter edits, Alt+Up and Alt+Down move,
+  Delete hides, Control+N makes a new entry. Every change is said aloud.
+  Show a hidden entry brings back what you hid, and Restore the original
+  menu undoes everything (entries you made yourself are kept). Nothing
+  changes until you do it: the menu looks as it did before.
 
 - Alt+Tab is read by the screen reader now, and reaches every window.
   Hold Alt and press Tab: a small list of your open windows appears, and
