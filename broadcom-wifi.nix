@@ -5,8 +5,8 @@
 # only Broadcom's own "wl" driver runs, and many of them have no network
 # socket: without the driver on the disc there would be no way to get
 # online, and so no way to install or to fetch the driver. So the driver
-# is on both discs: the big one (iso.nix) and the network installer
-# (netinst.nix). Hold Option at the Mac's chime to start from the disc.
+# is on the install disc (iso.nix). Hold Option at the Mac's chime to
+# start from the disc.
 #
 # When this driver is the one running the Wi-Fi while Sona is installed,
 # the installer sets the new computer up with it too

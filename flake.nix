@@ -212,15 +212,6 @@
           }
         ];
       };
-      # The small network-install ISO (netinst.nix): text-only, Fenrir
-      # talking, no desktop, pulls Sona from the internet. The graphical
-      # installer above is untouched.
-      nixosConfigurations.sona-netinst-iso = lib.nixosSystem {
-        system = "x86_64-linux";
-        specialArgs = { inherit linda; };
-        modules = [ ./netinst.nix ];
-      };
-
       # The dedicated "Sona Kids" live image (kids-iso.nix): an ordinary
       # Sona that boots straight into the locked kids launcher.
       #     nix build .#sona-kids-iso
@@ -270,11 +261,6 @@
         in
         {
           sona-iso = self.nixosConfigurations.sona-iso.config.system.build.isoImage;
-          sona-netinst-iso = self.nixosConfigurations.sona-netinst-iso.config.system.build.isoImage;
-          # What the Sona Linux Installer for Windows takes from the network
-          # installer's disc, besides its store (netinst.nix, "Started from
-          # Windows"): the kernel, its own initrd, the boot loader and boot.json.
-          sona-wininst-files = self.nixosConfigurations.sona-netinst-iso.config.system.build.sonaWininst;
           sona-kids-iso = self.nixosConfigurations.sona-kids-iso.config.system.build.isoImage;
           # A whole installed Sona system. The daily version refresh on
           # GitHub builds this before it lets new versions of Linda or

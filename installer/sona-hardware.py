@@ -235,8 +235,8 @@ def hardware_json(sysfs="/sys"):
     made this computer work while installing is there from the first start.
 
     Broadcom's wl driver: only when it is the driver running the Wi-Fi
-    right now, which it is on the network installer (netinst.nix loads it
-    for these cards). Without it the new computer would start with no
+    right now (broadcom-wifi.nix loads it on the install disc for these
+    cards). Without it the new computer would start with no
     Wi-Fi, and so with no way to fetch the driver."""
     config = {}
     if wl_cards(sysfs) and module_loaded("wl", sysfs):
@@ -318,7 +318,7 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--json"]:
         print(json.dumps(hardware_json()))
     elif sys.argv[1:] == ["--wl-cards"]:
-        # One PCI address a line; netinst.nix's sona-broadcom-wifi reads it.
+        # One PCI address a line.
         for card in wl_cards():
             print(card[2])
     else:

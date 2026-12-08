@@ -841,8 +841,7 @@ def session_call(method, params, interface=OWN_NAME, path=OWN_PATH, reply=None):
                          Gio.DBusCallFlags.NONE, 5000, None)
 
 
-# Next to Windows (installed with the Sona Linux Installer for Windows, or
-# by hand), the boot menu (systemd-boot) has an entry for Windows. Restarting
+# Next to Windows, the boot menu (systemd-boot) has an entry for Windows. Restarting
 # straight into it saves catching the boot menu at the right moment, which
 # is hard without seeing the screen.
 REBOOT_TO_WINDOWS = ["systemctl", "reboot", "--boot-loader-entry=auto-windows"]
