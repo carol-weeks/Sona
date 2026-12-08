@@ -38,7 +38,7 @@ What you get
   Linda: its own programs and keys are built around it. On the
   text consoles (Control+Alt+F2 to F6) a third screen reader, Fenrir,
   talks, so there is speech even if the desktop doesn't start.
-- Linda Remote, already set up for Sona support (see below).
+- Linda Remote, which Sona Assist uses when a Sona helper connects (see below).
 - Braille displays over USB and Bluetooth, with Linda (BRLTTY; see
   "Braille displays" below).
 - Dictation: press Alt+Shift+D, talk, and press Alt+Shift+D again. What
@@ -218,30 +218,6 @@ Services; that the Bluetooth display is paired and switched on; and
 that Linda's braille display is Automatic or BRLTTY.
 
 
-Getting help with Linda Remote
-------------------------------
-
-Sona can let its developer connect to your computer and control it with
-you, the same as NVDA Remote. It only happens when you ask:
-
-1. Open Sona Manager and press Control+H (or the "Get help from the
-   developer" button in the Get Support category). Sona Manager asks
-   what you need help with and how to reach you. Then Linda restarts and
-   connects to the server 95alive.net, and Sona Manager reads you a key:
-   the word sona, a dash, and eight digits. It is a new key every time.
-2. If email is set up in Postroom, a message to the developer opens,
-   already written, with what you said, your key and a few facts about
-   your computer. Read it over and send it. Without email, give the key
-   to the developer another way. Give it to nobody else: whoever has it
-   can control your computer until you stop. The developer connects with
-   the same server and your key.
-3. When you're done, choose Stop Getting Help in Sona Manager's Actions
-   menu. The key stops working then, and nobody can connect until you ask
-   for help again.
-
-In a terminal: sona gethelp, and sona stophelp.
-
-
 Getting help when you are stuck: Sona Assist
 -------------------------------------------
 
@@ -336,6 +312,53 @@ graphics and so on.
   that machine's guest tools: shared clipboard and screen resizing.
 The installer writes what it found into configuration.nix, under headings
 that say "found by the installer".
+
+
+Installing from Windows, without a USB stick
+--------------------------------------------
+
+The Sona Linux Installer is a Windows program that installs Sona from a
+running Windows 10 or 11, with no USB stick: next to Windows, or in place
+of it. It works with NVDA and Narrator, and speaks each step itself when
+no screen reader is running. It is at
+https://github.com/chasecichorz/sona-linux-installer.
+
+1. Run SonaLinuxInstaller.exe and say yes when Windows asks to let it make
+   changes. It checks the computer and says plainly what is in the way:
+   it needs a UEFI computer with a GPT disk, Secure Boot off (a sighted
+   helper switches it off in the firmware settings; the program can
+   restart straight into them), the charger plugged in, and the internet.
+2. Choose "Next to Windows" (pick how many gigabytes Sona gets, at least
+   40) or "Replace Windows" (it asks twice, naming the disk, and offers to
+   copy your Documents, Desktop, Music, Pictures, Videos and Downloads to
+   a USB drive first). Then your user name, password and computer name.
+   If Windows is on Wi-Fi, it offers to carry that network over.
+3. It downloads Sona's network installer (about 1.7 GB) and checks its
+   fingerprint, reads you a summary, and only then changes anything: it
+   shrinks drive C with Windows' own tools, makes a 4 GB partition called
+   SONAWIN for the installer, and adds a startup entry used once. If
+   anything goes wrong before the restart, it puts everything back.
+4. The computer restarts into Sona's network installer, which talks
+   through Fenrir as usual. It says what it is going to do and gives you
+   30 seconds to press Escape and stop before it changes anything. Then
+   it installs without asking again, removes the SONAWIN partition, gives
+   its space to Sona, and restarts into Sona.
+
+Next to Windows, every start of the computer beeps (on computers that
+pass the beep on) and shows a boot menu for 5 seconds: Sona first (the
+menu calls it NixOS), then Windows. To start Windows, press W (or the Down arrow),
+then Enter. Easier: in Sona, the window that asks "Shut down, restart, log
+out or sleep?" (Control+Alt+Delete) also has "Restart into Windows"
+(Alt+W), which restarts straight into Windows once; the next start is
+Sona again. In a terminal:
+sona-session windows. From Windows, just restart to come back to Sona.
+
+Sona's kernels next to Windows live on a 1 GB partition of Sona's own
+(mounted at /boot), because Windows' EFI partition is often only 100 MB;
+the boot menu itself is on Windows' EFI partition (mounted at /efi).
+If BitLocker is on, Windows may ask for its recovery key when started
+from Sona's boot menu: save the key first, or turn BitLocker off (the
+program has buttons for both).
 
 
 If you hear nothing: more than one sound card
@@ -679,6 +702,14 @@ Menu under Sound and Video. F1 in it lists every key; the main ones:
   is playing, to send to someone.
 - Control+Shift+O plays a file: choose one or more sound or video files
   anywhere on the computer, and they play at once, one after another.
+- Show Queue (in the list of categories) is for running a radio show:
+  build the running order ahead of time, move songs, play one next, save
+  and load it as an M3U8 playlist. Each song that plays is written in a
+  play log, one plain text file a day in Music, Shows, Play logs. The
+  Menu key or a right click on the list shows everything it can do.
+- Crossfade (Media menu, or the Show Queue page): off, or 2 to 10
+  seconds of each song fading into the next, for music only. Books,
+  podcasts, films, CDs and the radio never overlap.
 - SiriusXM needs your own subscription; type your SiriusXM email address
   and password on its page. It uses the same way in as SiriusXM's own
   web player, so it may stop working for a while when SiriusXM changes
@@ -780,6 +811,42 @@ it plays once, as it is.
 
 Not there yet: recording, playing notes on a keyboard, changing the
 sounds, other instruments, and effects.
+
+
+Radio shows with Virtual Cables
+-------------------------------
+
+Virtual Cables can send any cable to an Icecast radio server, with the
+title of the song that is playing. Open Virtual Cables (Sound and Video
+in the menu), select a cable and press S, or use the "Send to Icecast"
+button. The first time, it asks for the server, port, mount point, user
+name (usually "source") and password; Control+Shift+S, or the "Stream
+settings" button, changes them later. A whole address with port and
+mount point can be pasted as the server. MP3 at 128 kilobits is the
+default. The cable's line says "sending to Icecast" while it is on the
+air. If the connection drops it connects again by itself and says so.
+A wrong password stops it and says so. It goes on sending when the
+window is closed; while the window is closed or in the background, it
+tells you of changes in a notification.
+
+Song titles: Sona Media Center, and most other media players, tell the
+desktop what they play. Virtual Cables sends "Artist - Title" to the
+station each time the song changes, from whichever player started
+playing last. A "title between songs" can be set for while nothing
+plays. Titles work with MP3 and AAC streams only.
+
+The password is kept apart from the other settings, in a file only you
+can read (~/.config/virtual-cables/stream-passwords.json), and is never
+on a command line.
+
+Set up a radio show (in the Actions menu, F10, or the button) makes
+three cables for a live show with TeamTalk callers. Show: your
+microphone and the music (play Sona Media Center into Show Input).
+Callers: TeamTalk plays into it, and you hear it. On air: Show and
+Callers together; send this one to Icecast. TeamTalk hears Show Output,
+so callers never hear themselves come back. If TeamTalk is running, it
+is moved there for you; you can also choose a program to play into Show.
+Use headphones: speakers would let your microphone pick up the callers.
 
 
 Station: radio broadcasting
@@ -1033,8 +1100,8 @@ shortcuts for those same buttons.
   first. Undo the selected change (or Enter on one) goes back to how
   things were before it.
 - Get Support: every way of getting help from a person: a Sona helper
-  who connects and fixes the computer (Sona Assist), the developer with
-  Linda Remote, or a sighted helper with TeamViewer. Control+Alt+H opens
+  who connects and fixes the computer (Sona Assist), or a sighted helper
+  with TeamViewer. Control+Alt+H opens
   Sona Manager here from anywhere.
 - Updates (Alt+T): check for updates, undo the last change, and choose
   how Sona and Linda update. Check for updates looks for new versions and, if there
@@ -1042,8 +1109,6 @@ shortcuts for those same buttons.
   "Install pending updates" button appears here for later. Sona also
   checks each time you log in, and a notification says whether there
   are updates.
-  "Stable or testing version" chooses which Sona this computer gets:
-  see Stable and testing below.
   "Linda updates" chooses whether Linda is updated with Sona, about
   once a week after Sona has tried it, or comes straight from Linda's
   developers, with their newest at every update.
@@ -1155,23 +1220,9 @@ from github.com/chasecichorz/Sona. That is how updates bring new Sona
 features as well as fixes: every Sona computer gets the new Sona the next
 time it updates.
 
-Stable and testing: Sona comes in two versions. The stable version is
-what every computer gets unless you choose otherwise. The testing
-version gets every change as soon as it is made; what works well there
-is moved to stable later. On testing you see new things first and help
-find problems, and now and then something may not work until it is
-fixed. Choose in Sona Manager, Updates, "Stable or testing
-version", or type "sona track testing" or "sona track stable" in a
-terminal. You can change back at any time, and your own files are not
-touched either way. If the testing version ever leaves the computer
-unusable, restart it, pick an older version in the boot menu (see below),
-and then change back to stable. Only the last three versions are kept, so
-if you updated several times on testing they may all be testing versions;
-start the newest one that works, then change back to stable.
-
-For people who change Sona: the testing version must not save settings
-in /etc/nixos in a form the stable version can't read, or going back to
-stable would fail.
+Every Sona computer gets the same version of Sona. (There used to be a
+testing version too; it was taken out on December 7, 2026, and the next
+update moves a computer that was on it back to the stable one.)
 
 Your computer's own part is in /etc/nixos:
 

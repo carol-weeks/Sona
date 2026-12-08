@@ -19,9 +19,6 @@ Terminal:
     sona linda-updates   say whether Linda is updated with Sona or comes
                          straight from its developers; sona linda-updates
                          direct (or with-sona) changes it
-    sona track           say whether this computer gets the stable or the
-                         testing version of Sona; sona track testing (or
-                         stable) changes it
     sona undo            go back to the system before the last change
     sona service         list services; sona service NAME on (or off)
     sona service --all [WORDS]
@@ -34,7 +31,6 @@ Terminal:
                          the paired Bluetooth devices)
     sona sighted-help    let a sighted helper in with TeamViewer (sighted-help stop
                          ends it)
-    sona gethelp         let a helper connect with Linda Remote (stophelp ends it)
     sona support         open Sona Manager on Get Support (Control+Alt+H)
     sona backup DIR      back up your files (restore-files DIR copies them back)
     sona clean all       remove every older system version and keep only the
@@ -610,6 +606,17 @@ def github_limit(said):
 def do_update(log):
     need_flake()
     directory = flake().split("#")[0]
+    was_testing = back_to_stable(log)
+    try:
+        return update_now(directory, log)
+    except RuntimeError:
+        if was_testing is not None:
+            # Stay on the version that works.
+            write_file(flake_nix(), was_testing)
+        raise
+
+
+def update_now(directory, log):
     old_nodes = lock_nodes(directory)
     old_system = os.path.realpath("/run/current-system")
     log("Downloading the newest versions.")
@@ -655,10 +662,11 @@ def do_update(log):
 
 # ---------- stable or testing ----------
 
-# Sona has two versions. Stable (the main branch) is what everyone gets
-# unless they choose otherwise. Testing (the testing branch) gets every
-# change as soon as it is made; what works well there is moved to stable.
-# Which one a computer follows is one line in its flake.nix.
+# Sona had two versions: stable (the main branch) and testing (the testing
+# branch). The testing version was taken out on December 7, 2026: it had
+# fallen far behind, so a computer on it got no updates. Which one a
+# computer follows is one line in its flake.nix; an update moves a
+# computer still on testing back to stable (back_to_stable).
 SONA_URL = "github:chasecichorz/Sona"
 TRACKS = {"stable": SONA_URL, "testing": SONA_URL + "/testing"}
 TRACK_LINE = re.compile(r'(inputs\.sona\.url\s*=\s*")([^"]*)(")')
@@ -688,30 +696,20 @@ def update_track():
     return "testing" if url == TRACKS["testing"] else None
 
 
-def do_track(name, log):
-    """Follow the stable or the testing version, and update to it now."""
-    need_flake()
-    if name not in TRACKS:
-        raise RuntimeError("Say stable or testing: sona track testing")
-    now = update_track()
-    if now is None:
-        raise RuntimeError("This computer's flake.nix gets Sona from somewhere "
-                           "else, so that can't be changed here.")
-    if now == name:
-        return f"This computer already gets {TRACK_WORDS[name]}."
+def back_to_stable(log):
+    """Move a computer that still follows the testing version to the
+    stable one, before an update. Returns the flake.nix as it was, to put
+    back if the update fails, or None if nothing was changed."""
+    if update_track() != "testing":
+        return None
     path = flake_nix()
     with open(path) as f:
         old = f.read()
     write_file(path, TRACK_LINE.sub(
-        lambda m: m.group(1) + TRACKS[name] + m.group(3), old, count=1))
-    log(f"Changing to the {name} version of Sona.")
-    try:
-        result = do_update(log)
-    except RuntimeError:
-        # Stay on the version that works.
-        write_file(path, old)
-        raise
-    return f"This computer now gets {TRACK_WORDS[name]}. {result}"
+        lambda m: m.group(1) + TRACKS["stable"] + m.group(3), old, count=1))
+    log("The testing version of Sona was taken out, so this computer now "
+        "gets the stable version, like every other Sona computer.")
+    return old
 
 
 # ---------- Linda's updates: with Sona, or straight from Linda ----------
@@ -4984,51 +4982,6 @@ def flatpak_remove(app_id, log):
 
 LINDA_INI = os.path.expanduser("~/.config/linda/nvda.ini")
 HELP_SERVER = "95alive.net"
-# Where a request for help goes. It is the address on Sona's website.
-HELP_EMAIL = "chasecichorz@gmail.com"
-# The key made the last time help was switched on in this run of the
-# program, for the email that asks for help.
-LAST_HELP_KEY = None
-
-
-def mail_is_set_up():
-    """True if Postroom, Sona's email program, has an account to send from."""
-    try:
-        with open(os.path.expanduser("~/.config/postroom/config.json")) as f:
-            accounts = json.load(f).get("accounts")
-        return isinstance(accounts, list) and len(accounts) > 0
-    except (OSError, ValueError, AttributeError):
-        return False
-
-
-def help_request_text(key, need, contact):
-    """What the developer needs to know to help: what is wrong, how to
-    reach the person, how to connect, and what computer it is."""
-    lines = ["I am asking for help with Sona.", "",
-             "What I need help with: " + (need.strip() or "(not said)"),
-             "How to reach me: " + (contact.strip() or "(not said)"), "",
-             "To connect to my computer with Linda Remote:",
-             f"Server: {HELP_SERVER}",
-             f"Key: {key}",
-             "The key works until I choose Stop Getting Help.", ""]
-    try:
-        wanted = ("Operating system", "Maker", "Model", "Processor", "Memory", "Graphics")
-        rows = [(k, v) for k, v in hardware_summary() if k.startswith(wanted)]
-        if rows:
-            lines.append("My computer:")
-            lines += [f"{k}: {v}" for k, v in rows[:8]]
-    except Exception:  # noqa: BLE001
-        pass
-    return "\n".join(lines)
-
-
-def help_request_mailto(key, need, contact):
-    """A link that opens the email program on a message to the developer,
-    already written, for the person to read and send."""
-    import urllib.parse
-    quote = lambda t: urllib.parse.quote(t, safe="")  # noqa: E731
-    return (f"mailto:{HELP_EMAIL}?subject={quote('Sona help request')}"
-            f"&body={quote(help_request_text(key, need, contact))}")
 
 
 def new_help_key():
@@ -5256,8 +5209,26 @@ def assist_session_active():
         return True
 
 
+def developer_help_on():
+    """Whether Linda Remote is set to connect to Sona's help server by
+    itself: Get help from the developer, switched on before it was taken
+    out, or left on by a help session that ended badly."""
+    import re
+    try:
+        with open(LINDA_INI) as f:
+            part = remote_settings(f.read())
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return bool(re.search(r"^\s*autoconnect\s*=\s*True\s*$", part, re.M)
+                and re.search(rf"^\s*host\s*=\s*{re.escape(HELP_SERVER)}\s*$", part, re.M))
+
+
 def clear_interrupted_assist():
-    if os.path.lexists(ASSIST_REMOTE_NOTE) and not assist_session_active():
+    # Help from the developer has no Stop button any more, so if it is
+    # still switched on, it is switched off here, at login. A Sona Assist
+    # session that is running keeps its connection.
+    left_on = os.path.lexists(ASSIST_REMOTE_NOTE) or developer_help_on()
+    if left_on and not assist_session_active():
         try:
             get_help(False, lambda message: print(message, file=sys.stderr))
         except (OSError, RuntimeError) as e:
@@ -5279,7 +5250,6 @@ def get_help(on, log, key=None):
         f.read()
     # A new key each time. Switching off also changes it, so the key that
     # was given out stops working.
-    global LAST_HELP_KEY
     key = key or new_help_key()
     theirs = []
 
@@ -5291,16 +5261,14 @@ def get_help(on, log, key=None):
             theirs.append(host)
         set_autoconnect(on, key)
     was_running = restart_linda(change, log)
-    LAST_HELP_KEY = key if on else None
     if on:
         digits = " ".join(key.removeprefix("sona-"))
         return ((f"Linda is connecting to {HELP_SERVER}. " if was_running else
                  f"Linda will connect to {HELP_SERVER} the next time it starts. ")
                 + f"Your key for this time is {key}. That is the word sona, a dash, "
-                f"then {digits}. Give this key to Sona's developer, and to nobody "
-                "else: whoever has it can control this computer until you stop. "
-                "When you're done, choose Stop Getting Help. The key stops "
-                "working then."
+                f"then {digits}. Your Sona helper connects with it. Give it to nobody "
+                "else: whoever has it can control this computer until help stops. "
+                "When the help session ends, the key stops working."
                 # Said, because it is not put back when help stops.
                 + (f" Linda Remote was set up for another server, {theirs[0]}. That "
                    "connection is replaced by this one, so set it up again in "
@@ -5769,8 +5737,7 @@ TOUR = [
      "update causes trouble. What's new in Sona, on your desktop, lists every "
      "change. For help from a person, press Control+Alt+H from anywhere: Sona "
      "Manager opens on its Get Support category. There you can ask a Sona helper "
-     "to connect and fix this computer, let Sona's developer hear and work your "
-     "desktop with Linda Remote, or set up TeamViewer for a sighted helper like "
+     "to connect and fix this computer, or set up TeamViewer for a sighted helper like "
      "Aira. If nothing is talking, press Control+Alt+H twice, and Sona Assist "
      "opens speaking by itself."),
     ("If the desktop doesn't start",
@@ -6028,8 +5995,8 @@ def old_help_key_once():
         "2026. Until then every Sona computer used the same key for it, and that key "
         "was public, so someone else could have connected to this computer. Sona has "
         "switched Get Help off and thrown the old key away; Linda restarted for that. "
-        "Nothing else was changed. When you want help again, press Control+H in Sona "
-        "Manager: it now makes a new key each time. This message is shown once.")
+        "Nothing else was changed. When you want help again, press Control+Alt+H: "
+        "Sona Manager opens on Get Support. This message is shown once.")
     d.set_keep_above(True)
     no_stray_answer(d)
     bring_forward(d)
@@ -7348,8 +7315,14 @@ def cli(argv):
                 print(sighted_help_start(log))
                 record("Set up TeamViewer for sighted help.")
         elif cmd in ("gethelp", "get-help"):
-            print(get_help(True, log, args[0] if args else None))
-            print(f"To let the developer know, write to {HELP_EMAIL} and include your key.")
+            # Only Sona Assist uses this now, with the key its helper chose.
+            # Getting help from the developer by yourself was taken out on
+            # December 7, 2026; Sona Assist is the way to get help.
+            if not args:
+                print("Getting help from the developer was taken out of Sona. "
+                      "To get help from a person, type: sona support")
+                return 2
+            print(get_help(True, log, args[0]))
         elif cmd in ("stophelp", "stop-help"):
             print(get_help(False, log))
         elif cmd == "backup":
@@ -7632,12 +7605,10 @@ def cli(argv):
                 print(f"This computer gets {TRACK_WORDS[now]}." if now else
                       "This computer's flake.nix gets Sona from somewhere else.")
             else:
-                code = as_root(argv)
-                if code is not None:
-                    if code == 0:
-                        print_finish_advice()
-                    return code
-                result_out(do_track(args[0], log))
+                print("The testing version was taken out of Sona. Every Sona "
+                      "computer gets the stable version, and the next update "
+                      "moves a computer that was on testing back to it.")
+                return 2
         elif cmd == "braille":
             if not args:
                 now = braille_chosen()
@@ -7819,16 +7790,15 @@ Recent Changes: the changes made with Sona Manager, newest first. Enter
 on one goes back to how things were before it.
 
 Updates: check for updates and install them, undo the last change,
-choose the stable or testing version, and choose how Linda updates.
+and choose how Linda updates.
 
 Get Support: every way of getting help from a person. Control+Alt+H, from
 anywhere on the computer, opens Sona Manager here. Ask a Sona helper to
 connect (Sona Assist) opens a window with a few fields: what you need,
 how to reach you, your name and your password. A trusted Sona helper is
 told you are waiting, and connects to fix the computer as its
-administrator. End the help session ends it. Get help from the developer
-lets Sona's developer hear and work your desktop with Linda Remote. Get
-help from a sighted helper sets up TeamViewer for someone like Aira.
+administrator. End the help session ends it. Get help from a sighted
+helper sets up TeamViewer for someone like Aira.
 If nothing is talking at all, press Control+Alt+H twice: the Sona Assist
 window opens speaking by itself, and reads each field and key to you.
 
@@ -7839,12 +7809,6 @@ Control+F: search for new software.
 Control+U: check for updates. If there are any, you choose whether to
 install them now.
 Control+Z: undo the last change.
-Control+H: get help from the developer. Linda connects to Linda Remote
-so Sona's developer can control your computer with you. Sona Manager asks
-what you need and how to reach you, then reads you a key, new each time.
-If email is set up, it writes the message to the developer for you, key
-included, and you only send it. Give the key to nobody else. Stop Getting
-Help (Actions menu) ends it, and the key stops working.
 Get Help from a Sighted Helper (Actions menu, and the Get Support
 category): for Aira, Be My Eyes or a sighted friend. Sona starts TeamViewer
 for you, with a new password each time, and shows the ID and password in
@@ -8003,15 +7967,12 @@ def run_gui(update=False, tab=None):
                 ("_Check for Updates", self.check, "<Control>u", accel),
                 ("Install _Pending Updates", self.install_pending, None, None),
                 ("U_ndo Last Change", self.undo, "<Control>z", accel),
-                ("Stable or Testing _Version...", self.track, None, None),
                 ("_Linda Updates...", self.linda_updates, None, None),
                 (None, None, None, None),
                 ("Show _All Services (Advanced)...", self.show_all_services, "<Control>l", accel),
                 ("Set Up Fin_gerprint", self.setup_fingerprint, None, None),
                 (None, None, None, None),
                 ("As_k a Sona Helper to Connect (Sona Assist)...", self.sona_assist, None, None),
-                ("Get _Help from the Developer", lambda: self.get_help(True), "<Control>h", accel),
-                ("_Stop Getting Help", lambda: self.get_help(False), None, None),
                 ("Get Help from a Sighte_d Helper (TeamViewer)...", self.sighted_help, None, None),
                 ("Stop Sighted H_elp", self.sighted_help_stop, None, None),
                 (None, None, None, None),
@@ -8297,7 +8258,6 @@ def run_gui(update=False, tab=None):
             for label, cb in (("_Check for updates", self.check),
                               (None, self.pending_btn),
                               ("Und_o last change", self.undo),
-                              ("Stable or testi_ng version...", self.track),
                               ("_Linda updates...", self.linda_updates)):
                 if label is None:
                     b = cb
@@ -8324,9 +8284,6 @@ def run_gui(update=False, tab=None):
             for label, cb in (
                     ("Ask a Sona helper to connect and fix this computer (Sona Assist)...",
                      self.sona_assist),
-                    ("Get help from the developer, who hears and works your desktop "
-                     "(Linda Remote)...", lambda: self.get_help(True)),
-                    ("Done getting help from the developer", lambda: self.get_help(False)),
                     ("Get help from a sighted helper, such as Aira (TeamViewer)...",
                      self.sighted_help),
                     ("Done with sighted help", self.sighted_help_stop),
@@ -9171,39 +9128,6 @@ def run_gui(update=False, tab=None):
                           self.as_root(["linda-updates", "with-sona" if now else "direct"]),
                           self.after_update)
 
-        def track(self):
-            if not self.free() or not self.need_installed():
-                return
-            now = update_track()
-            if now is None:
-                self.tell("This computer's flake.nix gets Sona from somewhere "
-                          "else, so that can't be changed here.", True)
-                return
-            other = "stable" if now == "testing" else "testing"
-            d = Gtk.MessageDialog(transient_for=self, modal=True,
-                                  message_type=Gtk.MessageType.QUESTION,
-                                  buttons=Gtk.ButtonsType.NONE,
-                                  text=f"This computer gets {TRACK_WORDS[now]}.")
-            d.format_secondary_text(
-                "The testing version gets every change to Sona as soon as it is "
-                "made. You see new things first and help find problems, and now "
-                "and then something may not work until it is fixed. The stable "
-                "version gets the same changes later, after they have been tried "
-                "out in testing. You can change back at any time, and Undo last "
-                "change also puts it back. Your own files are not touched either "
-                "way. If the testing version ever leaves the computer unusable, "
-                "restart it and pick an older version in the boot menu, then "
-                "change back to stable here.\n\nChanging updates the computer "
-                "now, which can take a while.")
-            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-            d.add_button(f"_Get the {other} version", 1)
-            answer = d.run()
-            d.destroy()
-            if answer == 1:
-                self.work(f"Changing to the {other} version and updating. This can "
-                          "take a while. You may be asked for your password.",
-                          self.as_root(["track", other]), self.after_update)
-
         def undo(self):
             if not self.free() or not self.need_installed():
                 return
@@ -9383,43 +9307,6 @@ def run_gui(update=False, tab=None):
                 return
             subprocess.Popen([program], start_new_session=True)
             self.say("Sona Assist is opening in a window of its own.", speak=False)
-
-        def get_help(self, on):
-            if not self.free():
-                return
-            need = contact = ""
-            if on:
-                # Two questions first, so the developer hears what is wrong
-                # and how to answer, without the person having to find a
-                # way to say so afterwards.
-                got = self.form("Get help from the developer", [
-                    ("What do you need help _with?", "text", ""),
-                    ("How should the developer _reach you? A phone number, "
-                     "an email address or a TeamTalk name:", "text", ""),
-                ], ok="_Get help")
-                if got is None:
-                    return
-                need, contact = got
-
-            def done(r, e):
-                if e or not on or not LAST_HELP_KEY:
-                    self.tell(r, e)
-                    return
-                if mail_is_set_up():
-                    self.tell(r + " When you close this message, your email program "
-                              "opens on a message to the developer, with what you wrote "
-                              "and your key already in it. Read it over and send it.")
-                    link = help_request_mailto(LAST_HELP_KEY, need, contact)
-                    try:
-                        Gio.AppInfo.launch_default_for_uri(link, None)
-                    except GLib.Error:
-                        subprocess.Popen(["xdg-open", link], start_new_session=True)
-                else:
-                    self.tell(r + f" To let the developer know, write to {HELP_EMAIL} "
-                              "and include your key. Once email is set up in Postroom, "
-                              "Sona writes that message for you.")
-            self.work("Setting up Linda Remote." if on else "Stopping Linda Remote.",
-                      lambda log: get_help(on, log), done)
 
         def choose_folder(self, title):
             d = Gtk.FileChooserDialog(title=title, transient_for=self,

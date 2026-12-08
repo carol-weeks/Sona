@@ -22,6 +22,33 @@ What it can do:
 - Volume for every app and device: Left and Right arrows on a line, or
   the Volume slider after each list. Control+M mutes.
 - Refresh button (Alt+R, Control+R); the lists also update every 2 seconds.
+- Send to Icecast (S on a cable): sends the cable's Output to an Icecast
+  server with ffmpeg, as MP3, AAC or Opus, and keeps at it: it connects
+  again by itself if the stream drops, and stops if the server refuses
+  the password. It runs as a user service (virtual-cable-stream@<id>),
+  so it goes on when the window is closed. It is never started by
+  itself at login.
+- Song titles: while sending, it watches the desktop's media players
+  (MPRIS) and sends "Artist - Title" to Icecast whenever the song
+  changes (MP3 and AAC only).
+- Stream settings (Control+Shift+S): server, port, mount point, user
+  name, password, format, bitrate, stream name, description, and a
+  title for while nothing plays. The password is kept apart, in
+  ~/.config/virtual-cables/stream-passwords.json (mode 600), and never
+  goes on a command line.
+- Set up a radio show: makes the cables Show, Callers and On air for a
+  live show with TeamTalk callers, and moves TeamTalk to them, so that
+  callers are on the air but never hear themselves back.
+- Who is on the air, for the radio show: F9 takes the talk off the air
+  so listeners hear only the music, and puts it back; Control+1 puts
+  everyone on the air, Control+2 only your microphone and the music,
+  Control+3 music only. TeamTalk still hears you and the music, and you
+  still hear the callers. On air takes the music (Show's Input), the
+  microphone and Callers as three separate feeds; a feed that is off
+  the air is muted at once and is not played into On air at all, also
+  when it starts again at login, so talk never slips onto the air.
+- Buttons under the cable list for all of the cable actions, for the
+  mouse and touch too.
 
 Cables run as systemd user services, so they come back at login and
 nothing restarts PipeWire. Settings live in ~/.config/virtual-cables.
@@ -33,6 +60,7 @@ nothing restarts PipeWire. Settings live in ~/.config/virtual-cables.
 - Python 3 with PyGObject and GTK 3.
 - systemd (it runs each cable as a user service).
 - Optional: pavucontrol for full sound settings.
+- Optional: ffmpeg, with PulseAudio input, for Send to Icecast.
 
 Package names:
 - Arch: python-gobject gtk3 pipewire pipewire-pulse libpulse wireplumber

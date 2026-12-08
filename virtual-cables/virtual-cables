@@ -15,19 +15,35 @@ Usage:
   virtual-cables run <id>     (used by systemd) run a cable
   virtual-cables listen <id>  (used by systemd) run a cable's listen link
   virtual-cables feed <cable>-<feed>  (used by systemd) feed a device into a cable
+  virtual-cables stream <id>  (used by systemd) send a cable to an Icecast server
 
 Inside, a cable has a mixer: "<name> Input" goes into it, input devices
 that feed the cable go straight into it, and it plays out on "<name>
 Output". Listen hears the mixer, or only the Input when "hear
 microphones when listening" is off.
+
+"Send to Icecast" sends a cable's Output to an Icecast server with
+ffmpeg (virtual-cable-stream@<id>), and tells the server the title of
+the song that is playing, from the desktop's media players (MPRIS).
 """
 
-__version__ = "1.2"
+__version__ = "1.3"
 
+import base64
+import collections
 import json
 import os
+import signal
+import socket
+import ssl
 import subprocess
 import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 CONFIG_DIR = os.path.expanduser("~/.config/virtual-cables")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "cables.json")
@@ -61,6 +77,8 @@ def read_cables():
         if not isinstance(c, dict) or not isinstance(c.get("feeds", []), list):
             return None
         if not all(isinstance(c.get(k), str) for k in ("id", "name", "node")):
+            return None
+        if not isinstance(c.get("stream", {}), dict):
             return None
         for feed in c.get("feeds", []):
             if not isinstance(feed, dict) or not all(
@@ -212,21 +230,159 @@ def feeds_mixer(cables, f):
     return not f.get("monitor") and source_cable(cables, f) is None
 
 
-def run_feed(inst):
-    """Feed an input device, everything playing on an output, or another
-    cable into a cable."""
-    cid, _, fid = inst.partition("-")
-    cables = load_cables()
-    c = find_cable(cables, cid)
-    f = find_feed(c, fid) if c else None
-    if not f:
-        unknown(f"no feed {inst}")
+# ---------- a radio show's On air: who is on the air ----------
+#
+# The On air cable that "Set up a radio show" makes is marked in
+# cables.json with "radio": {"show": <id>, "callers": <id>}. It takes
+# three feeds, each marked with what it carries ("air"):
+#   "music"   - Show's Input: only what programs play into Show
+#   "mic"     - the DJ's microphone, straight from the microphone
+#   "callers" - Callers' Output: what TeamTalk plays
+# Its "air" setting says who is on the air: "everyone", "dj" (the
+# microphone and the music) or "music" (talk off the air). Show itself
+# is not touched by it: TeamTalk always hears the DJ and the music, and
+# the DJ always hears the callers.
+
+AIR_MODES = ("everyone", "dj", "music")
+# What each mode keeps off the air. "show" is Show's Output, which has
+# the microphone in it: a radio show set up before the modes existed.
+OFF_AIR = {"everyone": set(), "dj": {"callers"}, "music": {"mic", "callers", "show"}}
+AIR_SAID = {
+    "everyone": "On the air: everyone.",
+    "dj": "On the air: only your microphone and the music.",
+    "music": "Off the air: listeners hear only music.",
+}
+AIR_LINE = {
+    "everyone": "everyone on the air",
+    "dj": "only your microphone and the music on the air",
+    "music": "talk off the air, music only",
+}
+
+
+def is_radio(c):
+    return bool(c) and isinstance(c.get("radio"), dict)
+
+
+def air_mode(c):
+    m = c.get("air")
+    return m if m in AIR_MODES else "everyone"
+
+
+def feed_role(cables, c, f):
+    """What a feed of a radio show's On air carries: "music", "mic",
+    "callers", or "show" (Show's Output: the microphone and the music)."""
+    if f.get("air") in ("music", "mic", "callers"):
+        return f["air"]
+    r = c.get("radio") or {}
+    src = source_cable(cables, f)
+    if src:
+        if src["id"] == r.get("callers"):
+            return "callers"
+        if src["id"] == r.get("show") and f.get("part") != "input":
+            return "show"
+        return "music"
+    if f.get("monitor"):
+        return "music"  # what programs play on an output
+    return "mic"  # a microphone or another input device: talk
+
+
+def on_the_air(cables, c, f):
+    """Whether a feed may be heard in its cable now. Always, except the
+    talk of a radio show's On air that its mode keeps off the air."""
+    if not is_radio(c):
+        return True
+    return feed_role(cables, c, f) not in OFF_AIR[air_mode(c)]
+
+
+def feed_node(cid, fid):
+    """The node name of the stream that plays a feed into its cable."""
+    return f"vcfeed_{cid}_{fid}_out"
+
+
+def find_radio(cables):
+    """The radio show: (On air, Show, Callers, marked), or None. marked is
+    False for a show set up before the On air modes, whose On air takes
+    Show's Output (the microphone and the music in one)."""
+    for c in cables:
+        r = c.get("radio")
+        if isinstance(r, dict):
+            show, callers = find_cable(cables, r.get("show", "")), find_cable(cables, r.get("callers", ""))
+            if show and callers and show is not c and callers is not c:
+                return c, show, callers, True
+    named = {}
+    for c in cables:
+        named.setdefault(c["name"].strip().lower(), c)
+    onair, show, callers = named.get("on air"), named.get("show"), named.get("callers")
+    if onair and show and callers and len({onair["id"], show["id"], callers["id"]}) == 3:
+        froms = {s["id"] for s in (source_cable(cables, f) for f in onair.get("feeds", [])) if s}
+        if show["id"] in froms or callers["id"] in froms:
+            return onair, show, callers, False
+    return None
+
+
+def talk_feeds(cables, show):
+    """Show's microphones and other input devices: the talk in it."""
+    return [f for f in show.get("feeds", [])
+            if not f.get("monitor") and source_cable(cables, f) is None]
+
+
+def wire_radio(cables, onair, show, callers):
+    """Wire On air for the modes: the music (Show's Input), each of Show's
+    microphones, and Callers, as three separate feeds. A feed from Show's
+    Output, which has the microphone and the music in one, is taken
+    away. Show and Callers are not changed: TeamTalk goes on hearing
+    the music and the DJ, and never the callers. Returns the feeds
+    added and taken away, as (cable id, feed id)."""
+    onair.setdefault("feeds", [])
+    added, removed = [], []
+
+    def feed(source, desc, role, **extra):
+        for f in onair["feeds"]:
+            if f["source"] == source:
+                f["air"] = role  # there already: only say what it carries
+                return
+        f = {"id": next_feed_id(onair), "source": source, "desc": desc,
+             "monitor": False, "air": role, **extra}
+        onair["feeds"].append(f)
+        added.append((onair["id"], f["id"]))
+
+    feed(show["node"] + "_input", f"{show['name']} Input, the music", "music",
+         cable=show["id"], part="input")
+    for m in talk_feeds(cables, show):
+        feed(m["source"], m["desc"], "mic")
+    feed(cable_output(callers), f"{callers['name']} Output, a cable", "callers",
+         cable=callers["id"])
+    # Taken away last, so that a new feed never gets the id of one taken
+    # away, whose unit is still running.
+    keep = []
+    for f in onair["feeds"]:
+        if source_cable(cables, f) is show and f.get("part") != "input":
+            removed.append((onair["id"], f["id"]))
+        else:
+            keep.append(f)
+    onair["feeds"] = keep
+    onair["radio"] = {"show": show["id"], "callers": callers["id"]}
+    if onair.get("air") not in AIR_MODES:
+        onair["air"] = "everyone"
+    return added, removed
+
+
+def feed_command(cables, c, f):
+    """The pw-loopback command that plays a feed into its cable."""
+    cid, fid = c["id"], f["id"]
     base = c["node"]
     tag = f"vcfeed_{cid}_{fid}"
     src = source_cable(cables, f)
     what = f"{src['name']} Output" if src else f["desc"]
+    if src and f.get("part") == "input":
+        what = f"{src['name']} Input"
     desc = spa_str(f"{what} into {c['name']}")
-    if f.get("monitor"):
+    if src and f.get("part") == "input":
+        # Only what programs play into the other cable: its Input, without
+        # the microphones that go into its mixer.
+        cap = (f"node.name={tag}_in node.description={desc} stream.capture.sink=true "
+               f"target.object={src['node']}_input node.dont-fallback=true audio.position=[FL,FR]")
+    elif f.get("monitor"):
         # capture what an output device is playing
         target = f["source"][:-len(".monitor")] if f["source"].endswith(".monitor") else f["source"]
         cap = (f"node.name={tag}_in node.description={desc} stream.capture.sink=true "
@@ -238,8 +394,83 @@ def run_feed(inst):
     # never fall back to the default output: a mic must not leak into the headset
     play = (f"node.name={tag}_out node.description={desc} target.object={into} "
             f"node.dont-fallback=true audio.position=[FL,FR]")
-    os.execvp("pw-loopback", ["pw-loopback", "-n", tag,
-                              "--capture-props", cap, "--playback-props", play])
+    if is_radio(c):
+        # The window mutes this stream when its mode takes it off the air.
+        # WirePlumber must not remember that: it would remember it for
+        # every pw-loopback, and start other cables muted.
+        play += " state.restore-props=false"
+    return ["pw-loopback", "-n", tag, "--capture-props", cap, "--playback-props", play]
+
+
+def run_feed(inst):
+    """Feed an input device, everything playing on an output, or another
+    cable into a cable."""
+    cid, _, fid = inst.partition("-")
+    cables = load_cables()
+    c = find_cable(cables, cid)
+    f = find_feed(c, fid) if c else None
+    if not f:
+        unknown(f"no feed {inst}")
+    cmd = feed_command(cables, c, f)
+    if not is_radio(c):
+        os.execvp(cmd[0], cmd)
+    run_air_feed(cid, fid, cmd)
+
+
+def run_air_feed(cid, fid, cmd):
+    """A feed of a radio show's On air. It plays only while the mode puts
+    it on the air: while talk is off the air, the microphone and the
+    callers are not played into On air at all, so a feed that starts
+    again (after a restart, or at login) can never bring them back on
+    the air for a moment. It looks at cables.json ten times a second,
+    so a mode chosen in the window takes effect at once; the window also
+    mutes the stream itself, at the same moment."""
+    child = None
+    stopping = []
+    signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
+    signal.signal(signal.SIGINT, lambda *_: stopping.append(1))
+    seen, want = None, False  # nothing is played until the file says so
+
+    def end(code):
+        if child and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+        sys.exit(code)
+
+    while not stopping:
+        try:
+            st = os.stat(CONFIG_FILE)
+            stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            stamp = None
+        if stamp != seen:
+            seen = stamp
+            cables = read_cables()
+            if cables is not None:  # a file that cannot be read changes nothing
+                c = find_cable(cables, cid)
+                f = find_feed(c, fid) if c else None
+                if not f:
+                    print(f"no feed {cid}-{fid}", file=sys.stderr)
+                    end(EXIT_UNKNOWN)
+                want = on_the_air(cables, c, f)
+        if want and child is None:
+            child = subprocess.Popen(cmd)
+        elif not want and child is not None:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            child = None
+        if child is not None and child.poll() is not None:
+            # pw-loopback ended by itself: systemd starts the feed again.
+            sys.exit(child.returncode if child.returncode > 0 else 1)
+        time.sleep(0.1)
+    end(0)
 
 
 def cable_feeds_reach(cables, start, goal):
@@ -259,6 +490,26 @@ def cable_feeds_reach(cables, start, goal):
                 if src and src["id"] == cid:
                     todo.append(c["id"])
     return False
+
+
+def new_cable_entry(cables, name):
+    """A new cable for cables.json, with an id and device names no other
+    cable has."""
+    ids = {c["id"] for c in cables}
+    nodes = {c["node"] for c in cables}
+    n = 1
+    while f"cable{n}" in ids or ("virtual_cable" if n == 1 else f"virtual_cable_{n}") in nodes:
+        n += 1
+    return {"id": f"cable{n}", "name": name,
+            "node": "virtual_cable" if n == 1 else f"virtual_cable_{n}"}
+
+
+def next_feed_id(c):
+    ids = {f["id"] for f in c.get("feeds", [])}
+    n = 1
+    while f"f{n}" in ids:
+        n += 1
+    return f"f{n}"
 
 
 # ---------- systemd helpers ----------
@@ -302,6 +553,724 @@ def turn_off(u):
 def restart(u):
     r = sysd("restart", u)
     return r.returncode == 0, r.stderr.strip()
+
+
+def stream_unit(cid):
+    return f"virtual-cable-stream@{cid}.service"
+
+
+# ---------- sending a cable to Icecast ----------
+
+# The stream passwords. They are kept out of cables.json, in a file of
+# their own that only you can read (mode 600), so that cables.json can be
+# copied, shared or shown to someone helping you without giving the
+# password away. The password never goes on a command line either, where
+# every program on the computer could see it: ffmpeg reads it from a
+# private file that is there only while the cable is sending.
+PASSWORD_FILE = os.path.join(CONFIG_DIR, "stream-passwords.json")
+
+# A cable's stream settings, as kept in cables.json under "stream".
+STREAM_DEFAULTS = {
+    "host": "",            # the server's name or address
+    "port": 8000,
+    "mount": "/stream",    # the mount point, the part of the address after the port
+    "user": "source",      # Icecast's user name for sending
+    "format": "mp3",
+    "bitrate": 128,        # kilobits a second
+    "https": False,        # an encrypted connection
+    "name": "",            # the stream's name, shown to listeners
+    "description": "",
+    "titles": True,        # send the titles of the songs that play
+    "idle_title": "",      # the title while nothing plays; empty sends none
+}
+
+# The formats a cable can be sent in: its key, what the window calls it,
+# how ffmpeg makes it, what the server is told it is, and whether song
+# titles can be sent with it. Icecast takes titles from outside only for
+# MP3 and AAC streams.
+STREAM_FORMATS = [
+    ("mp3", "MP3", ["-ar", "44100", "-c:a", "libmp3lame", "-id3v2_version", "0",
+                    "-write_xing", "0", "-f", "mp3"], "audio/mpeg", True),
+    ("aac", "AAC", ["-ar", "44100", "-c:a", "aac", "-f", "adts"], "audio/aac", True),
+    ("opus", "Opus, in Ogg", ["-ar", "48000", "-c:a", "libopus", "-f", "ogg"],
+     "application/ogg", False),
+]
+BITRATES = [64, 96, 128, 160, 192, 256, 320]
+
+# Waits between tries while the server cannot be reached: 5 seconds,
+# then twice as long each time, up to a minute. A stream that really got
+# going starts the count again. As Station did.
+RETRY_FIRST, RETRY_MAX = 5, 60
+# While the stream stays down, it is said again this often, and no more.
+REMIND_EVERY = 60
+# A stream that has not connected after this long is said to be slow:
+# usually the server, port or mount point is wrong.
+SLOW_AFTER = 20
+
+# The name the stream's ffmpeg has in the sound system. The window leaves
+# it out of the Apps list, and the radio show leaves it alone.
+STREAM_APP = "Virtual Cables stream"
+
+
+def stream_settings(c):
+    s = dict(STREAM_DEFAULTS)
+    if isinstance(c.get("stream"), dict):
+        s.update({k: v for k, v in c["stream"].items() if k in STREAM_DEFAULTS})
+    return s
+
+
+def stream_format(s):
+    for f in STREAM_FORMATS:
+        if f[0] == s.get("format"):
+            return f
+    return STREAM_FORMATS[0]
+
+
+def sends_titles(s):
+    return bool(s.get("titles")) and stream_format(s)[4]
+
+
+def write_private(path, text):
+    """Write a file that only you can read (mode 600). It is written
+    under another name first and then put in place, so it is never half
+    written, and never readable by others for a moment."""
+    d = os.path.dirname(path)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".private-")  # made with mode 600
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def load_passwords():
+    try:
+        with open(PASSWORD_FILE) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, str)} if isinstance(data, dict) else {}
+
+
+def stream_password(cid):
+    return load_passwords().get(cid, "")
+
+
+def set_stream_password(cid, password):
+    data = load_passwords()
+    if password:
+        data[cid] = password
+    else:
+        data.pop(cid, None)
+    write_private(PASSWORD_FILE, json.dumps(data, indent=2))
+
+
+def runtime_dir():
+    """Where a stream says what it is doing, for the window. It is in
+    the folder of the running session (XDG_RUNTIME_DIR), which only you
+    can read and which is emptied when you log out."""
+    base = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    d = os.path.join(base, "virtual-cables")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def stream_state_path(cid):
+    return os.path.join(runtime_dir(), f"{cid}.stream")
+
+
+def window_file():
+    """While the window is the one in front, it says so in this file, and
+    a stream leaves the speaking to the window. Otherwise a stream that
+    drops or comes back says so in a desktop notification."""
+    return os.path.join(runtime_dir(), "window-active")
+
+
+def pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def read_stream_state(cid):
+    try:
+        with open(stream_state_path(cid)) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return st if isinstance(st, dict) else None
+
+
+def stream_status(cid):
+    """What a cable's stream is doing, as its runner wrote it: None when
+    it is not sending, or the runner's state. A stream that stopped by
+    itself (a refused password) still says why. A runner that is gone
+    without a word has simply stopped."""
+    st = read_stream_state(cid)
+    if not st:
+        return None
+    if st.get("state") in ("refused", "failed") or pid_alive(st.get("pid")):
+        return st
+    return None
+
+
+def host_in_url(host):
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def stream_base_url(s):
+    scheme = "https" if s.get("https") else "http"
+    return f"{scheme}://{host_in_url(s['host'])}:{int(s['port'])}"
+
+
+def stream_url(s):
+    return stream_base_url(s) + urllib.parse.quote(s["mount"], safe="/")
+
+
+def header_safe(text):
+    """A setting must not break out of its line in the request."""
+    return str(text).replace("\r", " ").replace("\n", " ")
+
+
+def basic_login(user, password):
+    return base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+def describe_failure(msg):
+    """ffmpeg's last words, in plain English where they are known."""
+    m = msg.lower()
+    if "connection refused" in m:
+        return "the server is not answering at that address and port"
+    if "name or service not known" in m or "failed to resolve" in m or "temporary failure in name" in m:
+        return "the server's name was not found"
+    if "timed out" in m or "timeout" in m:
+        return "the server did not answer in time"
+    if m.startswith("http 409"):
+        return "something else is already sending to that mount point"
+    if m.startswith("http 404"):
+        return "the server does not know that mount point"
+    if "no such entity" in m or "no such file" in m or "no such process" in m:
+        return "the cable is not on"
+    if "broken pipe" in m or "connection reset" in m or "connection was lost" in m:
+        return "the server closed the connection"
+    if "network is unreachable" in m or "no route to host" in m:
+        return "there is no connection to the internet or the network"
+    if "certificate" in m or "tls" in m or "ssl" in m:
+        return "the encrypted connection failed; try with Encrypted connection switched off"
+    return msg or "the sending program stopped"
+
+
+class CableStream:
+    """Sends one cable's Output to an Icecast server, and keeps at it.
+
+    ffmpeg records the cable's Output and encodes it, and this sends it
+    to the server in a plain HTTP PUT request (ffmpeg's own icecast mode
+    refuses some mount points, and could only be given the password on
+    its command line). It is only "on the air" once the server has taken
+    the request and sound has really gone to it. If the stream drops it tries again, after 5, 10, 20, 40 and
+    then every 60 seconds. A server that refuses the user name or password
+    stops it for good: trying again would only be refused again.
+
+    What it is doing is written to a small file (stream_state_path) for
+    the window, which shows it on the cable's line and says what changed."""
+
+    def __init__(self, cid):
+        c = find_cable(load_cables(), cid)
+        if not c:
+            unknown(f"no cable with id {cid}")
+        self.cid, self.name = cid, c["name"]
+        self.source = cable_output(c)
+        self.s = stream_settings(c)
+        self.password = stream_password(cid)
+        self.lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.proc = None
+        self.sock = None
+        self.state, self.text, self.said, self.event = "connecting", "", "", 0
+        self.song = ""           # what is playing now, as a title
+        self.sent = ""           # the title the server last took
+        self.title_seq = 0
+        self.title_failed = False
+        self.gave_up = False
+        self.told = 0.0          # when a failure was last said
+        self.on_air = None       # called each time the server takes the stream
+        self.notice = None       # shows a desktop notification
+
+    # --- telling the window ---
+    def tell(self, state=None, text=None, say=None):
+        """Write down the state for the window. say is a message for the
+        person: the window speaks it, or, while the window is not in
+        front, a desktop notification does."""
+        with self.lock:
+            if state:
+                self.state = state
+            if text is not None:
+                self.text = text
+            if say:
+                self.event += 1
+                self.said = say
+            st = {"pid": os.getpid(), "cable": self.name, "state": self.state,
+                  "text": self.text, "event": self.event, "say": self.said,
+                  "title": self.sent}
+        try:
+            write_private(stream_state_path(self.cid), json.dumps(st))
+        except OSError:
+            pass
+        if say and self.notice and not self.window_heard():
+            self.notice(say)
+
+    def window_heard(self):
+        try:
+            with open(window_file()) as f:
+                return pid_alive(f.read().strip())
+        except OSError:
+            return False
+
+    # --- the stream ---
+    def problem(self):
+        """Why this cable cannot be sent at all, or None."""
+        if not str(self.s.get("host", "")).strip():
+            return "no server is set"
+        if not self.password:
+            return "no password is set"
+        try:
+            port = int(self.s["port"])
+        except (TypeError, ValueError):
+            port = 0
+        if not 0 < port < 65536:
+            return "the port is not a number from 1 to 65535"
+        if not str(self.s.get("mount", "")).startswith("/"):
+            return "the mount point does not start with a slash"
+        return None
+
+    def request(self):
+        """What is sent to ask the server to take the stream: a plain
+        HTTP PUT, as Icecast 2.4 and newer, and AzuraCast, take it."""
+        s = self.s
+        _key, _label, _codec, ctype, _titles = stream_format(s)
+        host = host_in_url(s["host"].strip())
+        return (f"PUT {urllib.parse.quote(s['mount'], safe='/')} HTTP/1.1\r\n"
+                f"Host: {host}:{int(s['port'])}\r\n"
+                f"Authorization: Basic {basic_login(s['user'], self.password)}\r\n"
+                "User-Agent: Virtual Cables\r\n"
+                f"Content-Type: {ctype}\r\n"
+                f"Ice-Name: {header_safe(s['name'] or self.name)}\r\n"
+                f"Ice-Description: {header_safe(s['description'])}\r\n"
+                f"Ice-Bitrate: {int(s['bitrate'])}\r\n"
+                "Ice-Public: 0\r\n"
+                "Expect: 100-continue\r\n\r\n").encode()
+
+    def connect(self):
+        """Connect, and ask the server to take the stream. The password
+        goes only into this connection: not on a command line, where every
+        program on the computer could see it, and not into any other file.
+        Returns (connection, None) or (None, why not)."""
+        s = self.s
+        host = s["host"].strip().strip("[]")
+        try:
+            sock = socket.create_connection((host, int(s["port"])), timeout=10)
+        except OSError as e:
+            return None, str(e)
+        try:
+            if s.get("https"):
+                sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+            sock.sendall(self.request())
+            answer = b""
+            while b"\r\n\r\n" not in answer and len(answer) < 8192:
+                got = sock.recv(1024)
+                if not got:
+                    break
+                answer += got
+        except OSError as e:
+            sock.close()
+            return None, str(e) or "the connection was lost"
+        first = answer.split(b"\r\n", 1)[0].decode("latin-1").split(" ", 2)
+        code = int(first[1]) if len(first) > 1 and first[1].isdigit() else 0
+        if code == 100 or 200 <= code < 300:
+            sock.settimeout(15)  # a server that stops taking sound counts as dropped
+            return sock, None
+        sock.close()
+        if not code:
+            return None, "the server did not answer as an Icecast server does"
+        return None, f"HTTP {code} {first[2] if len(first) > 2 else ''}".strip()
+
+    def command(self):
+        """ffmpeg records the cable's Output and makes MP3 (or AAC or
+        Opus) of it, onto its standard output."""
+        s = self.s
+        codec = stream_format(s)[2]
+        return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+                "-f", "pulse", "-name", STREAM_APP,
+                "-stream_name", f"{self.name} to Icecast", "-i", self.source,
+                "-ac", "2", *codec, "-b:a", f"{int(s['bitrate'])}k",
+                "-flush_packets", "1", "pipe:1"]
+
+    def once(self, back):
+        """Send once, until the stream drops or is stopped. Returns
+        whether it got on the air, and why it ended."""
+        sock, why = self.connect()
+        if not sock:
+            return False, why
+        self.sock = sock
+        try:
+            self.proc = subprocess.Popen(self.command(), stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as e:
+            sock.close()
+            return False, str(e)
+        errs = collections.deque(maxlen=30)
+        reader = threading.Thread(target=lambda: errs.extend(self.proc.stderr), daemon=True)
+        reader.start()
+        ran, why = False, ""
+        try:
+            while True:
+                data = self.proc.stdout.read1(16384)
+                if not data:
+                    break  # ffmpeg ended; its last words say why
+                try:
+                    sock.sendall(data)
+                except OSError as e:
+                    why = str(e) or "the connection was lost"
+                    break
+                if not ran:
+                    # Sound has really gone to the server.
+                    ran = True
+                    word = "back on the air" if back else "on the air"
+                    self.tell("running", "", f"{self.name} is {word}: sending to Icecast.")
+                    if self.on_air:
+                        self.on_air()
+        finally:
+            if self.proc.poll() is None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+            self.proc.wait()
+            reader.join(2)
+            sock.close()
+            self.sock = None
+        if not why:
+            lines = [x.decode(errors="replace").strip() for x in errs]
+            why = next((x for x in reversed(lines) if x), "")
+        return ran, why
+    def run(self):
+        delay, told, dropped = 0, 0.0, False
+        started = time.monotonic()
+        slow_said = False
+        while not self.stopping.is_set():
+            if not slow_said and self.state != "running":
+                # Said once, if the first connection takes long.
+                timer = threading.Timer(SLOW_AFTER, self.slow, args=(started,))
+                timer.daemon = True
+                timer.start()
+                slow_said = True
+            ran, msg = self.once(dropped)
+            if self.stopping.wait(0.3):
+                return
+            if ran:
+                delay, told = 0, 0.0
+            m = msg.lower()
+            if m.startswith("http 401"):
+                self.give_up("refused", f"{self.name} stopped sending: the server refused the "
+                             "user name or password. Correct them in Stream settings, "
+                             "then send again.")
+                return
+            if m.startswith("http 403"):
+                self.give_up("refused", f"{self.name} stopped sending: the server refused the "
+                             "stream. The user name or password may be wrong, or something "
+                             "else is already sending to that mount point.")
+                return
+            why = describe_failure(msg)
+            delay = min(RETRY_MAX, delay * 2) if delay else RETRY_FIRST
+            now = time.monotonic()
+            say = None
+            if not told:
+                told = self.told = now
+                if ran or dropped:
+                    say = f"{self.name}: the stream dropped: {why}. Trying again."
+                else:
+                    say = f"{self.name}: could not connect: {why}. Trying again."
+            elif now - told >= REMIND_EVERY:
+                told = now
+                say = f"{self.name}: the stream is still down: {why}. Still trying."
+            dropped = dropped or ran
+            self.tell("retrying", why, say)
+            if self.stopping.wait(delay):
+                return
+
+    def slow(self, started):
+        # Not when why it fails has been said already.
+        if (self.state != "running" and not self.stopping.is_set() and not self.gave_up
+                and not self.told):
+            self.tell(None, None, f"{self.name} has not connected after {SLOW_AFTER} seconds. "
+                      "Still trying. Check the server, port and mount point.")
+
+    def give_up(self, state, say):
+        self.gave_up = True
+        self.tell(state, say, say)
+
+    def stop(self):
+        self.stopping.set()
+        sock = self.sock
+        if sock:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)  # a send that waits ends at once
+            except OSError:
+                pass
+        p = self.proc
+        if p and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+    # --- song titles ---
+    def set_song(self, song):
+        """What is playing changed. Tell the server, if it is listening."""
+        self.song = song
+        self.send_title()
+
+    def send_title(self):
+        if not sends_titles(self.s):
+            return
+        song = self.song or self.s.get("idle_title") or ""
+        with self.lock:
+            if self.state != "running" or not song:
+                return  # sent again once it is on the air
+            self.title_seq += 1
+            seq = self.title_seq
+        threading.Thread(target=self.title_worker, args=(song, seq), daemon=True).start()
+
+    def title_worker(self, song, seq):
+        """Send one title, like Station's sendTitle. Only the newest title
+        is ever tried again, and a failure here never touches the sound."""
+        s = self.s
+        q = {"mount": s["mount"], "mode": "updinfo", "charset": "UTF-8", "song": song}
+        url = stream_base_url(s) + "/admin/metadata?" + urllib.parse.urlencode(q)
+        req = urllib.request.Request(url, headers={
+            "Authorization": "Basic " + basic_login(s["user"], self.password),
+            "User-Agent": "Virtual Cables"})
+        problem = ""
+        for attempt in range(4):
+            if attempt:
+                time.sleep(3)
+            if self.title_seq != seq or self.stopping.is_set():
+                return
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    r.read(4096)
+                problem = ""
+                break
+            except urllib.error.HTTPError as e:
+                problem = f"the server said {e.code} {e.reason}"
+                if e.code in (401, 403):
+                    problem = "the server refused the user name or password"
+                    break
+            except (OSError, ValueError):
+                problem = "the server did not answer"
+        if self.title_seq != seq:
+            return
+        if problem:
+            if not self.title_failed:
+                self.tell(None, None, f"{self.name}: song title not sent: {problem}.")
+        else:
+            self.sent = song
+            self.tell()
+        self.title_failed = bool(problem)
+
+
+class SongWatch:
+    """Watches the desktop's media players (MPRIS, on the session D-Bus)
+    and calls changed("Artist - Title") whenever the song that plays
+    changes. Of the players that play, it follows the one that most
+    recently started playing or changed song. While none plays, it calls
+    changed("")."""
+
+    PREFIX = "org.mpris.MediaPlayer2."
+    PATH = "/org/mpris/MediaPlayer2"
+    PLAYER = "org.mpris.MediaPlayer2.Player"
+
+    def __init__(self, Gio, GLib, changed):
+        self.Gio, self.GLib, self.changed = Gio, GLib, changed
+        self.players = {}   # unique bus name -> {"status", "song", "stamp"}
+        self.count = 0
+        self.last = None
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.bus.signal_subscribe(None, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                  self.PATH, self.PLAYER, Gio.DBusSignalFlags.NONE,
+                                  self.on_props)
+        self.bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus",
+                                  "NameOwnerChanged", "/org/freedesktop/DBus",
+                                  "org.mpris.MediaPlayer2",
+                                  Gio.DBusSignalFlags.MATCH_ARG0_NAMESPACE, self.on_owner)
+        self.scan()
+        # Not every player says when it changes; ask them all now and then.
+        GLib.timeout_add_seconds(10, self.rescan)
+
+    def call(self, dest, path, iface, method, args, reply):
+        try:
+            return self.bus.call_sync(dest, path, iface, method, args,
+                                      self.GLib.VariantType(reply),
+                                      self.Gio.DBusCallFlags.NONE, 2000, None).unpack()
+        except Exception:  # noqa: BLE001 - a player that went away, or does not answer
+            return None
+
+    def scan(self):
+        names = self.call("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                          "org.freedesktop.DBus", "ListNames", None, "(as)")
+        for name in (names or ([],))[0]:
+            if name.startswith(self.PREFIX):
+                owner = self.call("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                  "org.freedesktop.DBus", "GetNameOwner",
+                                  self.GLib.Variant("(s)", (name,)), "(s)")
+                if owner:
+                    self.fetch(owner[0])
+        self.decide()
+
+    def rescan(self):
+        for owner in list(self.players):
+            self.fetch(owner)
+        self.decide()
+        return True
+
+    def fetch(self, owner):
+        got = self.call(owner, self.PATH, "org.freedesktop.DBus.Properties", "GetAll",
+                        self.GLib.Variant("(s)", (self.PLAYER,)), "(a{sv})")
+        if got is None:
+            self.players.pop(owner, None)
+            return
+        self.update(owner, got[0])
+
+    @staticmethod
+    def song_of(meta):
+        if not isinstance(meta, dict):
+            return ""
+        artist = meta.get("xesam:artist") or ""
+        if isinstance(artist, (list, tuple)):
+            artist = ", ".join(str(a) for a in artist if a)
+        title = str(meta.get("xesam:title") or "").strip()
+        artist = str(artist).strip()
+        if artist and title:
+            return f"{artist} - {title}"
+        return title or artist
+
+    def update(self, owner, props):
+        p = self.players.setdefault(owner, {"status": "Stopped", "song": "", "stamp": 0})
+        playing_before, song_before = p["status"] == "Playing", p["song"]
+        if "PlaybackStatus" in props:
+            p["status"] = str(props["PlaybackStatus"])
+        if "Metadata" in props:
+            p["song"] = self.song_of(props["Metadata"])
+        if p["status"] == "Playing" and (not playing_before or p["song"] != song_before):
+            self.count += 1
+            p["stamp"] = self.count
+
+    def on_props(self, _bus, sender, _path, _iface, _signal, params):
+        _which, changed, invalid = params.unpack()
+        if sender not in self.players or "Metadata" in invalid or "PlaybackStatus" in invalid:
+            self.fetch(sender)
+        else:
+            self.update(sender, changed)
+        self.decide()
+
+    def on_owner(self, _bus, _sender, _path, _iface, _signal, params):
+        name, old, new = params.unpack()
+        if not name.startswith(self.PREFIX):
+            return
+        if old:
+            self.players.pop(old, None)
+        if new:
+            self.fetch(new)
+        self.decide()
+
+    def decide(self):
+        playing = [p for p in self.players.values() if p["status"] == "Playing"]
+        song = max(playing, key=lambda p: p["stamp"])["song"] if playing else ""
+        if song != self.last:
+            self.last = song
+            self.changed(song)
+
+
+def run_stream(cid):
+    """Send a cable to Icecast until systemd stops it. Exits with
+    EXIT_UNKNOWN when it cannot be sent at all, so that systemd does not
+    start it again and again."""
+    st = CableStream(cid)
+    trouble = st.problem()
+    if trouble:
+        st.give_up("failed", f"{st.name} cannot be sent: {trouble}. Fill in Stream settings.")
+        sys.exit(EXIT_UNKNOWN)
+    try:
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio, GLib
+    except (ImportError, ValueError):
+        Gio = GLib = None
+    st.tell("connecting", "")
+    if Gio is None:
+        # No D-Bus: the sound still goes out, without song titles.
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: st.stop())
+        st.run()
+    else:
+        loop = GLib.MainLoop()
+
+        def notice(text):
+            try:
+                bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+                bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                              "org.freedesktop.Notifications", "Notify",
+                              GLib.Variant("(susssasa{sv}i)", ("Virtual Cables", 0, "", text,
+                                                              "", [], {}, -1)),
+                              None, Gio.DBusCallFlags.NONE, 3000, None)
+            except Exception:  # noqa: BLE001 - no notifications on this desktop
+                pass
+
+        def stop(*_):
+            st.stop()
+            loop.quit()
+            return False
+
+        def work():
+            st.run()
+            GLib.idle_add(loop.quit)
+
+        st.notice = notice
+        st.on_air = lambda: GLib.idle_add(lambda: st.send_title() and False)
+        try:
+            from gi.repository import GLibUnix
+            on_signal = GLibUnix.signal_add
+        except ImportError:
+            on_signal = GLib.unix_signal_add  # older GLib
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            on_signal(GLib.PRIORITY_DEFAULT, sig, stop)
+        if sends_titles(st.s):
+            try:
+                SongWatch(Gio, GLib, st.set_song)
+            except Exception as e:  # noqa: BLE001 - no session bus
+                print(f"song titles are off: {e}", file=sys.stderr)
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        loop.run()
+        st.stop()
+        worker.join(5)
+    if st.gave_up:
+        sys.exit(EXIT_UNKNOWN)  # the state file stays, and says why
+    try:
+        os.unlink(stream_state_path(cid))
+    except OSError:
+        pass
+    sys.exit(0)
 
 
 # ---------- window ----------
@@ -361,10 +1330,66 @@ In the cable list:
     other cables and of "Everything playing on" a device. Microphones
     and other input devices still go into the cable, so the programs
     recording from it get them; you just do not hear them.
+  S: send the cable to an Icecast radio server, or stop sending.
+    The first time, it asks where to send it. The line says
+    "sending to Icecast" while it is on the air, and "stream not
+    connected yet" while it is still trying. You are not on the air
+    until Virtual Cables says so. If the stream drops, it connects
+    again by itself and says so. A wrong password stops it.
+    It goes on sending when this window is closed; then, or while
+    the window is in the background, it tells you in a notification.
+  Control+Shift+S: stream settings for the cable: server, port,
+    mount point, user name, password, format, bitrate, the stream's
+    name and description, and song titles. A whole address can be
+    pasted as the server. The password is kept apart, in a file only
+    you can read.
   F2: rename the cable.
   Control+N: add a cable. This works anywhere in the window.
   Delete: delete the cable.
   Shift+F10 or the Menu key: actions for this cable.
+
+Buttons under the cable list do the same, with Alt keys:
+  Alt+B add a cable, Alt+O turn on or off, Alt+L listen,
+  Alt+S send to Icecast, Alt+T stream settings,
+  Alt+W set up a radio show, Alt+K talk off the air (or back on),
+  Alt+E everyone on the air, Alt+P only my microphone on the air,
+  Alt+U music only on the air.
+
+Song titles:
+  While a cable is sent, the title of the song that plays goes to
+  the station as "Artist - Title", each time it changes. It comes
+  from the media player that started playing last: Sona Media
+  Center and most others tell the desktop what they play. While
+  nothing plays, the "title between songs" is sent, if you set one.
+  Titles work with MP3 and AAC only. Each title sent is written in
+  Messages, without being spoken.
+
+Set up a radio show (Actions menu, or the button):
+  Makes three cables for a live show with TeamTalk callers.
+  Show: your microphone, and the music. Play Sona Media Center into
+    Show Input.
+  Callers: TeamTalk plays into it, and you hear it.
+  On air: the music, your microphone and the callers, each taken in
+    on its own. Send this one to Icecast.
+  TeamTalk hears Show Output, so the callers never hear themselves
+  come back. If TeamTalk is running it is moved there for you, and
+  you can choose a program to play into Show. Cables with these
+  names already are used as they are. Use headphones.
+
+Who is on the air (these keys work wherever you are in the window):
+  F9: talk off the air, so listeners hear only the music. Press it
+    again to put the talk back as it was.
+  Control+1: everyone on the air: the music, you and the callers.
+  Control+2: only your microphone and the music on the air. The
+    callers are off the air.
+  Control+3: music only on the air. You and the callers are off it.
+  Whatever is on the air, TeamTalk still hears you and the music,
+  you still hear the callers, and song titles still go out. The On
+  air line says who is on the air. The choice is kept, also when
+  the computer starts again. They are in the Actions menu, the On
+  air cable's own menu, and the buttons too.
+  A radio show set up before these existed is changed for them the
+  first time you choose one; it says so.
 
 Anywhere:
   F10: open the Actions menu. Escape closes it and returns you to the list.
@@ -435,6 +1460,14 @@ def run_gui():
                 ("Re_name", self.rename_cable, "F2", None),
                 ("_Delete", self.delete_cable, "Delete", None),
                 ("_Hear Microphones When Listening, On or Off", self.toggle_hear_inputs, "h", None),
+                ("Send to _Icecast, On or Off", self.toggle_stream, "s", None),
+                ("Stream Se_ttings...", self.stream_settings_dialog, "<Control><Shift>s", None),
+                (None, None, None, None),
+                ("Set Up a Radio Sho_w...", self.radio_show, None, None),
+                ("Tal_k Off the Air, or Back On", self.toggle_talk, "F9", None),
+                ("_Everyone on the Air", self.air_everyone, "<Control>1", None),
+                ("Only My Micro_phone on the Air", self.air_dj, "<Control>2", None),
+                ("M_usic Only on the Air", self.air_music, "<Control>3", None),
                 (None, None, None, None),
                 ("_Move Selected App", self.move_app_menu, "m", None),
                 ("_Feed Selected Device", self.device_menu, "m", None),
@@ -460,6 +1493,35 @@ def run_gui():
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             scroll.add(self.listbox)
             vbox.pack_start(scroll, True, True, 0)
+
+            # Buttons for the selected cable, so that everything can be
+            # done without knowing a key, by mouse or touch too. Tab goes
+            # through them after the cable list. Each one says its key.
+            cbox = Gtk.Grid(column_spacing=6, row_spacing=6)
+            cbox.set_column_homogeneous(True)
+            cbox.set_margin_start(6)
+            cbox.set_margin_end(6)
+            self.cable_buttons = []
+            for i, (label, cb, tip) in enumerate((
+                    ("Add ca_ble", self.add_cable, "Control+N"),
+                    ("Turn _on or off", self.toggle_cable, "Enter on a cable"),
+                    ("_Listen on or off", self.toggle_listen, "L on a cable"),
+                    ("_Send to Icecast", self.toggle_stream, "S on a cable"),
+                    ("Stream se_ttings", self.stream_settings_dialog, "Control+Shift+S"),
+                    ("Set up a radio sho_w", self.radio_show, "Actions menu"),
+                    ("Tal_k off the air", self.toggle_talk, "F9"),
+                    ("_Everyone on the air", self.air_everyone, "Control+1"),
+                    ("Only my micro_phone on the air", self.air_dj, "Control+2"),
+                    ("M_usic only on the air", self.air_music, "Control+3"))):
+                b = Gtk.Button.new_with_mnemonic(label)
+                b.connect("clicked", lambda w, f=cb: self.run_action(f))
+                b.set_tooltip_text(f"Key: {tip}")
+                cbox.attach(b, i % 3, i // 3, 1, 1)
+                self.cable_buttons.append(b)
+            # It says what it will do: take talk off, or put it back.
+            self.talk_button = self.cable_buttons[6]
+            cbox.set_focus_chain(self.cable_buttons)
+            vbox.pack_start(cbox, False, False, 0)
 
             # View 2: running apps (playback and recording streams).
             self.app_rows = {}  # (kind, index) -> (row, label)
@@ -524,13 +1586,20 @@ def run_gui():
             mscroll.add(self.messages)
             vbox.pack_start(mscroll, False, True, 0)
 
-            # Tab order: cables, apps, app volume, devices, device volume,
-            # refresh, messages.
-            vbox.set_focus_chain([scroll, ascroll, avbox, dscroll, dvbox, bbox, mscroll])
+            # Tab order: cables, the cable buttons, apps, app volume,
+            # devices, device volume, refresh, messages.
+            vbox.set_focus_chain([scroll, cbox, ascroll, avbox, dscroll, dvbox, bbox, mscroll])
             self.connect("key-press-event", self.on_window_key)
-            self.connect("destroy", Gtk.main_quit)
+            self.connect("destroy", self.on_destroy)
+            # While this window is in front, streams leave the speaking to
+            # it; otherwise they show a desktop notification.
+            self.stream_seen = {}  # cable id -> the last stream event said
+            self.stream_titles = {}  # cable id -> the last song title noted
+            self.stream_parts = {}  # cable id -> what its line says of its stream
+            self.connect("notify::is-active", lambda w, p: self.mark_window())
 
             self.refresh(take_focus=True)
+            self.poll_streams(speak=False)
             self.poll_apps()
             GLib.timeout_add_seconds(2, self.poll_again)
             # Written but not spoken: the window is not on screen yet, and
@@ -567,7 +1636,20 @@ def run_gui():
             listen = "listening" if is_active(unit(c["id"], True)) else "not listening"
             if not hears_inputs(c):
                 listen += " to programs only"
-            return f"{c['name']}, {on}, {listen}"
+            air = f", {AIR_LINE[air_mode(c)]}" if is_radio(c) else ""
+            return f"{c['name']}, {on}, {listen}{air}{self.stream_text(c['id'])}"
+
+        def stream_text(self, cid):
+            """The end of a cable's line, while it is sent to Icecast (or
+            stopped by itself, and why). Nothing while it is not sent."""
+            st = stream_status(cid)
+            text = {"running": ", sending to Icecast",
+                    "connecting": ", stream not connected yet",
+                    "retrying": ", stream not connected yet",
+                    "refused": ", stream stopped, the server refused it",
+                    "failed": ", stream stopped"}.get(st.get("state") if st else None, "")
+            self.stream_parts[cid] = text
+            return text
 
         def set_row(self, row, label, text):
             label.set_text(text)
@@ -623,6 +1705,7 @@ def run_gui():
             self.listbox.select_row(target)
             if had_focus or take_focus:
                 target.grab_focus()
+            self.sync_talk_button(cables)
 
         def update_row(self, cid):
             """Update one row's text in place. The focused row's name changes,
@@ -743,6 +1826,8 @@ def run_gui():
             c = find_cable(load_cables(), cid)
             if is_active(unit(cid)):
                 turn_off(unit(cid, True))
+                if is_active(stream_unit(cid)):
+                    self.stop_stream(cid)
                 for f in c.get("feeds", []):
                     turn_off(feed_unit(cid, f["id"]))
                 ok, err = turn_off(unit(cid))
@@ -812,6 +1897,10 @@ def run_gui():
             for listen in (False, True):
                 if is_active(unit(cid, listen)):
                     restart(unit(cid, listen))
+            if is_active(stream_unit(cid)):
+                # Its sound came from the cable that was just started
+                # again; it connects again at once.
+                restart(stream_unit(cid))
             self.say(f"Renamed {old} to {name}. Apps using it may need to pick it again.")
             self.update_row(cid)
 
@@ -833,9 +1922,19 @@ def run_gui():
                 self.say("Delete canceled.")
                 return
             turn_off(unit(cid, True))
+            if is_active(stream_unit(cid)):
+                self.stop_stream(cid)
             for f in c.get("feeds", []):
                 turn_off(feed_unit(cid, f["id"]))
             turn_off(unit(cid))
+            try:
+                set_stream_password(cid, "")
+            except OSError:
+                pass
+            try:
+                os.unlink(stream_state_path(cid))
+            except OSError:
+                pass
             rest = [x for x in cables if x["id"] != cid]
             for other in rest:
                 gone = [f for f in other.get("feeds", [])
@@ -878,7 +1977,13 @@ def run_gui():
             if not self.selected_id():
                 return
             menu = Gtk.Menu()
-            for label, cb, key, accel in self.actions[:6]:
+            # The cable's own actions, Set Up a Radio Show, and who is on
+            # the air.
+            for label, cb, key, accel in self.actions[:self.actions.index(
+                    (None, None, None, None), 9)]:
+                if label is None:
+                    menu.append(Gtk.SeparatorMenuItem())
+                    continue
                 mi = Gtk.MenuItem.new_with_mnemonic(label)
                 mi.connect("activate", lambda w, f=cb: GLib.idle_add(self.run_action, f))
                 menu.append(mi)
@@ -891,6 +1996,584 @@ def run_gui():
                 menu.popup_at_widget(row, Gdk.Gravity.SOUTH_WEST,
                                      Gdk.Gravity.NORTH_WEST, None)
             menu.select_first(False)
+
+        # ---------- sending to Icecast ----------
+        def on_destroy(self, _w):
+            try:
+                os.unlink(window_file())
+            except OSError:
+                pass
+            Gtk.main_quit()
+
+        def mark_window(self):
+            """Write down whether this window is in front (see window_file)."""
+            try:
+                if self.is_active():
+                    write_private(window_file(), str(os.getpid()))
+                else:
+                    os.unlink(window_file())
+            except OSError:
+                pass
+
+        def poll_streams(self, speak=True):
+            """Every 2 seconds: what each cable's stream says it is doing.
+            A change is said (connected, dropped, refused), and the cable's
+            line changes with it. Song titles sent go to Messages quietly."""
+            for c in load_cables():
+                cid = c["id"]
+                st = stream_status(cid)
+                key = (st.get("pid"), st.get("event", 0)) if st else None
+                if cid not in self.stream_seen:
+                    self.stream_seen[cid] = key  # what was there before is not news
+                elif key != self.stream_seen[cid]:
+                    self.stream_seen[cid] = key
+                    if st and st.get("event") and st.get("say"):
+                        # While the window is not in front, the stream has
+                        # shown a notification instead.
+                        self.say(st["say"], speak=speak and self.is_active())
+                title = st.get("title") if st else ""
+                if title and title != self.stream_titles.get(cid):
+                    self.say(f"{c['name']}: song title sent: {title}", speak=False)
+                self.stream_titles[cid] = title
+                before = self.stream_parts.get(cid)
+                if cid in self.rows and self.stream_text(cid) != before:
+                    self.update_row(cid)
+
+        def stop_stream(self, cid):
+            self.stream_seen[cid] = None
+            return sysd("stop", stream_unit(cid))
+
+        def toggle_stream(self):
+            cid = self.need_selection()
+            if not cid:
+                return
+            c = find_cable(load_cables(), cid)
+            if is_active(stream_unit(cid)):
+                r = self.stop_stream(cid)
+                if r.returncode != 0:
+                    self.error(r.stderr.strip() or "systemctl failed")
+                self.say(f"{c['name']} stopped sending to Icecast.")
+                self.update_row(cid)
+                return
+            if not stream_settings(c)["host"].strip() or not stream_password(cid):
+                self.say(f"First say where to send {c['name']}.")
+                if not self.stream_settings_dialog(starting=True):
+                    return
+                c = find_cable(load_cables(), cid)
+                if not stream_settings(c)["host"].strip() or not stream_password(cid):
+                    self.say(f"{c['name']} is not sent: the server or the password is missing.")
+                    return
+            if not is_active(unit(cid)):
+                turn_on(unit(cid))
+                for f in c.get("feeds", []):
+                    turn_on(feed_unit(cid, f["id"]))
+            # A stream the server refused before is forgotten.
+            sysd("reset-failed", stream_unit(cid), limit=TIMEOUT)
+            try:
+                os.unlink(stream_state_path(cid))
+            except OSError:
+                pass
+            self.stream_seen[cid] = None
+            r = sysd("start", stream_unit(cid))
+            if r.returncode != 0:
+                self.error(f"Could not send {c['name']}: {r.stderr.strip() or 'systemctl failed'}")
+                return
+            host = stream_settings(c)["host"].strip()
+            self.say(f"Connecting {c['name']} to {host}. "
+                     "You are not on the air until Virtual Cables says so.")
+            self.update_row(cid)
+
+        def stream_settings_dialog(self, starting=False):
+            """Where and how the selected cable is sent. True if saved."""
+            cid = self.need_selection()
+            if not cid:
+                return False
+            c = find_cable(load_cables(), cid)
+            s = stream_settings(c)
+            d = Gtk.Dialog(title=f"Stream Settings for {c['name']}", transient_for=self, modal=True)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button("_OK", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            area = d.get_content_area()
+            area.set_border_width(12)
+            grid = Gtk.Grid(column_spacing=12, row_spacing=6)
+            area.add(grid)
+            rows = []
+
+            def field(text, widget, help_text=None):
+                lab = Gtk.Label(label=text, use_underline=True, xalign=0)
+                lab.set_mnemonic_widget(widget)
+                widget.set_hexpand(True)
+                if help_text:
+                    widget.set_tooltip_text(help_text)
+                grid.attach(lab, 0, len(rows), 1, 1)
+                grid.attach(widget, 1, len(rows), 1, 1)
+                rows.append(widget)
+
+            def check(text, active):
+                b = Gtk.CheckButton.new_with_mnemonic(text)
+                b.set_active(bool(active))
+                grid.attach(b, 1, len(rows), 1, 1)
+                rows.append(b)
+                return b
+
+            host = Gtk.Entry(text=s["host"], activates_default=True)
+            field("_Server:", host, "The server's name or address, for example "
+                  "radio.example.com. A whole address with port and mount point "
+                  "can be pasted here too.")
+            https = check("_Encrypted connection (HTTPS)", s["https"])
+            port = Gtk.SpinButton.new_with_range(1, 65535, 1)
+            port.set_value(int(s["port"]) if str(s["port"]).isdigit() else 8000)
+            port.set_activates_default(True)
+            field("_Port:", port)
+            mount = Gtk.Entry(text=s["mount"], activates_default=True)
+            field("_Mount point:", mount, "The part of the address after the port, "
+                  "starting with a slash, for example /live.")
+            user = Gtk.Entry(text=s["user"], activates_default=True)
+            field("_User name:", user, "Usually source.")
+            pw = Gtk.Entry(text=stream_password(cid), visibility=False,
+                           activates_default=True, input_purpose=Gtk.InputPurpose.PASSWORD)
+            field("Pass_word:", pw, "Kept in a file only you can read, apart "
+                  "from the other settings.")
+            show = check("S_how the password", False)
+            show.connect("toggled", lambda b: pw.set_visibility(b.get_active()))
+            fmt = Gtk.ComboBoxText()
+            for key, label, _codec, _ctype, titles in STREAM_FORMATS:
+                fmt.append(key, label + ("" if titles else ", no song titles"))
+            fmt.set_active_id(stream_format(s)[0])
+            note = ("Song titles can be sent with MP3 and AAC only. They come from "
+                    "the media player that is playing: Sona Media Center, and most "
+                    "others, tell the desktop what they play.")
+            field("_Format:", fmt, note)
+            fmt.get_accessible().set_description(note)
+            rate = Gtk.ComboBoxText()
+            rates = sorted(set(BITRATES) | {int(s["bitrate"])})
+            for b in rates:
+                rate.append(str(b), f"{b} kilobits a second")
+            rate.set_active_id(str(int(s["bitrate"])))
+            field("_Bitrate:", rate)
+            name = Gtk.Entry(text=s["name"], activates_default=True, placeholder_text=c["name"])
+            field("Stream _name:", name, "Shown to listeners. Empty uses the cable's name.")
+            desc = Gtk.Entry(text=s["description"], activates_default=True)
+            field("_Description:", desc)
+            titles = check("Send song t_itles", s["titles"])
+            idle = Gtk.Entry(text=s["idle_title"], activates_default=True)
+            field("Title _between songs:", idle, "Sent while no media player is "
+                  "playing. Leave it empty to leave the last title as it is.")
+            hint = Gtk.Label(label=note, xalign=0, wrap=True, max_width_chars=50)
+            grid.attach(hint, 0, len(rows), 2, 1)
+
+            def formats_titles(*_):
+                ok = any(f[0] == fmt.get_active_id() and f[4] for f in STREAM_FORMATS)
+                titles.set_sensitive(ok)
+                idle.set_sensitive(ok and titles.get_active())
+            fmt.connect("changed", formats_titles)
+            titles.connect("toggled", formats_titles)
+            formats_titles()
+            d.show_all()
+            host.grab_focus()
+            saved = False
+            while d.run() == Gtk.ResponseType.OK:
+                h, p, m = host.get_text().strip(), int(port.get_value()), mount.get_text().strip()
+                secure = https.get_active()
+                if "://" in h:
+                    # A whole address was pasted: take it apart.
+                    u = urllib.parse.urlsplit(h)
+                    secure = u.scheme == "https"
+                    try:
+                        p = u.port or (443 if secure else p)
+                    except ValueError:
+                        pass
+                    if u.path and u.path != "/":
+                        m = u.path
+                    h = u.hostname or ""
+                h = h.rstrip("/")
+                if not m.startswith("/"):
+                    m = "/" + m
+                bad, widget = None, None
+                if not h or any(ch.isspace() for ch in h) or "/" in h:
+                    bad, widget = "The server is missing, or is not a server name.", host
+                elif m == "/" or any(ch.isspace() for ch in m):
+                    bad, widget = "The mount point is missing, or has a space in it.", mount
+                if bad:
+                    self.error(bad)
+                    widget.grab_focus()
+                    continue
+                cables = load_cables()
+                c = find_cable(cables, cid)
+                if not c:
+                    break
+                c["stream"] = {
+                    "host": h, "port": p, "mount": m, "https": secure,
+                    "user": user.get_text().strip() or "source",
+                    "format": fmt.get_active_id() or "mp3",
+                    "bitrate": int(rate.get_active_id() or 128),
+                    "name": name.get_text().strip(), "description": desc.get_text().strip(),
+                    "titles": titles.get_active(), "idle_title": idle.get_text().strip()}
+                self.save(cables)
+                try:
+                    set_stream_password(cid, pw.get_text())
+                except OSError as e:
+                    self.error(f"Could not keep the password: {e}")
+                saved = True
+                break
+            password = pw.get_text()
+            d.destroy()
+            if not saved:
+                self.say("Stream settings canceled.")
+                return False
+            if not password:
+                self.say(f"Saved. {c['name']} has no password yet, so it cannot be sent.")
+            elif is_active(stream_unit(cid)):
+                self.stream_seen[cid] = None
+                restart(stream_unit(cid))
+                self.say(f"Saved. {c['name']} connects again with the new settings.")
+                self.update_row(cid)
+            elif not starting:
+                self.say(f"Stream settings for {c['name']} saved. Press S on it to send it.")
+            return True
+
+        # ---------- a radio show ----------
+        @staticmethod
+        def is_teamtalk(st):
+            p = st.get("props") or {}
+            if p.get("application.name") == STREAM_APP:
+                return False
+            return any("teamtalk" in str(p.get(k) or "").lower()
+                       for k in ("application.name", "application.process.binary"))
+
+        def wait_for_nodes(self, names, limit=5):
+            """Wait until the sound system has these devices, after cables
+            were turned on. True if all are there."""
+            end = time.monotonic() + limit
+            while True:
+                have = set()
+                for what in ("sinks", "sources"):
+                    r = run_cmd(["pactl", "list", "short", what])
+                    have |= {line.split("\t")[1] for line in r.stdout.splitlines()
+                             if "\t" in line}
+                if set(names) <= have:
+                    return True
+                if time.monotonic() > end:
+                    return False
+                time.sleep(0.2)
+
+        def radio_show(self):
+            """Three cables for a live show with callers, as Station had:
+            Show (your microphone and the music), Callers (what TeamTalk
+            plays), and On air (both, for Icecast). TeamTalk hears Show
+            Output, so the callers never hear themselves come back."""
+            names = (("show", "Show"), ("callers", "Callers"), ("onair", "On air"))
+            cables = load_cables()
+            found = {}
+            radio = find_radio(cables)
+            if radio and radio[3]:
+                # The show set up before, even if its cables were renamed.
+                found = {"onair": radio[0]["id"], "show": radio[1]["id"],
+                         "callers": radio[2]["id"]}
+            for key, name in names:
+                for c in cables:
+                    if key not in found and c["name"].strip().lower() == name.lower():
+                        found[key] = c["id"]
+                        break
+            try:
+                mics = [x for x in self.input_devices() if not x["monitor"] and "cable" not in x]
+                apps = self.streams()
+            except subprocess.TimeoutExpired:
+                self.say("Could not set up a radio show: the sound system did not answer.")
+                return
+            tt_play = [x for x in apps if x["kind"] == "play" and self.is_teamtalk(x)]
+            tt_rec = [x for x in apps if x["kind"] == "rec" and self.is_teamtalk(x)]
+            others = [x for x in apps if x["kind"] == "play" and not self.is_teamtalk(x)]
+
+            reused = [find_cable(cables, found[k])["name"] for k, _ in names if k in found]
+            intro = ("Set up a radio show makes three cables. Show: your microphone, "
+                     "and the music, which plays into Show Input. Callers: TeamTalk "
+                     "plays into it, and you hear it. On air: the music, your "
+                     "microphone and the callers, to send to Icecast. F9 takes the "
+                     "talk off the air and puts it back. TeamTalk hears Show Output, "
+                     "so callers never hear themselves come back.")
+            if reused:
+                intro += (" These cables are there already and are used as they are: "
+                          + ", ".join(reused) + ".")
+            if tt_play or tt_rec:
+                intro += " TeamTalk is running, and is moved to the show."
+            else:
+                intro += (" TeamTalk is not running. Start it first, or set it up "
+                          "by hand later.")
+            d = Gtk.Dialog(title="Set Up a Radio Show", transient_for=self, modal=True)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button("_Set up", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            area = d.get_content_area()
+            area.set_border_width(12)
+            area.set_spacing(6)
+            about = Gtk.Label(label=intro, xalign=0, wrap=True, max_width_chars=60,
+                              selectable=True)
+            area.add(about)
+            d.get_accessible().set_description(intro)
+            lab = Gtk.Label(label="Your _microphone, into Show:", use_underline=True, xalign=0)
+            mic = Gtk.ComboBoxText()
+            lab.set_mnemonic_widget(mic)
+            mic.append("", "No microphone")
+            for x in mics:
+                mic.append(x["source"], x["desc"])
+            show_id = found.get("show")
+            show_c = find_cable(cables, show_id) if show_id else None
+            already = {f["source"] for f in (show_c or {}).get("feeds", [])}
+            default = run_cmd(["pactl", "get-default-source"]).stdout.strip()
+            pick = next((x["source"] for x in mics if x["source"] in already), None) \
+                or next((x["source"] for x in mics if x["source"] == default), None) \
+                or (mics[0]["source"] if mics else "")
+            mic.set_active_id(pick)
+            area.add(lab)
+            area.add(mic)
+            lab2 = Gtk.Label(label="_Play this program into Show:", use_underline=True, xalign=0)
+            prog = Gtk.ComboBoxText()
+            lab2.set_mnemonic_widget(prog)
+            prog.append("", "Nothing now")
+            for x in others:
+                prog.append(str(x["index"]), x["app"])
+            likely = next((str(x["index"]) for x in others
+                           if "media center" in x["app"].lower()
+                           or x["app"].lower().startswith("mpv")), "")
+            prog.set_active_id(likely)
+            area.add(lab2)
+            area.add(prog)
+            hear = Gtk.CheckButton.new_with_mnemonic(
+                "_Hear the music and the callers, but not your microphone")
+            hear.set_active(True)
+            area.add(hear)
+            d.show_all()
+            about.grab_focus()
+            resp = d.run()
+            mic_id, prog_id, hear_on = mic.get_active_id(), prog.get_active_id(), hear.get_active()
+            d.destroy()
+            if resp != Gtk.ResponseType.OK:
+                self.say("Radio show canceled.")
+                return
+            self.say("Setting up the radio show.", speak=False)
+
+            cables = load_cables()
+            made = []
+            for key, name in names:
+                if not find_cable(cables, found.get(key, "")):
+                    entry = new_cable_entry(cables, name)
+                    cables.append(entry)
+                    found[key] = entry["id"]
+                    made.append(name)
+            show, callers, onair = (find_cable(cables, found[k]) for k, _ in names)
+            # The one rule: nothing of the callers may get into Show, which
+            # TeamTalk hears. Nor can On air go round into Show or Callers.
+            trouble = None
+            if any(f.get("monitor") for f in show.get("feeds", [])):
+                what = next(f["desc"] for f in show["feeds"] if f.get("monitor"))
+                trouble = (f"Show takes {what}. The callers would be heard there "
+                           "and go back to TeamTalk. Stop that feed in the Devices "
+                           "list first.")
+            elif cable_feeds_reach(cables, callers["id"], show["id"]):
+                trouble = ("Callers already feeds Show, so the callers would go back "
+                           "to TeamTalk. Stop that feed in the Devices list first.")
+            elif cable_feeds_reach(cables, onair["id"], show["id"]) or \
+                    cable_feeds_reach(cables, onair["id"], callers["id"]):
+                trouble = ("On air already feeds Show or Callers, and the sound would "
+                           "go round and round. Stop that feed in the Devices list first.")
+            if trouble:
+                self.error("The radio show was not set up. " + trouble)
+                return
+
+            new_feeds = []
+            mic_desc = None
+            if mic_id:
+                mic_desc = next((x["desc"] for x in mics if x["source"] == mic_id), mic_id)
+                feeds = show.setdefault("feeds", [])
+                if not any(f["source"] == mic_id for f in feeds):
+                    f = {"id": next_feed_id(show), "source": mic_id, "desc": mic_desc,
+                         "monitor": False}
+                    feeds.append(f)
+                    new_feeds.append((show["id"], f["id"]))
+            # On air takes the music, the microphone and the callers apart,
+            # so that the talk can be taken off the air on its own.
+            for other in cables:
+                if other is not onair and is_radio(other):
+                    del other["radio"]  # only one radio show
+            was_radio = is_radio(onair)
+            added, removed = wire_radio(cables, onair, show, callers)
+            if hear_on:
+                show["listen_inputs"] = False
+            self.save(cables)
+
+            for c in (show, callers, onair):
+                if not is_active(unit(c["id"])):
+                    turn_on(unit(c["id"]))
+            for cid, fid in new_feeds:
+                turn_on(feed_unit(cid, fid))
+            if was_radio:
+                for cid, fid in removed:
+                    turn_off(feed_unit(cid, fid))
+                for cid, fid in added:
+                    turn_on(feed_unit(cid, fid))
+            else:
+                self.restart_feeds(onair, added, removed)
+            self.mute_air(onair["id"])
+            turn_on(unit(callers["id"], True))
+            if hear_on:
+                if is_active(unit(show["id"], True)):
+                    restart(unit(show["id"], True))  # now without the microphone
+                else:
+                    turn_on(unit(show["id"], True))
+
+            show_in, show_out = show["node"] + "_input", cable_output(show)
+            callers_in = callers["node"] + "_input"
+            ready = self.wait_for_nodes([show_in, show_out, callers_in])
+            moved, failed = [], []
+
+            def move(cmd, index, target, what):
+                r = run_cmd(["pactl", cmd, str(index), target])
+                (moved if r.returncode == 0 else failed).append(what)
+
+            if ready:
+                for x in tt_play:
+                    move("move-sink-input", x["index"], callers_in, "TeamTalk's sound into Callers")
+                for x in tt_rec:
+                    move("move-source-output", x["index"], show_out,
+                         "TeamTalk's microphone to Show Output")
+                if prog_id:
+                    x = next((y for y in others if str(y["index"]) == prog_id), None)
+                    if x:
+                        move("move-sink-input", x["index"], show_in, f"{x['app']} into Show")
+
+            parts = ["Radio show set up."]
+            if made:
+                parts.append("New cables: " + ", ".join(made) + ".")
+            parts.append(f"Show has {mic_desc or 'no microphone'}, and whatever plays "
+                         "into Show Input; play Sona Media Center there.")
+            if moved:
+                parts.append("Moved " + ", and ".join(moved) + ".")
+            if failed or not ready:
+                parts.append("Could not move " + (", and ".join(failed) or "the programs")
+                             + "; do it in the Apps list.")
+            if not (tt_play or tt_rec):
+                parts.append("TeamTalk is not running. When it is, choose Callers Input "
+                             "as its sound output and Show Output as its microphone, or "
+                             "set up the radio show again.")
+            parts.append("On air has the music, your microphone and the callers. To go "
+                         "on the air, select On air and press S. F9 takes the talk off "
+                         "the air, so listeners hear only the music, and puts it back.")
+            if air_mode(onair) != "everyone":
+                parts.append(AIR_SAID[air_mode(onair)])
+            if hear_on:
+                parts.append("You hear the music and the callers, not yourself. Use "
+                             "headphones, or your microphone picks up the callers.")
+            self.say(" ".join(parts))
+            self.refresh(focus_id=onair["id"], take_focus=True)
+            self.poll_apps()
+
+        # ---------- who is on the air ----------
+        def sync_talk_button(self, cables=None):
+            radio = find_radio(load_cables() if cables is None else cables)
+            off = bool(radio and radio[3] and air_mode(radio[0]) == "music")
+            self.talk_button.set_label("Tal_k back on the air" if off else "Tal_k off the air")
+
+        def mute_air(self, cid):
+            """Mute, at once, the feeds of On air that its mode keeps off the
+            air, and unmute the others. The feed runners also stop playing
+            them within a tenth of a second (run_air_feed); this is so that
+            not even that tenth goes out."""
+            cables = load_cables()
+            c = find_cable(cables, cid)
+            if not is_radio(c):
+                return
+            want = {feed_node(cid, f["id"]): on_the_air(cables, c, f)
+                    for f in c.get("feeds", [])}
+            try:
+                streams = self.pactl_json("sink-inputs")
+            except subprocess.TimeoutExpired:
+                return  # the runners still do it
+            for st in streams:
+                props = st.get("properties") or {}
+                node = props.get("node.name")
+                # Only a stream WirePlumber does not remember the mute of. A
+                # feed started before this cable was a radio show is started
+                # again first (restart_feeds).
+                if node in want and props.get("state.restore-props") == "false":
+                    run_cmd(["pactl", "set-sink-input-mute", str(st["index"]),
+                             "0" if want[node] else "1"])
+
+        def set_air(self, mode, toggle=False):
+            """Who is on the air, on the radio show's On air cable, whichever
+            cable or list is selected."""
+            cables = load_cables()
+            radio = find_radio(cables)
+            if not radio:
+                self.say("There is no radio show. Set it up first, with the "
+                         "\"Set up a radio show\" button, Alt+W.")
+                return
+            onair, show, callers, marked = radio
+            said, added, removed = [], [], []
+            if not marked:
+                # Set up before talk could be taken off the air: On air took
+                # Show's Output, the microphone and the music in one.
+                if any(f.get("monitor") for f in show.get("feeds", [])) or \
+                        cable_feeds_reach(cables, callers["id"], show["id"]):
+                    self.error(f"Talk could not be taken off the air: {show['name']} "
+                               "takes other sound besides your microphone and the music. "
+                               "Set up the radio show again.")
+                    return
+                added, removed = wire_radio(cables, onair, show, callers)
+                said.append(f"{onair['name']} was set up before talk could be taken off "
+                            f"the air, so it was changed: it now takes the music from "
+                            f"{show['name']} Input, your microphone, and {callers['name']}, "
+                            f"each on its own. {show['name']} and {callers['name']} are as "
+                            "they were.")
+            now = air_mode(onair)
+            if toggle:
+                if now == "music":
+                    back = onair.get("air_back")
+                    mode = back if back in ("everyone", "dj") else "everyone"
+                else:
+                    mode = "music"
+            if mode == "music" and now != "music":
+                onair["air_back"] = now  # where the toggle goes back to
+            onair["air"] = mode
+            # The mode is written before any new feed starts, so a new feed
+            # never plays talk that should be off the air.
+            self.save(cables)
+            if not marked:
+                self.restart_feeds(onair, added, removed)
+            self.mute_air(onair["id"])
+            said.append(AIR_SAID[mode])
+            self.say(" ".join(said))
+            self.update_row(onair["id"])
+            self.sync_talk_button()
+
+        def restart_feeds(self, onair, added, removed):
+            """After On air was wired for the modes: the feeds taken away
+            stop, the new ones start, and the ones it had already start
+            again, now as feeds that follow the mode (run_air_feed)."""
+            for cid, fid in removed:
+                turn_off(feed_unit(cid, fid))
+            if not is_active(unit(onair["id"])):
+                return  # they start with the cable
+            new = {fid for _, fid in added}
+            for f in onair.get("feeds", []):
+                u = feed_unit(onair["id"], f["id"])
+                if f["id"] in new:
+                    turn_on(u)
+                elif is_active(u):
+                    restart(u)
+
+        def toggle_talk(self):
+            self.set_air(None, toggle=True)
+
+        def air_everyone(self):
+            self.set_air("everyone")
+
+        def air_dj(self):
+            self.set_air("dj")
+
+        def air_music(self):
+            self.set_air("music")
 
         # ---------- apps ----------
         def pactl_json(self, what):
@@ -931,6 +2614,8 @@ def run_gui():
                         continue  # our own cable links and feeds
                     if p.get("media.name") == "Peak detect":
                         continue  # pavucontrol level meters
+                    if p.get("application.name") == STREAM_APP:
+                        continue  # a cable being sent to Icecast
                     app = (p.get("application.name") or node
                            or p.get("application.process.binary") or "Unknown program")
                     media = p.get("media.name") or ""
@@ -943,7 +2628,7 @@ def run_gui():
                                 "device": s.get(dev_key),
                                 "vol": vol_of(s), "mute": bool(s.get("mute")),
                                 "vcmd": "sink-input" if kind == "play" else "source-output",
-                                "vid": str(s["index"]), "label": app})
+                                "vid": str(s["index"]), "label": app, "props": p})
             return res
 
         def app_text(self, st, names):
@@ -1034,6 +2719,7 @@ def run_gui():
             the next would already be due, and the window would get no turn
             between them."""
             self.poll_apps()
+            self.poll_streams()
             GLib.timeout_add_seconds(2, self.poll_again)
             return False
 
@@ -1215,7 +2901,37 @@ def run_gui():
                     warn = (" Listening is on, so you will hear it. "
                             "Press H on the cable to hear only programs.")
                 self.say(f"{d['desc']} now feeds {c['name']}.{warn}")
+            self.mirror_mic(d)
             self.poll_devices()
+
+        def mirror_mic(self, d):
+            """A microphone fed into the radio show's Show, or taken out of
+            it, is fed into its On air too, or taken out, so that the modes
+            can take it off the air. (On air takes Show's music without
+            the microphones.)"""
+            if d["monitor"] or d.get("cable"):
+                return
+            cables = load_cables()
+            radio = find_radio(cables)
+            if not radio or not radio[3]:
+                return
+            onair, show = radio[0], radio[1]
+            in_show = any(f["source"] == d["source"] for f in show.get("feeds", []))
+            mine = [f for f in onair.get("feeds", []) if f["source"] == d["source"]]
+            if in_show and not mine:
+                f = {"id": next_feed_id(onair), "source": d["source"], "desc": d["desc"],
+                     "monitor": False, "air": "mic"}
+                onair.setdefault("feeds", []).append(f)
+                self.save(cables)
+                if is_active(unit(onair["id"])):
+                    turn_on(feed_unit(onair["id"], f["id"]))
+                self.say(f"It feeds {onair['name']} too, apart, so that F9 can take it "
+                         "off the air.", speak=False)
+            elif not in_show and mine and all(f.get("air") == "mic" for f in mine):
+                for f in mine:
+                    turn_off(feed_unit(onair["id"], f["id"]))
+                onair["feeds"] = [f for f in onair["feeds"] if f not in mine]
+                self.save(cables)
 
         def on_dev_key(self, widget, event):
             which = "dev"
@@ -1406,6 +3122,20 @@ def run_gui():
             if ctrl and key in ("n", "N"):
                 self.add_cable()
                 return True
+            if ctrl and (event.state & Gdk.ModifierType.SHIFT_MASK) and key in ("s", "S"):
+                self.stream_settings_dialog()
+                return True
+            # Who is on the air: these work whatever is selected.
+            alt = event.state & (Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.SHIFT_MASK)
+            if key == "F9" and not ctrl and not alt:
+                self.toggle_talk()
+                return True
+            modes = {"1": self.air_everyone, "KP_1": self.air_everyone, "KP_End": self.air_everyone,
+                     "2": self.air_dj, "KP_2": self.air_dj, "KP_Down": self.air_dj,
+                     "3": self.air_music, "KP_3": self.air_music, "KP_Next": self.air_music}
+            if ctrl and not alt and key in modes:
+                modes[key]()
+                return True
             if key == "Escape" and self.messages.has_focus():
                 row = self.listbox.get_selected_row()
                 if row:
@@ -1423,6 +3153,8 @@ def run_gui():
                 self.toggle_listen()
             elif key in ("h", "H"):
                 self.toggle_hear_inputs()
+            elif key in ("s", "S"):
+                self.toggle_stream()
             elif key == "F2":
                 self.rename_cable()
             elif key in ("Delete", "KP_Delete"):
@@ -1474,6 +3206,8 @@ if __name__ == "__main__":
         run_listen(sys.argv[2])
     elif len(sys.argv) == 3 and sys.argv[1] == "feed":
         run_feed(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "stream":
+        run_stream(sys.argv[2])
     elif len(sys.argv) == 1:
         run_gui()
     else:
