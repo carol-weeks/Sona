@@ -782,6 +782,42 @@ Not there yet: recording, playing notes on a keyboard, changing the
 sounds, other instruments, and effects.
 
 
+Radio shows with Virtual Cables
+-------------------------------
+
+Virtual Cables can send any cable to an Icecast radio server, with the
+title of the song that is playing. Open Virtual Cables (Sound and Video
+in the menu), select a cable and press S, or use the "Send to Icecast"
+button. The first time, it asks for the server, port, mount point, user
+name (usually "source") and password; Control+Shift+S, or the "Stream
+settings" button, changes them later. A whole address with port and
+mount point can be pasted as the server. MP3 at 128 kilobits is the
+default. The cable's line says "sending to Icecast" while it is on the
+air. If the connection drops it connects again by itself and says so.
+A wrong password stops it and says so. It goes on sending when the
+window is closed; while the window is closed or in the background, it
+tells you of changes in a notification.
+
+Song titles: Sona Media Center, and most other media players, tell the
+desktop what they play. Virtual Cables sends "Artist - Title" to the
+station each time the song changes, from whichever player started
+playing last. A "title between songs" can be set for while nothing
+plays. Titles work with MP3 and AAC streams only.
+
+The password is kept apart from the other settings, in a file only you
+can read (~/.config/virtual-cables/stream-passwords.json), and is never
+on a command line.
+
+Set up a radio show (in the Actions menu, F10, or the button) makes
+three cables for a live show with TeamTalk callers. Show: your
+microphone and the music (play Sona Media Center into Show Input).
+Callers: TeamTalk plays into it, and you hear it. On air: Show and
+Callers together; send this one to Icecast. TeamTalk hears Show Output,
+so callers never hear themselves come back. If TeamTalk is running, it
+is moved there for you; you can also choose a program to play into Show.
+Use headphones: speakers would let your microphone pick up the callers.
+
+
 Station: radio broadcasting
 ---------------------------
 

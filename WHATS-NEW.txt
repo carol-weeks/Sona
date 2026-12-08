@@ -10,6 +10,32 @@ says.
 December 7, 2026
 ----------------
 
+- Virtual Cables: set up a radio show in one step. In the Actions menu
+  (F10), or with the "Set up a radio show" button, Virtual Cables makes
+  three cables: Show (your microphone and the music; play Sona Media
+  Center into Show Input), Callers (TeamTalk plays into it, and you hear
+  it) and On air (both together, to send to your station). If TeamTalk
+  is running, it is moved there for you: it hears Show, so callers are
+  on the air but never hear themselves come back. You hear the music
+  and the callers, but not yourself. Use headphones.
+
+- Virtual Cables can send a cable to an Icecast radio station, so live
+  shows no longer need Station. Select a cable and press S, or use the
+  new "Send to Icecast" button. The first time, it asks for the server,
+  port, mount point, user name and password; Control+Shift+S changes
+  them later. The cable's line says "sending to Icecast" while you are
+  on the air. If the connection drops, it connects again by itself and
+  says so; a wrong password stops it and says so. It goes on when the
+  window is closed. The title of each song you play goes to the station
+  as "Artist - Title", from Sona Media Center or any other player, for
+  MP3 and AAC streams. The password is kept in a file only you can
+  read. Nothing is sent until you press S.
+
+- Virtual Cables has buttons under the cable list now: Add cable, Turn
+  on or off, Listen on or off, Send to Icecast, Stream settings, and
+  Set up a radio show. Tab reaches them after the cable list, and the
+  mouse and touch work too.
+
 - Sona Media Center: Play a File, Control+Shift+O (also in the Media
   menu). Choose one or more sound or video files anywhere on the
   computer, and they play at once, whatever was playing before, one

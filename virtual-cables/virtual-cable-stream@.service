@@ -1,0 +1,20 @@
+[Unit]
+Description=Send virtual audio cable %i to an Icecast server
+# The cable must be on for its sound to be sent.
+Wants=virtual-cable@%i.service
+After=virtual-cable@%i.service pipewire-pulse.service
+
+[Service]
+ExecStart=/usr/bin/virtual-cables stream %i
+# The program stops ffmpeg itself, so that a stream that is stopped on
+# purpose is not taken for one that dropped.
+KillMode=mixed
+Restart=on-failure
+RestartSec=5
+# The program exits with 78 when this cable cannot be sent: it is not in
+# cables.json, its settings are missing, or the server refused the
+# password. Starting it again would only fail again.
+RestartPreventExitStatus=78
+
+# No [Install] section on purpose: a stream is started from the window
+# and is never started by itself at log in.

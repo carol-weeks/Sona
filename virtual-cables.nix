@@ -13,6 +13,7 @@
   pipewire,           # gives pw-loopback, which makes the cables
   pulseaudio,         # gives pactl, which the app uses to list sound devices
   pavucontrol,        # the full sound settings window (Control+P in the app)
+  ffmpeg,             # sends a cable to an Icecast server ("Send to Icecast")
 }:
 
 let
@@ -39,17 +40,18 @@ stdenv.mkDerivation {
     install -Dm644 virtual-cables.desktop $out/share/applications/virtual-cables.desktop
     # The background services that keep each cable running. They pointed at
     # /usr/bin on Arch, so they are changed to point at this package.
-    for unit in virtual-cable@ virtual-cable-listen@ virtual-cable-feed@; do
+    for unit in virtual-cable@ virtual-cable-listen@ virtual-cable-feed@ virtual-cable-stream@; do
       install -Dm644 $unit.service $out/lib/systemd/user/$unit.service
       substituteInPlace $out/lib/systemd/user/$unit.service \
         --replace-fail /usr/bin/virtual-cables $out/bin/virtual-cables
     done
   '';
 
-  # Tell the starter where pw-loopback, pactl and pavucontrol are, so the
-  # app finds them even when it is started by a background service.
+  # Tell the starter where pw-loopback, pactl, pavucontrol and ffmpeg are,
+  # so the app finds them even when it is started by a background service.
+  # (The full ffmpeg: the small one cannot record from the sound system.)
   preFixup = ''
-    gappsWrapperArgs+=(--prefix PATH : ${lib.makeBinPath [ pipewire pulseaudio pavucontrol ]})
+    gappsWrapperArgs+=(--prefix PATH : ${lib.makeBinPath [ pipewire pulseaudio pavucontrol ffmpeg ]})
   '';
 
   # Change "#!/usr/bin/python3" on the first line to the Python above.
