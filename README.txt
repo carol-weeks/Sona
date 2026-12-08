@@ -799,6 +799,53 @@ inside it for every key, one per line, and capital Q to quit. Its guide
 is /run/current-system/sw/share/doc/station/README.txt.
 
 
+SonoBus: playing music and talking together
+-------------------------------------------
+
+SonoBus (sonobus.net) sends high-quality sound between people over the
+internet with very little delay, so a band can rehearse, or friends can
+sing or talk together, each at home. Everyone joins the same "group" by
+name, with a password if the group has one. SonoBus's own window cannot
+be read by a screen reader, so Sona has a window of its own for it,
+called SonoBus in the menu. It runs SonoBus in the background, from
+Sona's copy of SonoBus with a control socket
+(github.com/chasecichorz/sonobus).
+
+It is not installed by default. To add it: Sona Manager, Popular
+Software, Music and video, SonoBus. Or in a terminal: sona add
+sona-sonobus. It then appears in the menu under Sound and Video.
+
+The window has views; Tab moves between them: your saved Groups, the
+People in the group, your own sound (microphone volume, mute, hearing
+yourself, recording), the Chat, and Messages. F10 opens the menus, F1
+lists every key, and every action also has a button for the mouse.
+
+- Control+N adds a group: a name for your list, the group name everyone
+  uses, the password, your name as the others see it, and the server
+  (normally aoo.sonobus.net, the free public SonoBus server). Enter on a
+  group joins it, or leaves it.
+- In People, each line says the person, their volume, whether you muted
+  them, and the delay to them. Left and Right arrows change their
+  volume, Control+M mutes them for you, S is solo, B their buffer
+  (Automatic is right almost always), P a private message.
+- Control+Shift+M mutes your microphone, Control+Shift+Up and Down make
+  it louder or quieter, Control+Shift+H lets you hear yourself.
+- Control+T goes to the message box; Enter sends. New messages are
+  spoken.
+- Control+R starts and stops recording, into Music, SonoBus.
+
+SonoBus uses your default microphone and speakers. Audio, Sound Device
+lets you choose devices for SonoBus alone, which can be a little faster.
+Use headphones: with speakers, the others hear themselves back. Your
+saved groups, with their passwords, are in ~/.config/sona/sonobus.json,
+which only you can read.
+
+For a group on your own network, sonobus-aooserver (installed with it)
+is a connection server of your own: run "sonobus-aooserver -p 10998" on
+one computer, and give the others its address as the server, for
+example 192.168.1.20:10998.
+
+
 Windows audio games
 -------------------
 
