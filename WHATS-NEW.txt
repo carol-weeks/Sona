@@ -7,6 +7,28 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 8, 2026
+----------------
+
+- Orca is back as a second screen reader. Linda stays the one everyone
+  starts with, and nothing changes unless you choose Orca.
+  Control+Alt+Shift+S switches at once: from Linda to Orca, or from Orca
+  back to Linda. Sona says which one it is switching to, and the one you
+  switch to is the one that starts when you log in. Control+Alt+N starts
+  the one you chose. You can also choose in Sona Manager's Speech
+  category, under Screen reader. If Orca ever fails to start, Linda
+  starts in its place and says so. (If you had chosen Orca before it was
+  taken out on December 6, that choice counts again from your next log
+  in.)
+
+- Sona now keeps an eye on the accessibility bus, the hidden part every
+  screen reader listens through. If it stops or can no longer be reached,
+  the computer went quiet with nothing said. Now it is started again
+  within about ten seconds, and your screen reader is started again with
+  it. Programs that were already open may need to be opened again to be
+  read.
+
+
 December 7, 2026
 ----------------
 

@@ -25,8 +25,9 @@ in this order:
   2. the window manager (windows, Alt+Tab, Alt+F4);
   3. Sona's own parts: the settings (sona-settings: the look, keyboard,
      mouse, power), the keys (Control+Alt+N and the rest), the password
-     window for administrator tasks, notifications (sona-notify) and the
-     Desktop (sona-desktop);
+     window for administrator tasks, notifications (sona-notify), the
+     Desktop (sona-desktop), and the guard that starts the accessibility
+     bus again if it dies (sona-reader guard);
   4. every startup entry: the screen reader first of all, then the rest
      (the files in /etc/xdg/autostart and ~/.config/autostart, the same
      ones as before, switched on and off in Sona Manager's Startup
@@ -486,6 +487,7 @@ class Session:
             self.add("the keys", KEYS + [kids_keys], restart=True)
         if self.kid_wants_reader():
             self.add("the screen reader", ["sona-reader", "start"])
+            self.add("the accessibility guard", ["sona-reader", "guard"], restart=True)
         self.add("Sona Kids", ["sona-kids"], restart=True)
         self.running = True
         self.emit("SessionRunning", None)
@@ -527,6 +529,11 @@ class Session:
             self.add("the password window", [agent], restart=True)
         self.add("notifications", ["sona-notify", "daemon", "--replace"], restart=True)
         self.add("the Desktop", ["sona-desktop"], restart=True)
+        # Every few seconds it checks that the accessibility bus, through
+        # which every screen reader hears the programs, is there and
+        # answers; if not, it starts it again, and the screen reader too
+        # (reader.nix).
+        self.add("the accessibility guard", ["sona-reader", "guard"], restart=True)
 
         # 4. Everything else, the screen reader first.
         normal.sort(key=lambda item: 0 if item[0] == "linda.desktop" else 1)

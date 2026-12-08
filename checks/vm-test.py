@@ -249,6 +249,72 @@ with subtest("The screen reader speaks when a window opens"):
         "The screen reader has no sound stream at all:\n" + streams
     assert loud > HEARD, f"A window opened and the screen reader said nothing ({loud})."
 
+with subtest("Orca can be chosen instead, and Linda chosen back"):
+    said = machine.succeed(person("sona-reader use orca"), timeout=300)
+    assert "Orca is now your screen reader" in said, said
+    machine.succeed("pgrep -u sona -x orca")
+    machine.fail(person("linda -k"))
+    machine.sleep(5)
+    # Another program this time: the text editor is still open, and would
+    # only add the file to the window it already has.
+    record("orca")
+    machine.execute(person("gnome-calculator") + " >/dev/null 2>&1 &")
+    machine.wait_for_window("[Cc]alculator", timeout=120)
+    machine.sleep(10)
+    loud = heard("orca")
+    assert loud > HEARD, f"A window opened and Orca said nothing ({loud})."
+    said = machine.succeed(person("sona-reader use linda"), timeout=300)
+    assert "Linda is now your screen reader" in said, said
+    machine.wait_until_succeeds(person("linda -k"), timeout=120)
+    machine.fail("pgrep -u sona -x orca")
+
+with subtest("Control+Alt+Shift+S switches to Orca at once, and back to Linda"):
+    machine.sleep(5)
+    record("switch-to-orca")
+    machine.succeed(person("xdotool key ctrl+alt+shift+s"))
+    machine.wait_until_succeeds("pgrep -u sona -x orca", timeout=120)
+    machine.wait_until_fails(person("linda -k"), timeout=60)
+    machine.wait_until_succeeds(person("grep -qx orca ~/.config/sona/reader"), timeout=60)
+    machine.sleep(5)
+    loud = heard("switch-to-orca")
+    assert loud > HEARD, f"The switch to Orca said nothing ({loud})."
+    machine.sleep(3)
+    record("switch-to-linda")
+    machine.succeed(person("xdotool key ctrl+alt+shift+s"))
+    machine.wait_until_succeeds(person("linda -k"), timeout=120)
+    machine.wait_until_fails("pgrep -u sona -x orca", timeout=60)
+    machine.wait_until_succeeds(person("grep -qx linda ~/.config/sona/reader"), timeout=60)
+    machine.sleep(8)
+    loud = heard("switch-to-linda")
+    assert loud > HEARD, f"The switch back to Linda said nothing ({loud})."
+
+with subtest("The guard brings the accessibility bus back, and the screen reader with it"):
+    machine.succeed("pgrep -u sona -f 'sona-reader guard'")
+    ask = ("dbus-send --session --print-reply=literal --dest=org.a11y.Bus "
+           "/org/a11y/bus org.a11y.Bus.GetAddress | tr -d '[:space:]'")
+    before = machine.succeed(person(ask)).strip()
+    sock = before.split("path=", 1)[1].split(",", 1)[0]
+    # What went wrong once for real: the bus's socket file was deleted, so
+    # nothing could reach the bus any more.
+    machine.succeed(f"rm -f '{sock}'")
+    machine.wait_until_succeeds(person(
+        f"a=$({ask}); [ \"$a\" != '{before}' ] && "
+        "p=${a#*path=}; p=${p%%,*}; [ -S \"$p\" ]"), timeout=120)
+    machine.wait_until_succeeds(person("linda -k"), timeout=120)
+    machine.sleep(10)
+    print(machine.succeed("journalctl -t sona-reader --no-pager | tail -n 20"))
+    # Linda hears the programs again: a new window is read. (The calculator
+    # from before is closed first, so that a new one really opens.)
+    machine.execute("pkill -u sona -x gnome-calculator")
+    machine.wait_until_fails("pgrep -u sona -x gnome-calculator", timeout=30)
+    machine.sleep(3)
+    record("after-guard")
+    machine.execute(person("gnome-calculator") + " >/dev/null 2>&1 &")
+    machine.wait_for_window("[Cc]alculator", timeout=120)
+    machine.sleep(10)
+    loud = heard("after-guard")
+    assert loud > HEARD, f"After the bus came back, a window opened and nothing was said ({loud})."
+
 with subtest("The Sona desktop's own parts are up"):
     # The Desktop: where the focus lands when no window is open.
     machine.succeed(person("xdotool search --name '^Desktop$'"))

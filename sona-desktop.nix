@@ -90,6 +90,12 @@ let
     ctrl + alt + n
         sona-reader restart
 
+    # Control+Alt+Shift+S switches the screen reader at once: Linda to
+    # Orca, or Orca to Linda. The one switched to is kept as your choice,
+    # and says itself when it starts (sona-reader switch, reader.nix).
+    ctrl + alt + shift + s
+        sona-reader switch
+
     # Alt+Shift+D: dictation. Press it, talk, and press it again; what you
     # said is typed into the window you are in.
     alt + shift + d
