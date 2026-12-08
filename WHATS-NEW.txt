@@ -23,6 +23,30 @@ December 8, 2026
   installer, as before. Nothing changes on a computer that already runs
   Sona.
 
+- Google Drive can now be quick. Until now it signed in with a key that
+  rclone shares with everybody, which Google slows down, so folders
+  could look empty for up to a minute, and Google means to close that
+  key one day. Now you can use a Google key of your own: it is free and
+  made once, in about ten minutes, in your web browser. Sona Manager,
+  Cloud Storage: when you add Google Drive, choose "With my own Google
+  key"; for an account you already have, select it and press "Use my
+  own Google key". The window has the steps, and so does README.txt
+  ("Faster Google Drive with your own Google key"). Each Google Drive
+  line in the list says which key it uses. Nothing changes for your
+  accounts unless you choose it, and you can go back to the shared key
+  with the same button.
+
+- The install disc carries more drivers and picks the right one by
+  itself when it starts. Nothing to choose, and the USB stick's boot
+  menu is the same as before. New: NVIDIA's 580 driver, for GTX 750, GTX
+  900 and GTX 1000 graphics cards. These cards used to start on the free
+  driver, which is slow, and got NVIDIA's driver only later, over the
+  internet, through Sona Manager. Now they run on NVIDIA's driver from
+  the first start, and the installed computer keeps it, with nothing to
+  download. Newer NVIDIA cards get NVIDIA's current driver as before,
+  and every other computer starts exactly as before. Nothing changes on
+  a computer that already runs Sona.
+
 - Getting help through Linda Remote now goes through Sona's help server
   at paralleledition.xyz. The old server is no longer used. Nothing to
   do: the next time you ask for help, Sona sets Linda up for the new

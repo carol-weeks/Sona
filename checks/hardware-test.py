@@ -167,7 +167,58 @@ t = written(s)
 check("NVIDIA-only laptop: NVIDIA's driver", "nvidiaPackages.stable;" in t, t)
 check("NVIDIA-only laptop: no PRIME", "prime" not in t, t)
 
-# ----- A GTX 1060: the live system runs nouveau, so the installer leaves it -----
+# ----- A GTX 1060 running on the disc's 580 driver: the installer keeps it -----
+# The install disc (mega-hardware.nix) loads NVIDIA's 580 driver for GTX 900
+# and 1000 cards; the new computer gets the same one, with closed modules.
+s = computer(cards=[(NV, GTX_1060, "0000:01:00.0")], modules=["nvidia"])
+t = written(s)
+check("GTX 1060 on the 580 driver: NVIDIA's driver", 'videoDrivers = [ "nvidia" ]' in t, t)
+check("GTX 1060 on the 580 driver: the 580 driver", "nvidiaPackages.legacy_580;" in t, t)
+check("GTX 1060 on the 580 driver: closed modules", "open = false;" in t, t)
+check("GTX 1060 on the 580 driver: nothing left to fix", "nvidia" not in found(s))
+# A laptop with a GTX 1050 and Intel graphics: PRIME, but the card can't
+# be switched off with closed modules, so no fine-grained power saving.
+s = computer(cards=[(IN, INTEL_UHD, "0000:00:02.0"), (NV, GTX_1060, "0000:01:00.0")],
+             chassis="10", batteries=[("BAT0", "Battery", "")], modules=["nvidia"])
+t = written(s)
+check("Pascal laptop on the 580 driver: the 580 driver", "nvidiaPackages.legacy_580;" in t, t)
+check("Pascal laptop on the 580 driver: PRIME offload", "offload.enable = true;" in t, t)
+check("Pascal laptop on the 580 driver: no fine-grained power saving",
+      "finegrained" not in t, t)
+
+# ----- Which driver the install disc loads at startup -----
+for name, cards, want in [
+        ("no graphics card at all", [], "none"),
+        ("Intel only", [(IN, INTEL_UHD, "0000:00:02.0")], "none"),
+        ("AMD only", [(AM, AMD_RADEON, "0000:06:00.0")], "none"),
+        ("RTX 5070", [(NV, RTX_5070, "0000:01:00.0")], "stable"),
+        ("GTX 1650", [(NV, GTX_1650, "0000:01:00.0")], "stable"),
+        ("GTX 1060", [(NV, GTX_1060, "0000:01:00.0")], "legacy_580"),
+        ("GTX 970", [(NV, GTX_970, "0000:01:00.0")], "legacy_580"),
+        ("GTX 750 Ti (first Maxwell)", [(NV, 0x1380, "0000:01:00.0")], "legacy_580"),
+        ("Titan V (Volta)", [(NV, 0x1D81, "0000:01:00.0")], "legacy_580"),
+        ("GT 710 (Kepler)", [(NV, GT_710, "0000:01:00.0")], "nouveau"),
+        ("Intel laptop with a GTX 1060",
+         [(IN, INTEL_UHD, "0000:00:02.0"), (NV, GTX_1060, "0000:01:00.0")], "legacy_580"),
+        ("old card first, new card second",
+         [(NV, GTX_1060, "0000:01:00.0"), (NV, RTX_5070, "0000:02:00.0")], "stable"),
+        ("Kepler first, Pascal second",
+         [(NV, GT_710, "0000:01:00.0"), (NV, GTX_970, "0000:02:00.0")], "legacy_580")]:
+    s = computer(cards=cards)
+    check(f"disc's driver for {name}", hw.live_graphics(s) == want, hw.live_graphics(s))
+# A card whose id can't be read counts as the oldest there is.
+s = computer(cards=[(NV, GTX_1060, "0000:01:00.0")])
+open(os.path.join(s, "bus/pci/devices/0000:01:00.0/device"), "w").close()
+check("disc's driver for an NVIDIA card with no readable id", hw.live_graphics(s) == "nouveau",
+      hw.live_graphics(s))
+check("disc's driver with no /sys", hw.live_graphics("/nonexistent-sona-test") == "none")
+# What the disc's startup service runs, as a program of its own.
+r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "installer/sona-hardware.py"),
+                    "--live-graphics"], capture_output=True, text=True)
+check("--live-graphics answers with one word", r.returncode == 0 and
+      r.stdout.strip() in ("none", "nouveau", "stable", "legacy_580"), r.stdout + r.stderr)
+
+# ----- A GTX 1060 on nouveau (the 580 driver didn't load): the installer leaves it -----
 s = computer(cards=[(NV, GTX_1060, "0000:01:00.0")], modules=["nouveau"])
 t = written(s)
 check("GTX 1060: installer sets no NVIDIA driver", "videoDrivers" not in t, t)
