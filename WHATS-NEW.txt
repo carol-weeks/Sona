@@ -10,6 +10,40 @@ says.
 December 7, 2026
 ----------------
 
+- Sona Media Center: a Show Queue, for running a radio show. It is in
+  the list of categories, after Music Library (it has no Alt key: every
+  letter is taken), and in a new Show Queue menu (F10, then Right). Build
+  the running order of a show ahead of time: Insert or Add files, Add
+  folder, or Control+E to add what is selected in the Music Library.
+  Alt+Up and Alt+Down move a song, Delete removes it, and Control+Shift+N
+  makes the selected song play right after the one playing. Enter plays
+  from the selected song, one after another, and changes you make while
+  it plays count at once. Each line says the song, the artist, the
+  length, and whether it is playing now, next, played or not played yet.
+  Control+Shift+S saves the list as an M3U8 playlist (in Music, Shows at
+  first) and Control+Shift+L loads one. Every song that starts playing
+  from the Show Queue is written in a play log, one plain text file a day
+  in Music, Shows, Play logs, with the time, title, artist, album and
+  length, as radio stations keep for their music licences; "Open today's
+  play log" shows it. Everything is also on buttons below the list and in
+  a menu that the Menu key, Shift+F10 or a right click opens.
+
+- Sona Media Center: Crossfade. In the Media menu, the Show Queue menu,
+  or the Crossfade button on the Show Queue page, choose Off (as before)
+  or 2, 4, 6, 8 or 10 seconds. With it on, songs played one after another
+  from the Music Library, Play a File or the Show Queue fade into each
+  other, as on the radio. Books, podcasts, films, CDs and radio stations
+  never overlap. Control+N and Control+B then fade quickly instead of
+  cutting. Pausing during a fade finishes it and pauses the new song.
+  Crossfade starts switched off.
+
+- Sona Media Center: when songs follow one another by themselves, the
+  next song's name is now only said if "Say Each New Song" (Now Playing
+  menu) is on, as that switch always promised; it is on unless you
+  switched it off. And other programs that ask what is playing (the
+  music keys, and Virtual Cables for a radio stream) are now told the
+  artist, the album and the length of a song too, not only its title.
+
 - Sona Media Center: Play a File, Control+Shift+O (also in the Media
   menu). Choose one or more sound or video files anywhere on the
   computer, and they play at once, whatever was playing before, one
