@@ -272,6 +272,8 @@ writeShellApplication {
         flock -w 60 9 || true
         reader=$(chosen)
         if [ "$reader" = linda ]; then
+          # Never two talking at once: an Orca still running goes first.
+          if running orca; then end orca; fi
           # Exactly what Sona has always done: Linda starts, or starts again.
           exec 9>&-
           exec linda
