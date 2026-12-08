@@ -132,9 +132,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "sona-super-tap: the display has no XInput\n");
         return 1;
     }
-    int major = 2, minor = 0;
-    if (XIQueryVersion(dpy, &major, &minor) != Success) {
-        fprintf(stderr, "sona-super-tap: the display has no XInput 2\n");
+    /* XInput 2.1 or later: from then on raw events come to this program
+     * also while another one has grabbed the key. With 2.0 they did not:
+     * after Super+D (the window manager takes Super+D), the Super key's
+     * release never came, and the next tap was taken for Super held
+     * with another key. */
+    int major = 2, minor = 2;
+    if (XIQueryVersion(dpy, &major, &minor) != Success || (major == 2 && minor < 1)) {
+        fprintf(stderr, "sona-super-tap: the display has no XInput 2.1\n");
         return 1;
     }
     unsigned char mask[XIMaskLen(XI_LASTEVENT)] = {0};
@@ -163,10 +168,11 @@ int main(int argc, char **argv)
             int super = is_super(dpy, raw->detail);
             if (raw->flags & XIKeyRepeat) {
                 /* Held down: not a tap. */
-            } else if (super && (!held || (Time)(raw->time - down_at) > STALE_MS)) {
-                /* (A Super key "down" for a long time is a release that
-                 * never came, after a program typed keys of its own:
-                 * start afresh rather than miss every tap after it.) */
+            } else if (super && (!held || raw->detail == held
+                                 || (Time)(raw->time - down_at) > STALE_MS)) {
+                /* (The held key pressed again, or a Super key "down" for
+                 * a long time, is a release that never came: start afresh
+                 * rather than miss the taps after it.) */
                 held = raw->detail;
                 spoiled = 0;
                 down_at = raw->time;
