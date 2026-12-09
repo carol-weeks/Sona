@@ -17,7 +17,11 @@ sound away), and is the "studio" check in flake.nix. It:
   - renders every sound (the drum kit and the Surge XT patches) and checks
     none is silent or too loud,
   - hears a loop on its own, plays the song from a bar, goes round a loop
-    of bars, and checks silence after stop.
+    of bars, and checks silence after stop,
+  - turns a track and the whole song down and up and measures the sound
+    file, hears the click on each beat (and that it is not in a sound
+    file), and checks that a song that is too loud is told apart from one
+    that is not, while it plays and in the exported file.
 
 --demo FOLDER also leaves a 16-bar example song there, made by pasting
 loops, as a song file and as a WAV.
@@ -168,6 +172,84 @@ def model_tests(loops, song_mod, scratch):
         check("damaged" in str(e), f"a damaged song file is refused: {e}")
     check(song_mod.place_words(0) == "Bar 1" and song_mod.place_words(37) == "Bar 10 beat 2",
           "places are said as bars and beats")
+    volume_model_tests(loops, song_mod, scratch)
+
+
+def volume_model_tests(loops, song_mod, scratch):
+    """A track's volume and the whole song's: what is said, undo, files."""
+    Song = song_mod.Song
+    vw = song_mod.volume_words
+    check((vw(0), vw(-1), vw(-3), vw(1), vw(4)) == ("normal volume", "1 decibel quieter", "3 decibels quieter",
+                                                     "1 decibel louder", "4 decibels louder"),
+          "volumes are said in plain words")
+    song = Song()
+    song.paste(loops.BY_ID["drums-basic"], 0, 0)
+    song.paste(loops.BY_ID["bass-pop-fifth"], 0, 1)
+    base = [t["gain_db"] for t in song.engine_tracks("/drums", "")]
+    check(song.master_db() == -6, "a new song is at normal volume (6 decibels of room in the engine)")
+    undos = len(song.undo_stack)
+    said = [song.step_volume(0, -1) for _ in range(3)]
+    check(said[-1] == "Drum kit: 3 decibels quieter." and said[0] == "Drum kit: 1 decibel quieter.",
+          f"a track quieter, three presses: {said[-1]!r}")
+    sent = [t["gain_db"] for t in song.engine_tracks("/drums", "")]
+    check(sent == [base[0] - 3, base[1]], f"  the engine gets it 3 decibels down, the other track as it was: {sent}")
+    check(song.row_words(song.tracks[0]) == "Drum kit, 3 decibels quieter"
+          and song.row_words(song.tracks[1]) == "Electric bass",
+          f"  its line in Song says so: {song.row_words(song.tracks[0])!r}")
+    check("quieter" not in song.what_is_at(0), "  what is at the playhead stays short")
+    check(len(song.undo_stack) == undos + 1, "  three presses are one thing to undo")
+    said = song.undo()
+    check(said == "Undid: volume of Drum kit, normal volume to 3 decibels quieter."
+          and song.tracks[0]["volume"] == 0, f"  undo: {said!r}")
+    said = song.redo()
+    check(said == "Redid: volume of Drum kit, normal volume to 3 decibels quieter."
+          and song.tracks[0]["volume"] == -3, f"  redo: {said!r}")
+    song.step_volume(0, 1)
+    check(len(song.undo_stack) == undos + 2 and song.tracks[0]["volume"] == -2,
+          "  a press after an undo or redo is a new thing to undo")
+    song.step_volume(1, 1)
+    check(song.undo() == "Undid: volume of Electric bass, normal volume to 1 decibel louder.",
+          "  another track is another thing to undo")
+    before = len(song.undo_stack)
+    song.step_volume(1, 1)
+    song.step_volume(1, -1)
+    check(len(song.undo_stack) == before and song.tracks[1]["volume"] == 0,
+          "  up and straight back down leaves nothing to undo")
+    for _ in range(60):
+        said = song.step_volume(1, 1)
+    check(said == "Electric bass is as loud as it goes: 12 decibels louder." and song.tracks[1]["volume"] == 12,
+          f"the loudest: {said!r}")
+    for _ in range(60):
+        said = song.step_volume(1, -1)
+    check(said == "Electric bass is as quiet as it goes: 30 decibels quieter. M mutes it."
+          and song.tracks[1]["volume"] == -30, f"the quietest: {said!r}")
+    said = [song.step_song_volume(-1) for _ in range(2)][-1]
+    check(said == "The whole song: 2 decibels quieter." and song.master_db() == -8, f"the whole song: {said!r}")
+    song.paste(loops.BY_ID["drums-basic"], 4, 0)
+    song.step_song_volume(-1)
+    check(song.undo() == "Undid: volume of the whole song, 2 decibels quieter to 3 decibels quieter."
+          and song.volume == -2, "  a paste in between: the presses after it are undone on their own")
+    for _ in range(60):
+        said = song.step_song_volume(1)
+    check(said == "The whole song is as loud as it goes: 6 decibels louder." and song.master_db() == 0,
+          f"  its loudest: {said!r}")
+
+    path = os.path.join(scratch, "Volumes" + song_mod.EXTENSION)
+    song.name = "Volumes"
+    song.save(path)
+    again = Song.load(path)
+    check(again.volume == 6 and [t["volume"] for t in again.tracks] == [-2, -30]
+          and again.to_json() == song.to_json(), "volumes are kept in the song file")
+    with open(path) as f:
+        data = json.load(f)
+    data.pop("volume")
+    data["tracks"][0].pop("volume")
+    data["tracks"][1]["volume"] = 500
+    with open(path, "w") as f:
+        json.dump(data, f)
+    old = Song.load(path)
+    check(old.volume == 0 and [t["volume"] for t in old.tracks] == [0, 12],
+          "a song from before volumes opens at normal volume, and a wrong number is kept in bounds")
 
 
 # ----- the loop library -----
@@ -752,6 +834,7 @@ def engine_tests(studio, surge, demo):
     s = engine.call("state")
     check(not s.get("playing") and s.get("null_peak", 1) < 0.001, f"stop: silent (peak {s.get('null_peak', 0):.4f})")
 
+    volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch)
     recorded_loop_tests(engine, song_mod, scratch, read_wav)
 
     if demo:
@@ -764,6 +847,159 @@ def engine_tests(studio, surge, demo):
         with open(os.path.join(scratch, "engine.log")) as f:
             print("engine's own messages:\n  " + "\n  ".join(f.read().splitlines()[-30:]))
     print(f"took {time.monotonic() - started:.1f} s")
+
+
+def decibels(ratio):
+    return 20 * math.log10(max(ratio, 1e-9))
+
+
+def volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch):
+    """Track and song volume, the click, and telling when it is too loud."""
+    Song = song_mod.Song
+
+    def send(song):
+        return engine.call("song", timeout=120, bpm=song.tempo, master_db=song.master_db(),
+                           tracks=song.engine_tracks(drums, patches))
+
+    def render(song, name, tail=0):
+        path = os.path.join(scratch, name + ".wav")
+        r = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=tail)
+        return r, (read_wav(path) if r.get("ok") and os.path.exists(path) else None)
+
+    # Volume: the same drum loop as it comes, the track 6 down, the song 6
+    # down, the track 6 up.
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["drums-basic"], 0, 0, times=2)
+    send(song)
+    r, normal = render(song, "vol-normal")
+    check(r.get("ok") and normal and not r.get("too_loud") and abs(r.get("peak", 0) - normal["peak"]) < 0.01,
+          f"a sound file's loudest level is told: {r.get('peak', 0):.3f} (measured {normal['peak'] if normal else 0:.3f})")
+    for _ in range(6):
+        song.step_volume(0, -1)
+    send(song)
+    # To the same file as before: the new sound must take the old one's
+    # place (Tracktion alone leaves the old file and says nothing).
+    r, w = render(song, "vol-normal")
+    d = decibels(w["rms"] / normal["rms"]) if w and normal else 0
+    check(abs(d + 6) < 0.3, f"a track 6 decibels quieter is {d:.2f} decibels down in the sound file, "
+                            f"exported again under the same name")
+    left = [f for f in os.listdir(scratch) if f.endswith(".part.wav")]
+    check(not left, f"  nothing is left over from making it: {left}")
+    song.undo()
+    for _ in range(6):
+        song.step_song_volume(-1)
+    send(song)
+    r, w = render(song, "vol-song-down")
+    d = decibels(w["rms"] / normal["rms"]) if w and normal else 0
+    check(abs(d + 6) < 0.3, f"the whole song 6 decibels quieter is {d:.2f} decibels down")
+    song.undo()
+    for _ in range(6):
+        song.step_volume(0, 1)
+    send(song)
+    r, w = render(song, "vol-track-up")
+    d = decibels(w["rms"] / normal["rms"]) if w and normal else 0
+    check(abs(d - 6) < 0.3 and not r.get("too_loud"), f"a track 6 decibels louder is {d:.2f} decibels up")
+    song.undo()
+    send(song)
+
+    # The click: on each beat while the song plays, the first beat of a bar
+    # another sound; not when off, not while a loop is heard on its own,
+    # and never in a sound file. A track with no sound in it plays, so
+    # nothing but the click is heard.
+    quiet = Song()
+    quiet.tempo = 120
+    quiet.paste(loops.BY_ID["drums-basic"], 0, 0, times=4)
+    quiet.toggle(0, "mute")
+    send(quiet)
+
+    def heard(seconds=1.6):
+        engine.call("state")
+        time.sleep(seconds)
+        return engine.call("state")
+
+    engine.call("play", loop=[0, 16], **{"from": 0})
+    s = heard()
+    check(s.get("playing") and s.get("null_peak", 1) < 0.001 and s.get("click") is False,
+          f"no click until it is asked for: peak {s.get('null_peak', 0):.4f}")
+    c = engine.call("click", on=True)
+    s = heard()
+    click_level = s.get("null_peak", 0)
+    check(c.get("ok") and c.get("click") is True and 0.05 < click_level < 0.9 and s.get("click") is True,
+          f"click on, while playing: it is heard at once, peak {click_level:.3f}")
+    check(s.get("peak_db", 0) < -60, f"  the click is not counted as the song's loudness: {s.get('peak_db', 0):.1f} dB")
+    engine.call("click", on=False)
+    time.sleep(0.4)
+    s = heard(1.2)
+    check(s.get("null_peak", 1) < 0.001, f"click off: silent again, peak {s.get('null_peak', 0):.4f}")
+    engine.call("stop")
+    engine.call("click", on=True)
+    engine.call("play", loop=None, **{"from": 0})
+    s = heard()
+    check(s.get("null_peak", 0) > 0.05, f"click on, then play: it clicks, peak {s.get('null_peak', 0):.3f}")
+    lp = loops.BY_ID["drums-basic"]
+    # (a drum loop with every note far too quiet to hear, so only a click could be heard)
+    hush = [dict(n, velocity=1) for n in loops.realise(lp, 0, "major")]
+    engine.call("audition", sound=loops.engine_sound(lp["sound"], drums, patches), length=4, notes=hush,
+                gain_db=-60.0)
+    time.sleep(0.5)
+    s = heard()
+    check(s.get("auditioning") and s.get("null_peak", 1) < 0.01,
+          f"  no click while a loop is heard on its own: peak {s.get('null_peak', 0):.4f}")
+    engine.call("audition_stop")
+    crash = Song()
+    crash.tempo = 120
+    crash.paste(loops.BY_ID["drums-crash"], 2 * 4, 0)
+    send(crash)
+    r, w = render(crash, "click-not-in-file")
+    before = max(w["mono"][:int(3.9 * 44100)]) if w else 1
+    check(r.get("ok") and before < 0.001, f"  and none in a sound file: two silent bars stay silent (peak {before:.4f})")
+    engine.call("click", on=False)
+
+    # Too loud. Six tracks of the same loud loops, each turned right up:
+    # more than a sound file can hold. Playing it must say by how much;
+    # turned down by that much, it must not.
+    loud = Song()
+    loud.tempo = 120
+    for n in range(3):
+        loud.paste(loops.BY_ID["drums-basic"], 0, 99, times=2)
+        loud.paste(loops.BY_ID["bass-pop-eighths"], 0, 99)
+    for i in range(len(loud.tracks)):
+        for _ in range(12):
+            loud.step_volume(i, 1)
+    send(loud)
+    r, w = render(loud, "too-loud")
+    check(r.get("ok") and r.get("too_loud") is True and r.get("peak", 0) > 0.999,
+          f"a song that is too loud: the sound file is said to be too loud (peak {r.get('peak', 0):.4f})")
+    engine.call("play", loop=[0, 8], **{"from": 0})
+    over = -100.0
+    for _ in range(17):      # the whole two bars, and a little more
+        time.sleep(0.25)
+        over = max(over, engine.call("state").get("peak_db", -100))
+    check(over > 1.0, f"  and while it plays, it is {over:.1f} decibels over")
+    down = math.ceil(over) + 1
+    for _ in range(down):
+        loud.step_song_volume(-1)
+    extra = max(0, down + loud.volume)       # what the whole song's volume could not take
+    for i in range(len(loud.tracks)):
+        for _ in range(extra):
+            loud.step_volume(i, -1)
+    send(loud)
+    time.sleep(0.5)
+    engine.call("state")
+    after = -100.0
+    for _ in range(17):
+        time.sleep(0.25)
+        after = max(after, engine.call("state").get("peak_db", -100))
+    check(-6.0 < after <= 0.0, f"  turned down by {down}: {after:.1f} decibels, no longer over")
+    engine.call("stop")
+    r, w = render(loud, "loud-turned-down")
+    check(r.get("ok") and r.get("too_loud") is False and r.get("peak", 1) < 0.9995,
+          f"  and its sound file is not too loud any more (peak {r.get('peak', 0):.4f})")
+    # The engine is left as a new song has it, for the tests that follow.
+    send(Song())
+    time.sleep(0.6)
+    engine.call("state")
 
 
 def onsets(w, level=None, gap=0.2):

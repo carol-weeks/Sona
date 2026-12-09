@@ -60,6 +60,10 @@ Run these from inside your worktree:
   nix build -L --no-link .#sona-desktop-keys-test
 - Windows are tested on a private Xvfb display with stand-ins for every
   command that would change something, never on the real display.
+- Tools you build only for a test ("nix build --no-link") can vanish
+  while you still use them: Sona cleans the store once a day (the
+  sona-clean timer), and takes what nothing points to. Build them with
+  "-o" and a result link in your scratch folder, which keeps them.
 
 Say plainly in the pull request what was tested and what was not (real
 hardware, a real screen reader, a real account).

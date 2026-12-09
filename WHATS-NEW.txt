@@ -7,6 +7,35 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 9, 2026
+----------------
+
+- Sona Studio: volume, a click, and a warning when the song is too
+  loud.
+  - In Song, Control+Up and Control+Down make the track you are on
+    louder or quieter, one decibel a press, and say where it is, for
+    example "Drum kit: 3 decibels quieter". Control+Shift+Up and
+    Control+Shift+Down do the same for the whole song. Volumes are
+    saved with the song and can be undone. Songs you already made open
+    at the same volume as before.
+  - C turns a click on each beat on and off, with a higher click at the
+    start of each bar. It is heard while the song plays and is never in
+    the sound file you export. It is off unless you turn it on.
+  - When the song gets so loud that the sound distorts, Sona Studio
+    says so once while it plays, with the bar and by about how much,
+    for example "Too loud at bar 9, by about 3 decibels". It speaks
+    again only when you changed a volume and it is still too loud.
+    Exporting says so too, if the sound file came out too loud.
+  F1 in Sona Studio lists these keys with the others.
+
+- Sona Studio, two faults put right:
+  - Exporting a song a second time under the same name now really
+    makes the sound file anew. Before, the old sound file stayed as it
+    was, though Sona Studio said the song was exported.
+  - Changing the song while it plays (pasting a loop, muting a track)
+    no longer strikes the notes that are sounding a second time.
+
+
 December 8, 2026
 ----------------
 

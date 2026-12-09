@@ -776,6 +776,26 @@ The main ones:
 - Space plays from the playhead and stops. Square brackets mark where a
   loop of bars starts and ends ([ at the first bar, ] at the last), and L
   turns that loop on and off. M mutes a track, S plays it alone (solo).
+- Control+Up and Control+Down make the track you are on louder or
+  quieter, one decibel a press, and say where it is now, for example
+  "Drum kit: 3 decibels quieter". Control+Shift+Up and
+  Control+Shift+Down do the same for the whole song. "Normal volume" is
+  how a sound comes. A track's line in Song says its volume when it is
+  not the normal one. Volumes are saved with the song, and Control+Z
+  undoes them.
+- C turns a click on each beat on and off, with a higher click on the
+  first beat of each bar. It is heard while the song plays, not while
+  you hear a loop in Loops, and it is never in the sound file you
+  export. It is off each time Sona Studio starts.
+- Too loud: when the song gets so loud that the sound distorts, Sona
+  Studio says so once while it plays, with the bar and by about how
+  much, for example "Too loud at bar 9, by about 3 decibels". It says
+  it two seconds after it began, so that the number is the most it was
+  over in that time. Turn the whole song down by that much with
+  Control+Shift+Down, or one track with Control+Down. It speaks again
+  only when you changed a volume, or muted a track, and the song is
+  still too loud. Exporting checks the sound file too, and says so if
+  it is too loud.
 - Delete removes the loop at the playhead on the track; Control+Delete
   removes the whole track. Control+Z undoes and says what it undid;
   Control+Y does it again.
