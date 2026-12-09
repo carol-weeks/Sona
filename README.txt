@@ -1112,9 +1112,11 @@ in Sona Manager, Sound).
 Then record: in Song, go to the bar where you want to come in, and
 press Control+R. You hear four clicks, one bar, and then it records,
 while the song plays along. After the four clicks the click is on or
-off as you set it with C. Space or Control+R ends the recording. Sona
-Studio then says, for example, "Recorded 12 seconds on Microphone, bars
-5 to 9". Use headphones, or the microphone records the song as well.
+off as you set it with C. Space or Control+R ends the recording (so do
+the Stop and Record buttons of a MIDI controller, if you gave it some).
+Sona Studio then says, for example, "Recorded 12 seconds on Microphone,
+bars 5 to 9". Use headphones, or the microphone records the song as
+well.
 
 - The recording goes on the track you are on if that is a Microphone
   track with room there. If that track is taken there, it goes on a new
@@ -1144,8 +1146,8 @@ Studio then says, for example, "Recorded 12 seconds on Microphone, bars
   the rest plays.
 - If the microphone you chose is not plugged in, Sona Studio says so
   and records nothing. It never records from another one instead.
-- Both keys are in the track's menu too (Enter or the Menu key on a
-  track).
+- Both keys are in the track's menu too, at its end (Enter or the Menu
+  key on a track; Up from its first line reaches them at once).
 
 
 Radio shows with Virtual Cables
