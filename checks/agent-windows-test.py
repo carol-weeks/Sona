@@ -1045,6 +1045,50 @@ with open(c.path) as f:
 check("words that are no command make no rule",
       c.command_rule("  ") is None and c.command_rule("echo (hi)") is None)
 
+check("the Codex Window has its rules, in Codex's own rules file",
+      isinstance(cx.CODEX.permissions, perms.CodexRules)
+      and cx.CODEX.permissions.path == os.path.join(HOME, ".codex", "rules", "default.rules"))
+x = perms.CodexRules(os.path.join(SCRATCH, "codex-rules", "default.rules"))
+os.makedirs(os.path.dirname(x.path))
+with open(x.path, "w") as f:
+    f.write('# mine\nprefix_rule(pattern=["git", "push"], decision="allow")\nother()\n')
+check("Codex: the rules it wrote itself are listed", x.rules() == [("allow", "git push")])
+x.add("forbidden", x.command_rule("rm -rf 'my dir'"))
+with open(x.path) as f:
+    check("a new one is written as Codex writes them",
+          'prefix_rule(pattern=["rm", "-rf", "my dir"], decision="forbidden")' in f.read())
+x.add("prompt", "git push")
+check("one rule a command", x.rules().count(("prompt", "git push")) == 1
+      and ("allow", "git push") not in x.rules())
+x.remove("prompt", "git push")
+with open(x.path) as f:
+    text = f.read()
+check("removing one keeps every other line", "# mine" in text and "other()" in text
+      and "git push" not in text)
+check("Codex has no rules for files: its more folders do that",
+      x.change_rule("/srv", True) is None)
+
+print("== Permissions: the Codex Window")
+extra = os.path.join(HOME, "extra")
+os.makedirs(extra)
+check("Codex keeps its more folders", cx.CODEX.load_settings({"dirs": [extra, 5]})["dirs"]
+      == [extra])
+w = fresh(cx.CODEX)
+w.settings["dirs"] = [extra, os.path.join(HOME, "gone")]
+check("it starts with no error", w.backend.start(w.folder) is None)
+w.pump(lambda: w.session is not None)
+params = sent("thread/start")[-1]["params"]
+check("the folders that are there are Codex's writable roots",
+      params.get("config", {}).get("sandbox_workspace_write.writable_roots") == [extra],
+      str(params))
+w.backend.change("mode", "untrusted")
+check("and stay so when the permission mode is changed",
+      w.backend.pending["sandboxPolicy"]["writableRoots"] == [extra]
+      and cx.SANDBOX["workspace-write"]["writableRoots"] == [], str(w.backend.pending))
+w.backend.permissions_changed()
+check("a change in Permissions starts Codex again, carrying on",
+      w.backend.restart and w.called("reload_agent") == [()])
+w.backend.end()
 w = fresh(cl.CLAUDE)
 w.backend.permissions_changed()
 check("a change in Permissions starts Claude Code again, carrying on",

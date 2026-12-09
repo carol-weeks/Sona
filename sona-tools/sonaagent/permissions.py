@@ -8,6 +8,11 @@ tried without a window (checks/agent-windows-test.py).
     ClaudeRules       ~/.claude/settings.json: permissions.allow, ask and
                       deny ("Bash(npm test:*)", "Edit(~/notes/**)"), and
                       permissions.additionalDirectories for more folders
+    CodexRules        ~/.codex/rules/default.rules: prefix_rule(...) lines
+                      (allow, prompt, forbidden), the same file Codex adds
+                      to when you choose "always" in a terminal; more
+                      folders are the window's own setting, given to Codex's
+                      sandbox as its writable roots
 
 Rules in the agent's own files count in its terminal too. A file that is
 there but can't be read as it should be is never written over: the change
@@ -16,6 +21,8 @@ is refused, and RulesError says why.
 
 import json
 import os
+import re
+import shlex
 import tempfile
 
 
@@ -187,3 +194,67 @@ class ClaudeRules(JsonRules):
     def set_folders(self, ui, dirs):
         dirs = list(dirs)
         self.change_list("additionalDirectories", lambda _old: dirs)
+
+
+# Codex: one rule a line, as Codex itself writes them.
+CODEX_RULE = re.compile(r'^\s*prefix_rule\(\s*pattern\s*=\s*(\[[^\]]*\])\s*,\s*'
+                        r'decision\s*=\s*"(allow|prompt|forbidden)"\s*\)\s*$')
+
+
+class CodexRules(Rules):
+    kinds = [("allow", "Allowed without asking"), ("prompt", "Always asks first"),
+             ("forbidden", "Never allowed")]
+    deny_kind = "forbidden"
+
+    def __init__(self, path=None):
+        self.path = path or os.path.expanduser("~/.codex/rules/default.rules")
+        self.where = home_short(self.path)
+
+    def lines(self):
+        try:
+            with open(self.path) as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+        except (OSError, UnicodeDecodeError) as e:
+            raise RulesError(f"{self.where} can't be read ({e}), so it was left as it is.") \
+                from None
+
+    @staticmethod
+    def parse(line):
+        m = CODEX_RULE.match(line)
+        if not m:
+            return None
+        try:
+            words = json.loads(m.group(1))
+        except ValueError:
+            return None
+        if not words or not all(isinstance(w, str) for w in words):
+            return None
+        return m.group(2), shlex.join(words)
+
+    @staticmethod
+    def line(kind, rule):
+        return (f"prefix_rule(pattern={json.dumps(shlex.split(rule))}, "
+                f'decision="{kind}")')
+
+    def rules(self):
+        return [got for got in map(self.parse, self.lines()) if got]
+
+    def show(self, rule):
+        return f"commands starting with {rule}"
+
+    def add(self, kind, rule):
+        kept = [ln for ln in self.lines() if (self.parse(ln) or (None, None))[1] != rule]
+        write_atomic(self.path, "\n".join(kept + [self.line(kind, rule)]) + "\n")
+
+    def remove(self, kind, rule):
+        kept = [ln for ln in self.lines() if self.parse(ln) != (kind, rule)]
+        write_atomic(self.path, "\n".join(kept) + ("\n" if kept else ""))
+
+    def command_rule(self, command):
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            return None
+        return shlex.join(words) if words else None

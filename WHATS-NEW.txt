@@ -10,6 +10,13 @@ says.
 December 8, 2026
 ----------------
 
+- The Codex Window has the Permissions list too (Control+Shift+U, or
+  the Permissions button), like the Claude Code Window's. Its rules for
+  commands are kept where Codex keeps them (~/.codex/rules), so they
+  count in the terminal too. The folders added there are ones Codex may
+  change besides the folder, in the Ask before commands and Auto
+  permission modes.
+
 - The Claude Code Window has a Permissions list: Control+Shift+U, or the
   Permissions button. It shows the folders Claude may work in besides
   the folder, and the rules for what it may do without asking, must

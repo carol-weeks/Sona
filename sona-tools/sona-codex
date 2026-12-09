@@ -62,6 +62,7 @@ for _folder in (_here, os.path.join(_here, "..", "lib", "sona-agent")):
         break
 
 from sonaagent.agent import Agent, Backend  # noqa: E402
+from sonaagent.permissions import CodexRules  # noqa: E402
 from sonaagent.common import (  # noqa: E402
     SUGGEST, clip, command_start, command_words, file_words, one_line, reap, short_path,
     started, suggest_request, suggestions_in, when_words, wanted)
@@ -99,6 +100,22 @@ SANDBOX = {"read-only": {"type": "readOnly", "networkAccess": False},
                                "networkAccess": False, "excludeTmpdirEnvVar": False,
                                "excludeSlashTmp": False},
            "danger-full-access": {"type": "dangerFullAccess"}}
+
+
+
+def writable_roots(settings):
+    """The folders from Permissions that are there: Codex's sandbox lets it
+    change them too, besides the folder."""
+    return [d for d in settings.get("dirs") or [] if os.path.isdir(d)]
+
+
+def sandbox_policy(sandbox, settings):
+    """SANDBOX[sandbox], with the folders from Permissions."""
+    policy = dict(SANDBOX[sandbox])
+    if policy.get("type") == "workspaceWrite":
+        policy["writableRoots"] = writable_roots(settings)
+    return policy
+
 
 MODELS = [("default", "Default: the model Codex is set to use")]
 EFFORT_NAMES = {"default": "Default", "none": "None", "minimal": "Minimal", "low": "Low",
@@ -531,6 +548,9 @@ class CodexBackend(Backend):
             config["model_reasoning_effort"] = ui.settings["effort"]
         if ui.settings.get("websearch", "default") != "default":
             config["web_search"] = ui.settings["websearch"]
+        dirs = writable_roots(ui.settings)
+        if dirs and sandbox == "workspace-write":
+            config["sandbox_workspace_write.writable_roots"] = dirs
         if config:
             params["config"] = config
         server = self.server
@@ -648,12 +668,18 @@ class CodexBackend(Backend):
         elif kind == "mode":
             policy, sandbox = POLICY[value]
             self.pending["approvalPolicy"] = policy
-            self.pending["sandboxPolicy"] = SANDBOX[sandbox]
+            self.pending["sandboxPolicy"] = sandbox_policy(sandbox, self.ui.settings)
         elif kind == "websearch":
             self.restart = True
             if self.running() and not self.ui.busy and self.thread:
                 self.ui.post(self.ui.begin, self.thread)
         return "done"
+
+    def permissions_changed(self):
+        """Codex reads its rules when it starts: it is started again,
+        carrying on the conversation."""
+        self.restart = True
+        self.ui.reload_agent()
 
     def unauthorized(self, error):
         info = error.get("codexErrorInfo") if isinstance(error, dict) else None
@@ -1443,6 +1469,7 @@ class CodexAgent(Agent):
 
     title = TITLE
     prgname = "sona-codex"
+    permissions = CodexRules()
     name = "Codex"
     program = "Codex"
     command = "codex"
@@ -1520,7 +1547,10 @@ class CodexAgent(Agent):
                 else "default",
                 "websearch": data.get("websearch") if data.get("websearch") in
                 agent_window.names(WEB) else "default",
-                "fast": data.get("fast") is True}
+                "fast": data.get("fast") is True,
+                # More folders Codex may change, besides the folder (Permissions).
+                "dirs": [d for d in data.get("dirs") or [] if isinstance(d, str)]
+                if isinstance(data.get("dirs"), list) else []}
 
     def sign_in_state(self):
         return sign_in_state()
