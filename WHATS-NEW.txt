@@ -10,6 +10,11 @@ says.
 December 8, 2026
 ----------------
 
+- Virtual Cables' Stream Settings take a mount point of just a slash
+  (/). That is what a DJ port needs, such as AzuraCast's 8005, where a
+  live DJ takes over from the automation. Before, it said the mount
+  point was missing. A pasted address that ends in a slash keeps it too.
+
 - Apple Music in Sona Media Center has Play next and Add to queue.
   Select a song or an album and press Play next (Control+Shift+N) to
   hear it right after the song playing, or Add to queue
