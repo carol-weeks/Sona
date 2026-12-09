@@ -4221,12 +4221,17 @@ def vst2_tests(studio, surge, extra, fst, scratch):
         dry = read_signed(path)
         uid, said = sounds.add_effect(song2, 0, {"kind": "plugin", "plugin": verb["key"], "name": verb["name"]})
         r = k.send()
+        # Its longest time, so that it rings on plainly.
+        fx = engine.call("params", track=song2.tracks[0]["id"], effect=uid).get("params", [])
+        for q in fx:
+            if q["name"] == "Time":
+                engine.call("param", track=song2.tracks[0]["id"], effect=uid, n=q["n"], to="highest")
         path = os.path.join(base, "wet.wav")
         engine.call("render", timeout=300, path=path, start=0, end=song2.end(), tail=2)
         wet = read_signed(path)
         end = song2.end() * 60 / 120
         tail_dry, tail_wet = level(dry, end + 0.2, end + 1.5), level(wet, end + 0.2, end + 1.5)
-        check(verb is not None and r.get("ok") and not r.get("problems") and tail_wet > tail_dry + 3,
+        check(verb is not None and r.get("ok") and not r.get("problems") and tail_wet > tail_dry + 6,
               f"{said} A VST2 reverb rings on after the notes: {tail_dry:.0f} dB without it, {tail_wet:.0f} dB with it")
         k.song = song
 
