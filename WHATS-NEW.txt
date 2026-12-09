@@ -16,6 +16,10 @@ December 9, 2026
   reader, H goes from heading to heading. The short list of keys is
   still there, on Shift+F1.
 
+- Games: Open Road Trucker has been removed, and Open World is updated to
+  version 2.4.0 with Kenney sounds, 42 new world sounds, four new towns,
+  and twelve new homes.
+
 - Sona Studio: a plugin that crashes no longer takes your work down with
   it, and Windows plugins.
   - When a plugin crashes while your song plays, or while it is loaded,
