@@ -13,8 +13,9 @@ December 9, 2026
 - Orca is back as a second screen reader. Linda stays the one everyone
   starts with, and nothing changes unless you choose Orca.
   Control+Alt+Shift+S switches at once: from Linda to Orca, or from Orca
-  back to Linda. Sona says which one it is switching to, and the one you
-  switch to is the one that starts when you log in. Control+Alt+N starts
+  back to Linda. To go back, press it again. Sona says which one it is
+  switching to, and the one you switch to is the one that starts when
+  you log in. Control+Alt+N starts
   the one you chose. You can also choose in Sona Manager's Speech
   category, under Screen reader. If Orca ever fails to start, Linda
   starts in its place and says so. (If you had chosen Orca before it was
@@ -25,8 +26,14 @@ December 9, 2026
   screen reader listens through. If it stops or can no longer be reached,
   the computer went quiet with nothing said. Now it is started again
   within about ten seconds, your screen reader is started again with it,
-  and Sona says aloud that this happened. Programs that were already open may need to be opened again to be
-  read.
+  and Sona says aloud that this happened. Programs that were already
+  open may need to be opened again to be read.
+
+- Google Chrome now works with Linda. It always starts with its
+  accessibility turned on (--force-renderer-accessibility), so Linda
+  reads web pages in it, not just the window's title and buttons. This
+  is for Chrome added in Sona Manager (Popular Software, Web browsers);
+  nothing changes if you don't have it.
 
 - Sona Studio: recorded loops and your own loops now sound as they were
   recorded while you look through them in Loops, at their own speed and
@@ -41,10 +48,12 @@ December 9, 2026
   still there, on Shift+F1.
 
 - Games: Open Road Trucker has been removed, and Open World is updated to
-  version 2.6.0 with a new Mall and Grocery Market, a Full-Size Kitchen
-  (with Coffee Pot and Fridge) in every home, $50,000 minimum starting
-  cash, an owned SkyRunner Prop Plane from day 1, Fighting & Combat Arena
-  and Gym (Alt+C), and 158 modern CC0/Public Domain stereo sounds.
+  version 2.7.0 with seamless constant soundscapes for every building,
+  home room, weather, and town natural scape, Biometric Fingerprint Smart
+  Locks on all home doors, a Mall and Grocery Market, a Full-Size Kitchen
+  (Coffee Pot and Fridge) in every home, $50,000 minimum starting cash, an
+  owned SkyRunner Prop Plane from day 1, Fighting & Combat Arena and Gym
+  (Alt+C), and 160 modern CC0/Public Domain stereo sounds.
 
 - Sona Studio: a plugin that crashes no longer takes your work down with
   it, and Windows plugins.
