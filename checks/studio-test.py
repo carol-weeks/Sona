@@ -51,6 +51,13 @@ while playing, when loaded and when given a state: the engine must name
 each, it is started again the way the window does it, the song must play
 on and export without the plugin, and the song file must keep it off.
 
+Windows plugins (sonastudio/windows.py; the optional program with yabridge
+and Wine is not used here): --model tries, with a stand-in for that
+program's command, what the window says when it is missing, and which
+Wine and yabridgectl calls adding and removing a plugin makes, with which
+Wine folder. The real thing, with Wine and a Windows plugin from the
+internet, is tried by a script outside this check.
+
 The loop library (sonastudio/library.py) is tried on a tiny made-up copy
 of the Freesound Loop Dataset, made here: a few short generated loops, one
 under a licence that must be left out (CC BY-NC) and one under Sampling+.
@@ -210,6 +217,7 @@ def model_tests(loops, song_mod, scratch):
     sounds_model_tests(loops, song_mod, scratch)
     midi_model_tests(loops, song_mod, scratch)
     guard_model_tests(loops, song_mod, scratch)
+    windows_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -2896,6 +2904,279 @@ def crash_tests(studio, surge, loops, song_mod, drums, patches, scratch):
           f"  stopped again at once (killed, so it could say nothing): it is not started a third time. {k.said[-1]!r}")
     k.closing = True
     log.close()
+
+
+# ----- Windows plugins, through yabridge (no Wine here: a stand-in) -----
+
+# A stand-in for the optional program's command (sona-studio/windows-plugins.nix).
+# It notes every call in $STANDIN_LOG, with the Wine folder it was given, and
+# does what the real one would leave behind: "wineboot --init" makes the Wine
+# folder; "wine INSTALLER" puts a plugin where installers put them (the name
+# is the installer's first line); "ctl sync" makes, in ~/.vst3/yabridge, a
+# folder for each plugin in the Wine folder (a copy of $STANDIN_BRIDGED/NAME.vst3
+# when there is one: a real plugin for Linux, so that an engine finds it).
+WINDOWS_STANDIN = r"""#!/bin/sh
+echo "$* | WINEPREFIX=${WINEPREFIX:-} | WINEDLLOVERRIDES=${WINEDLLOVERRIDES:-}" >> "$STANDIN_LOG"
+VST3="$WINEPREFIX/drive_c/Program Files/Common Files/VST3"
+cmd=$1
+shift
+case "$cmd" in
+  info)
+    echo "{\"yabridge\": \"$STANDIN_YABRIDGE\", \"yabridge_version\": \"5.1.1\", \"wine_version\": \"9.21\"}" ;;
+  wineboot)
+    mkdir -p "$WINEPREFIX/drive_c" && echo "WINE REGISTRY Version 2" > "$WINEPREFIX/system.reg" ;;
+  wineserver) ;;
+  wine)
+    file=$1
+    [ "$1" = "msiexec" ] && file=$3
+    name=$(head -n 1 "$file" | tr -d '\r')
+    case "$name" in
+      NOTHING*) ;;
+      *) mkdir -p "$VST3/$name.vst3/Contents/x86_64-win" && printf 'MZ' > "$VST3/$name.vst3/Contents/x86_64-win/$name.vst3" ;;
+    esac ;;
+  ctl)
+    case "$1" in
+      add) [ -d "$2" ] || exit 1 ;;
+      sync)
+        out="$HOME/.vst3/yabridge"
+        rm -rf "$out"
+        mkdir -p "$out"
+        for plugin in "$VST3"/*.vst3; do
+          [ -e "$plugin" ] || continue
+          name=$(basename "$plugin")
+          if [ -n "${STANDIN_BRIDGED:-}" ] && [ -d "$STANDIN_BRIDGED/$name" ]; then
+            cp -rL "$STANDIN_BRIDGED/$name" "$out/$name"
+            chmod -R u+w "$out/$name"
+          else
+            mkdir -p "$out/$name"
+          fi
+        done ;;
+      *) exit 2 ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+def write_windows_standin(folder):
+    """Writes the stand-in command into a folder; its path."""
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "sona-studio-windows-plugins")
+    with open(path, "w") as f:
+        f.write(WINDOWS_STANDIN)
+    os.chmod(path, 0o755)
+    return path
+
+
+def windows_bundle(folder, name, arch="x86_64-win", extra=()):
+    """A made-up .vst3 folder: a Windows one unless arch says otherwise."""
+    inner = os.path.join(folder, name + ".vst3", "Contents", arch)
+    os.makedirs(inner)
+    with open(os.path.join(inner, name + (".vst3" if arch.endswith("win") else ".so")), "wb") as f:
+        f.write(b"MZ\x90\x00 made up" if arch.endswith("win") else b"\x7fELF made up")
+    for rel in extra:
+        with open(os.path.join(folder, name + ".vst3", rel), "w") as f:
+            f.write("x")
+    return os.path.join(folder, name + ".vst3")
+
+
+def windows_model_tests(loops, song_mod, scratch):
+    """Windows plugins (sonastudio/windows.py) with a stand-in for the
+    optional program: what the window says when it is missing, and which
+    yabridgectl and Wine calls are made, with which Wine folder."""
+    from sonastudio import sounds, windows
+    base = os.path.join(scratch, "windows")
+    home = os.path.join(base, "home")
+    os.makedirs(home)
+    log = os.path.join(base, "standin.log")
+    yab = os.path.join(base, "yabridge")
+    os.makedirs(os.path.join(yab, "bin"))
+    program = write_windows_standin(os.path.join(base, "bin"))
+    environ = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "XDG_DATA_HOME": os.path.join(home, "data"),
+               "STANDIN_LOG": log, "STANDIN_YABRIDGE": yab}
+
+    def calls():
+        if not os.path.exists(log):
+            return []
+        with open(log) as f:
+            return [line.rstrip("\n") for line in f]
+
+    # Not installed.
+    check(windows.helper({"PATH": os.path.join(base, "nowhere")}) is None
+          and windows.helper({"PATH": "", "SONA_STUDIO_WINDOWS_PLUGINS": os.path.join(base, "no-such")}) is None
+          and windows.helper({"PATH": os.path.join(base, "bin")}) == program
+          and windows.helper({"PATH": "", "SONA_STUDIO_WINDOWS_PLUGINS": program}) == program,
+          "the optional program for Windows plugins is found on the PATH, or not at all")
+    text = windows.NOT_INSTALLED
+    check("is not installed on this computer" in text and "about 1.9 GB" in text and "Sona Manager" in text
+          and "Popular Software" in text and "Windows plugins for Sona Studio" in text and "Not every Windows plugin" in text,
+          f"when it is missing, the window says what it is, how big, and how to get it: {text!r}")
+    env = windows.engine_env({"PATH": "/a:/b", "NIX_PROFILES": "/run/current-system/sw"}, program=None)
+    check(env == {"PATH": "/a:/b", "NIX_PROFILES": "/run/current-system/sw"},
+          "  and the sound engine's environment is left as it is")
+
+    # Installed: the engine's environment, and the Wine folder.
+    old = dict(os.environ)
+    os.environ.update(environ)          # (the stand-in reads these when "info" is asked for)
+    try:
+        env = windows.engine_env({"PATH": "/a:/b", "NIX_PROFILES": "/run/current-system/sw", **environ}, program=program)
+        check(env["PATH"].split(":")[-1] == os.path.join(yab, "bin") and env["NIX_PROFILES"].split()[-1] == yab
+              and env["PATH"].startswith(environ["PATH"]) and env.get("WINEDEBUG") == "-all",
+              f"installed, the engine is told where yabridge is: PATH ...{env['PATH'][-30:]}, NIX_PROFILES {env['NIX_PROFILES']!r}")
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+    tools = windows.Tools(program, environ=environ)
+    wine = os.path.join(home, "data", "sona-studio", "wine")
+    vst3 = os.path.join(wine, "drive_c", "Program Files", "Common Files", "VST3")
+    check(tools.prefix == wine and windows.vst3_folder(wine) == vst3 and windows.plugins(wine) == []
+          and windows.list_words([]) == [(None, "No Windows plugins yet. Press A to add one.")],
+          f"Sona Studio's own Wine folder: {os.path.relpath(wine, home)}")
+    problem = windows.ensure_prefix(tools)
+    again = windows.ensure_prefix(tools)
+    made = [c for c in calls() if c.startswith("wineboot")]
+    check(problem is None and again is None and len(made) == 1 and made[0].startswith("wineboot --init | WINEPREFIX=" + wine)
+          and "mscoree,mshtml=" in made[0] and calls()[-1].startswith("wineserver -w | WINEPREFIX=" + wine),
+          f"Wine's folder is made ready once, in that folder, with no questions about Mono or Gecko: {made}")
+
+    # From a zip file: only the .vst3 in it, and nothing outside the folder.
+    zpath = os.path.join(base, "Fake Synth.zip")
+    with zipfile.ZipFile(zpath, "w") as z:
+        z.writestr("Fake Synth.vst3/Contents/x86_64-win/Fake Synth.vst3", b"MZ made up")
+        z.writestr("Fake Synth.vst3/desktop.ini", "x")
+        z.writestr("Fake Synth.exe", b"MZ a program")
+        z.writestr("Fake Synth.clap", b"MZ")
+        z.writestr("deep/er/Fake Effect.vst3", b"MZ one file")
+        z.writestr("../outside.vst3/Contents/x86_64-win/outside.vst3", b"MZ")
+        z.writestr("readme.txt", "hello")
+    added, problems = windows.add_from_zip(zpath, tools)
+    there = sorted(os.listdir(vst3))
+    check(added == ["Fake Effect", "Fake Synth"] and problems == [] and there == ["Fake Effect.vst3", "Fake Synth.vst3"]
+          and os.path.isfile(os.path.join(vst3, "Fake Synth.vst3", "Contents", "x86_64-win", "Fake Synth.vst3"))
+          and not os.path.exists(os.path.join(wine, "drive_c", "Program Files", "Common Files", "outside.vst3"))
+          and not os.path.exists(os.path.join(wine, ".sona-unpack")),
+          f"a zip file: its .vst3 plugins are unpacked into the VST3 folder, and nothing else: {there}")
+    said = windows.added_words(added, problems)
+    check(said == "Added Fake Effect and Fake Synth. Looking for them now.", f"  what is said: {said!r}")
+    before = len(calls())
+    problem = windows.sync(tools)
+    made = calls()[before:]
+    check(problem is None and len(made) == 2 and made[0].startswith(f"ctl add {vst3} | WINEPREFIX={wine}")
+          and made[1].startswith("ctl sync |")
+          and sorted(os.listdir(os.path.join(home, ".vst3", "yabridge"))) == ["Fake Effect.vst3", "Fake Synth.vst3"],
+          f"yabridgectl is given the VST3 folder, then asked to sync: {[m.split(' | ')[0] for m in made]}")
+    added, problems = windows.add_from_zip(zpath, tools)
+    check(added == [] and len(problems) == 2 and problems[1].startswith("Fake Synth is already among the Windows plugins."),
+          f"  the same plugin a second time is refused: {problems[1]!r}")
+    empty = os.path.join(base, "empty.zip")
+    with zipfile.ZipFile(empty, "w") as z:
+        z.writestr("readme.txt", "hello")
+    with open(os.path.join(base, "not.zip"), "w") as f:
+        f.write("not a zip")
+    check(windows.add_from_zip(empty, tools) == ([], ["There is no VST3 plugin in that zip file. A VST3 plugin is a file "
+                                                      "or a folder whose name ends in .vst3."])
+          and windows.add_from_zip(os.path.join(base, "not.zip"), tools)[1] == ["not.zip could not be read as a zip file."],
+          "  a zip file with no plugin in it, and a file that is no zip file, are said")
+
+    # From a folder.
+    folder = os.path.join(base, "download")
+    os.makedirs(folder)
+    windows_bundle(os.path.join(folder, "VST3"), "Glass Pad", extra=("Plugin.ico",))
+    windows_bundle(folder, "Linux Thing", arch="x86_64-linux")
+    with open(os.path.join(folder, "Single.vst3"), "wb") as f:
+        f.write(b"MZ one file")
+    with open(os.path.join(folder, "Junk.vst3"), "wb") as f:
+        f.write(b"not a program")
+    added, problems = windows.add_from_folder(folder, tools)
+    check(added == ["Single", "Glass Pad"] and len(problems) == 2
+          and problems[0] == "Junk is not a Windows VST3 plugin."
+          and problems[1].startswith("Linux Thing is a plugin for Linux, not for Windows. Put it in the folder .vst3"),
+          f"a folder: the Windows plugins in it are copied, and what is not one is said: {added} {problems}")
+    check(windows.add_from_folder(os.path.join(folder, "VST3", "Glass Pad.vst3"), tools)[1][0].startswith("Glass Pad is already")
+          and windows.add_from_folder(base + "/bin", tools)[0] == [],
+          "  the plugin's own folder can be chosen too; a folder with no plugin in it adds nothing")
+    found = windows.plugins(wine)
+    check([p["name"] for p in found] == ["Fake Effect", "Fake Synth", "Glass Pad", "Single"]
+          and windows.list_words(found)[0] == ("Fake Effect", "Fake Effect, 1 of 4"),
+          f"the Windows plugins there are: {[p['name'] for p in found]}")
+
+    # Installers: quiet when their kind can be.
+    def installer(name, text):
+        path = os.path.join(base, name)
+        with open(path, "wb") as f:
+            f.write(text)
+        return path
+    inno = installer("Reverb Setup.exe", b"Hall Verb\nMZ......Inno Setup Setup Data (6.2.0)")
+    nsis = installer("synth-install.exe", b"NOTHING\nMZ....Nullsoft.NSIS.exehead")
+    plain = installer("Other.exe", b"Odd One\nMZ.....")
+    msi = installer("Tape.msi", b"Tape Echo\n\xd0\xcf\x11\xe0")
+    kinds = [windows.installer_kind(p) for p in (inno, nsis, plain, msi)]
+    check(kinds == ["inno", "nsis", "unknown", "msi"]
+          and windows.installer_command(inno, "inno", True) == ["wine", inno, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"]
+          and windows.installer_command(nsis, "nsis", True) == ["wine", nsis, "/S"]
+          and windows.installer_command(msi, "msi", True) == ["wine", "msiexec", "/i", msi, "/qn", "/norestart"]
+          and windows.installer_command(inno, "inno", False) == ["wine", inno]
+          and windows.installer_command(plain, "unknown", True) == ["wine", plain]
+          and [windows.can_be_quiet(k) for k in kinds] == [True, True, False, True],
+          f"installers are told apart, and run without their window when their kind can be: {kinds}")
+    before = len(calls())
+    new, problem = windows.run_installer(inno, tools, quiet=True)
+    made = calls()[before:]
+    check(new == ["Hall Verb"] and problem is None and made[0].startswith(f"wine {inno} /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- | WINEPREFIX={wine}")
+          and made[1].startswith("wineserver -w |"),
+          f"an installer is run in Sona Studio's Wine folder and waited for; what is new is its plugin: {new}")
+    said = windows.installed_words(new, problem, True, "inno")
+    check(said == "The installer put Hall Verb among the Windows plugins. Looking for it now.", f"  what is said: {said!r}")
+    new, problem = windows.run_installer(nsis, tools, quiet=True)
+    said = windows.installed_words(new, problem, True, "nsis")
+    check(new == [] and "no new VST3 plugin" in said and "With its window" in said,
+          f"  an installer that put no plugin there: {said!r}")
+    new, problem = windows.run_installer(msi, tools, quiet=True)
+    new2, problem2 = windows.run_installer(plain, tools, quiet=True)
+    check(new == ["Tape Echo"] and new2 == ["Odd One"] and calls()[-2].startswith(f"wine {plain} | "),
+          "  an .msi through msiexec; an installer of no known kind with its window")
+    check(windows.INSTALLER_WINDOW.format(name="Other.exe").startswith("The installer of Other.exe opens a window of its own now."),
+          "  and that a window opens is said plainly")
+
+    # Removing.
+    before = len(calls())
+    problem = windows.remove("Fake Synth", tools) or windows.sync(tools, prune=True)
+    made = [c.split(" | ")[0] for c in calls()[before:]]
+    check(problem is None and "Fake Synth" not in windows.names(wine) and made == [f"ctl add {vst3}", "ctl sync --prune"]
+          and "Fake Synth.vst3" not in os.listdir(os.path.join(home, ".vst3", "yabridge"))
+          and windows.remove("Fake Synth", tools) == "Fake Synth is not among the Windows plugins.",
+          f"a plugin is removed, and yabridgectl tidies up: {made}")
+
+    # After an update of the optional program they are made ready again.
+    check(windows.needs_sync(program, environ) is True, "plugins that were never noted as made ready need it")
+    windows.remember(tools)
+    other = write_windows_standin(os.path.join(base, "bin2"))
+    check(windows.needs_sync(program, environ) is False and windows.needs_sync(other, environ) is True
+          and windows.needs_sync(None, environ) is False,
+          "  once made ready they are left alone, until another yabridge is installed")
+
+    # What the engine found, in words; and the lists.
+    msg = {"instruments": [{"name": "Glass Pad", "key": "VST3 Windows:Glass Pad:1", "format": "VST3", "windows": True,
+                            "instrument": True, "maker": "Someone"},
+                           {"name": "Surge XT", "key": "VST3:Surge XT:1", "format": "VST3", "instrument": True},
+                           {"name": "Surge XT", "key": "VST3 Windows:Surge XT:1", "format": "VST3", "windows": True,
+                            "instrument": True},
+                           {"name": "Old Organ", "key": "LV2:urn:organ", "format": "LV2", "instrument": True},
+                           {"name": "Old Organ", "key": "VST3 Windows:Old Organ:9", "format": "VST3", "windows": True,
+                            "instrument": True}],
+           "effects": [{"name": "Hall Verb", "key": "VST3 Windows:Hall Verb:2", "format": "VST3", "windows": True,
+                        "maker": "Someone"}],
+           "failed": ["Single (it did not answer)"]}
+    said = windows.found_words(msg, ["Glass Pad", "Hall Verb", "Single", "Tape Echo"])
+    check(said == "Glass Pad is ready: an instrument. Hall Verb is ready: an effect. Single did not answer when Sona Studio "
+                  "looked at it, so it can't be used. Not every Windows plugin works this way. Tape Echo was not found as "
+                  "a plugin. Not every Windows plugin works this way.", f"what the engine found of them: {said!r}")
+    labels = [k["label"] for k in sounds.kinds("electric-piano", msg["instruments"], "")]
+    check("Glass Pad (Windows)" in labels and "Surge XT (Windows)" in labels and "Old Organ" in labels
+          and "Old Organ (Windows)" in labels and "Surge XT" not in labels,
+          f"in the Sounds window a Windows plugin says that it is one, also beside the same plugin for Linux: {labels[1:]}")
+    offer = sounds.effect_offer(msg["effects"][0])
+    check(offer == ("Hall Verb", "Hall Verb (a Windows plugin, by Someone)"), f"  and among the effects to add: {offer[1]!r}")
 
 
 def volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch):
