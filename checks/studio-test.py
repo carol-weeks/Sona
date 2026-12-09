@@ -868,6 +868,8 @@ def engine_tests(studio, surge, demo, extra=""):
     errors.close()
     scan_tests(studio, surge, loops, song_mod, drums, scratch)
     crash_tests(studio, surge, loops, song_mod, drums, patches, scratch)
+    left = none_left(scratch, 2.0)
+    check(not left, f"no second process of a plugin scan is left from this whole run: {len(left)}")
     if failures:
         with open(os.path.join(scratch, "engine.log")) as f:
             print("engine's own messages:\n  " + "\n  ".join(f.read().splitlines()[-30:]))
@@ -2078,9 +2080,54 @@ __attribute__((constructor)) static void sona_studio_test_plugin(void)
 """
 
 
+def scan_processes(parent=None, home=None):
+    """The second processes of plugin scans (sona-studio-engine
+    --PluginScan:...) that are alive: the children of the engine with the
+    process number "parent", or those whose home folder is under "home"
+    (only ever this run's own)."""
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat") as f:
+                state, ppid = f.read().rsplit(")", 1)[1].split()[:2]
+            with open(f"/proc/{name}/cmdline", "rb") as f:
+                command = f.read()
+            if b"--PluginScan:" not in command or state == "Z":
+                continue
+            if parent is not None and int(ppid) != parent:
+                continue
+            if home is not None:
+                with open(f"/proc/{name}/environ", "rb") as f:
+                    homes = [v[5:].decode(errors="replace") for v in f.read().split(b"\0") if v.startswith(b"HOME=")]
+                if not any(h == home or h.startswith(home + "/") for h in homes):
+                    continue
+            found.append(int(name))
+        except (OSError, ValueError, IndexError):
+            continue
+    return found
+
+
+def none_left(home, seconds=3.0):
+    """Waits a moment for the scan processes of this run to be gone; the
+    ones that are still there (and ends those: they are this run's own)."""
+    end = time.monotonic() + seconds
+    while scan_processes(home=home) and time.monotonic() < end:
+        time.sleep(0.1)
+    left = scan_processes(home=home)
+    for pid in left:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+    return left
+
+
 def scan_tests(studio, surge, loops, song_mod, drums, scratch):
     """Two made-up VST3 plugins, one that crashes when it is looked at and
-    one that never answers: skipped and named, while a song plays on."""
+    one that never answers: skipped and named, while a song plays on. And
+    the second process that looks at them is never left behind."""
     from sonastudio.engine import Engine
     cc = shutil.which("cc") or shutil.which("gcc")
     if not cc:
@@ -2114,13 +2161,14 @@ def scan_tests(studio, surge, loops, song_mod, drums, scratch):
     r = engine.call("scan", background=True, timeout=20)
     check(r.get("ok") and r.get("scanning") is True and time.monotonic() - began < 2,
           "looking for plugins starts and the engine answers at once")
-    slowest, playing, beats = 0.0, True, []
+    slowest, playing, beats, seen = 0.0, True, [], set()
     while time.monotonic() - began < 90 and not any(e.get("event") == "scanned" for e in events):
         asked = time.monotonic()
         s = engine.call("state", timeout=30)
         slowest = max(slowest, time.monotonic() - asked)
         playing = playing and bool(s.get("playing"))
         beats.append(s.get("beat", 0))
+        seen.update(scan_processes(parent=engine.proc.pid))
         time.sleep(0.25)
     done = next((e for e in events if e.get("event") == "scanned"), {})
     took = time.monotonic() - began
@@ -2131,6 +2179,10 @@ def scan_tests(studio, surge, loops, song_mod, drums, scratch):
     check("Crasher" in failed and "Sleeper (it did not answer)" in failed and "Surge XT" in names,
           f"the plugin that crashed and the one that never answered are named: {failed}; found: {sorted(set(names))}")
     check(engine.call("hello").get("ok") and not engine.gone, "the engine is alive")
+    left = none_left(home, 1.0)
+    check(len(seen) >= 2 and not left,
+          f"the second processes that looked at them ({len(seen)}, one of them stuck in the plugin that never answers) "
+          f"are all ended: {len(left)} left")
     asked = time.monotonic()
     r = engine.call("scan", timeout=60)
     check(r.get("ok") and time.monotonic() - asked < 3 and "Crasher" in r.get("failed", []) and r.get("new") == [],
@@ -2141,10 +2193,37 @@ def scan_tests(studio, surge, loops, song_mod, drums, scratch):
     check(r.get("ok") and time.monotonic() - asked > 3 and "Sleeper (it did not answer)" in r.get("failed", [])
           and "Surge XT" in names and engine.call("state").get("playing"),
           f"asked to, it tries them again ({time.monotonic() - asked:.1f} s), keeps what it knew, and the song still plays")
+    left = none_left(home, 1.0)
+    check(not left, f"  and again none of its second processes is left: {len(left)}")
     engine.call("stop")
     code = engine.close(timeout=30)
-    errors.close()
     check(code == 0, f"that engine quits cleanly (exit {code})")
+
+    # The engine quits, and the engine is stopped from outside, while a
+    # second process is stuck in the plugin that never answers.
+    for how in ("quits", "is stopped from outside"):
+        engine = Engine(os.path.join(studio, "bin", "sona-studio-engine"), env=env, stderr=errors)
+        engine.ready.wait(60)
+        engine.call("scan", background=True, fresh=True, timeout=20)
+        stuck, since = [], None
+        began = time.monotonic()
+        while time.monotonic() - began < 30:
+            now = scan_processes(parent=engine.proc.pid)
+            if now and now == stuck:
+                if time.monotonic() - since > 1.5:
+                    break           # the same one for a while: it is in the plugin that never answers
+            else:
+                stuck, since = now, time.monotonic()
+            time.sleep(0.1)
+        if how == "quits":
+            engine.close(timeout=30)
+        else:
+            os.kill(engine.proc.pid, 9)
+            engine.proc.wait(10)
+        left = none_left(home, 4.0)
+        check(bool(stuck) and not left,
+              f"the engine {how} while a second process is stuck in a plugin: that process is ended too ({len(left)} left)")
+    errors.close()
 
 
 # ----- a plugin that crashes while the song plays -----
