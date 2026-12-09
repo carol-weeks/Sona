@@ -812,24 +812,26 @@ on a track, these open a window each (and Enter or the Menu key on a
 track opens a menu with all of them, with playing and recording notes,
 and with copy, mute, solo, louder, quieter and delete):
 
-- O: Sounds. On the left are the kinds of sound: Sona Studio's own, then
+- O: Sounds. On the left are the kinds of sound: Sona Studio's own;
+  then "Real instruments", 128 of them by family (pianos, organs,
+  guitars, basses, strings, brass, reeds, flutes and more); then
   everything in Surge XT, the synthesizer that comes with Sona Studio
-  (about 3,000 sounds, by kind: basses, keys, leads, pads and so on),
-  then every other instrument plugin on the computer. Tab goes to
-  Search, and again to the sounds of the kind. Up and Down play each
+  (about 3,000 sounds, by kind: basses, keys, leads, pads and so on);
+  then every other instrument plugin on the computer, such as Dexed,
+  the DX7 synthesizer of the 1980s, which comes with Sona Studio too.
+  Tab goes to Search, and again to the sounds of the kind. Up and Down
+  play each
   sound with the track's own notes, so you hear what your song would
   sound like; Space stops it or plays it again. Enter takes the sound,
   Escape leaves the track as it was. The track takes the sound's name.
   Words typed in Search find sounds in every kind; Down goes to them.
   A sound you take is made about as loud as the one before it, so your
   song stays balanced. Loops you paste later on a track whose sound you
-  chose are played by that sound. A drum track is offered drum kits, if
-  there are others than Sona Studio's own (the AVL drum kits, real
-  recorded drums, are known by name). When the General MIDI Synth
-  plugin is on the computer, its 128 instruments (pianos, guitars,
-  strings, brass and so on) come right after Sona Studio's own, as
-  "Real instruments". A track of recorded loops has its own sound and
-  none to choose.
+  chose are played by that sound. A drum track is offered drum kits:
+  Sona Studio's own, and five kits of real recorded drums (Black Pearl,
+  Red Zeppelin, Blonde Bop, Blonde Bop HotRod, and Buskman's Holiday
+  percussion). A track of recorded loops has its own sound and none to
+  choose.
 - P: the settings of the track's sound, every one of them as a line,
   for example "A Filters: A Filter 1 Cutoff: 454.53 Hz". Surge XT has
   several hundred, so there is a Search field above the list. Left and
@@ -843,9 +845,13 @@ and with copy, mute, solo, louder, quieter and delete):
 - E: the effects of the track; Shift+E: the effects of the whole song.
   A adds one: Reverb (the sound of a room), Echo, Tone (bass, middle,
   treble), Compressor (evens out loud and quiet), Chorus, Phaser,
-  Low-pass filter, and then every effect plugin on the computer. Effects
-  work one after another. Enter opens an effect's settings, the same
-  kind of list as above. B switches an effect off and on without taking
+  Low-pass filter, and then every effect plugin on the computer. Some
+  come with Sona Studio: the Dragonfly reverbs (a hall, a room, a
+  plate), and Automatic mastering, which belongs on the whole song
+  (Shift+E): it makes a finished song even and loud enough by itself.
+  Effects work one after another. Enter opens an effect's settings,
+  the same kind of list as above. B switches an effect off and on
+  without taking
   it away, Alt+Up and Alt+Down move it earlier or later, Delete takes
   it away. Each of these can be undone.
 

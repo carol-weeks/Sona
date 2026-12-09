@@ -12,12 +12,14 @@ December 9, 2026
 
 - Sona Studio: other sounds for a track, every setting of a sound as a
   list, and effects. In Song, on a track:
-  - O opens Sounds: Sona Studio's own sounds, everything in Surge XT
-    (about 3,000 sounds, by kind), and every other instrument plugin on
-    the computer. Up and Down play each sound with the track's own
-    notes; Enter takes it, Escape leaves the track as it was. Search
-    finds sounds by name. The sound you take is made about as loud as
-    the one before it.
+  - O opens Sounds: Sona Studio's own sounds, 128 real instruments
+    (pianos, organs, guitars, strings, brass and more), everything in
+    Surge XT (about 3,000 sounds, by kind), and every other instrument
+    plugin on the computer. On a drum track it offers drum kits, five
+    of them of real recorded drums. Up and Down play each sound with
+    the track's own notes; Enter takes it, Escape leaves the track as
+    it was. Search finds sounds by name. The sound you take is made
+    about as loud as the one before it.
   - P opens the settings of the track's sound, each as a line such as
     "A Filter 1 Cutoff: 454.53 Hz". Left and Right change it and say
     the new value; Enter lets you type one; Backspace puts it back.
@@ -33,6 +35,12 @@ December 9, 2026
   in the folders .vst3 and .lv2 in your home folder. A plugin that
   crashes or hangs while Sona Studio looks at it is left out and named,
   and cannot stop the music. F1 in each new window says its keys.
+  More sounds come with Sona Studio for this, about 255 MB in all: the
+  real instruments and drum kits, Dexed (the DX7 synthesizer of the
+  1980s), the Dragonfly reverbs, and Automatic mastering, an effect for
+  the whole song that makes it even and loud enough by itself. Songs
+  made with any of them are yours to share or sell.
+
 - Sona Studio: play notes yourself, and record them.
   - A MIDI keyboard works as soon as it is plugged in: Sona Studio says
     it is connected, and its keys play the track you are on in Song.

@@ -1549,6 +1549,12 @@ def sounds_model_tests(loops, song_mod, scratch):
                                                             "Red Zeppelin drum kit, real recorded drums"]
           and [k["label"] for k in drum_kinds] == ["Drum kits", "Dexed"],
           f"a drum track is offered drum kits: {[s['label'] for s in drum_kinds[0]['sounds']]}")
+    offer = sounds.effect_offer({"name": "master_me", "format": "VST3", "maker": "Klaus Scheuermann"})
+    check(offer == ("Automatic mastering", "Automatic mastering (makes the whole song even and loud enough, by itself; "
+                                           "the plugin master_me, by Klaus Scheuermann)")
+          and sounds.effect_offer({"name": "Dragonfly Hall Reverb", "format": "VST3", "maker": "Michael Willis"})
+          == ("Dragonfly Hall Reverb", "Dragonfly Hall Reverb (VST3, by Michael Willis)"),
+          f"an effect plugin whose name says little is offered under a plain one: {offer[1]!r}")
     check(sounds.kinds("audio-drums", plugins, surge, user) == [], "a track of recorded loops has no sounds to choose")
 
     # A track is given a sound.
