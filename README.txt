@@ -882,6 +882,43 @@ line of a track's menu.
 - While Play notes is on, H is a note: use the Song menu then (F10), or
   turn Play notes off with N first.
 
+Clips, how loud, exports and templates (ideas from REAPER and OSARA)
+-----------------------------------------------------------------------
+
+A clip is one thing on a track: a loop, a part you played, or a
+recording.
+
+- Page Down and Page Up in Song go to the next and the previous clip on
+  the track you are on, and say its name, its bar and which of how many
+  it is, for example "Pop bass, bar 9, clip 3 of 5".
+- Shift+Left and Shift+Right move the clip at the playhead a beat earlier
+  or later; with Control as well, a bar. The playhead goes with it. A
+  clip does not go over another one or before the start of the song.
+- Control+K splits the clip at the playhead in two there. Delete then
+  takes the half at the playhead away: that is how a recording is
+  trimmed. Control+Z undoes either.
+- Shift+Enter opens the clip's menu (it is also in the track's menu).
+  For a recording, a recorded loop or one of My loops it also has: its
+  own volume louder and quieter, Normalize (its loudest moment a decibel
+  below the top), Fade in and Fade out (from a sixteenth note to 4 bars),
+  and As it came. These are kept with the song and go with the clip when
+  it is copied. I says them.
+- Shift+Space while the song plays stops it and leaves the playhead where
+  it stopped, so a place found by ear can be worked on. Space still stops
+  and goes back to where playing began.
+- Control+L says how loud the whole song is: the bar of its loudest
+  moment and how far below the top that is, and its loudness in LUFS,
+  with what streaming services would do with it (they play songs at about
+  minus 14). Control+Shift+L says the same of the track you are on,
+  alone. Nothing is played aloud: it is measured in a moment.
+- The Song menu (F10) also has: Export the marked bars (the bars marked
+  with [ and ], as a sound file of their own); Export each track as a
+  sound file of its own (in a folder "SONG tracks", each as long as the
+  song so they line up in another program); Save as a template (the
+  tracks with their sounds, effects, volume and pan, and the tempo and
+  key, with nothing on them); and New song from a template. Templates are
+  in Music, Sona Studio, Templates.
+
 Another sound for a track, its settings, and effects
 
 A track starts with the sound of the first loop you paste on it. In Song,
