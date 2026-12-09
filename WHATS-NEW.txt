@@ -19,6 +19,10 @@ December 9, 2026
   - L with no bars marked now loops the whole song. Before, it looped
     only the loop under the playhead, and kept that place even after
     you moved on. [ and ] still mark bars to loop; Shift+L forgets them.
+  - Letter keys in Sona Studio's lists (L, M, S, C, T and the others)
+    now reach Sona Studio while Linda runs. Linda's "first letter
+    navigation" took every letter typed in a list for itself, to jump
+    to an item, so these keys did nothing.
 
 - Sona Studio: other sounds for a track, every setting of a sound as a
   list, and effects. In Song, on a track:
