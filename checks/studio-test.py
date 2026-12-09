@@ -1808,6 +1808,9 @@ def controls_model_tests(loops, song_mod, scratch):
     check(sent[1] == {"id": f"t2/{echo}/mix", "kind": "cc", "channel": 2, "number": 75, "track": "t2", "effect": echo, "param": "mix"}
           and sent[2] == {"id": f"/{hall}/room", "kind": "cc", "channel": 1, "number": 21, "effect": hall, "param": "room"},
           "  the engine is told which effect each belongs to")
+    gone = [text for _key, text in controls.lines(song, missing={"t1//p-volume"})]
+    check(gone[0] == "Knob 74: Electric piano, Volume, which is not there now" and "not there" not in gone[1],
+          f"  a knob whose setting the engine did not find says so in the list: {gone[0]!r}")
 
     # The song file.
     path = os.path.join(scratch, "Knobs" + song_mod.EXTENSION)
