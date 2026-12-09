@@ -154,7 +154,8 @@ def search(words):
 # by: the command it runs}. They are not in NixOS's package list; sona.nix
 # adds them to this computer's (its overlay), so adding one works like
 # adding any other program.
-SONA_PROGRAMS = {"sona-station": "station", "sona-sonobus": "sona-sonobus"}
+SONA_PROGRAMS = {"sona-station": "station", "sona-sonobus": "sona-sonobus",
+                 "sona-studio-windows-plugins": "sona-studio-windows-plugins"}
 
 
 def exists(name):

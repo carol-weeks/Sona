@@ -567,6 +567,8 @@
           postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
           station = pkgs.sona-station;
           sonobus = pkgs.sona-sonobus;
+          # Windows plugins for Sona Studio (optional; sona-studio/windows-plugins.nix).
+          sona-studio-windows-plugins = pkgs.sona-studio-windows-plugins;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
           audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
