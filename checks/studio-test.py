@@ -135,8 +135,9 @@ def model_tests(loops, song_mod, scratch):
     check(i == 0 and said == "Pasted Basic beat on Drum kit, a new track, bar 9.", f"first paste: {said!r}")
     check(song.tracks[0]["items"][0]["start"] == 32, "  it lands on bar 9 (beat 32)")
     i, said = song.paste(bass, 8 * 4, 0)
-    check(i == 1 and "Electric bass, a new track, because Drum kit has another sound" in said,
-          f"a bass loop on the drum track goes on a new track: {said!r}")
+    check(i == 1 and said == "A loop of notes can't go on Drum kit: it only has drums. It went on Electric bass, "
+                             "a new track, bars 9 to 12.",
+          f"a bass loop on the drum track goes on a new track, and why is said: {said!r}")
     i, said = song.paste(beat, 8 * 4, 0)
     check(i == 0 and said == "Pasted Basic beat on Drum kit, after Basic beat, bar 10."
           and [it["start"] for it in song.tracks[0]["items"]] == [32, 36],
@@ -146,8 +147,9 @@ def model_tests(loops, song_mod, scratch):
     check(i == 2 and said == "Pasted Basic beat on Drum kit 2, a new track, bar 9.",
           f"pasted on a new track, from the track's menu: {said!r}")
     i, said = song.paste(bass, 8 * 4 + 16, 0)
-    check(i == 1 and said == "Pasted Pop bass, root and fifth on Electric bass, because Drum kit has another sound, bars 13 to 16.",
-          f"another sound still goes on its own track: {said!r}")
+    check(i == 1 and said == "A loop of notes can't go on Drum kit: it only has drums. It went on Electric bass, "
+                             "bars 13 to 16.",
+          f"what a track can't play still goes on the track with its sound: {said!r}")
     song.undo()
     i, said = song.paste(beat, 0, 0, times=4)
     check(i == 0 and said == "Pasted Basic beat 4 times on Drum kit, bars 1 to 4.", f"paste 4 times: {said!r}")
@@ -201,6 +203,7 @@ def model_tests(loops, song_mod, scratch):
     volume_model_tests(loops, song_mod, scratch)
     sounds_model_tests(loops, song_mod, scratch)
     midi_model_tests(loops, song_mod, scratch)
+    arrange_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -581,11 +584,11 @@ def library_model_tests(library, song_mod, scratch):
     check(said == "Pasted Funky Drums 2 times on Recorded drums, a new track, bars 1 to 4.", f"paste: {said!r}")
     check(song.end() == 16 and "_hay" not in song.tracks[0]["items"][0]["loop"]
           and "tags" not in song.tracks[0]["items"][0]["loop"], "  2 bars each; the song keeps no search words")
-    song.paste(by_id(lib, 100002), 0, 0)
+    song.paste(by_id(lib, 100002), 0, 0, new_track=True)
     song.root, song.mode = 0, "minor"
     oneshot = library._ready({"id": "mine:hit.wav", "name": "Hit", "file": "hit.wav", "category": "My loops",
                               "seconds": 2.6, "bpm": None, "beats": None, "stretch": False, "key": None}, "mine")
-    _i, said = song.paste(oneshot, 16, 0)
+    _i, said = song.paste(oneshot, 16, 0, new_track=True)
     check(song.tracks[2]["name"] == "My loops" and song.tracks[2]["items"][0]["loop"]["beats"] == 6,
           f"a loop of your own with no tempo plays as it is: 2.6 s at 120 takes 6 beats ({said})")
     sent = song.engine_tracks("/drums", "", resolve)
@@ -890,6 +893,7 @@ def engine_tests(studio, surge, demo, extra=""):
     volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch)
     sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, bool(extra))
     recorded_loop_tests(engine, song_mod, scratch, read_wav)
+    arrange_engine_tests(engine, loops, song_mod, drums, patches, scratch)
 
     if demo:
         make_demo(engine, loops, song_mod, drums, patches, demo)
@@ -1606,7 +1610,8 @@ def sounds_model_tests(loops, song_mod, scratch):
           and now["gain_db"] == 3.5 and now["clips"] == sent[0]["clips"],
           f"  the engine gets the plugin, its MIDI program and its balancing gain: {now['sound']}")
     i, said = song.paste(loops.BY_ID["keys-pop-organ"], 16, 0)
-    check(i == 0 and said == "Pasted Pop organ, offbeat stabs on Acoustic grand piano, bars 5 to 8.",
+    check(i == 0 and said == "Pasted Pop organ, offbeat stabs on Acoustic grand piano, played by this track's sound, "
+                             "bars 5 to 8.",
           f"  a loop of another sound, pasted on it, is played by it: {said!r}")
     song.undo()
     i, said = song.paste(loops.BY_ID["drums-basic"], 16, 0)
@@ -1616,8 +1621,8 @@ def sounds_model_tests(loops, song_mod, scratch):
     check(said == "Undid: sound of Electric piano to Acoustic grand piano." and song.tracks[0]["name"] == "Electric piano"
           and song.tracks[0]["instrument"] is None, f"  undo: {said!r}")
     i, said = song.paste(loops.BY_ID["keys-pop-organ"], 16, 0)
-    check(i == 2 and "because Electric piano has another sound" in said,
-          "  a track with its own sound takes only its own loops, as before")
+    check(i == 0 and "on Electric piano, played by this track's sound" in said,
+          f"  a track with its own sound takes any loop of notes too, and plays it: {said!r}")
     song.undo()
     song.redo()     # nothing to redo: the paste and its undo came after
     sounds.set_instrument(song, 0, {"kind": "sona", "sound": "warm-pad", "name": "Warm pad"})
@@ -2440,6 +2445,772 @@ def recorded_loop_tests(engine, song_mod, scratch, read_wav):
                     audio=dict(audio, file="/nowhere/gone.flac"), notes=[])
     check(not a.get("ok") and "missing" in a.get("error", ""), f"  a missing one is said: {a.get('error')}")
     engine.call("audition_stop")
+
+
+# ----- pan, pasting on the track you are on, bars and sections -----
+
+def pan_gains(place):
+    """How loud left and right are for a place from -1 to 1, as
+    engine/pan.h works it out: together they stay as loud."""
+    if abs(place) < 0.0005:
+        return 1.0, 1.0
+    if place <= -0.9995:
+        return math.sqrt(2), 0.0
+    if place >= 0.9995:
+        return 0.0, math.sqrt(2)
+    angle = (place + 1) * math.pi / 4
+    return math.sqrt(2) * math.cos(angle), math.sqrt(2) * math.sin(angle)
+
+
+def arrange_model_tests(loops, song_mod, scratch):
+    """Pan (pan.py), pasting a different loop on the same track (song.py),
+    bars and sections (bars.py): what is said, undo, the song file."""
+    from sonastudio import pan
+    Song = song_mod.Song
+    beat = loops.BY_ID["drums-basic"]
+    bass = loops.BY_ID["bass-pop-fifth"]
+
+    # ----- pan -----
+    check([pan.words(p) for p in (0, -30, -60, -100, 30, 60, 100, 45, -5)]
+          == ["centre", "a little left", "left", "hard left", "a little right", "right", "hard right",
+              "45 percent right", "5 percent left"], "a track's place is said in words, or as a number between them")
+    song = Song()
+    song.paste(beat, 0, 0)
+    song.paste(bass, 0, 0, new_track=True)
+    plain = song.to_json()
+    sent = song.engine_tracks("/drums", "")
+    check(all("pan" not in t for t in sent) and all("pan" not in t for t in plain["tracks"]),
+          "a track in the centre: nothing about pan is sent to the engine or written in the song")
+    undos = len(song.undo_stack)
+    said = [pan.step(song, 0, -1) for _ in range(3)]
+    check(said == ["Drum kit: a little left.", "Drum kit: left.", "Drum kit: hard left."],
+          f"a track to the left, three presses: {said}")
+    check(pan.of(song.tracks[0]) == -100 and song.engine_tracks("/drums", "")[0]["pan"] == -1.0
+          and "pan" not in song.engine_tracks("/drums", "")[1], "  the engine gets -1 for it, nothing for the other track")
+    check(song.row_words(song.tracks[0]) == "Drum kit, hard left" and song.row_words(song.tracks[1]) == "Electric bass",
+          f"  its line in Song says so: {song.row_words(song.tracks[0])!r}")
+    check("left" not in song.what_is_at(0), "  what is at the playhead stays short")
+    said = pan.step(song, 0, -1)
+    check(said == "Drum kit is hard left already: it goes no further.", f"  no further: {said!r}")
+    check(len(song.undo_stack) == undos + 1, "  three presses are one thing to undo")
+    said = song.undo()
+    check(said == "Undid: pan of Drum kit, centre to hard left." and pan.of(song.tracks[0]) == 0
+          and "pan" not in song.tracks[0], f"  undo: {said!r}")
+    said = song.redo()
+    check(said == "Redid: pan of Drum kit, centre to hard left." and pan.of(song.tracks[0]) == -100, f"  redo: {said!r}")
+    said = pan.centre(song, 0)
+    check(said == "Drum kit: centre." and "pan" not in song.tracks[0] and len(song.undo_stack) == undos + 2,
+          f"back to the centre, a new thing to undo after a redo: {said!r}")
+    check(pan.centre(song, 0) == "Drum kit is in the centre already.", "  and it says so when it is there")
+    before = len(song.undo_stack)
+    pan.step(song, 1, 1)
+    pan.step(song, 1, 1)
+    said = pan.step(song, 1, 1, fine=True)
+    check(said == "Electric bass: 65 percent right." and pan.of(song.tracks[1]) == 65, f"a finer step is said as a number: {said!r}")
+    said = [pan.step(song, 1, -1, fine=True) for _ in range(2)]
+    check(said == ["Electric bass: right.", "Electric bass: 55 percent right."], f"  and passes the places with names: {said}")
+    said = pan.step(song, 1, -1)
+    check(said == "Electric bass: a little right.", f"  a big step from between two places goes to the next one: {said!r}")
+    check(len(song.undo_stack) == before + 1
+          and song.undo() == "Undid: pan of Electric bass, centre to a little right.",
+          "  big and fine steps on one track, one after another, are one thing to undo")
+    pan.step(song, 1, 1)
+    pan.step(song, 0, 1)
+    check(song.undo() == "Undid: pan of Drum kit, centre to a little right.", "  another track is another thing to undo")
+    before = len(song.undo_stack)
+    song.step_volume(1, -1)
+    pan.step(song, 1, 1)
+    check(len(song.undo_stack) == before + 2 and song.undo() == "Undid: pan of Electric bass, a little right to right.",
+          "  a change of volume in between: the pan after it is undone on its own")
+    song.undo()
+    before = len(song.undo_stack)
+    pan.step(song, 0, -1)
+    pan.step(song, 0, 1)
+    check(len(song.undo_stack) == before and "pan" not in song.tracks[0], "  left and straight back leaves nothing to undo")
+    said = pan.set_to(song, 0, -45)
+    check(said == "Drum kit: 45 percent left.", f"a place given as a number: {said!r}")
+    path = os.path.join(scratch, "Panned" + song_mod.EXTENSION)
+    song.name = "Panned"
+    song.save(path)
+    again = Song.load(path)
+    check([pan.of(t) for t in again.tracks] == [-45, 30] and again.to_json() == song.to_json(),
+          "pan is kept in the song file")
+    with open(path) as f:
+        data = json.load(f)
+    check(data["tracks"][0]["pan"] == -45 and data["tracks"][1]["pan"] == 30, "  as whole numbers, -100 to 100")
+    data["tracks"][0]["pan"] = 5000
+    data["tracks"][1]["pan"] = "left"
+    with open(path, "w") as f:
+        json.dump(data, f)
+    odd = Song.load(path)
+    check([pan.of(t) for t in odd.tracks] == [100, 0], "  a wrong number is kept in bounds, and nonsense is the centre")
+    pan.centre(song, 0)
+    pan.centre(song, 1)
+    song.name = plain["name"]
+    check(song.to_json() == plain, "  back in the centre, the song is written exactly as before there was pan")
+    check(sounds_of(song_mod).BUILTIN_NAMES.get("autopan", "").startswith("Auto pan"),
+          "Auto pan is among the effects that are always there")
+    paste_model_tests(loops, song_mod)
+    bars_model_tests(loops, song_mod, scratch)
+
+
+def recorded(name, sound, beats, bpm=120, **more):
+    """A recorded loop as the loop library has them (no sound file: the
+    model does not need one)."""
+    loop = {"kind": "audio", "source": "library", "id": "fsl-" + name, "name": name, "file": name + ".flac",
+            "sound": sound, "category": "Other", "seconds": beats * 60 / (bpm or 120), "bpm": bpm, "file_bpm": bpm,
+            "beats": beats, "stretch": True, "key": None, "key_sure": False, "gain_db": 0.0}
+    loop.update(more)
+    return loop
+
+
+def paste_model_tests(loops, song_mod):
+    """Control+V on the track you are on: every loop the track can play
+    goes there; what it can't play goes elsewhere, and why is said."""
+    from sonastudio import parts
+    Song = song_mod.Song
+    beat = loops.BY_ID["drums-basic"]
+    funk = loops.BY_ID["drums-funk"]
+    bass = loops.BY_ID["bass-pop-fifth"]
+    chords = loops.BY_ID["keys-pop-chords"]
+    organ = loops.BY_ID["keys-pop-organ"]
+    rec_drums = recorded("Funky Drums", "audio-drums", 8)
+    rec_bass = recorded("Deep Bass", "audio-bass", 4)
+    song = Song()
+    i, said = song.paste(chords, 0, 0)
+    check(i == 0 and said == "Pasted Pop chords, electric piano on Electric piano, a new track, bars 1 to 4.",
+          f"the first loop makes its track: {said!r}")
+    i, said = song.paste(bass, 0, 0)
+    check(i == 0 and said == "Pasted Pop bass, root and fifth on Electric piano, after Pop chords, electric piano, "
+                             "played by this track's sound, bars 5 to 8.",
+          f"a bass loop pasted on the piano track goes on that track, after what is there: {said!r}")
+    sent = song.engine_tracks("/drums", "")
+    check(len(sent) == 1 and len(sent[0]["clips"]) == 2 and max(n["pitch"] for n in sent[0]["clips"][1]["notes"]) < 60
+          and song.tracks[0]["items"][1]["loop"]["sound"] == "electric-bass",
+          "  it keeps its own notes, down where a bass plays; the track's sound plays them")
+    i, said = song.paste(organ, 32, 0)
+    check(i == 0 and said == "Pasted Pop organ, offbeat stabs on Electric piano, played by this track's sound, "
+                             "bars 9 to 12.", f"pasted at the end of what is there, it carries the track on: {said!r}")
+    i, said = song.paste(chords, 20, 0)
+    check(i == 0 and said == "Pasted Pop chords, electric piano on Electric piano, after Pop organ, offbeat stabs, "
+                             "bars 13 to 16.", f"  a loop of the track's own sound needs no such words: {said!r}")
+    i, said = song.paste(beat, 0, 0)
+    check(i == 1 and said == "A drum loop can't go on Electric piano: it has no drums. It went on Drum kit, "
+                             "a new track, bar 1.", f"a drum loop on the piano track: why not, and where it went: {said!r}")
+    i, said = song.paste(beat, 4, 0, times=3)
+    check(i == 1 and said == "A drum loop can't go on Electric piano: it has no drums. It went on Drum kit 3 times, "
+                             "bars 2 to 4.", f"  again, a number of times: the drum track that is there takes it: {said!r}")
+    i, said = song.paste(funk, 0, 1)
+    check(i == 1 and said == "Pasted Funk on Drum kit, after Basic beat, bars 5 to 6.",
+          f"another drum loop on the drum track goes on that track: {said!r}")
+    i, said = song.paste(bass, 0, 1)
+    check(i == 2 and said == "A loop of notes can't go on Drum kit: it only has drums. It went on Electric bass, "
+                             "a new track, bars 1 to 4.", f"a loop of notes on the drum track: {said!r}")
+    i, said = song.paste(rec_drums, 0, 0)
+    check(i == 3 and said == "A recorded loop can't go on Electric piano: it plays notes, not recorded sound. "
+                             "It went on Recorded drums, a new track, bars 1 to 2.", f"a recorded loop on the piano track: {said!r}")
+    i, said = song.paste(rec_drums, 0, 1)
+    check(i == 3 and said == "A recorded loop can't go on Drum kit: it plays drums, not recorded sound. "
+                             "It went on Recorded drums, bars 3 to 4." or i == 4, f"  and on the drum track: {said!r}")
+    song.undo()
+    i, said = song.paste(rec_bass, 0, 3)
+    check(i == 3 and said == "Pasted Deep Bass on Recorded drums, after Funky Drums, bar 3.",
+          f"any recorded loop goes on any track of recorded loops: {said!r}")
+    i, said = song.paste(chords, 0, 3)
+    check(i == 4 and said == "A loop of notes can't go on Recorded drums: it plays recorded sound, and has no "
+                             "instrument. It went on Electric piano 2, a new track, bars 1 to 4.",
+          f"a loop of notes on a track of recorded loops (the piano track is taken there): {said!r}")
+    i, said = song.paste(beat, 8, 3)
+    check(said.startswith("A drum loop can't go on Recorded drums: it plays recorded sound, and has no drums."),
+          f"  and a drum loop: {said!r}")
+    before = len(song.tracks)
+    i, said = song.paste(bass, 0, 0, new_track=True)
+    check(i == before and said == "Pasted Pop bass, root and fifth on Electric bass 2, a new track, bars 1 to 4.",
+          f"Paste on a new track gives it a track and a sound of its own: {said!r}")
+    check(song.undo() == "Undid: paste Pop bass, root and fifth at bar 1." and len(song.tracks) == before, "  undo takes the track away again")
+    part = parts.make("Part 1", "drums", [{"pitch": 36, "beat": 0, "length": 0.25, "velocity": 100}], 4)
+    i, said = song.paste(part, 40, 1)
+    check(i == 1 and said == "Pasted Part 1 on Drum kit, bar 11.", f"a drum part on the drum track: {said!r}")
+    i, said = song.paste(part, 40, 0)
+    check(i == 5 and said == "A drum loop can't go on Electric piano: it has no drums. It went on Drum kit 2, bar 11.",
+          f"  and not on the piano track: it goes on the drum track that has room there: {said!r}")
+
+
+def heard(song):
+    """Every note of a song with the beat it is heard at: {(track,
+    beat, pitch, length)}; for recorded loops (track, beat, name)."""
+    out = set()
+    for t in song.engine_tracks("/drums", "", lambda lp: "/sound/" + lp["file"]):
+        for c in t["clips"]:
+            for n in c.get("notes", []):
+                out.add((t["id"], round(c["start"] + n["beat"], 4), n["pitch"], round(n["length"], 4)))
+            if "audio" in c:
+                out.add((t["id"], round(c["start"], 4), c["name"], round(c["length"], 4),
+                         round(c["audio"].get("offset", 0.0), 4)))
+    return out
+
+
+def bars_model_tests(loops, song_mod, scratch):
+    """Insert, delete, copy and paste bars; sections; pieces of loops."""
+    from sonastudio import bars, parts
+    Song = song_mod.Song
+    beat = loops.BY_ID["drums-basic"]
+    bass = loops.BY_ID["bass-pop-fifth"]
+    chords = loops.BY_ID["keys-pop-chords"]
+
+    # ----- a piece of a loop -----
+    first = bars.piece(chords, 0, 8, 120)
+    rest = bars.piece(chords, 8, 16, 120)
+    check(first["bars"] == 2 and rest["bars"] == 2 and "beats" not in first and first["name"] == chords["name"]
+          and len(first["notes"]) + len(rest["notes"]) == len(chords["notes"]) and min(n["beat"] for n in rest["notes"]) == 0
+          and all(n["beat"] < 8 for n in first["notes"] + rest["notes"]),
+          f"a loop of notes cut in two: each piece has the notes that begin in it ({len(first['notes'])} and "
+          f"{len(rest['notes'])} of {len(chords['notes'])})")
+    long_note = {"id": "x", "name": "Held", "category": "Keys", "sound": "organ", "bars": 2, "fold": False, "group": "",
+                 "notes": [{"degree": 0, "beat": 0, "length": 7.5, "velocity": 90},
+                           {"degree": 2, "beat": 6, "length": 1.5, "velocity": 90}]}
+    a, b = bars.piece(long_note, 0, 4, 120), bars.piece(long_note, 4, 8, 120)
+    check(a["notes"] == [{"degree": 0, "beat": 0, "length": 4, "velocity": 90}]
+          and b["notes"] == [{"degree": 2, "beat": 2, "length": 1.5, "velocity": 90}],
+          "  a note held across the cut ends at it, and is not struck again after it")
+    odd = bars.piece(chords, 2, 8, 120)
+    check(odd["beats"] == 6 and odd["bars"] == 2 and song_mod.loop_beats(odd) == 6,
+          "  a piece that is not whole bars says how many beats it has")
+    check(bars.piece(chords, 0, 16, 120) == chords and bars.piece(chords, 16, 20, 120) is None,
+          "  the whole of a loop is the loop; nothing is no piece")
+    part = parts.make("Part 1", "electric-piano", [{"pitch": 60, "beat": b_, "length": 0.5, "velocity": 100}
+                                                   for b_ in (0, 3, 4.5, 7)], 8)
+    p2 = bars.piece(part, 4, 8, 120)
+    check(parts.is_part(p2) and [n["beat"] for n in p2["notes"]] == [0.5, 3] and p2["bars"] == 1,
+          "  a piece of a part is a part")
+    rec = recorded("Funky Drums", "audio-drums", 8)
+    r1, r2 = bars.piece(rec, 0, 4, 100), bars.piece(rec, 4, 8, 100)
+    check(r1["beats"] == 4 and r1["cut"] == {"round": 8, "from": 0} and r2["cut"] == {"round": 8, "from": 4}
+          and r2["file"] == rec["file"] and r2["id"] == rec["id"],
+          f"a recorded loop cut in two: each piece knows where in the loop it begins: {r1['cut']}, {r2['cut']}")
+    r3 = bars.piece(r2, 2, 4, 100)
+    check(r3["cut"] == {"round": 8, "from": 6} and r3["beats"] == 2, "  a piece of a piece counts from the start of the loop")
+    song = Song()
+    song.tempo = 100
+    song.tracks.append({"id": "t1", "name": "Recorded drums", "sound": "audio-drums", "mute": False, "solo": False,
+                        "volume": 0, "instrument": None, "effects": [],
+                        "items": [{"start": 0, "loop": r1}, {"start": 12, "loop": r2}, {"start": 16, "loop": r3},
+                                  {"start": 20, "loop": rec}]})
+    clips = song.engine_tracks("", "", lambda lp: "/x/" + lp["file"])[0]["clips"]
+    check(clips[0]["audio"]["beats"] == 8 and "offset" not in clips[0]["audio"] and clips[0]["audio"].get("fade_out")
+          and not clips[0]["audio"].get("fade_in") and clips[0]["length"] == 4,
+          f"  the engine is given the first piece from the start of the loop, fading out at the cut: {clips[0]['audio']}")
+    check(abs(clips[1]["audio"]["offset"] - 4 * 0.6) < 1e-9 and clips[1]["audio"].get("fade_in")
+          and not clips[1]["audio"].get("fade_out") and clips[1]["audio"]["beats"] == 8,
+          f"  the second from 4 beats in (2.4 seconds at 100), fading in: {clips[1]['audio']}")
+    check(clips[2]["audio"].get("fade_in") and not clips[2]["audio"].get("fade_out") and "offset" not in clips[3]["audio"]
+          and "fade_in" not in clips[3]["audio"], "  and a loop that was never cut is given as it always was")
+    once = recorded("Hit", "audio-mine", 6, bpm=None, file_bpm=None, stretch=False, seconds=2.6)
+    o1, o2 = bars.piece(once, 0, 4, 120), bars.piece(once, 4, 6, 120)
+    check(o1["seconds"] == 2.0 and o1["cut"] == {"from_seconds": 0.0, "end": True} and o2["cut"] == {"from_seconds": 2.0}
+          and abs(o2["seconds"] - 0.6) < 1e-6 and o2["beats"] == 2,
+          f"a sound played as it is, cut in two: its place in the sound is kept in seconds: {o1['cut']}, {o2['cut']}")
+    song.tracks[0]["items"] = [{"start": 0, "loop": o1}, {"start": 8, "loop": o2}]
+    song.tempo = 120
+    clips = song.engine_tracks("", "", lambda lp: "/x/" + lp["file"])[0]["clips"]
+    check(clips[0]["length"] == 4 and clips[0]["audio"].get("fade_out") and clips[1]["audio"]["offset"] == 2.0
+          and clips[1]["start"] == 8, f"  what the engine is given: {clips[0]['length']} beats, then from {clips[1]['audio']['offset']} s in")
+    song.tempo = 60
+    clips = song.engine_tracks("", "", lambda lp: "/x/" + lp["file"])[0]["clips"]
+    check(clips[0]["length"] == 2 and clips[1]["audio"]["offset"] == 2.0,
+          "  at half the tempo the first piece still ends where it was cut in the sound (2 seconds: 2 beats)")
+    take = dict(once, lead=0.25)
+    t2 = bars.piece(take, 4, 6, 120)
+    song.tracks[0]["items"] = [{"start": 8, "loop": t2}]
+    song.tempo = 120
+    clips = song.engine_tracks("", "", lambda lp: "/x/" + lp["file"])[0]["clips"]
+    check(clips[0]["audio"]["offset"] == 2.25, "  a sound file that begins a moment before its place: that moment is counted")
+
+    # ----- insert bars -----
+    def new_song():
+        s_ = Song()
+        s_.tempo = 120
+        s_.paste(beat, 0, 0, times=8)                   # drums, bars 1 to 8
+        s_.paste(chords, 0, 0, new_track=True)          # piano, bars 1 to 4
+        s_.paste(chords, 16, 1)                         # and 5 to 8
+        s_.paste(bass, 8, 0, new_track=True)            # bass, bars 3 to 6: across bar 5
+        return s_
+    song = new_song()
+    before = heard(song)
+    before_json = song.to_json()
+    said = bars.insert(song, 17.5, 8)
+    check(said == "Inserted 8 empty bars at bar 5. What was there now starts at bar 13. Pop bass, root and fifth on "
+                  "Electric bass ran across bar 5 and was cut in two there.", f"insert 8 bars at bar 5: {said!r}")
+    check(song.end() == 64 and [i["start"] for i in song.tracks[0]["items"]] == [0, 4, 8, 12, 48, 52, 56, 60]
+          and [(i["start"], song_mod.loop_beats(i["loop"])) for i in song.tracks[2]["items"]] == [(8, 8), (48, 8)],
+          "  everything from bar 5 on is 8 bars later; the bass loop is in two pieces, bars 3 to 4 and 13 to 14")
+    moved = {(t, b_ + 32 if b_ >= 16 else b_, p, ln) for t, b_, p, ln in before}
+    check(heard(song) == moved, f"  every note is heard where it was, or exactly 8 bars later ({len(moved)} notes)")
+    check(not any(16 <= n[1] < 48 for n in heard(song)), "  the eight new bars are empty")
+    check(song.moved == ("insert", 16.0, 32), f"  how places moved is noted for the window: {song.moved}")
+    check(bars.moved_range(song.moved, 8, 24) == (8, 56) and bars.moved_range(song.moved, 16, 24) == (48, 56)
+          and bars.moved_range(song.moved, 0, 16) == (0, 16),
+          "  marked bars across the place grow by the new bars, those after it move, those before stay")
+    said = song.undo()
+    check(said == "Undid: insert 8 bars at bar 5." and song.to_json() == before_json and song.moved == ("delete", 16.0, 32),
+          f"  undo puts the song back exactly, and says how places moved back: {said!r}")
+    check(song.redo() == "Redid: insert 8 bars at bar 5." and song.moved == ("insert", 16.0, 32) and heard(song) == moved,
+          "  redo")
+    said = bars.insert(song, 64, 4)
+    check(said == "Bar 17 is after the end of the song, which ends with bar 16: there is nothing to move. Just paste here.",
+          f"insert after the end of the song: {said!r}")
+    check(bars.insert(Song(), 0, 4) == "The song is empty, so there is nothing to move. Paste a loop first.",
+          "  and in an empty song")
+    said = bars.insert(song, 0, 1)
+    check(said == "Inserted 1 empty bar at bar 1. What was there now starts at bar 2.", f"one bar at the very start: {said!r}")
+    song.undo()
+    far = Song()
+    far.paste(beat, (song_mod.MAX_BARS - 3) * 4, 0)
+    check(bars.insert(far, 0, 4) == f"That would move the end of the song past bar {song_mod.MAX_BARS}, the last there is."
+          and not far.undo_stack[1:], "  not past the last bar there is")
+
+    # ----- delete bars -----
+    said = bars.delete(song, 16, 8)
+    check(said == "Deleted bars 5 to 12, which were empty. What came after now starts at bar 5.", f"delete the empty bars again: {said!r}")
+    check(heard(song) == before and len(song.tracks[2]["items"]) == 2,
+          "  the song is heard exactly as at first (the bass loop stays in its two pieces, one after the other)")
+    check(song.moved == ("delete", 16.0, 32) and bars.moved_range(song.moved, 8, 56) == (8, 24)
+          and bars.moved_range(song.moved, 20, 40) is None and bars.moved_place(song.moved, 50) == 18,
+          "  marked bars shrink with them, and are forgotten when they were inside")
+    song = new_song()
+    said = bars.delete(song, 8, 2)
+    check(said == "Deleted bars 3 to 4 with what was in them: 4 loops or parts of loops on 3 tracks. "
+                  "What came after now starts at bar 3.", f"delete bars 3 and 4: {said!r}")
+    kept = {(t, b_ - 8 if b_ >= 16 else b_, p, min(ln, 8 - b_) if b_ < 8 else ln) for t, b_, p, ln in before
+            if not 8 <= b_ < 16}
+    check(heard(song) == kept and song.end() == 24,
+          "  what was in them is gone, what came after is 2 bars earlier, and nothing else changed")
+    check([(i["start"], song_mod.loop_beats(i["loop"])) for i in song.tracks[1]["items"]] == [(0, 8), (8, 16)]
+          and [(i["start"], song_mod.loop_beats(i["loop"])) for i in song.tracks[2]["items"]] == [(8, 8)],
+          "  a loop that was partly in them lost that part")
+    check(song.undo() == "Undid: delete bars 3 to 4." and heard(song) == before, "  undo")
+    said = bars.delete(song, 4, 2)
+    check([(i["start"], song_mod.loop_beats(i["loop"])) for i in song.tracks[1]["items"]] == [(0, 4), (4, 4), (8, 16)],
+          "bars taken out of the middle of a loop: its two ends close up")
+    song.undo()
+    said = bars.delete(song, 24, 8)
+    check(said == "Deleted bars 7 to 8 with what was in them: 3 loops or parts of loops on 2 tracks."
+          and song.end() == 24, f"more bars than the song has left: only those there are: {said!r}")
+    song.undo()
+    said = bars.delete(song, 28, 1)
+    check(said.startswith("Deleted bar 8 with what was in it: 2 loops or parts of loops on 2 tracks."), f"one bar: {said!r}")
+    song.undo()
+    check(bars.delete(song, 40, 4) == "There is nothing at bar 11 to delete: the song ends with bar 8.",
+          "  and nothing after the end")
+    check(bars.delete(Song(), 0, 4) == "The song is empty, so there are no bars to delete.", "  or in an empty song")
+
+    # ----- sections -----
+    said = [bars.name_section(song, 0, "Verse"), bars.name_section(song, 18, "  Chorus "), bars.name_section(song, 16, "Chorus")]
+    check(said == ["Verse starts at bar 1.", "Chorus starts at bar 5.", "Bar 5 is already the start of Chorus."],
+          f"bars are given names: {said}")
+    check([bars.section_words(song, s_) for s_ in song.sections] == ["Verse: bars 1 to 4", "Chorus: bars 5 to 8"],
+          f"  each section runs to the next: {[bars.section_words(song, s_) for s_ in song.sections]}")
+    check(bars.section_at(song, 15)["name"] == "Verse" and bars.section_at(song, 16)["name"] == "Chorus",
+          "  a place is in the section that began last")
+    check(bars.entered(song, 12, 16) == "Chorus" and bars.entered(song, 16, 20) is None and bars.entered(song, 20, 0) == "Verse"
+          and bars.entered(song, None, 4) == "Verse", "  the name is said when the playhead comes into a section, not inside it")
+    check(bars.next_section(song, 0, 1) == (16.0, "Chorus, bar 5") and bars.next_section(song, 20, -1) == (16.0, "Chorus, bar 5")
+          and bars.next_section(song, 16, -1) == (0.0, "Verse, bar 1")
+          and bars.next_section(song, 16, 1) == (None, "There is no section after this one.")
+          and bars.next_section(song, 0, -1) == (None, "There is no section before this one."),
+          "  the next section and the one before, from anywhere")
+    check(bars.next_section(Song(), 0, 1)[1] == "No sections are named yet. Control+H names the bar at the playhead.",
+          "  with none named, how to name one is said")
+    said = bars.name_section(song, 16, "Refrain")
+    check(said == "Chorus, from bar 5, is now called Refrain." and song.undo() == "Undid: name bar 5 Refrain, not Chorus.",
+          f"a section gets another name: {said!r}")
+    path = os.path.join(scratch, "Sections" + song_mod.EXTENSION)
+    song.name = "Sections"
+    song.save(path)
+    with open(path) as f:
+        data = json.load(f)
+    again = Song.load(path)
+    check(data["sections"] == [{"bar": 1, "name": "Verse"}, {"bar": 5, "name": "Chorus"}]
+          and again.sections == song.sections and again.to_json() == song.to_json(),
+          f"sections are kept in the song file: {data['sections']}")
+    data["sections"] = [{"bar": 5, "name": "Chorus"}, {"bar": 0, "name": "Nowhere"}, {"bar": 5, "name": "Twice"},
+                        {"bar": 3, "name": "  "}, "nonsense", {"bar": 2, "name": "Bridge"}]
+    with open(path, "w") as f:
+        json.dump(data, f)
+    check([(s_["beat"], s_["name"]) for s_ in Song.load(path).sections] == [(4.0, "Bridge"), (16.0, "Chorus")],
+          "  what is not a name at a bar is left out")
+    check("sections" not in before_json and "sections" not in new_song().to_json(),
+          "  a song with no sections is written as it always was")
+
+    # Sections move with inserted and deleted bars.
+    said = bars.insert(song, 8, 4)
+    check([bars.section_words(song, s_) for s_ in song.sections] == ["Verse: bars 1 to 8", "Chorus: bars 9 to 12"],
+          f"bars inserted into the verse: the chorus keeps its name, 4 bars later: {[bars.section_words(song, s_) for s_ in song.sections]}")
+    song.undo()
+    check([s_["beat"] for s_ in song.sections] == [0.0, 16.0], "  undo moves the names back")
+    said = bars.delete(song, 16, 4)
+    check(said.endswith("The section Chorus went with them.") and [s_["name"] for s_ in song.sections] == ["Verse"],
+          f"the chorus deleted, to its end: its name goes with it: {said!r}")
+    song.undo()
+    said = bars.delete(song, 16, 2)
+    check("went with" not in said and [bars.section_words(song, s_) for s_ in song.sections] == ["Verse: bars 1 to 4", "Chorus: bars 5 to 6"],
+          f"the first half of the chorus deleted: the name stays with what is left of it: {said!r}")
+    song.undo()
+    said = bars.delete(song, 8, 4)
+    check([bars.section_words(song, s_) for s_ in song.sections] == ["Verse: bars 1 to 2", "Chorus: bars 3 to 4"],
+          f"bars deleted across the start of the chorus: its name is where what is left of it begins: "
+          f"{[bars.section_words(song, s_) for s_ in song.sections]}")
+    song.undo()
+    said = bars.name_section(song, 16, "")
+    check(said == "Bar 5 is no longer the start of Chorus." and len(song.sections) == 1
+          and bars.name_section(song, 16, "") == "Bar 5 has no name.", f"a name is taken away: {said!r}")
+    song.undo()
+
+    # ----- copy bars, paste bars -----
+    clip, said = bars.copy_bars(song, 16, 4)
+    check(said == "Copied bars 5 to 8: 6 loops or parts of loops on 3 tracks." and bars.clip_words(clip) == "4 bars, copied from bar 5"
+          and clip["sections"] == [{"beat": 0.0, "name": "Chorus"}], f"copy the chorus, every track: {said!r}")
+    check(len(song.undo_stack) and heard(song) == before, "  copying changes nothing")
+    said = bars.paste_bars(song, clip, 32)
+    check(said == "Pasted 4 bars at bar 9: bars 9 to 12." and song.end() == 48,
+          f"pasted at the end of the song: {said!r}")
+    chorus = {(t, b_ + 16, p, min(ln, 32 - b_)) for t, b_, p, ln in before if 16 <= b_ < 32}
+    check({n for n in heard(song) if n[1] >= 32} == chorus | {n for n in heard(song) if n[1] >= 32 and n[0] == "t3"}
+          and {n for n in heard(song) if n[1] < 32} == before,
+          "  the chorus is heard again from bar 9, on the tracks it was on, and the rest is as it was")
+    check([bars.section_words(song, s_) for s_ in song.sections] == ["Verse: bars 1 to 4", "Chorus: bars 5 to 8", "Chorus: bars 9 to 12"],
+          "  with its name")
+    said = bars.paste_bars(song, clip, 8)
+    check(said == "Pasted 4 bars at bar 3: bars 3 to 6. What was there now starts at bar 7. Pop chords, electric piano "
+                  "on Electric piano ran across bar 3 and was cut in two there.", f"pasted in the middle of the verse: {said!r}")
+    check([bars.section_words(song, s_) for s_ in song.sections]
+          == ["Verse: bars 1 to 2", "Chorus: bars 3 to 6", "Verse: bars 7 to 8", "Chorus: bars 9 to 12", "Chorus: bars 13 to 16"],
+          "  the verse goes on after it under its own name")
+    check({(t, b_ - 8, p, ln) for t, b_, p, ln in heard(song) if 8 <= b_ < 24}
+          == {(t, b_ - 16, p, min(ln, 32 - b_)) for t, b_, p, ln in before if 16 <= b_ < 32},
+          "  bars 3 to 6 are the chorus now, note for note")
+    check(song.undo() == "Undid: paste 4 bars at bar 3." and song.moved == ("delete", 8.0, 16), "  undo, and the marked bars move back")
+    song.delete_track(2)
+    said = bars.paste_bars(song, clip, 0)
+    check(said.endswith("Electric bass is a new track: the one these bars came from is gone.")
+          and song.tracks[-1]["name"] == "Electric bass" and len(song.tracks[-1]["items"]) == 1,
+          f"a track that was deleted since is made again for its bars: {said!r}")
+    empty, said = bars.copy_bars(song, 400, 2)
+    check(empty is None and said == "Bars 101 to 102 are empty, so nothing was copied.", f"empty bars are not copied: {said!r}")
+
+
+def sounds_of(song_mod):
+    from sonastudio import sounds
+    return sounds
+
+
+def read_stereo(path):
+    """(left, right, rate): each side's samples, -1 to 1."""
+    with wave.open(path, "rb") as w:
+        rate, channels, frames = w.getframerate(), w.getnchannels(), w.getnframes()
+        data = w.readframes(frames)
+    samples = struct.unpack(f"<{len(data) // 2}h", data)
+    if channels == 1:
+        return [x / 32768 for x in samples], [x / 32768 for x in samples], rate
+    return [x / 32768 for x in samples[0::2]], [x / 32768 for x in samples[1::2]], rate
+
+
+def rms_of(samples):
+    return math.sqrt(sum(x * x for x in samples) / max(1, len(samples)))
+
+
+def my_loop(folder, name, seconds, bpm, beats, **tone):
+    """A made-up loop of the person's own (a sound file in "My loops"),
+    as library.my_loops gives them."""
+    tone_wav(os.path.join(folder, name + ".wav"), seconds, **tone)
+    return {"kind": "audio", "source": "mine", "id": "mine:" + name + ".wav", "name": name, "file": name + ".wav",
+            "sound": "audio-mine", "category": "My loops", "seconds": seconds, "lufs": None, "bpm": bpm,
+            "file_bpm": bpm, "beats": beats, "stretch": bool(bpm), "key": None, "key_sure": False, "gain_db": 0.0}
+
+
+def arrange_engine_tests(engine, loops, song_mod, drums, patches, scratch):
+    """Pan and Auto pan, measured in sound files and while playing; bars
+    inserted in a song with a recorded loop."""
+    from sonastudio import library, pan, sounds
+    Song = song_mod.Song
+    mine = os.path.join(scratch, "arrange-loops")
+    os.makedirs(mine, exist_ok=True)
+    resolve = library.resolver(None, mine)
+    tone = my_loop(mine, "Steady tone", 2.0, 120, 4, freq=440.0, level=0.25)     # one bar at 120
+
+    def send(song):
+        return engine.call("song", timeout=120, bpm=song.tempo, master_db=song.master_db(),
+                           effects=song.engine_effects(), tracks=song.engine_tracks(drums, patches, resolve))
+
+    def render(song, name, end=None, tail=0):
+        r = send(song)
+        path = os.path.join(scratch, name + ".wav")
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=end or song.end(), tail=tail)
+        if not (r.get("ok") and not r.get("problems") and r2.get("ok") and os.path.exists(path)):
+            check(False, f"{name}: {r} {r2}")
+            return None
+        return read_stereo(path)
+
+    # ----- a track's place -----
+    song = Song()
+    song.tempo = 120
+    song.paste(tone, 0, 0, times=4)
+    centre = render(song, "pan-centre")
+    if not centre:
+        return
+    left0, right0, rate = centre
+    body = slice(int(0.2 * rate), int(7.8 * rate))
+    base = rms_of(left0[body])
+    check(base > 0.02 and abs(decibels(rms_of(right0[body]) / base)) < 0.05,
+          f"in the centre a sound is as loud on both sides: left {base:.4f}, right {rms_of(right0[body]):.4f}")
+    worst, whole, lines = 0.0, 0.0, []
+    for place in (-30, -60, -100, 30, 100):
+        song.tracks[0]["pan"] = place
+        got = render(song, f"pan{place}")
+        if not got:
+            continue
+        gl, gr = pan_gains(place / 100)
+        l, r = rms_of(got[0][body]) / base, rms_of(got[1][body]) / base
+        worst = max(worst, abs(l - gl), abs(r - gr))
+        whole = max(whole, abs(decibels(math.sqrt((l * l + r * r) / 2))))
+        lines.append(f"{pan.words(place)}: left {decibels(max(l, 1e-6)):+.1f} dB, right {decibels(max(r, 1e-6)):+.1f} dB")
+    check(len(lines) == 5 and worst < 0.01, f"moved to a side, each side is as loud as it should be: {'; '.join(lines)}")
+    check(whole < 0.05, f"  and the two sides together stay as loud as in the centre (within {whole:.3f} dB)")
+    song.tracks[0]["pan"] = -100
+    hard = render(song, "pan-hard-left")
+    check(hard is not None and max(abs(x) for x in hard[1]) == 0.0, "  hard left, the right side is silent")
+    song.tracks[0].pop("pan")
+    again = render(song, "pan-centre-again")
+    check(again is not None and again[0] == left0 and again[1] == right0,
+          "  back in the centre, the sound file is the same as before, sample for sample")
+
+    # A track with an instrument and an effect: the echo moves with it.
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["drums-crash"], 0, 0)
+    sounds.add_effect(song, 0, {"kind": "builtin", "type": "delay", "name": sounds.BUILTIN_NAMES["delay"]})
+    song.tracks[0]["pan"] = 100
+    got = render(song, "pan-drums", end=8, tail=1)
+    check(got is not None and rms_of(got[1]) > 0.005 and rms_of(got[0]) < rms_of(got[1]) / 200,
+          f"a drum track with an echo, hard right: all of it is on the right "
+          f"(left {rms_of(got[0]) if got else 0:.5f}, right {rms_of(got[1]) if got else 0:.5f})")
+
+    # While it plays.
+    song = Song()
+    song.tempo = 120
+    song.paste(tone, 0, 0, times=8)
+    song.tracks[0]["pan"] = -100
+    send(song)
+    engine.call("play", loop=[0, 32], **{"from": 0})
+    time.sleep(0.8)
+    engine.call("state")
+    time.sleep(0.8)
+    s = engine.call("state")
+    check(s.get("playing") and s.get("null_left", 0) > 0.02 and s.get("null_right", 1) < 0.0005,
+          f"while it plays, hard left: left {s.get('null_left', 0):.3f}, right {s.get('null_right', 0):.5f}")
+    song.tracks[0]["pan"] = 100
+    send(song)
+    time.sleep(0.5)
+    engine.call("state")
+    time.sleep(0.8)
+    s = engine.call("state")
+    check(s.get("playing") and s.get("null_right", 0) > 0.02 and s.get("null_left", 1) < 0.0005,
+          f"  moved hard right while it plays: the song goes on, left {s.get('null_left', 0):.5f}, "
+          f"right {s.get('null_right', 0):.3f}")
+    # A track that was never moved gets its place while the song plays.
+    song.tracks[0].pop("pan")
+    song.paste(tone, 0, 0, times=8, new_track=True)
+    song.toggle(0, "mute")
+    send(song)
+    time.sleep(0.4)
+    song.tracks[1]["pan"] = -100
+    send(song)
+    time.sleep(0.6)
+    engine.call("state")
+    time.sleep(0.8)
+    s = engine.call("state")
+    check(s.get("playing") and s.get("null_left", 0) > 0.02 and s.get("null_right", 1) < 0.0005,
+          f"  a track moved for the first time while the song plays: it goes on, left {s.get('null_left', 0):.3f}, "
+          f"right {s.get('null_right', 0):.5f}")
+    engine.call("stop")
+
+    # ----- bars inserted and deleted -----
+    from sonastudio import bars
+
+    def hits_in(song, name, end=None):
+        r = send(song)
+        path = os.path.join(scratch, name + ".wav")
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=end or song.end(), tail=0)
+        if not (r.get("ok") and not r.get("problems") and r2.get("ok") and os.path.exists(path)):
+            check(False, f"{name}: {r} {r2}")
+            return None, None
+        w = read_wav(path)
+        return [round(h, 3) for h in onsets(w, level=0.05, gap=0.1)], w
+
+    def near(got, expected, within):
+        return got is not None and len(got) == len(expected) and all(abs(g - e) < within for g, e in zip(got, expected))
+
+    # Loops written as notes: the drum loop four times, two bars put in
+    # at bar 3. What was in bars 3 and 4 is in bars 5 and 6, as it was.
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["drums-basic"], 0, 0, times=4)
+    _h, before = hits_in(song, "bars-notes-before")
+    said = bars.insert(song, 8, 2)
+    _h, after = hits_in(song, "bars-notes-after")
+    if before and after:
+        rate_ = before["rate"]
+        a_from, a_to = int(4.6 * rate_), int(7.9 * rate_)
+        same = max(abs(a_ - b_) for a_, b_ in zip(before["mono"][a_from:a_to],
+                                                  after["mono"][a_from + 4 * rate_:a_to + 4 * rate_]))
+        start_same = max(abs(a_ - b_) for a_, b_ in zip(before["mono"][:int(3.9 * rate_)], after["mono"][:int(3.9 * rate_)]))
+        gap = max(after["mono"][int(5.5 * rate_):int(7.99 * rate_)])
+        check(abs(after["seconds"] - 12.0) < 0.01 and same < 0.003 and start_same < 0.0005 and gap < 0.002,
+              f"two bars inserted at bar 3 of a drum track: bars 1 and 2 as they were, then silence, then what was in "
+              f"bars 3 and 4, the same (differences {start_same:.5f} and {same:.5f}, the new bars {gap:.5f}): {said}")
+
+    # A recorded loop that follows the tempo, with a click every beat and
+    # a half: cut at bar 2, its second piece must begin 4 beats into the
+    # loop, not at its start.
+    clicks = my_loop(mine, "Odd clicks", 4.0, 120, 8, clicks_every=0.75)
+    song = Song()
+    song.tempo = 120
+    song.paste(clicks, 0, 0, times=2)
+    original, _w = hits_in(song, "bars-clicks-before")
+    beats_before = [0, 1.5, 3, 4.5, 6, 7.5, 8, 9.5, 11, 12.5, 14, 15.5]
+    check(near(original, [b_ * 0.5 for b_ in beats_before], 0.003), f"a loop with a click every beat and a half, twice: {original}")
+    said = bars.insert(song, 4, 1)
+    check(said.endswith("Odd clicks on My loops ran across bar 2 and was cut in two there."), f"a bar inserted at bar 2: {said!r}")
+    beats_after = [0, 1.5, 3, 8.5, 10, 11.5, 12, 13.5, 15, 16.5, 18, 19.5]
+    got, w = hits_in(song, "bars-clicks-after")
+    check(near(got, [b_ * 0.5 for b_ in beats_after], 0.003),
+          f"  the clicks are where they were, or a bar later: at beats {[round(g * 2, 2) for g in got or []]} ({beats_after})")
+    if w:
+        quiet = max(w["mono"][int(1.6 * w["rate"]):int(4.2 * w["rate"])])
+        check(quiet < 0.003, f"  the new bar is silent, and the cut does not click ({quiet:.5f})")
+    song.tempo = 90
+    got, w = hits_in(song, "bars-clicks-90")
+    # (The last few samples may hold the start of the next time round.)
+    got = [h for h in got or [] if h < w["seconds"] - 0.01] if w else got
+    check(near(got, [b_ * 60 / 90 for b_ in beats_after], 0.012),
+          f"  at 90 beats a minute (the loop stretched) the pieces keep their places: at beats "
+          f"{[round(g * 1.5, 2) for g in got or []]}")
+    song.tempo = 120
+    clip, _said = bars.copy_bars(song, 8, 1)
+    said = bars.paste_bars(song, clip, song.end())
+    got, _w = hits_in(song, "bars-clicks-copied")
+    check(near(got, [b_ * 0.5 for b_ in beats_after + [20.5, 22, 23.5]], 0.003),
+          f"  the bar with the second piece, copied and pasted at the end, sounds the same there: {said} "
+          f"{[round(g * 2, 2) for g in (got or [])[-3:]]}")
+    song.undo()
+    said = bars.delete(song, 4, 1)
+    got, _w = hits_in(song, "bars-clicks-back")
+    check(near(got, [b_ * 0.5 for b_ in beats_before], 0.003), f"  the bar deleted again: as at first ({said})")
+
+    # A sound that is played as it is (no tempo): 2.6 seconds, a click
+    # every three quarters of a second.
+    shot = my_loop(mine, "One shot", 2.6, None, None, clicks_every=0.75)
+    song = Song()
+    song.tempo = 120
+    song.paste(shot, 0, 0)
+    got, _w = hits_in(song, "bars-shot-before")
+    check(near(got, [0, 0.75, 1.5, 2.25], 0.003) and song.end() == 6, f"a sound played as it is: {got}")
+    bars.insert(song, 4, 1)
+    got, _w = hits_in(song, "bars-shot-after")
+    check(near(got, [0, 0.75, 1.5, 4.25], 0.003), f"  a bar inserted at bar 2 (2 seconds in): its last click is a bar later: {got}")
+    song.tempo = 60
+    got, _w = hits_in(song, "bars-shot-60")
+    check(near(got, [0, 0.75, 1.5, 8.25], 0.003),
+          f"  at half the tempo each piece still holds the same part of the sound: {got}")
+
+    # ----- Auto pan -----
+    def sweep_error(got, base_level, tempo, sweep_beats, width, seconds):
+        """How far each side is from where Auto pan should have it, at
+        its worst, looking every twentieth of a second."""
+        l_all, r_all, rate_ = got
+        step = int(0.05 * rate_)
+        worst_, turns = 0.0, []
+        for i in range(step, int(seconds * rate_) - 2 * step, step):
+            mid_beat = (i + step / 2) / rate_ * tempo / 60
+            gl, gr = pan_gains(-width * math.sin(2 * math.pi * mid_beat / sweep_beats))
+            l = rms_of(l_all[i:i + step]) / base_level
+            r = rms_of(r_all[i:i + step]) / base_level
+            worst_ = max(worst_, abs(l - gl), abs(r - gr))
+            turns.append((r - l) / max(1e-6, l + r))
+        # How often the sound crosses the centre going right: once a sweep.
+        crossings = [i for i in range(1, len(turns)) if turns[i - 1] < 0 <= turns[i]]
+        return worst_, crossings
+
+    song = Song()
+    song.tempo = 120
+    song.paste(tone, 0, 0, times=4)
+    uid, said = sounds.add_effect(song, 0, {"kind": "builtin", "type": "autopan", "name": sounds.BUILTIN_NAMES["autopan"]})
+    check(said == "Auto pan added to My loops, effect 1 of 1.", f"Auto pan is added like any effect: {said!r}")
+    got = render(song, "autopan")
+    track = {"track": song.tracks[0]["id"], "effect": uid}
+    params = engine.call("params", **track).get("params", [])
+    check([(p["name"], p["text"]) for p in params] == [("How fast", "once a bar"), ("How wide", "80 percent")]
+          and params[0].get("steps") == 6, f"its settings: {[(p['name'], p['text']) for p in params]}")
+    if got:
+        worst, crossings = sweep_error(got, base, 120, 4, 0.8, 8.0)
+        # At 120, once a bar is once every 2 seconds: the sound is back in
+        # the centre, going right, at 1, 3, 5 and 7 seconds.
+        times = [round((c + 1) * 0.05, 2) for c in crossings]
+        check(worst < 0.05, f"Auto pan, once a bar at 120: left and right are where they should be all the way "
+                            f"(worst {worst:.3f} of full level)")
+        check(len(times) == 4 and all(abs(t - e) < 0.08 for t, e in zip(times, [1, 3, 5, 7])),
+              f"  one sweep takes a bar: through the centre going right at {times} s (1, 3, 5, 7)")
+        l, r = rms_of(got[0][body]) / base, rms_of(got[1][body]) / base
+        check(abs(decibels(math.sqrt((l * l + r * r) / 2))) < 0.1, "  and the sound stays as loud as a whole")
+    r1 = engine.call("param", n=0, text="twice a bar", **track)
+    r2 = engine.call("param", n=1, text="100", **track)
+    check(r1.get("text") == "twice a bar" and r1.get("understood") and r2.get("text") == "100 percent",
+          f"its settings are changed in plain words: {r1.get('text')!r}, {r2.get('text')!r}")
+    state = engine.call("plugin_state", **track).get("state", "")
+    said = sounds.keep_state(song, ("effect", 0, uid), state)
+    check(said == "The settings of Auto pan are kept with the song." and "width" in state, f"  and kept with the song: {said!r}")
+    # In a saved song, at another tempo, given to a new engine track.
+    path = os.path.join(scratch, "Auto pan" + song_mod.EXTENSION)
+    song.name = "Auto pan"
+    song.save(path)
+    opened = Song.load(path)
+    opened.tempo = 90
+    plain = Song()
+    plain.tempo = 90
+    plain.paste(tone, 0, 0, times=4)
+    ref = render(plain, "autopan-90-without")
+    got = render(opened, "autopan-90")
+    if ref and got:
+        seconds = 16 * 60 / 90
+        base90 = rms_of(ref[0][int(0.3 * rate):int((seconds - 0.3) * rate)])
+        worst, crossings = sweep_error(got, base90, 90, 2, 1.0, seconds)
+        times = [round((c + 1) * 0.05, 2) for c in crossings]
+        expected = [round((1 + 2 * k) * 60 / 90, 2) for k in range(8)]
+        check(worst < 0.08, f"the saved song at 90, twice a bar, all the way: left and right follow the new tempo "
+                            f"(worst {worst:.3f})")
+        check(len(times) == 8 and all(abs(t - e) < 0.08 for t, e in zip(times, expected)),
+              f"  through the centre going right at {times} s ({expected})")
+        # A third of a second before each of those (half a beat) it is hard left.
+        quietest = max(rms_of(got[1][int((t - 1 / 3) * rate) - 200:int((t - 1 / 3) * rate) + 200]) for t in expected[1:])
+        check(quietest < 0.02 * base90, f"  all the way: hard left, the right side is all but silent ({quietest / base90:.4f})")
+    # Switched off, it is gone; and on the whole song it moves everything.
+    sounds.toggle_effect(opened, 0, opened.tracks[0]["effects"][0]["uid"])
+    got = render(opened, "autopan-off")
+    if ref and got:
+        check(abs(rms_of(got[0][body]) - rms_of(got[1][body])) < 0.002, "switched off, the sound stays in the centre")
+    whole = Song()
+    whole.tempo = 120
+    whole.paste(tone, 0, 0, times=4)
+    whole.paste(loops.BY_ID["drums-basic"], 0, 0, times=4, new_track=True)
+    sounds.add_effect(whole, None, {"kind": "builtin", "type": "autopan", "name": sounds.BUILTIN_NAMES["autopan"]})
+    got = render(whole, "autopan-song")
+    if got:
+        early = slice(int(0.3 * rate), int(0.7 * rate))     # going left
+        late = slice(int(1.3 * rate), int(1.7 * rate))      # going right
+        check(rms_of(got[0][early]) > 1.5 * rms_of(got[1][early]) and rms_of(got[1][late]) > 1.5 * rms_of(got[0][late]),
+              "Auto pan on the whole song moves every track: left in the first half of a bar, right in the second")
+    # (The song is left with an effect on the whole of it: the engine must
+    # still quit cleanly, which it did not before.)
 
 
 def make_demo(engine, loops, song_mod, drums, patches, folder):
