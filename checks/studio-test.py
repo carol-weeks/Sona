@@ -1512,6 +1512,12 @@ def scan_tests(studio, surge, loops, song_mod, drums, scratch):
     r = engine.call("scan", timeout=60)
     check(r.get("ok") and time.monotonic() - asked < 3 and "Crasher" in r.get("failed", []) and r.get("new") == [],
           f"looking again is quick: what failed is remembered and not tried again ({time.monotonic() - asked:.1f} s)")
+    asked = time.monotonic()
+    r = engine.call("scan", fresh=True, timeout=90)
+    names = [p["name"] for p in r.get("instruments", [])]
+    check(r.get("ok") and time.monotonic() - asked > 3 and "Sleeper (it did not answer)" in r.get("failed", [])
+          and "Surge XT" in names and engine.call("state").get("playing"),
+          f"asked to, it tries them again ({time.monotonic() - asked:.1f} s), keeps what it knew, and the song still plays")
     engine.call("stop")
     code = engine.close(timeout=30)
     errors.close()

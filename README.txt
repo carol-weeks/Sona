@@ -857,7 +857,8 @@ formats. It finds those installed with Sona Manager, and those you put in
 the folders .vst3 and .lv2 in your home folder. F5 in the Sounds window
 or the Effects window looks for new ones and says what it found. A
 plugin that crashes, or never answers, while it is being looked at is
-left out and named; the song plays on meanwhile. If a song uses a
+left out and named; the song plays on meanwhile. Shift+F5 also tries
+those again. If a song uses a
 plugin that is not on this computer, Sona Studio says which one when
 the song is opened, and plays the rest.
 
