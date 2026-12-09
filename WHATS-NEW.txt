@@ -24,8 +24,8 @@ December 9, 2026
 - Sona now keeps an eye on the accessibility bus, the hidden part every
   screen reader listens through. If it stops or can no longer be reached,
   the computer went quiet with nothing said. Now it is started again
-  within about ten seconds, and your screen reader is started again with
-  it. Programs that were already open may need to be opened again to be
+  within about ten seconds, your screen reader is started again with it,
+  and Sona says aloud that this happened. Programs that were already open may need to be opened again to be
   read.
 
 - Sona Studio: recorded loops and your own loops now sound as they were

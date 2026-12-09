@@ -25,7 +25,8 @@
 # guard" runs for the whole session (sona-session starts it) and every
 # five seconds asks the session bus where the accessibility bus is, and
 # that bus whether it answers. Two failures in a row: the bus is started
-# again, and so is the screen reader, if one was running. It leaves alone
+# again, and so is the screen reader, if one was running, and spd-say
+# (which needs no screen reader) says so aloud. It leaves alone
 # a screen reader that is starting or switching (they hold the same lock),
 # and only ever looks at the bus, never at whether a screen reader runs.
 
@@ -206,6 +207,8 @@ writeShellApplication {
     reader_again() {
       local which="$1"
       end "$which"
+      # Said while no screen reader runs, so it is heard on its own.
+      timeout 15 spd-say -w -- "The accessibility bus had stopped. It is started again, and so is $(name_of "$which")." >/dev/null 2>&1 9>&- || true
       begin_safely "$which" || true
     }
 
@@ -253,6 +256,7 @@ writeShellApplication {
         done
         if [ -z "$good" ]; then
           say_log "The accessibility bus did not come back."
+          timeout 15 spd-say -w -- "The accessibility bus has stopped, and could not be started again. Screen readers cannot read programs now. Logging out and in again should help." >/dev/null 2>&1 9>&- || true
         elif [ -n "$which" ]; then
           say_log "The accessibility bus is back ($good). $(name_of "$which") is started again."
           reader_again "$which"

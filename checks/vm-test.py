@@ -278,6 +278,15 @@ with subtest("Control+Alt+Shift+S switches to Orca at once, and back to Linda"):
     machine.sleep(5)
     loud = heard("switch-to-orca")
     assert loud > HEARD, f"The switch to Orca said nothing ({loud})."
+    # Orca, now running, reads: the Run window (Alt+F2) is opened and shut.
+    machine.sleep(3)
+    record("orca-reads")
+    machine.succeed(person("xdotool key alt+F2"))
+    machine.sleep(7)
+    machine.succeed(person("xdotool key Escape"))
+    machine.sleep(2)
+    loud = heard("orca-reads")
+    assert loud > HEARD, f"After the switch, Orca read nothing ({loud})."
     machine.sleep(3)
     record("switch-to-linda")
     machine.succeed(person("xdotool key ctrl+alt+shift+s"))
@@ -287,6 +296,18 @@ with subtest("Control+Alt+Shift+S switches to Orca at once, and back to Linda"):
     machine.sleep(8)
     loud = heard("switch-to-linda")
     assert loud > HEARD, f"The switch back to Linda said nothing ({loud})."
+    # And Linda, back again, reads the same window.
+    machine.sleep(3)
+    record("linda-reads")
+    machine.succeed(person("xdotool key alt+F2"))
+    machine.sleep(7)
+    machine.succeed(person("xdotool key Escape"))
+    machine.sleep(2)
+    loud = heard("linda-reads")
+    assert loud > HEARD, f"After switching back, Linda read nothing ({loud})."
+    # Kept with the result, so what was said can be turned into text.
+    for name in ("switch-to-orca", "orca-reads", "switch-to-linda", "linda-reads"):
+        machine.copy_from_machine(f"/tmp/{name}.wav")
 
 with subtest("The guard brings the accessibility bus back, and the screen reader with it"):
     machine.succeed("pgrep -u sona -f 'sona-reader guard'")
@@ -297,6 +318,8 @@ with subtest("The guard brings the accessibility bus back, and the screen reader
     sock = before.split("path=", 1)[1].split(",", 1)[0]
     # What went wrong once for real: the bus's socket file was deleted, so
     # nothing could reach the bus any more.
+    machine.sleep(2)
+    record("guard")
     machine.succeed(f"rm -f '{sock}'")
     # The guard writes to the journal when it has started the bus again
     # (which may come back at the same path), and the socket is there.
@@ -307,6 +330,10 @@ with subtest("The guard brings the accessibility bus back, and the screen reader
         f"a=$({ask}); p=${{a#*path=}}; p=${{p%%,*}}; [ -S \"$p\" ]"), timeout=60)
     machine.wait_until_succeeds(person("linda -k"), timeout=120)
     machine.sleep(10)
+    # The guard said aloud what happened (spd-say, no screen reader needed).
+    loud = heard("guard")
+    assert loud > HEARD, f"The guard brought the bus back and nothing was said ({loud})."
+    machine.copy_from_machine("/tmp/guard.wav")
     print(machine.succeed("journalctl -t sona-reader --no-pager | tail -n 20"))
     # Linda hears the programs again: a new window is read. (The calculator
     # from before is closed first, so that a new one really opens.)
