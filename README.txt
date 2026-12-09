@@ -42,7 +42,8 @@ What you get
   Manager's Speech category, under Screen reader. If Orca ever fails to
   start, Linda starts in its place. Sona also watches the accessibility
   bus, which every screen reader listens through: if it stops, it is
-  started again by itself, and so is your screen reader. On the
+  started again by itself, and so is your screen reader, and Sona says
+  so aloud. On the
   text consoles (Control+Alt+F2 to F6) a third screen reader, Fenrir,
   talks, so there is speech even if the desktop doesn't start.
 - Linda Remote, which Sona Assist uses when a Sona helper connects (see below).
@@ -144,7 +145,7 @@ These work anywhere on the desktop.
   stopped talking. It starts the one you chose, Linda or Orca.
 - Control+Alt+Shift+S: switch the screen reader, from Linda to Orca or
   from Orca to Linda. Sona says which one it switches to, and keeps it as
-  your choice.
+  your choice. To go back, press it again.
 - Control+Alt+S: go to the next sound output and say its name through it.
   Press it until you hear speech.
 - Control+Alt+H: get help from a person (Sona Manager's Get Support).
