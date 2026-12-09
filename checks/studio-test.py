@@ -138,8 +138,17 @@ def model_tests(loops, song_mod, scratch):
     check(i == 1 and "Electric bass, a new track, because Drum kit has another sound" in said,
           f"a bass loop on the drum track goes on a new track: {said!r}")
     i, said = song.paste(beat, 8 * 4, 0)
-    check(i == 2 and "Drum kit 2" in said and "already has a loop there" in said,
-          f"a second drum loop at the same bar: {said!r}")
+    check(i == 0 and said == "Pasted Basic beat on Drum kit, after Basic beat, bar 10."
+          and [it["start"] for it in song.tracks[0]["items"]] == [32, 36],
+          f"pasted where the track already has that loop: it carries the track on: {said!r}")
+    song.undo()
+    i, said = song.paste(beat, 8 * 4, 0, new_track=True)
+    check(i == 2 and said == "Pasted Basic beat on Drum kit 2, a new track, bar 9.",
+          f"pasted on a new track, from the track's menu: {said!r}")
+    i, said = song.paste(bass, 8 * 4 + 16, 0)
+    check(i == 1 and said == "Pasted Pop bass, root and fifth on Electric bass, because Drum kit has another sound, bars 13 to 16.",
+          f"another sound still goes on its own track: {said!r}")
+    song.undo()
     i, said = song.paste(beat, 0, 0, times=4)
     check(i == 0 and said == "Pasted Basic beat 4 times on Drum kit, bars 1 to 4.", f"paste 4 times: {said!r}")
     check([it["start"] for it in song.tracks[0]["items"]] == [0, 4, 8, 12, 32], "  four loops, one after another")
@@ -650,6 +659,30 @@ def library_build_tests(library, scratch, ffmpeg="ffmpeg"):
     index = library.build(zpath, apath, out, ffmpeg=ffmpeg)
     check(len(index["loops"]) == 4, "made again from where it was")
     return out, loops_
+
+
+def library_lock_test(library, scratch):
+    """Two Sona Studio windows never get the loop library at the same time."""
+    folder = os.path.join(scratch, "lock-test")
+    said = []
+
+    class Slow(library.Job):
+        def _run(self):
+            time.sleep(0.8)
+            return True
+    a = Slow(said.append, None, lambda ok: said.append(("first", ok)), folder=folder)
+    b = Slow(said.append, None, lambda ok: said.append(("second", ok)), folder=folder)
+    a.start()
+    time.sleep(0.2)
+    b.start()
+    b.thread.join()
+    a.thread.join()
+    c = Slow(said.append, None, lambda ok: said.append(("later", ok)), folder=folder)
+    c.start()
+    c.thread.join()
+    check(said == ["The loop library is already being got by another Sona Studio window. It goes on there.",
+                   ("second", False), ("first", True), ("later", True)],
+          f"only one window gets the loop library at a time, and the next may once it is done: {said}")
 
 
 def library_job_test(library, scratch, ffmpeg="ffmpeg"):
@@ -1593,16 +1626,17 @@ def octave_model_tests(loops, song_mod, scratch):
     check(i == 1 and song.tracks[1].get("octave") == -1
           and song.engine_tracks("/drums", "")[1]["clips"][0]["notes"][0]["pitch"] == 48,
           f"  a recording that has to go on a new track takes the octave with it: {said!r}")
-    # And on a track that was there already, with another octave, the
-    # notes are moved by the difference.
-    song.tracks[1]["items"].clear()
-    song.tracks[1].pop("octave")
-    i, said = parts.from_recording(song, 0, 0, played)
-    got = song.tracks[1]["items"][0]["loop"]["notes"][0]["pitch"]
-    check(i == 1 and got == 48 and song.engine_tracks("/drums", "")[1]["clips"][0]["notes"][0]["pitch"] == 48,
+    # And should it ever land on a track that was there already, with
+    # another octave, its notes are moved by the difference.
+    other = song.new_track("electric-piano")
+    part = parts.make("Part 9", "electric-piano", played, 4)
+    octave.landed(song.tracks[0], other, False, part)
+    other["items"].append({"start": 0.0, "loop": part})
+    got = part["notes"][0]["pitch"]
+    check(got == 48 and "octave" not in other and song.engine_tracks("/drums", "")[2]["clips"][0]["notes"][0]["pitch"] == 48,
           f"  on another track that is not moved, its notes are kept as they sounded ({got})")
     check(octave.keys_words(song.tracks[0]) == " This track is an octave lower, so the keys sound an octave lower than that."
-          and octave.keys_words(song.tracks[1]) == "", "the computer's keys say so when the track is moved")
+          and octave.keys_words(other) == "", "the computer's keys say so when the track is moved")
 
 
 def pitch_of(w, start, seconds=0.25):
@@ -3422,6 +3456,7 @@ def main():
         scratch = tempfile.mkdtemp(prefix="studio-model-")
         model_tests(loops, song, scratch)
         library_model_tests(library, song, scratch)
+        library_lock_test(library, scratch)
         return finish()
     if args[:1] == ["--library"]:
         return library_report(args[1:])
