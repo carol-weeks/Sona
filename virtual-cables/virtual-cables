@@ -2128,7 +2128,9 @@ def run_gui():
             field("_Port:", port)
             mount = Gtk.Entry(text=s["mount"], activates_default=True)
             field("_Mount point:", mount, "The part of the address after the port, "
-                  "starting with a slash, for example /live.")
+                  "starting with a slash, for example /live. For a DJ port, such as "
+                  "AzuraCast's 8005 (where a live DJ takes over from the "
+                  "automation), it is just a slash: /")
             user = Gtk.Entry(text=s["user"], activates_default=True)
             field("_User name:", user, "Usually source.")
             pw = Gtk.Entry(text=stream_password(cid), visibility=False,
@@ -2184,17 +2186,21 @@ def run_gui():
                         p = u.port or (443 if secure else p)
                     except ValueError:
                         pass
-                    if u.path and u.path != "/":
+                    if u.path:
+                        # "/" too: a DJ port, such as AzuraCast's 8005.
                         m = u.path
                     h = u.hostname or ""
                 h = h.rstrip("/")
-                if not m.startswith("/"):
-                    m = "/" + m
                 bad, widget = None, None
                 if not h or any(ch.isspace() for ch in h) or "/" in h:
                     bad, widget = "The server is missing, or is not a server name.", host
-                elif m == "/" or any(ch.isspace() for ch in m):
-                    bad, widget = "The mount point is missing, or has a space in it.", mount
+                elif not m:
+                    bad, widget = ("The mount point is missing. For a DJ port, such as "
+                                   "AzuraCast's 8005, type a slash: /"), mount
+                elif any(ch.isspace() for ch in m):
+                    bad, widget = "The mount point has a space in it.", mount
+                elif not m.startswith("/"):
+                    m = "/" + m
                 if bad:
                     self.error(bad)
                     widget.grab_focus()

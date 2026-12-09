@@ -20,8 +20,15 @@
 #                           with. Its public half is in ready-built.nix.
 #   SONA_CACHE_SSH_KEY      an SSH key that may only add files to the
 #                           store's folder on the server.
-#   SONA_CACHE_KNOWN_HOSTS  the server's own SSH fingerprint, so the upload
-#                           can't be sent to another machine by mistake.
+#   SONA_CACHE_KNOWN_HOSTS  the server's own SSH fingerprints (sonalinux.com),
+#                           so the upload can't be sent to another machine
+#                           by mistake.
+#
+# The store is on Sona's own server, sonalinux.com, where the upload key may
+# only add files to the store's folder (account sona-upload). Until
+# December 2026 it was on paralleledition.xyz, Kevin's server; that copy
+# is gone. A computer that still looks there builds the parts itself for
+# its next update, which then moves it to sonalinux.com.
 name: Ready-built parts
 
 permissions:
@@ -72,7 +79,7 @@ jobs:
           # The store is asked first here too, so only what changed is
           # built. (The same address and key as in ready-built.nix.)
           extra_nix_config: |
-            extra-substituters = http://paralleledition.xyz/sona-cache
+            extra-substituters = https://sonalinux.com/sona-cache
             extra-trusted-public-keys = sona-cache-1:WsRLh2UQXZ6KZ7vphtecs3kJhcG93ymTOcyFo9JTdq0=
             connect-timeout = 5
       - name: Build Sona's own parts
@@ -98,4 +105,4 @@ jobs:
           printf '%s\n' "$SONA_CACHE_SSH_KEY" > keys/upload
           printf '%s\n' "$SONA_CACHE_KNOWN_HOSTS" > ~/.ssh/known_hosts
           python3 ready-built.py --built "$built" --key keys/signing \
-            --ssh-key keys/upload --port 4141 --to chase@paralleledition.xyz:.
+            --ssh-key keys/upload --port 22 --to sona-upload@sonalinux.com:.

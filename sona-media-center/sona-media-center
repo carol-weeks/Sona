@@ -190,6 +190,11 @@ Crossfade (in the Media menu and the Show Queue menu):
   silently and comes up while the first goes down. It works for songs
   played one after another from the Music Library, Play a File and the
   Show Queue. Books, podcasts, films, CDs and the radio never overlap.
+  Apple Music plays one song at a time, so its songs can't overlap:
+  with Crossfade on, each one fades out over that time instead, a
+  second before its end, and the next starts at once, with no silent
+  gap between them (good when you broadcast through virtual cables).
+  The last song in the queue ends as it is.
   A very short song (a jingle) gets a shorter fade: at most a third of
   its length. With Crossfade on, Control+N and Control+B fade quickly
   (one second) into the next or previous song instead of cutting.
@@ -381,9 +386,17 @@ Apple Music:
   with your Apple ID in the window that opens, to hear whole songs;
   without it Apple plays 30 seconds of each. Show the Apple Music window
   brings that window forward. Play preview plays the 30 seconds straight
-  away, without Apple's player. Copy link, or Control+C in the list,
-  copies the Apple Music address; Control+Shift+C copies the song
-  playing. Nothing from Apple Music is downloaded or saved.
+  away, without Apple's player. Play next (Control+Shift+N) puts the
+  selected song, or every song on the selected album, right after the
+  song playing; Add to queue (Control+Shift+E) puts it after the last.
+  With nothing from Apple Music playing, they play straight away.
+  Autoplay, a switch on the page, is off at first: the music stops when
+  the last song in the queue ends. Turn it on to have Apple Music keep
+  playing similar songs after that. With
+  Crossfade on, each Apple Music song fades out and the next one starts
+  at once, with no silent gap (see Crossfade). Copy link, or Control+C
+  in the list, copies the Apple Music address; Control+Shift+C copies
+  the song playing. Nothing from Apple Music is downloaded or saved.
 
 TeamTalk Bot:
   A TeamTalk bot (made from StreamerBot) that plays YouTube, YouTube
@@ -6287,8 +6300,84 @@ APPLE_STATUS_JS = """(() => {
     position: m.currentPlaybackTime || 0, duration: m.currentPlaybackDuration || 0,
     volume: m.volume, id: i ? String(i.id || "") : "", name: i ? i.title || "" : "",
     artist: i ? i.artistName || "" : "", album: i ? i.albumName || "" : "",
-    index: m.nowPlayingItemIndex, count: m.queue ? m.queue.length : 0});
+    index: m.nowPlayingItemIndex, count: m.queue ? m.queue.length : 0,
+    mix: window.__sonaMix ? window.__sonaMix.fade : -1,
+    autoplay: "autoplayEnabled" in m ? !!m.autoplayEnabled : null});
 })()"""
+
+# Smooth endings for Apple Music, with Crossfade on. Apple's web player
+# plays one song at a time, so two songs can't overlap as Crossfade does
+# for files. Instead a watcher in Apple's page fades each song out over the
+# Crossfade time (at most a third of the song), ending APPLE_MIX_CUT
+# seconds before the song's end, where most songs are silent, and goes
+# straight on to the next song there: no silent gap is left between songs.
+# The volume comes back as soon as the next song is there, or when the song
+# is stopped, moved back, skipped or Crossfade is turned off; pausing in
+# the fade keeps it where it is. The last song in the queue ends as it is.
+# Fade 0 leaves the watcher idle.
+APPLE_MIX_CUT = 1.0
+APPLE_MIX_JS = """(fade => {
+  const w = window;
+  if (w.__sonaMix) { w.__sonaMix.fade = fade; return 'ok'; }
+  const s = w.__sonaMix = {fade, base: null, idx: -1, skipped: 0};
+  const PLAYING = 2, PAUSED = 3, CUT = %CUT%;
+  const restore = m => { if (s.base !== null) m.volume = s.base; s.base = null; s.skipped = 0; };
+  w.__sonaMixTick = () => {
+    const k = w.MusicKit, m = k && k.getInstance && k.getInstance();
+    if (!m) return;
+    const i = m.nowPlayingItemIndex, state = m.playbackState;
+    if (s.skipped) {
+      if (i !== s.idx || Date.now() - s.skipped > 5000) restore(m);
+      return;
+    }
+    const d = m.currentPlaybackDuration || 0, t = m.currentPlaybackTime || 0;
+    const count = m.queue ? m.queue.length : 0;
+    const f = Math.min(s.fade, d / 3), left = d - CUT - t;
+    const due = f > 0 && d > 0 && i + 1 < count && left <= f
+      && (state === PLAYING || state === PAUSED) && (s.base === null || i === s.idx);
+    if (!due) { restore(m); return; }
+    if (state !== PLAYING) return;
+    if (s.base === null) { s.base = m.volume; s.idx = i; }
+    m.volume = s.base * Math.max(0, Math.min(1, left / f));
+    if (left <= 0) { s.skipped = Date.now(); m.skipToNextItem(); }
+  };
+  setInterval(w.__sonaMixTick, 100);
+  return 'ok';
+})""".replace("%CUT%", str(APPLE_MIX_CUT))
+
+# The Apple player's volume, changed by step (a fraction). During a smooth
+# ending the fade owns the volume, so the change goes to the volume the
+# next song gets.
+APPLE_VOLUME_JS = """((m, step) => {
+  const s = window.__sonaMix, fading = s && s.base !== null;
+  const v = Math.min(1, Math.max(0, (fading ? s.base : m.volume) + step));
+  if (fading) s.base = v; else m.volume = v;
+  return 'ok';
+})(MusicKit.getInstance(), %STEP%)"""
+
+
+def apple_mix_js(fade):
+    """Smooth endings on (fade seconds) or off (0)."""
+    return f"{APPLE_MIX_JS}({max(0.0, float(fade))})"
+
+
+def apple_autoplay_js(on):
+    """Apple's Autoplay on or off: when the songs asked for are over, it
+    goes on with similar songs of Apple's choosing."""
+    return ("(m => { m.autoplayEnabled = " + ("true" if on else "false")
+            + "; return 'ok'; })(MusicKit.getInstance())")
+
+
+def apple_queue_js(ids, where):
+    """Add songs (Apple Music catalogue numbers) to the songs playing:
+    where "next" puts them right after the song playing, "later" at the
+    end."""
+    ids = [str(i) for i in ids if str(i).isdigit()]
+    if not ids:
+        raise ValueError("no songs")
+    how = "playNext" if where == "next" else "playLater"
+    return ("(async () => { const m = MusicKit.getInstance();"
+            f" await m.{how}({{songs: {json.dumps(ids)}}}); return 'ok'; }})()")
 
 
 def apple_prefs_text():
@@ -6331,9 +6420,11 @@ class AppleWeb:
     position and duration are in seconds, and paused is kept, as the
     window's other players keep them."""
 
-    def __init__(self, glib, on_event, program=None):
+    def __init__(self, glib, on_event, program=None, mix=0, autoplay=False):
         self.glib = glib
         self.on_event = on_event
+        self.mix = float(mix)     # smooth endings, in seconds; 0 is off
+        self.autoplay = bool(autoplay)  # Apple's similar songs after the last
         self.stopping = False
         self.gone = False
         self.ready = False
@@ -6466,13 +6557,15 @@ class AppleWeb:
                 elif job[0] == "activate":
                     self.call("browsingContext.activate", {"context": self.context})
                 else:
-                    expr, problem = job
+                    expr, problem, stops = job
                     try:
                         self.run_js(expr)
                     except AppleWebError as e:
-                        if problem:
+                        if problem and stops:
                             self.active = False
                             self.post("failed", f"{problem} ({e})")
+                        elif problem:
+                            self.post("message", f"{problem} ({e})")
             except Exception:  # noqa: BLE001  (Firefox closing; exited() says so)
                 if self.gone:
                     break
@@ -6486,6 +6579,18 @@ class AppleWeb:
     def status_seen(self, st):
         if not st.get("ready"):
             return
+        try:
+            mix = float(st.get("mix", -1))
+        except (TypeError, ValueError):
+            mix = -1.0
+        if mix != self.mix:
+            # Put in or brought up to date; Apple's page loading again
+            # takes the watcher away, and this puts it back.
+            self.send(apple_mix_js(self.mix))
+        # Apple's Autoplay as the switch on the Apple Music page says, even
+        # if it was changed in Apple's own window.
+        if st.get("autoplay") is not None and bool(st["autoplay"]) != self.autoplay:
+            self.send(apple_autoplay_js(self.autoplay))
         auth = bool(st.get("auth"))
         if auth != self.signed_in:
             self.signed_in = auth
@@ -6512,8 +6617,10 @@ class AppleWeb:
             self.active = False
             self.post("finished", None)
 
-    def send(self, expr, problem=None):
-        self.jobs.put((expr, problem))
+    def send(self, expr, problem=None, stops=True):
+        """Run expr in Apple's page. problem: what is said if it fails;
+        stops: and the songs asked for count as not playing."""
+        self.jobs.put((expr, problem, stops))
 
     # --- what the window asks for ---
     def play(self, ids, index=0):
@@ -6552,8 +6659,24 @@ class AppleWeb:
         self.on_event(self, "message", "Apple Music can't play faster or slower.")
 
     def volume(self, step):
-        self.send("(m => { m.volume = Math.min(1, Math.max(0, m.volume + "
-                  f"{float(step) / 100})); return 'ok'; }})(MusicKit.getInstance())")
+        self.send(APPLE_VOLUME_JS.replace("%STEP%", str(float(step) / 100)))
+
+    def set_mix(self, secs):
+        """Smooth endings (Crossfade) on for secs seconds, or off with 0."""
+        self.mix = float(secs)
+        if self.ready:
+            self.send(apple_mix_js(self.mix))
+
+    def set_autoplay(self, on):
+        self.autoplay = bool(on)
+        if self.ready:
+            self.send(apple_autoplay_js(self.autoplay))
+
+    def add(self, ids, where):
+        """Add songs to the ones playing: where "next" plays them right
+        after the song playing, "later" after the last. The window plays
+        them instead when nothing from Apple Music is playing."""
+        self.send(apple_queue_js(ids, where), "Apple Music wouldn't add that.", stops=False)
 
     def sign_in(self):
         self.send("MusicKit.getInstance().authorize().then(() => 'ok')")
@@ -12102,9 +12225,12 @@ def run_gui():
             if button is not None:
                 button.set_label(f"Crossfade: {self.crossfade_words(secs)}")
                 button.get_accessible().set_name(button.get_label())
+            if self.apple is not None and not self.apple.gone:
+                self.apple.set_mix(secs)
             if secs:
                 self.say(f"Crossfade {secs} seconds: each song fades into the next, in the "
-                         "Music Library, Play a File and the Show Queue.")
+                         "Music Library, Play a File and the Show Queue. Apple Music songs "
+                         "fade out and the next starts at once, with no silent gap.")
             else:
                 self.say("Crossfade off: each song plays to its end before the next.")
 
@@ -12559,6 +12685,9 @@ def run_gui():
             self.show_add([show_entry(s_["path"], s_) for s_ in songs], after)
 
         def show_next(self):
+            if self.tabs.get_visible_child_name() == "applemusic":
+                self.apple_add("next")
+                return
             i, cur = self.show_selected(), self.show_now_index()
             if i is None:
                 self.say("Select a song in the show queue first.")
@@ -13406,8 +13535,12 @@ def run_gui():
                       "keys in the Now Playing menu work as usual. Sign in to Apple Music "
                       "once to hear whole songs; without it, Apple plays 30 seconds of "
                       "each. Play preview plays the 30 seconds straight away, without "
-                      "Apple's player. Copy link, or Control+C in the list, puts the Apple "
-                      "Music address on the clipboard, to paste anywhere.")
+                      "Apple's player. Play next, or Control+Shift+N, puts the selected "
+                      "song or album right after the song playing; Add to queue, or "
+                      "Control+Shift+E, puts it after the last. With Autoplay off, the "
+                      "music stops when the queue ends. Copy link, or Control+C in "
+                      "the list, puts the Apple Music address on the clipboard, to paste "
+                      "anywhere.")
             self.am_find = self.search_box(page, "Search Apple Music:", "Search Apple Music",
                                            self.apple_search)
             box = Gtk.Box(spacing=6)
@@ -13432,6 +13565,8 @@ def run_gui():
             self.apple = None           # AppleWeb while its window is open
             self.apple_signing = False  # sign in once Apple's player is ready
             btns = self.buttons(page, [("Play or open", self.apple_enter),
+                                       ("Play next", lambda: self.apple_add("next")),
+                                       ("Add to queue", lambda: self.apple_add("later")),
                                        ("Play preview", self.apple_preview),
                                        ("Copy link", self.apple_copy),
                                        ("Open in your web browser", self.apple_open),
@@ -13439,6 +13574,14 @@ def run_gui():
             btns += self.buttons(page, [("Sign in to Apple Music", self.apple_sign_in),
                                         ("Show the Apple Music window", self.apple_show),
                                         ("Sign out of Apple Music", self.apple_sign_out)])
+            # Off: the music stops after the last song asked for. On:
+            # Apple goes on with similar songs (its Autoplay).
+            self.am_autoplay = Gtk.CheckButton.new_with_label(
+                "Autoplay: when the queue ends, keep playing similar songs")
+            self.am_autoplay.set_active(bool(self.prefs.get("apple_autoplay", False)))
+            self.am_autoplay.connect("toggled", self.apple_autoplay_toggled)
+            page.pack_start(self.am_autoplay, False, False, 0)
+            btns.append(self.am_autoplay)
             self.add_tab(page, "Apple Music", [self.am_find, self.am_kind, self.am_list] + btns,
                          "applemusic")
             page.search_widget = self.am_find
@@ -13452,10 +13595,77 @@ def run_gui():
         def on_apple_key(self, event):
             key = Gdk.keyval_name(event.keyval)
             control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
-            if control and not event.state & Gdk.ModifierType.MOD1_MASK and key in ("c", "C"):
+            alt = bool(event.state & Gdk.ModifierType.MOD1_MASK)
+            shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
+            if control and not alt and not shift and key in ("c", "C"):
                 self.apple_copy()
                 return True
+            if control and shift and not alt and key in ("e", "E"):
+                self.apple_add("later")
+                return True
             return self.on_free_key("applemusic", event)
+
+        def apple_autoplay_toggled(self, button):
+            on = button.get_active()
+            self.prefs["apple_autoplay"] = on
+            save_json(PREFS, self.prefs)
+            if self.apple is not None and not self.apple.gone:
+                self.apple.set_autoplay(on)
+            self.say("Autoplay on: when the queue ends, Apple Music keeps playing similar "
+                     "songs." if on else "Autoplay off: the music stops after the last song "
+                     "in the queue.")
+
+        def apple_add(self, where):
+            """Play next (where "next") or Add to queue ("later"): the
+            selected song, or an album's songs, after the song playing or
+            after the last. With nothing from Apple Music playing, they
+            play now."""
+            item = self.selected_on(self.am_list)
+            if item is None or item.get("kind") not in ("song", "album") or not item.get("id"):
+                self.say("Select a song or an album first.")
+                return
+            if item["kind"] == "song":
+                self.apple_add_songs([item], item["title"], where)
+                return
+            self.say(f"Getting the songs on {item['title']}.")
+
+            def fetch():
+                try:
+                    songs = apple_album(item["id"])
+                except Exception as e:  # noqa: BLE001  (said, not lost)
+                    words = f"Apple Music couldn't be reached: {plain_error(e)}"
+                    GLib.idle_add(lambda: self.say(words) and False)
+                    return
+                GLib.idle_add(lambda: self.apple_add_songs(
+                    [s for s in songs if s.get("id")], item["title"], where) and False)
+            threading.Thread(target=fetch, daemon=True).start()
+
+        def apple_add_songs(self, songs, title, where):
+            if not songs:
+                self.say(f"Apple Music lists no songs on {title}.")
+                return
+            lib = self.apple
+            playing = (lib is not None and lib is self.player and not lib.gone
+                       and lib.active)
+            if not playing:
+                lib = self.apple_start()
+                if lib is None:
+                    return
+                self.stop(quiet=True)
+                self.player = lib
+                first = songs[0]
+                self.playing = {"service": "applemusic", "name": first["name"],
+                                "about": "Apple Music", "link": first.get("link", "")}
+                self.status.set_text(f"Apple Music: {first['name']}")
+                self.say(f"Nothing from Apple Music was playing, so {title} plays now."
+                         + ("" if lib.ready else " Apple Music opens first; it starts in a "
+                            "few seconds."))
+                lib.play([s["id"] for s in songs], 0)
+                return
+            lib.add([s["id"] for s in songs], where)
+            many = f" ({free_count(len(songs), 'song')})" if len(songs) > 1 else ""
+            self.say(f"{title}{many} plays next." if where == "next"
+                     else f"{title}{many} added to the end of the queue.")
 
         def apple_search(self):
             words = self.am_find.get_text().strip()
@@ -13542,7 +13752,8 @@ def run_gui():
             if self.apple is not None and not self.apple.gone:
                 return self.apple
             try:
-                self.apple = AppleWeb(GLib, self.on_apple)
+                self.apple = AppleWeb(GLib, self.on_apple, mix=self.crossfade_setting(),
+                                      autoplay=self.prefs.get("apple_autoplay", False))
             except (AppleWebError, OSError) as e:
                 self.apple = None
                 self.say(str(e) if isinstance(e, AppleWebError)

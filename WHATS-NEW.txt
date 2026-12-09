@@ -10,6 +10,84 @@ says.
 December 8, 2026
 ----------------
 
+- The Antigravity Window has the Permissions list too (Control+Shift+U,
+  or the Permissions button), like the Claude Code Window's. Its rules
+  are kept in Antigravity's own settings
+  (~/.gemini/antigravity-cli/settings.json), so they count in the
+  terminal too, and its folders are the window's Workspace folders.
+
+- The Codex Window has the Permissions list too (Control+Shift+U, or
+  the Permissions button), like the Claude Code Window's. Its rules for
+  commands are kept where Codex keeps them (~/.codex/rules), so they
+  count in the terminal too. The folders added there are ones Codex may
+  change besides the folder, in the Ask before commands and Auto
+  permission modes.
+
+- The Claude Code Window has a Permissions list: Control+Shift+U, or the
+  Permissions button. It shows the folders Claude may work in besides
+  the folder, and the rules for what it may do without asking, must
+  always ask about, or may never do. Enter on a folder or a rule
+  removes it, after asking. At the end of the list you can add a
+  folder, a command Claude may run without asking, a command it may
+  never run, a file or folder it may change without asking, or a rule
+  you type yourself. They are kept in Claude Code's own settings
+  (~/.claude/settings.json), so they count in the terminal too. A
+  change counts at once, or when Claude has finished what it is doing;
+  the conversation carries on.
+
+- Virtual Cables' Stream Settings take a mount point of just a slash
+  (/). That is what a DJ port needs, such as AzuraCast's 8005, where a
+  live DJ takes over from the automation. Before, it said the mount
+  point was missing. A pasted address that ends in a slash keeps it too.
+
+- Apple Music in Sona Media Center has an Autoplay switch on its page.
+  It is off at first: the music stops when the last song in the queue
+  ends. Turn it on to have Apple Music keep playing similar songs after
+  that, as it does in Apple's own apps.
+
+- Apple Music in Sona Media Center has Play next and Add to queue.
+  Select a song or an album and press Play next (Control+Shift+N) to
+  hear it right after the song playing, or Add to queue
+  (Control+Shift+E) to hear it after the last one. With nothing from
+  Apple Music playing, it plays straight away.
+
+- With Crossfade on (in the Media menu), Apple Music songs no longer
+  leave a silent gap between them, which helps when you broadcast
+  through virtual cables. Apple's web player can only play one song at
+  a time, so the songs can't overlap as files do: each one fades out
+  over the Crossfade time and the next starts at once, a second before
+  the end. This is not Apple's own AutoMix, which only Apple's apps
+  have. With Crossfade off, nothing changes.
+
+- Sona Manager's Sound page now says the new level when you change it:
+  Speaker louder, Speaker quieter, Microphone louder and Microphone
+  quieter say, for example, "Speaker volume 45%", and Mute or unmute
+  says "Speaker muted" when it mutes. The Plus, Minus and M keys in the
+  lists say it too. Nothing to do.
+
+- New game, Open World, and updated Road Ready, both under Games in the
+  Sona Main Menu. Open World (version 2.2.0, by Josh, starting from
+  Open Road Trucker) adds apartment leases, career jobs, a Municipal Bank
+  Account, in-game phones with calls and texts, two houses you can
+  furnish, friends and marriage, street vehicle break-ins and hotwiring,
+  police chases, jail, the courthouse, and 58 spatial stereo sounds; any
+  existing Open Road Trucker save is copied in automatically on first run.
+  Open Road Trucker stays in Games as before. Road Ready (version 1.1.0)
+  adds the Corvette Stingray, Ford Mustang GT and Chevy Impala, stop light
+  audio cues, apartment rent, jobs, bank account, in-game phones, and
+  spatial stereo sounds. Both are ordinary desktop programs you can open
+  or leave alone; nothing starts by itself.
+
+- Sona has its own server now, sonalinux.com. Getting help (Sona Assist
+  and Linda Remote), the ready-built parts that make updates quicker,
+  and the install disc all come from there. Until now they came from
+  paralleledition.xyz, a server Kevin lent to Sona; thank you, Kevin.
+  Nothing to do: the next time you ask for help, Sona sets Linda up for
+  the new server by itself, and Linda doesn't ask about its certificate.
+  A computer that has not updated yet keeps using the old server, which
+  stays on. Helpers: Sona computers meet you on sonalinux.com, port
+  6837, from now on.
+
 - Installing Sona from the install disc: when the computer isn't online
   yet, "Install Sona" now first opens a window to join a Wi-Fi network,
   "Connect to the internet to install Sona". Choose your network, type

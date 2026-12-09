@@ -64,8 +64,8 @@ What you get
   (help from a person, see below).
 - More programs: Brave (web browser), Evolution (email, contacts and
   calendar), Thunderbird (email), Spotify, TeamTalk 5, RS Games
-  (accessible online games, under Games in the menu), two audio games by
-  Josh (Open Road Trucker and Road Ready, also under Games), three
+  (accessible online games, under Games in the menu), three audio games by
+  Josh (Open World, Open Road Trucker and Road Ready, also under Games), three
   programs by Carol (LifePulse Atlas, a life simulation game, and
   Purple Desserts, three games for all ages, both under Games; Story Shelf,
   to write, read aloud and publish stories, poems and novels, under
@@ -1458,3 +1458,17 @@ own, how Sona Manager's choices become NixOS settings, how the Main Menu
 finds programs, and how updates stay current. It is in HOW-SONA-WORKS.txt
 (on a Sona computer: /run/current-system/sw/share/doc/sona/how-sona-works.txt)
 and on the website: https://sona-linux.sourceforge.io/how-sona-works.html
+
+Licence
+-------
+
+Sona is free software under the GNU General Public License, version 3 or
+(at your option) any later version. The full text is in the file LICENSE.
+You may use, study, share and change Sona under its terms.
+
+A few parts carry their own licence file and keep it:
+- teamtalk-bot: MIT licence (it began as Gumerov Amir Eduardovich's
+  TTMediaBot). MIT allows it to be shared as part of Sona.
+- Programs and data Sona brings in from elsewhere (NixOS, Linda, voices,
+  sound packs taken from other projects, the loop library and so on) keep
+  their own licences.
