@@ -883,7 +883,10 @@ the Menu key), or turn Play notes off with N first.
 
 Plugins: Sona Studio uses instruments and effects in the VST3 and LV2
 formats. It finds those installed with Sona Manager, and those you put in
-the folders .vst3 and .lv2 in your home folder. F5 in the Sounds window
+the folders .vst3 and .lv2 in your home folder. The first time you open
+the Sounds window or the Effects window, Sona Studio looks for plugins
+by itself, and says "Looking for plugins." if that takes more than a
+moment. F5 in the Sounds window
 or the Effects window looks for new ones and says what it found. A
 plugin that crashes, or never answers, while it is being looked at is
 left out and named; the song plays on meanwhile. Shift+F5 also tries

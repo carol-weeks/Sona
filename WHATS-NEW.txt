@@ -44,6 +44,13 @@ December 9, 2026
     not. Nothing changes if you do not install it.
   - A plugin that never answers while Sona Studio looks at it no longer
     leaves a hidden program running for ever each time.
+  - In a new account, the Sounds window and the Effects window offer
+    what comes with Sona Studio from the first time: the real
+    instruments, the five kits of real drums, the reverbs. Before, a
+    new song with only a drum track was told that Sona Studio's drum
+    kit was the only one, until F5 was pressed. Sona Studio now looks
+    for plugins by itself when nothing has looked yet, and says
+    "Looking for plugins." if that takes more than a moment.
 
 - Sona Studio: MIDI files, knobs and buttons of a MIDI controller, and
   an octave higher or lower for a track.
