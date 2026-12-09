@@ -911,7 +911,30 @@ and delete):
   Sona Studio's own, and five kits of real recorded drums (Black Pearl,
   Red Zeppelin, Blonde Bop, Blonde Bop HotRod, and Buskman's Holiday
   percussion). A track of recorded loops has its own sound and none to
-  choose.
+  choose. A plugin's own sounds (programs and presets, and VST3 preset
+  files in .vst3/presets in your home folder or /usr/share/vst3/presets)
+  are listed under its name.
+- Sampled instruments: real recorded instruments, free for any music.
+  They are downloaded once, when you ask: in Sounds (O), the kind "Get
+  sampled instruments" has a line for each collection, with what is in
+  it and how big it is; Enter asks, then gets it, and says the progress
+  every 5 percent while you go on working (Enter again stops it; what
+  came is kept, and it goes on after Sona Studio was closed). The
+  collections: Pianos (about 850 MB: the Salamander concert grand, an
+  upright, an old honky-tonk piano, two electric pianos); Guitars,
+  basses, organs and drums (about 590 MB: classical and electric guitars,
+  ukulele, two basses, four organs, accordion, tenor saxophone, clarinet,
+  and MuldjordKit, a real drum kit); Percussion, world instruments and
+  synthesizers (about 210 MB); and Orchestra (about 2.2 GB, the
+  Versilian Community Sample Library: strings, brass, woodwinds, harp,
+  orchestral percussion, pipe organ). Their instruments are then in
+  Sounds as "Sampled instruments: Pianos" and so on; drum kits are
+  offered on drum tracks. The Salamander piano and MuldjordKit ask for
+  credit when you share a song (CC BY): Sona Studio writes the credits
+  file when you export. A song whose sampled instrument is not on this
+  computer says so when it is opened; that track plays its own sound
+  meanwhile. They are kept in .local/share/sona-studio/samples in your
+  home folder.
 - P: the settings of the track's sound, every one of them as a line,
   for example "A Filters: A Filter 1 Cutoff: 454.53 Hz". Surge XT has
   several hundred, so there is a Search field above the list. Left and
@@ -957,7 +980,12 @@ plugin that crashes, or never answers, while it is being looked at is
 left out and named; the song plays on meanwhile. Shift+F5 also tries
 those again. If a song uses a
 plugin that is not on this computer, Sona Studio says which one when
-the song is opened, and plays the rest.
+the song is opened, and plays the rest. Plugins you buy that are made for
+Linux, such as Pianoteq or the u-he synthesizers, work the same way: put
+them in .vst3 or .lv2 in your home folder and press F5. Kontakt does not
+work (it is made for Windows and Mac, and is used through its own
+window), but many Kontakt libraries also come as SFZ files, which sfizz
+plays: the sampled instruments above are SFZ too.
 
 Windows plugins: instruments and effects made for Windows, in the VST3
 format, can be used too. They run in Wine, through a program called

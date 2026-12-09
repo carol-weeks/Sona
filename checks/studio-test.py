@@ -83,15 +83,18 @@ Nothing is played out loud.
 """
 
 import http.server
+import io
 import json
 import math
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import wave
 import zipfile
 
@@ -222,6 +225,7 @@ def model_tests(loops, song_mod, scratch):
           "places are said as bars and beats")
     volume_model_tests(loops, song_mod, scratch)
     sounds_model_tests(loops, song_mod, scratch)
+    samples_model_tests(loops, song_mod, scratch)
     midi_model_tests(loops, song_mod, scratch)
     guard_model_tests(loops, song_mod, scratch)
     windows_model_tests(loops, song_mod, scratch)
@@ -417,7 +421,7 @@ class RangeServer:
                     outer.fail_next -= 1
                     self.send_error(500)
                     return
-                path = os.path.join(outer.folder, self.path.split("?")[0].lstrip("/"))
+                path = os.path.join(outer.folder, urllib.parse.unquote(self.path.split("?")[0].lstrip("/")))
                 if not os.path.isfile(path):
                     self.send_error(404)
                     return
@@ -751,6 +755,320 @@ def library_job_test(library, scratch, ffmpeg="ffmpeg"):
           and not library.Job.unfinished(folder), "  the download is removed, the library is there")
 
 
+# ----- sampled instruments (sonastudio/samples.py) -----
+
+def make_sample_packs(folder, sevenzip=None):
+    """Made-up collections of sampled instruments, served from folder:
+    a tar.gz with a 220 Hz instrument and one left out, a drum kit on the
+    wrong keys, a pack of single files checked the git way, and (with 7zz)
+    a 7z. Returns the collections, with "URL/" still to be filled in."""
+    import hashlib
+    import tarfile as tf
+    os.makedirs(folder, exist_ok=True)
+
+    def sha256(path):
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+
+    def tar(name, files):
+        path = os.path.join(folder, name)
+        with tf.open(path, "w:gz") as t:
+            for arc, data in files.items():
+                info = tf.TarInfo(arc)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        return path
+
+    wav = os.path.join(folder, "tone.wav")
+    tone_wav(wav, 1.0, freq=220.0)
+    tone = open(wav, "rb").read()
+    tone_wav(wav, 0.2, freq=880.0)
+    blip = open(wav, "rb").read()
+    a = tar("strings.tar.gz", {"Strings 2020/Warm strings 2020.sfz": b"<region> sample=samples\\a.wav pitch_keycenter=57\n",
+                               "Strings 2020/Unused 2020.sfz": b"<region> sample=samples/a.wav\n",
+                               "Strings 2020/samples/a.wav": tone})
+    kit = tar("kit.tar.gz", {"Kit/Kit.sfz": b"<region> sample=k.wav key=48\n<region> sample=k.wav lokey=50 hikey=50\n",
+                             "Kit/k.wav": blip})
+    files = os.path.join(folder, "repo")
+    os.makedirs(os.path.join(files, "Keys", "Bell"), exist_ok=True)
+    open(os.path.join(files, "Bell.sfz"), "w").write("<control>\ndefault_path=Keys\\Bell\\\n<region> sample=b 1.wav\n")
+    with open(os.path.join(files, "Keys", "Bell", "b 1.wav"), "wb") as f:
+        f.write(tone + os.urandom(3_000_000))       # big enough to stop part way
+    manifest = os.path.join(folder, "manifest.txt")
+    with open(manifest, "w") as m:
+        for rel in ("Bell.sfz", "Keys/Bell/b 1.wav"):
+            data = open(os.path.join(files, rel), "rb").read()
+            m.write(f"{len(data)} {hashlib.sha1(b'blob %d' % len(data) + bytes([0]) + data).hexdigest()} {rel}\n")
+    sizes = sum(os.path.getsize(os.path.join(files, r)) for r in ("Bell.sfz", "Keys/Bell/b 1.wav"))
+    one = {"id": "one", "name": "Test strings and drums", "about": "made-up strings and a made-up kit", "packs": [
+        {"id": "str", "name": "Made-up strings", "family": "Strings", "url": "URL/strings.tar.gz", "ext": ".tar.gz",
+         "size": os.path.getsize(a), "sha256": sha256(a), "bytes": 300_000, "license": "CC BY 4.0",
+         "by": "Someone Kind", "page": "https://example.org/strings",
+         "files": {"Warm strings 2020": "Warm strings", "Unused 2020": None}},
+        {"id": "kit", "name": "Made-up kit", "family": "Drums and percussion", "url": "URL/kit.tar.gz",
+         "ext": ".tar.gz", "size": os.path.getsize(kit), "sha256": sha256(kit), "license": "CC0",
+         "by": "the test", "page": "https://example.org/kit", "files": {"Kit": "Test kit"}, "drums": True,
+         "gm": {"48": 36, "50": 38}}]}
+    two = {"id": "two", "name": "Test bells", "about": "a made-up bell", "packs": [
+        {"id": "bell", "name": "Made-up bell", "family": "Tuned percussion", "url": "URL/repo",
+         "manifest": manifest, "size": sizes, "bytes": sizes, "license": "CC0", "by": "the test",
+         "page": "https://example.org/bell", "files": {"Bell": ["Bell", "Tuned percussion"]}}]}
+    out = [one, two]
+    if sevenzip:
+        src = os.path.join(folder, "seven")
+        os.makedirs(os.path.join(src, "Flute"), exist_ok=True)
+        open(os.path.join(src, "Flute", "Flute.sfz"), "w").write("<region> sample=f.wav\n")
+        open(os.path.join(src, "Flute", "f.wav"), "wb").write(tone)
+        z = os.path.join(folder, "flute.7z")
+        subprocess.run([sevenzip, "a", "-bd", z, "Flute"], cwd=src, check=True, stdout=subprocess.DEVNULL)
+        out.append({"id": "three", "name": "Test flute", "about": "a made-up flute", "packs": [
+            {"id": "flute", "name": "Made-up flute", "family": "Woodwinds", "url": "URL/flute.7z", "ext": ".7z",
+             "size": os.path.getsize(z), "sha256": sha256(z), "license": "CC0", "by": "the test",
+             "page": "https://example.org/flute", "files": {"Flute": "Flute"}}]})
+    return out
+
+
+def samples_model_tests(loops, song_mod, scratch):
+    """Getting sampled instruments, the lists, the song file and credits;
+    no engine. The real catalogue is checked for what it promises."""
+    import hashlib
+    import re as re_
+    from sonastudio import samples, sounds
+    Song = song_mod.Song
+
+    # The real catalogue: only licences that allow music to be shared or
+    # sold, every download pinned, every instrument named.
+    ids = set()
+    for c in samples.COLLECTIONS:
+        for p in c["packs"]:
+            ok = (p["license"] in samples.LICENSE_URLS and p["id"] not in ids and p["url"].startswith("https://")
+                  and p["size"] > 0 and p.get("bytes", 0) > 0 and p["files"] and p["family"] in samples.FAMILIES
+                  and (p.get("manifest") or (re_.fullmatch(r"[0-9a-f]{64}", p["sha256"])
+                                             and p["ext"] in (".7z", ".tar.gz", ".tar.xz", ".tar.bz2")
+                                             and p["url"].endswith(p["ext"].replace(".tar", "", 0)))))
+            ids.add(p["id"])
+            if not ok:
+                check(False, f"the pack {p['id']} has all it needs")
+    big = {c["id"]: samples.size_words(samples.download_bytes(c)) for c in samples.COLLECTIONS}
+    check(len(ids) > 50 and len(samples.COLLECTIONS) == 4,
+          f"the collections of sampled instruments: {len(ids)} packs, every one pinned and with a licence that "
+          f"allows any music: {big}")
+    vsco = samples.COLLECTIONS[3]["packs"][0]
+    files = samples.Job._manifest(vsco)
+    stems = {os.path.splitext(r)[0] for r, _s, _h in files if r.endswith(".sfz")}
+    check(len(files) == 2109 and sum(f[1] for f in files) == vsco["size"] and set(vsco["files"]) <= stems
+          and all(re_.fullmatch(r"[0-9a-f]{40}", h) for _r, _s, h in files),
+          f"  the orchestra: {len(files)} files, each with git's check, {len(vsco['files'])} instruments named")
+    fams = {v[1] for v in samples.VSCO_FILES.values()}
+    check(fams <= set(samples.FAMILIES), f"  each in a family the Sounds window has: {sorted(fams)}")
+
+    # A made-up collection, from a local web server.
+    sevenzip = shutil.which("7zz")
+    data = os.path.join(scratch, "sample-packs")
+    colls = make_sample_packs(data, sevenzip)
+    server = RangeServer(data)
+    for c in colls:
+        for p in c["packs"]:
+            p["url"] = p["url"].replace("URL/", server.url)
+    source = os.path.join(scratch, "samples-source.json")
+    with open(source, "w") as f:
+        json.dump(colls, f)
+    folder = os.path.join(scratch, "samples")
+    saved = {k: os.environ.get(k) for k in ("SONA_STUDIO_SAMPLES", "SONA_STUDIO_SAMPLES_SOURCE")}
+    os.environ["SONA_STUDIO_SAMPLES"] = folder
+    os.environ["SONA_STUDIO_SAMPLES_SOURCE"] = source
+    try:
+        check(samples.installed() == [] and samples.Job.unfinished() is None, "at first there are none")
+        lines = sounds.get_lines([])
+        check([ln["collection"] for ln in lines] == [c["id"] for c in colls]
+              and lines[0]["label"].startswith("Test strings and drums: made-up strings and a made-up kit. A ")
+              and "Enter to get it." in lines[0]["label"],
+              f"Get sampled instruments: one line for each collection, with its size: {lines[0]['label']!r}")
+        k = sounds.kinds("electric-piano", [], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"))
+        check(k[-1]["label"] == sounds.GET_SAMPLES and k[-1].get("action") == "samples"
+              and len(k[-1]["sounds"]) == len(colls), "  it is the last kind of sound")
+        k = sounds.kinds("electric-piano", [], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"),
+                         getting="two")
+        check(k[-1]["sounds"][1]["label"] == "Test bells: being got now. Enter to stop.",
+              "  the one being got says so")
+
+        # Closed while the many-file pack downloads: it goes on next time.
+        said, done = [], []
+        server.slow = 0.05
+        job = samples.Job("two", said.append, None, done.append)
+        job.start()
+        time.sleep(0.8)
+        job.stop(closing=True)
+        job.thread.join(10)
+        part = os.path.join(folder, "two", "bell.part", "Keys", "Bell", "b 1.wav.part")
+        check(samples.Job.unfinished() == "two" and os.path.exists(part) and done == [False]
+              and not [w for w in said if "percent" not in w],
+              f"closed while downloading: it goes on next time ({os.path.getsize(part) if os.path.exists(part) else 0} "
+              f"bytes kept)")
+        server.slow = 0
+        server.ranges.clear()
+        said.clear()
+        samples.Job("two", said.append, None, done.append).run()
+        check(any(r not in (None, "bytes=0-") for r in server.ranges) and done[-1] is True
+              and said[-1] == "Test bells are ready: 1 sampled instrument. They are in the Sounds window, under "
+                              "Sampled instruments.", f"  and it went on from there: {said[-1]!r}")
+        got = samples.installed()
+        bell = got[0] if got else {}
+        check(bell.get("name") == "Bell" and bell.get("sfz") == "two/bell/Bell.sfz" and bell.get("collection") == "two"
+              and samples.full_path(bell["sfz"]) == os.path.join(os.path.realpath(folder), "two", "bell", "Bell.sfz")
+              and os.path.isfile(os.path.join(folder, "two", "bell", "Keys", "Bell", "b 1.wav"))
+              and samples.Job.unfinished() is None
+              and sorted(os.listdir(os.path.join(folder, "download"))) == ["lock", "state.json"],
+              f"  the instrument is there, its files in their folders: {bell}")
+
+        # A whole collection of archives, with a progress word every 5 percent.
+        said.clear()
+        job = samples.Job("one", said.append, None, done.append)
+        need, keep = job.space_needed()
+        check(need > keep >= 300_000, f"room needed is said before: {need} bytes at most, {keep} kept")
+        job.run()
+        names = [(i["name"], i["family"], i["drums"]) for i in samples.installed()]
+        check(done[-1] is True and ("Warm strings", "Strings", False) in names and ("Test kit", "Drums and percussion", True)
+              in names and not any(n[0].startswith("Unused") for n in names),
+              f"Get a collection of archives: {said[-1]!r}; {names}")
+        pct = [w for w in said if "percent downloaded" in w]
+        check(pct and pct[-1] == "Test strings and drums: 100 percent downloaded.",
+              f"  progress is said: {pct[:3]} ... {pct[-1:]}")
+        kit = next(i for i in samples.installed() if i["name"] == "Test kit")
+        text = open(samples.full_path(kit["sfz"])).read()
+        check(kit["sfz"].endswith("Kit (General MIDI).sfz") and "key=36" in text and "lokey=38 hikey=38" in text
+              and "key=48" not in text, "  a drum kit is moved to the General MIDI keys, in a copy beside it")
+        if sevenzip:
+            said.clear()
+            samples.Job("three", said.append, None, done.append).run()
+            check(done[-1] is True and any(i["name"] == "Flute" for i in samples.installed()),
+                  f"  a 7z file is unpacked: {said[-1]!r}")
+        else:
+            print("     (no 7zz: the 7z file is not tried)")
+
+        # Damaged on the way, a file that tries to leave its folder.
+        bad = json.loads(json.dumps(colls[:1]))
+        bad[0]["id"] = "bad"
+        bad[0]["packs"] = [dict(bad[0]["packs"][0], id="bad", sha256="0" * 64)]
+        evil = os.path.join(data, "evil.tar.gz")
+        import tarfile as tf
+        with tf.open(evil, "w:gz") as t:
+            info = tf.TarInfo("../../outside.sfz")
+            info.size = 3
+            t.addfile(info, io.BytesIO(b"abc"))
+        bad.append({"id": "evil", "name": "Evil", "about": "x", "packs": [
+            dict(bad[0]["packs"][0], id="evil", url=server.url + "evil.tar.gz", size=os.path.getsize(evil),
+                 sha256=hashlib.sha256(open(evil, "rb").read()).hexdigest())]})
+        with open(source, "w") as f:
+            json.dump(colls + bad, f)
+        said.clear()
+        samples.Job("bad", said.append, None, done.append).run()
+        check(done[-1] is False and "damaged" in said[-1] and not samples.has("bad"),
+              f"a damaged download is not used: {said[-1]!r}")
+        said.clear()
+        samples.Job("evil", said.append, None, done.append).run()
+        check(done[-1] is False and "could not be unpacked" in said[-1] and not samples.has("evil")
+              and not os.path.exists(os.path.join(folder, "outside.sfz"))
+              and not os.path.exists(os.path.join(folder, "evil", "outside.sfz")),
+              f"a file that tries to leave its folder is refused: {said[-1]!r}")
+
+        # Two windows never get them at the same time.
+        said.clear()
+
+        class Slow(samples.Job):
+            def _run(self):
+                time.sleep(0.8)
+                return True
+        a = Slow("one", said.append, None, lambda ok: said.append(("first", ok)))
+        b = Slow("two", said.append, None, lambda ok: said.append(("second", ok)))
+        a.start()
+        time.sleep(0.2)
+        b.start()
+        b.thread.join()
+        a.thread.join()
+        check(said == ["Sampled instruments are already being got by another Sona Studio window. It goes on there.",
+                       ("second", False), ("first", True)], f"one window at a time: {said}")
+
+        # The Sounds window's lists with them.
+        k = sounds.kinds("electric-piano", [], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"))
+        labels = [sounds.kind_label(x) for x in k]
+        check("Sampled instruments: Strings, 1" in labels and "Sampled instruments: Tuned percussion, 1" in labels
+              and not any("Test kit" in s["label"] for x in k for s in x["sounds"])
+              and labels.index("Sampled instruments: Strings, 1") < labels.index("Sampled instruments: Tuned percussion, 1"),
+              f"Sampled instruments by family, drum kits not among them: {labels}")
+        d = sounds.kinds("drums", [], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"))
+        check([s["label"] for s in d[0]["sounds"]] == ["Sona Studio's drum kit", "Test kit, sampled"],
+              f"  on a drum track the kits: {[s['label'] for s in d[0]['sounds']]}")
+        warm = next(s for x in k for s in x["sounds"] if s["label"] == "Warm strings")
+        found = [s["label"] for s in sounds.search(k, "warm strings")]
+        check(found == ["Warm strings"], f"  found by searching: {found}")
+        others = sounds.other_instruments([{"key": "VST3:sfizz:1", "name": "sfizz", "format": "VST3"},
+                                           {"key": "VST3:sfizz-multi:2", "name": "sfizz-multi", "format": "VST3"},
+                                           {"key": "VST3:Dexed:3", "name": "Dexed", "format": "VST3"}], "notes")
+        check([p["name"] for p in others] == ["Dexed"], "  sfizz itself is not offered as it comes, only with an instrument")
+
+        # A track with one, the song file, the engine's sound, credits.
+        song = Song()
+        song.name = "Sampled"
+        song.paste(loops.BY_ID["synth-pop-pad"], 0, 0)
+        said_now = sounds.set_instrument(song, 0, dict(warm["instrument"], gain_db=-3.0))
+        t = song.tracks[0]
+        drums_dir, patches = os.path.join(scratch, "drums"), os.path.join(scratch, "no-surge")
+        es = sounds.engine_sound(t["instrument"], t["sound"], drums_dir, patches)
+        check(said_now.endswith("is now Warm strings.") and es == {"kind": "plugin", "plugin": "sfizz", "name": "sfizz",
+                                                                   "sfz": samples.full_path("one/str/Strings 2020/Warm strings 2020.sfz")},
+              f"a track is given a sampled instrument: {said_now} The engine is told {es}")
+        path = os.path.join(scratch, "Sampled" + song_mod.EXTENSION)
+        song.save(path)
+        again = Song.load(path)
+        check(again.tracks[0]["instrument"] == t["instrument"] and again.missing_samples() == []
+              and samples.missing_words(again) is None, "  it is saved with the song and comes back")
+        credits = again.credits()
+        check(credits and credits.startswith("Sampled: credits for the sampled instruments")
+              and "Made-up strings by Someone Kind, https://example.org/strings, licensed CC BY 4.0" in credits
+              and again.needs_credit(), f"  the credits file names it (CC BY): {credits!r}")
+        sounds.set_instrument(again, 0, dict(kit_inst := samples.instrument(kit)))
+        check(not again.needs_credit() and "With thanks" in (again.credits() or ""), "  a CC0 one is thanked, not owed")
+        del kit_inst
+        samples.remove("one")
+        gone = Song.load(path)
+        es = sounds.engine_sound(gone.tracks[0]["instrument"], gone.tracks[0]["sound"], drums_dir, patches)
+        words = samples.missing_words(gone)
+        check(es == loops.engine_sound(gone.tracks[0]["sound"], drums_dir, patches)
+              and words.startswith("1 sampled instrument is not on this computer, so that track plays its own sound: "
+                                   "Warm strings. Get it in the Sounds window"),
+              f"  when it is not on the computer the track plays its own sound and it is said: {words!r}")
+        check(samples.full_path("../outside.sfz") is None and samples.full_path("/etc/passwd") is None,
+              "  a song cannot name a file outside the samples folder")
+    finally:
+        server.close()
+        for k_, v in saved.items():
+            if v is None:
+                os.environ.pop(k_, None)
+            else:
+                os.environ[k_] = v
+
+    # VST3 preset files, in Steinberg's places.
+    pre = os.path.join(scratch, "vst3-presets")
+    for rel in ("Maker/Dexed/Bass/Deep.vstpreset", "Maker/Dexed/Bright.vstpreset", "Maker/Other/X.vstpreset",
+                "Maker/Dexed/notes.txt"):
+        os.makedirs(os.path.dirname(os.path.join(pre, rel)), exist_ok=True)
+        open(os.path.join(pre, rel), "wb").close()
+    dexed = {"key": "VST3:Dexed:3", "name": "Dexed", "format": "VST3"}
+    k = sounds.kinds("electric-piano", [dexed], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"),
+                     sampled=[], preset_folders=[pre])
+    dk = next(x for x in k if x["label"] == "Dexed")
+    check([s["label"] for s in dk["sounds"]] == ["Dexed, as it comes", "Bright, preset", "Deep, preset in Bass"],
+          f"a VST3 plugin's preset files are its sounds too: {[s['label'] for s in dk['sounds']]}")
+    sounds.with_programs(dk, [{"n": 0, "name": "Init"}])
+    inst = dk["sounds"][-1]["instrument"]
+    es = sounds.engine_sound(inst, "electric-piano", "", "")
+    check([s["label"] for s in dk["sounds"]][-2:] == ["Bright, preset", "Deep, preset in Bass"]
+          and es["patch"] == os.path.join(pre, "Maker/Dexed/Bass/Deep.vstpreset")
+          and sounds.read_instrument(json.loads(json.dumps(inst))) == inst,
+          f"  after its own programs; the engine is given the file: {es}")
+
+
 # ----- the engine -----
 
 def read_wav(path):
@@ -920,6 +1238,7 @@ def engine_tests(studio, surge, demo, extra=""):
 
     volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch)
     sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, bool(extra))
+    sfizz_engine_tests(engine, loops, song_mod, drums, patches, scratch)
     recorded_loop_tests(engine, song_mod, scratch, read_wav)
     arrange_engine_tests(engine, loops, song_mod, drums, patches, scratch)
     midifile_engine_tests(engine, loops, song_mod, drums, patches, scratch)
@@ -3263,7 +3582,7 @@ def sounds_model_tests(loops, song_mod, scratch):
     labels = [sounds.kind_label(k) for k in kinds]
     check(labels[0] == "Sona Studio's own sounds, 8" and labels[1] == "Real instruments: Piano, 8"
           and labels[16] == "Real instruments: Sound effects, 8" and labels[17] == "Surge XT: Keys, 2"
-          and labels[-1] == "Dexed" and len(labels) == 23,
+          and labels[-2] == "Dexed" and labels[-1] == sounds.GET_SAMPLES and len(labels) == 24,
           f"the kinds of sound for a track of notes, real instruments before Surge XT: {labels[:2]} ... {labels[17:]}")
     own = kinds[0]["sounds"]
     check(own[2]["label"] == "Electric piano, this track's own sound" and own[2]["instrument"] is None
@@ -3279,7 +3598,7 @@ def sounds_model_tests(loops, song_mod, scratch):
     found = [f["label"] for f in sounds.search(kinds, "keys bob")]
     check(found == ["Glass Keys, by Bob"] and len(sounds.search(kinds, "piano")) >= 9
           and sounds.search(kinds, " ") == [], f"search looks in every kind: {found}")
-    dexed = sounds.with_programs(kinds[-1], [{"n": 0, "name": "BRASS 1"}, {"n": 1, "name": "E.PIANO 1"}])
+    dexed = sounds.with_programs(kinds[-2], [{"n": 0, "name": "BRASS 1"}, {"n": 1, "name": "E.PIANO 1"}])
     check(sounds.kind_label(dexed) == "Dexed, 3" and dexed["sounds"][0]["label"] == "Dexed, as it comes"
           and dexed["sounds"][2]["instrument"]["program"] == 1, "a plugin's own programs join its kind")
     no_gm = [sounds.kind_label(k) for k in sounds.kinds("electric-piano", plugins[:2], surge, user)]
@@ -3288,7 +3607,7 @@ def sounds_model_tests(loops, song_mod, scratch):
     drum_kinds = sounds.kinds("drums", plugins, surge, user)
     check([s["label"] for s in drum_kinds[0]["sounds"]] == ["Sona Studio's drum kit", "Black Pearl drum kit, real recorded drums",
                                                             "Red Zeppelin drum kit, real recorded drums"]
-          and [k["label"] for k in drum_kinds] == ["Drum kits", "Dexed"],
+          and [k["label"] for k in drum_kinds] == ["Drum kits", "Dexed", sounds.GET_SAMPLES],
           f"a drum track is offered drum kits: {[s['label'] for s in drum_kinds[0]['sounds']]}")
     offer = sounds.effect_offer({"name": "master_me", "format": "VST3", "maker": "Klaus Scheuermann"})
     check(offer == ("Automatic mastering", "Automatic mastering (makes the whole song even and loud enough, by itself; "
@@ -3455,6 +3774,168 @@ def other_sound(a, b):
     bright = abs(brightness(a) - brightness(b)) / max(1.0, brightness(a), brightness(b))
     shape = abs((level(a, 0.6, 0.9) - level(a, 0.0, 0.3)) - (level(b, 0.6, 0.9) - level(b, 0.0, 0.3)))
     return bright > 0.2 or shape > 3.0, f"brightness {brightness(a):.0f} and {brightness(b):.0f}, shape apart by {shape:.1f} dB"
+
+
+JUCE_B64 = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
+
+
+def juce_b64(text):
+    """JUCE's own base 64 (MemoryBlock::toBase64Encoding): "SIZE." and six
+    bits a letter, the lowest first."""
+    size, _dot, rest = text.partition(".")
+    n = 0
+    for i, c in enumerate(rest):
+        n |= JUCE_B64.index(c) << (6 * i)
+    return n.to_bytes(int(size), "little") if int(size) else b""
+
+
+def vst3_component_state(state):
+    """The plugin's own part of a VST3 plugin's state as the engine hands it
+    out ("x1:PROGRAM:" and JUCE's VST3PluginState)."""
+    import re as re_
+    blob = juce_b64(state.split(":", 2)[2])
+    xml = blob[8:].split(b"\0")[0].decode("utf-8")
+    return juce_b64(re_.search(r"<IComponent>([^<]*)</IComponent>", xml).group(1).strip())
+
+
+def write_vstpreset(path, component, class_id="0" * 32):
+    """A .vstpreset file as Steinberg's SDK writes one: the plugin's state
+    as the chunk "Comp", and the list of chunks at the end."""
+    head = b"VST3" + struct.pack("<i", 1) + class_id.encode("ascii")
+    at = len(head) + 8
+    data = head + struct.pack("<q", at + len(component)) + component
+    data += b"List" + struct.pack("<i", 1) + b"Comp" + struct.pack("<qq", at, len(component))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def sfizz_engine_tests(engine, loops, song_mod, drums, patches, scratch):
+    """Sampled instruments played by sfizz, and VST3 preset files."""
+    from sonastudio import samples, sounds
+    Song = song_mod.Song
+    found = engine.call("plugins").get("instruments", [])
+    if not any(p["name"] == "sfizz" and p["format"] == "VST3" for p in found):
+        print("     (sfizz is not among the plugins: sampled instruments are not tried)")
+        return
+    folder = os.path.join(scratch, "samples-engine")
+    saved = os.environ.get("SONA_STUDIO_SAMPLES")
+    os.environ["SONA_STUDIO_SAMPLES"] = folder
+    try:
+        inst_dir = os.path.join(folder, "c", "p")
+        os.makedirs(os.path.join(inst_dir, "samples"), exist_ok=True)
+        tone_wav(os.path.join(inst_dir, "samples", "low.wav"), 2.0, freq=220.0)
+        tone_wav(os.path.join(inst_dir, "samples", "high.wav"), 2.0, freq=440.0)
+        with open(os.path.join(inst_dir, "Low.sfz"), "w") as f:
+            f.write("<region> sample=samples\\low.wav pitch_keycenter=57 ampeg_release=0.05\n")
+        with open(os.path.join(inst_dir, "High.sfz"), "w") as f:
+            f.write("<region> sample=samples/high.wav pitch_keycenter=57 ampeg_release=0.05\n")
+        low = {"kind": "plugin", "plugin": "sfizz", "plugin_name": "sfizz", "name": "Low", "sfz": "c/p/Low.sfz", "pack": "p"}
+        high = dict(low, name="High", sfz="c/p/High.sfz")
+
+        def one_note(inst, name):
+            song = Song()
+            song.tempo = 120
+            song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+            sounds.set_instrument(song, 0, inst)
+            track = song.engine_tracks(drums, patches)[0]
+            track["clips"] = [{"start": 0, "length": 4, "name": "A", "notes": [{"pitch": 57, "beat": 0, "length": 2,
+                                                                                 "velocity": 100}]}]
+            r = engine.call("song", timeout=120, bpm=120, effects=[], tracks=[track])
+            path = os.path.join(scratch, name + ".wav")
+            r2 = engine.call("render", timeout=120, path=path, start=0, end=4, tail=0.2)
+            w = read_signed(path) if r2.get("ok") else None
+            return r, w, song
+
+        r, w, song = one_note(low, "sfz-low")
+        f1 = pitch_of(w, 0.2) if w else 0
+        check(r.get("ok") and not r.get("problems") and abs(f1 - 220) < 3 and level(w, 0.1, 0.9) > -40,
+              f"a sampled instrument plays its recording: A 3 at {f1:.1f} Hz (220), {level(w, 0.1, 0.9):.1f} dB")
+        r, w, _ = one_note(high, "sfz-high")
+        f2 = pitch_of(w, 0.2) if w else 0
+        check(r.get("ok") and not r.get("problems") and abs(f2 - 440) < 5,
+              f"  another SFZ file on the same track is the other recording: {f2:.1f} Hz (440)")
+        st = engine.call("plugin_state", track=song.tracks[0]["id"])
+        check(st.get("ok") and st["state"].startswith("x1:"), "  its whole state is handed out for the song")
+        r, w, _ = one_note(dict(low, state=st["state"]), "sfz-state")
+        f3 = pitch_of(w, 0.2) if w else 0
+        check(r.get("ok") and not r.get("problems") and abs(f3 - 220) < 3,
+              f"  given a state that names another file, it plays the file the song names: {f3:.1f} Hz (220)")
+        moved = os.path.join(scratch, "samples-moved")
+        shutil.copytree(folder, moved)
+        os.environ["SONA_STUDIO_SAMPLES"] = moved
+        shutil.rmtree(folder)
+        r, w, _ = one_note(dict(low, state=st["state"]), "sfz-moved")
+        f4 = pitch_of(w, 0.2) if w else 0
+        check(r.get("ok") and not r.get("problems") and abs(f4 - 220) < 3,
+              f"  and where this computer keeps it, after it moved: {f4:.1f} Hz (220)")
+        shutil.copytree(moved, folder)
+        os.environ["SONA_STUDIO_SAMPLES"] = folder
+
+        # A drum kit on other keys, moved to General MIDI's.
+        kit_dir = os.path.join(folder, "c", "kit")
+        os.makedirs(kit_dir, exist_ok=True)
+        tone_wav(os.path.join(kit_dir, "k.wav"), 0.15, freq=110.0)
+        with open(os.path.join(kit_dir, "Kit.sfz"), "w") as f:
+            f.write("<region> sample=k.wav key=48\n")
+        gm = samples.gm_copy(os.path.join(kit_dir, "Kit.sfz"), {"48": 36})
+
+        def kick(sfz, name):
+            song = Song()
+            song.tempo = 120
+            song.paste(loops.BY_ID["drums-basic"], 0, 0)
+            sounds.set_instrument(song, 0, {"kind": "plugin", "plugin": "sfizz", "plugin_name": "sfizz", "name": "Kit",
+                                            "sfz": os.path.relpath(sfz, folder)})
+            r = engine.call("song", timeout=120, bpm=120, effects=[], tracks=song.engine_tracks(drums, patches))
+            path = os.path.join(scratch, name + ".wav")
+            engine.call("render", timeout=120, path=path, start=0, end=4, tail=0.2)
+            return r, read_signed(path)
+        r, plain = kick(os.path.join(kit_dir, "Kit.sfz"), "kit-plain")
+        r2, moved_kit = kick(gm, "kit-gm")
+        check(r2.get("ok") and level(moved_kit, 0.0, 0.1) > level(plain, 0.0, 0.1) + 20,
+              f"a drum kit moved to the General MIDI keys plays the kick of a drum loop: {level(moved_kit, 0.0, 0.1):.1f} dB, "
+              f"as it came {level(plain, 0.0, 0.1):.1f} dB")
+    finally:
+        if saved is None:
+            os.environ.pop("SONA_STUDIO_SAMPLES", None)
+        else:
+            os.environ["SONA_STUDIO_SAMPLES"] = saved
+
+    # A VST3 preset file: Dexed's 6th program, written as a .vstpreset.
+    dexed = next((p for p in found if p["name"] == "Dexed" and p["format"] == "VST3"), None)
+    if dexed is None:
+        print("     (no Dexed: VST3 preset files are not tried)")
+        return
+
+    def render_with(inst, name):
+        song = Song()
+        song.tempo = 120
+        song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+        sounds.set_instrument(song, 0, inst)
+        r = engine.call("song", timeout=120, bpm=120, effects=[], tracks=song.engine_tracks(drums, patches))
+        path = os.path.join(scratch, name + ".wav")
+        engine.call("render", timeout=120, path=path, start=0, end=8, tail=0.5)
+        return r, read_signed(path), song
+    plain = {"kind": "plugin", "plugin": dexed["key"], "name": "Dexed", "plugin_name": "Dexed"}
+    _r, first, _s = render_with(dict(plain, program=0), "dexed-p0")
+    _r, sixth, song = render_with(dict(plain, program=5), "dexed-p5")
+    st = engine.call("plugin_state", track=song.tracks[0]["id"])
+    preset = os.path.join(scratch, "vst3-presets", "Digital Suburban", "Dexed", "Mine", "Sixth.vstpreset")
+    write_vstpreset(preset, vst3_component_state(st["state"]))
+    kinds = sounds.kinds("electric-piano", [dexed], patches, os.path.join(scratch, "none"), sampled=[],
+                         preset_folders=[os.path.join(scratch, "vst3-presets")])
+    line = next(s for k in kinds if k["label"] == "Dexed" for s in k["sounds"] if s["instrument"].get("preset"))
+    r, from_file, _s = render_with(line["instrument"], "dexed-preset")
+    same, why_same = other_sound(sixth, from_file)
+    apart, why_apart = other_sound(first, sixth)
+    check(r.get("ok") and not r.get("problems") and not same and abs(level(from_file) - level(sixth)) < 1 and apart,
+          f"a VST3 preset file is found and given to its plugin: {line['label']!r} sounds as the program it was made "
+          f"from ({why_same}), and the first program is another sound ({why_apart})")
+    broken = os.path.join(scratch, "vst3-presets", "Digital Suburban", "Dexed", "Broken.vstpreset")
+    with open(broken, "wb") as f:
+        f.write(b"VST3 not really")
+    r, _w, _s = render_with(dict(plain, name="Broken", preset=broken), "dexed-broken")
+    check("The preset Broken could not be read." in (r.get("problems") or ""), f"  a damaged one is said: {r.get('problems')}")
 
 
 def sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, have_extra):
