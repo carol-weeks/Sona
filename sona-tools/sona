@@ -8259,7 +8259,7 @@ def run_gui(update=False, tab=None):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.find = self.search_box(page, "_Search for:", "Search for new software",
                                         lambda w: self.do_search())
-            self.results = self.make_list("Search results", self.on_results_key,
+            self.results = self.make_list("Search results", self.on_results_key, letter_keys=True, placeholder=
                                           "Type in the search box and press Enter.")
             page.pack_start(self.titled("Search results", self.results), True, True, 0)
             # Programs are picked first (Space or Enter) and installed together
@@ -8297,7 +8297,7 @@ def run_gui(update=False, tab=None):
             cbox.pack_start(clabel, False, False, 6)
             cbox.pack_start(self.pop_category, True, True, 0)
             page.pack_start(cbox, False, False, 0)
-            self.popular = self.make_list("Popular software", self.on_popular_key,
+            self.popular = self.make_list("Popular software", self.on_popular_key, letter_keys=True, placeholder=
                                           "Nothing here.")
             page.pack_start(self.titled("Popular software", self.popular), True, True, 0)
             pop_btns = self.buttons(page, [
@@ -8325,7 +8325,7 @@ def run_gui(update=False, tab=None):
             page.pack_start(self.inst_mine_only, False, False, 0)
             self.inst_count = Gtk.Label(xalign=0)
             page.pack_start(self.inst_count, False, False, 2)
-            self.mine = self.make_list("Installed programs", self.on_mine_key,
+            self.mine = self.make_list("Installed programs", self.on_mine_key, letter_keys=True, placeholder=
                                        "No programs match.")
             page.pack_start(self.titled("Installed programs", self.mine), True, True, 0)
             inst_btns = self.buttons(page, [("Uninstall", self.remove_selected),
@@ -8625,8 +8625,18 @@ def run_gui(update=False, tab=None):
             combo.connect("realize", apply)
             combo.connect("changed", apply)
 
-        def make_list(self, name, on_key, placeholder):
+        def make_list(self, name, on_key, placeholder, letter_keys=False):
             lb = Gtk.ListBox()
+            if letter_keys:
+                # Linda searches a GTK 3 list box by first letter itself and
+                # takes every letter typed on its items, so a list's own
+                # letter keys (T: try a program) never arrived while Linda
+                # ran. With the plain role "list" Linda reads it the same
+                # and leaves the letters to this window. Lists without
+                # letter keys keep Linda's search by first letter.
+                gi.require_version("Atk", "1.0")
+                from gi.repository import Atk
+                lb.get_accessible().set_role(Atk.Role.LIST)
             lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
             if on_key:
                 lb.connect("key-press-event", on_key)

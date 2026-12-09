@@ -107,6 +107,17 @@ December 9, 2026
   - Changing the song while it plays (pasting a loop, muting a track)
     no longer strikes the notes that are sounding a second time.
 
+- Letter keys in lists work again while Linda runs. Linda searches a
+  list by its first letters (type a letter, go to the item it begins),
+  and so took every letter typed in a list for itself. These did
+  nothing:
+  - Virtual Cables: L, H, S and M on a cable, and M in the Apps and
+    Devices lists.
+  - Sona Manager: T, to try a program, in Search results, Popular
+    software and Installed programs.
+  Those lists now leave their letters to the program. Other lists keep
+  Linda's search by first letter.
+
 
 December 8, 2026
 ----------------
