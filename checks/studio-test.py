@@ -41,7 +41,15 @@ MIDI Synth (its 128 instruments are chosen with a MIDI program), the AVL
 drum kits on a drum track, Dexed with its own programs, an MDA effect.
 With a C compiler at hand (cc), two made-up VST3 plugins are built, one
 that crashes when it is looked at and one that never answers: both must
-be skipped and named while a song goes on playing.
+be skipped and named while a song goes on playing, and the second process
+that looked at them must never be left running.
+
+A plugin that crashes (sonastudio/guard.py, engine/guard.h): --model tries
+what is switched off in the song, the words, and when the engine is
+started again. With cc, four made-up LV2 plugins are built that crash
+while playing, when loaded and when given a state: the engine must name
+each, it is started again the way the window does it, the song must play
+on and export without the plugin, and the song file must keep it off.
 
 The loop library (sonastudio/library.py) is tried on a tiny made-up copy
 of the Freesound Loop Dataset, made here: a few short generated loops, one

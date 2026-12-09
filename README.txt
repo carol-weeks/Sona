@@ -873,6 +873,30 @@ those again. If a song uses a
 plugin that is not on this computer, Sona Studio says which one when
 the song is opened, and plays the rest.
 
+If a plugin crashes: plugins are programs by other people, and one that
+crashes while your song plays, or while it is loaded, stops Sona Studio's
+sound engine. Your song is not in that engine, and is never lost. Sona
+Studio starts the engine again by itself, switches that plugin off in
+your song, and says so in one sentence, for example "The plugin Fuzz
+crashed. Sona Studio started its sound engine again and switched Fuzz
+off on Electric piano. Your song is safe." The song is stopped; Space
+plays it again, without that plugin.
+- An effect that crashed stays in the Effects window, as "switched off
+  after it crashed". B switches it on again when you want to try it
+  once more.
+- An instrument that crashed is set aside, with its settings. Its track
+  plays Sona Studio's own sound meanwhile, and its line in Song says
+  "its sound NAME crashed and is switched off". The track's menu (Enter)
+  has "Switch NAME on again"; taking the same sound again in the Sounds
+  window (O) does the same.
+- A plugin that crashes while you are only hearing it in the Sounds
+  window changes nothing in your song. Sona Studio leaves that plugin
+  alone until it is opened again.
+All of this is kept with the song and can be undone. If the engine stops
+again right away and Sona Studio cannot tell why, or three times in a
+row, it stops trying, and asks you to save the song (Control+S) and to
+close Sona Studio and open it again.
+
 The loop library: about 8,000 recorded loops
 
 Besides its own loops, Sona Studio can have about 8,000 loops recorded
