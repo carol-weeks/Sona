@@ -1007,6 +1007,37 @@ playhead, one line for each note, said the way a musician would say it:
 F2 on one of Sona Studio's own loops shows its notes too. If you change
 them, that loop becomes a part of this song, with the notes it has now.
 
+Knobs, sliders and buttons of a MIDI controller
+
+A MIDI keyboard or controller with knobs, sliders or buttons can turn the
+settings of a sound or an effect, and start and stop the song.
+
+- A knob for a setting: open the settings of a track's sound (P) or of
+  an effect (Enter on it in Effects), go to a setting, and press L. Sona
+  Studio says "Move a knob or a slider on your MIDI controller". Move
+  one, and it says, for example, "Knob 74 on Launchkey now turns Filter
+  Cutoff". From then on that knob turns that setting, over its whole
+  range, whichever track you are on and whether the song plays or not.
+  A moment after you stop turning, Sona Studio says the new value once.
+  The setting's line shows its knob ("... , knob 74").
+- L again on that setting, or Shift+Delete, takes the knob away. Escape
+  stops learning. A knob has one job: learned for another setting, it
+  leaves the first.
+- Knobs are kept with the song, on the sound or the effect they belong
+  to, and what a knob changed is kept too and undone with Control+Z.
+- Control+Shift+M opens MIDI controls. Its first list is the buttons
+  for every song: Play and stop, Record, Click on and off, Go to the
+  start. Enter on a line, then press a button, a pad or a key on your
+  controller: that button does that from now on, in every song. Delete
+  takes it away. Its second list (Tab) is the knobs set in this song,
+  for example "Knob 74: Electric piano, Filter Cutoff"; Enter or Delete
+  on one takes it away.
+- If your controller has Play, Stop and Record buttons that send the
+  standard messages (MIDI Machine Control), they work without learning.
+- A knob or button that has a job no longer plays or changes the
+  instrument itself. Knobs that turn endlessly and send steps instead of
+  a position are not supported yet.
+
 Not there yet: recording sound from a microphone.
 
 

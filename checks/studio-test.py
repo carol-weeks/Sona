@@ -193,6 +193,7 @@ def model_tests(loops, song_mod, scratch):
     sounds_model_tests(loops, song_mod, scratch)
     midi_model_tests(loops, song_mod, scratch)
     octave_model_tests(loops, song_mod, scratch)
+    controls_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -1309,6 +1310,7 @@ def midi_engine_tests(studio, base_env, loops, song_mod, drums, patches, scratch
 
     joined_tests(engine, peak, loops, song_mod, drums, patches, scratch)
     octave_engine_tests(engine, peak, loops, song_mod, drums, patches, scratch)
+    controls_engine_tests(engine, peak, wait_event, events, loops, song_mod, drums, patches, scratch)
 
     code = engine.close(timeout=30)
     check(code == 0, f"the engine quits cleanly after the MIDI tests (exit {code})")
@@ -1737,6 +1739,377 @@ def octave_engine_tests(engine, peak, loops, song_mod, drums, patches, scratch):
     after = peak(0.4)
     check(held > 0.01 and after < held / 10,
           f"a key held while the octave is changed stops when it is let go ({held:.3f}, then {after:.4f})")
+    send(Song())
+
+
+# ----- the knobs and buttons of a MIDI controller -----
+
+def controls_model_tests(loops, song_mod, scratch):
+    """MIDI learn with no engine: what is said, what the song keeps, undo,
+    the song file, the program's own buttons and their file."""
+    from sonastudio import controls, sounds
+    Song = song_mod.Song
+    knob = {"kind": "cc", "channel": 1, "number": 74, "device": "Launchkey"}
+    other = {"kind": "cc", "channel": 2, "number": 75, "device": "Launchkey"}
+    pad = {"kind": "note", "channel": 10, "number": 36, "device": "Launchkey"}
+    cw = controls.control_words
+    check((cw(knob), cw(knob, capital=True, device=True), cw(other), cw(knob, button=True), cw(pad))
+          == ("knob 74", "Knob 74 on Launchkey", "knob 75, channel 2", "button 74", "the key C 2, channel 10"),
+          f"controls are named: {cw(knob, capital=True, device=True)!r}, {cw(other)!r}, {cw(pad)!r}")
+    check(controls.read_source({"kind": "cc", "channel": 1, "number": 300}) is None
+          and controls.read_source({"kind": "cc", "number": True}) is None
+          and controls.read_source({"kind": "sysex", "number": 1}) is None
+          and controls.read_source({"kind": "cc", "number": 7}) == {"kind": "cc", "channel": 1, "number": 7},
+          "what is not a control is not taken for one")
+
+    song = Song()
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)        # Electric piano, t1
+    song.paste(loops.BY_ID["drums-basic"], 0, 1)            # Drum kit, t2
+    song.name = "Knobs"
+    plain = json.dumps(song.to_json(), sort_keys=True)
+    cutoff = {"id": "p-cutoff", "name": "Filter Cutoff", "n": 3}
+    volume = {"id": "p-volume", "name": "Volume", "n": 4}
+    undos = len(song.undo_stack)
+    said = controls.bind(song, ("track", 0), cutoff, knob)
+    check(said == "Knob 74 on Launchkey now turns Filter Cutoff."
+          and song.tracks[0].get("controls") == [dict(knob, param="p-cutoff", name="Filter Cutoff")]
+          and len(song.undo_stack) == undos + 1, f"a knob is given a setting: {said!r}")
+    check(controls.lines(song)[0][1] == "Knob 74: Electric piano, Filter Cutoff"
+          and controls.suffix(song, ("track", 0), "p-cutoff") == ", knob 74"
+          and controls.suffix(song, ("track", 0), "p-volume") == "",
+          f"  the list of knobs has it: {controls.lines(song)[0][1]!r}")
+    sent = controls.engine_bindings(song)
+    check(sent == [{"id": "t1//p-cutoff", "kind": "cc", "channel": 1, "number": 74, "track": "t1", "param": "p-cutoff"}],
+          f"  and the engine is told: {sent}")
+    said = controls.bind(song, ("track", 0), volume, knob)
+    check(said == "Knob 74 on Launchkey now turns Volume. It no longer turns Filter Cutoff of Electric piano."
+          and [b["param"] for b in song.tracks[0]["controls"]] == ["p-volume"],
+          f"the same knob for another setting leaves the first: {said!r}")
+    said = controls.bind(song, ("track", 0), volume, other)
+    check(said == "Knob 75, channel 2, on Launchkey now turns Volume." and len(song.tracks[0]["controls"]) == 1
+          and song.tracks[0]["controls"][0]["number"] == 75, f"another knob for a setting takes the first one's place: {said!r}")
+    said = song.undo()
+    check(said == "Undid: give knob 75, channel 2 to Volume of Electric piano."
+          and song.tracks[0]["controls"][0]["number"] == 74, f"  undo: {said!r}")
+
+    # An effect's settings: of a track, and of the whole song.
+    echo, _said = sounds.add_effect(song, 1, {"kind": "builtin", "type": "delay", "name": "Echo"})
+    hall, _said = sounds.add_effect(song, None, {"kind": "builtin", "type": "reverb", "name": "Reverb"})
+    controls.bind(song, ("effect", 1, echo), {"id": "mix", "name": "Mix proportion"}, other)
+    said = controls.bind(song, ("effect", None, hall), {"id": "room", "name": "Room size"}, {"kind": "cc", "channel": 1, "number": 21})
+    check(said == "Knob 21 now turns Room size."
+          and [text for _key, text in controls.lines(song)] == [
+              "Knob 74: Electric piano, Volume", "Knob 75, channel 2: Echo on Drum kit, Mix proportion",
+              "Knob 21: Reverb on the whole song, Room size"],
+          f"knobs for effects: {[text for _key, text in controls.lines(song)]}")
+    sent = controls.engine_bindings(song)
+    check(sent[1] == {"id": f"t2/{echo}/mix", "kind": "cc", "channel": 2, "number": 75, "track": "t2", "effect": echo, "param": "mix"}
+          and sent[2] == {"id": f"/{hall}/room", "kind": "cc", "channel": 1, "number": 21, "effect": hall, "param": "room"},
+          "  the engine is told which effect each belongs to")
+
+    # The song file.
+    path = os.path.join(scratch, "Knobs" + song_mod.EXTENSION)
+    song.save(path)
+    with open(path) as f:
+        data = json.load(f)
+    check(data["tracks"][0]["controls"][0]["param"] == "p-volume" and "controls" not in data["tracks"][1]
+          and data["tracks"][1]["effects"][0]["controls"][0]["param"] == "mix"
+          and data["effects"][0]["controls"][0]["name"] == "Room size",
+          "knobs are kept in the song file, on the track or the effect they belong to")
+    again = Song.load(path)
+    check([text for _key, text in controls.lines(again)] == [text for _key, text in controls.lines(song)]
+          and again.to_json() == song.to_json(), "  and come back when it is opened")
+    data["tracks"][0]["controls"] += [{"kind": "cc", "number": 500, "param": "x"}, {"kind": "note", "number": 1, "param": "y"},
+                                      {"kind": "cc", "number": 3}, "nonsense",
+                                      {"kind": "cc", "channel": 1, "number": 74, "param": "twice"}]
+    data["tracks"][1]["effects"][0]["controls"] = {"not": "a list"}
+    with open(path, "w") as f:
+        json.dump(data, f)
+    odd = Song.load(path)
+    check([b["param"] for b in odd.tracks[0]["controls"]] == ["p-volume"] and "controls" not in odd.tracks[1]["effects"][0],
+          "  what is not a knob in the file is left out, and a knob is taken once")
+
+    # Taking away; an effect that goes takes its knobs with it.
+    where, binding = controls.find_source(song, other)
+    said = controls.unbind(song, where, binding)
+    check(said == "Knob 75, channel 2 no longer turns Mix proportion of Echo on Drum kit."
+          and "controls" not in song.tracks[1]["effects"][0], f"a knob is taken away: {said!r}")
+    said = song.undo()
+    check(said == "Undid: take knob 75, channel 2 away from Mix proportion of Echo on Drum kit."
+          and len(controls.every(song)) == 3, f"  undo: {said!r}")
+    sounds.remove_effect(song, None, hall)
+    check(len(controls.every(song)) == 2, "an effect that is removed takes its knob with it")
+    song.undo()
+    check(len(controls.every(song)) == 3 and controls.find_source(song, {"kind": "cc", "channel": 1, "number": 21}) is not None,
+          "  and undo brings both back")
+    for where, binding in list(controls.every(song)):
+        controls.unbind(song, where, binding)
+    sounds.remove_effect(song, 1, echo)
+    sounds.remove_effect(song, None, hall)
+    check(json.dumps(song.to_json(), sort_keys=True) == plain,
+          "a song with no knobs is written as it was before there were any")
+
+    # A knob's moves are kept with the song as the plugin's state: one
+    # after another they are one thing to undo.
+    undos = len(song.undo_stack)
+    first = controls.keep_knob_state(song, ("track", 0), "x1:-1:AAAA")
+    second = controls.keep_knob_state(song, ("track", 0), "x1:-1:BBBB")
+    same = controls.keep_knob_state(song, ("track", 0), "x1:-1:BBBB")
+    check(first and second and not same and song.tracks[0]["instrument"]["state"] == "x1:-1:BBBB"
+          and len(song.undo_stack) == undos + 1, "a knob's moves are kept with the song, and are one thing to undo")
+    song.step_volume(0, -1)
+    controls.keep_knob_state(song, ("track", 0), "x1:-1:CCCC")
+    check(len(song.undo_stack) == undos + 3, "  after something else was done, the next move is a new thing to undo")
+    said = song.undo()
+    check(said == "Undid: settings of Electric piano." and song.tracks[0]["instrument"]["state"] == "x1:-1:BBBB",
+          f"  undo: {said!r}")
+
+    # The program's own buttons: kept for the person, in a small file.
+    path = os.path.join(scratch, "config", "sona-studio", "midi-controls.json")
+    program = controls.Program(path)
+    check(program.actions == {} and program.line("play_stop") == "Play and stop: not set",
+          f"with no file, no button is set: {program.line('play_stop')!r}")
+    button = {"kind": "cc", "channel": 1, "number": 41, "device": "Launchkey"}
+    said = program.set("play_stop", button)
+    check(said == "Button 41 on Launchkey now plays and stops the song."
+          and program.line("play_stop") == "Play and stop: button 41 on Launchkey", f"a button is learned: {said!r}")
+    said = program.set("record", pad)
+    check(said == "The key C 2, channel 10, on Launchkey now starts and ends recording.", f"a pad for Record: {said!r}")
+    said = program.set("click", button)
+    check(said == "Button 41 on Launchkey now turns the click on and off. It is no longer the button for Play and stop."
+          and "play_stop" not in program.actions, f"a button has one job: {said!r}")
+    again = controls.Program(path)
+    check(again.actions == program.actions and again.find(pad) == "record" and again.find(knob) is None,
+          "the buttons are kept in a file in the settings folder, and read again")
+    song = Song()
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+    controls.bind(song, ("track", 0), cutoff, button)
+    controls.bind(song, ("track", 0), volume, knob)
+    sent = controls.engine_bindings(song, program)
+    check([b["id"] for b in sent] == ["action:record", "action:click", "t1//p-volume"]
+          and sent[0] == {"id": "action:record", "kind": "note", "channel": 10, "number": 36, "action": "record"},
+          f"the engine is told the buttons first; a knob of the song that is one of them is left to the button: "
+          f"{[b['id'] for b in sent]}")
+    said = program.clear("click")
+    check(said == "Button 41 no longer turns the click on and off." and controls.Program(path).actions == {"record": pad},
+          f"a button is taken away: {said!r}")
+    check(program.clear("start") == "No button is set for Go to the start.", "  one that was never set says so")
+    with open(path, "w") as f:
+        f.write("{not json")
+    check(controls.Program(path).actions == {}, "a damaged file is no buttons, not an error")
+
+
+def controls_engine_tests(engine, peak, wait_event, events, loops, song_mod, drums, patches, scratch):
+    """MIDI learn with the real engine (the MIDI tests' engine, whose
+    made-up keyboard is plugged in): a knob turns a setting and the sound
+    changes, it is told once when it stops, it comes back from a saved
+    song, and a knob with a job does not reach the instrument."""
+    from sonastudio import controls, parts, sounds
+    Song = song_mod.Song
+
+    def send(song, program=None):
+        r = engine.call("song", timeout=240, bpm=song.tempo, master_db=song.master_db(),
+                        effects=song.engine_effects(), tracks=song.engine_tracks(drums, patches))
+        c = engine.call("controls", bindings=controls.engine_bindings(song, program))
+        return r, c
+
+    def render(song, name):
+        path = os.path.join(scratch, name + ".wav")
+        r = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=0.5)
+        return level(read_signed(path), 0.1, 1.5) if r.get("ok") and os.path.exists(path) else -200.0
+
+    def cc(number, value, channel=1):
+        engine.call("midi_test", message=[0xB0 + channel - 1, number, value])
+
+    def setting(target, param_id):
+        return next((q for q in engine.call("params", **target).get("params", []) if q.get("id") == param_id), {})
+
+    def told(name, seconds=1.0):
+        """The news of that kind that came within the time."""
+        time.sleep(seconds)
+        got = [ev for ev in events if ev.get("event") == name]
+        for ev in got:
+            events.remove(ev)
+        return got
+
+    song = Song()
+    song.tempo = 120
+    song.new_track("electric-piano")
+    tid = song.tracks[0]["id"]
+    parts.from_recording(song, 0, 0, [{"pitch": 60 + p, "beat": 0.0, "length": 3.5, "velocity": 100} for p in (0, 4, 7)])
+    send(song)
+    listed = engine.call("params", track=tid).get("params", [])
+    volume = next((q for q in listed if q["name"] == "Global Volume"), None)
+    check(volume is not None and all(isinstance(q.get("id"), str) and q["id"] for q in listed)
+          and len({q["id"] for q in listed}) == len(listed),
+          f"every setting has an id of its own that a knob can be tied to ({len(listed)} settings)")
+    if volume is None:
+        return
+    knob = {"kind": "cc", "channel": 1, "number": 74, "device": "Made-up keys"}
+
+    # Learning: the next knob moved is told, and nothing else is done with it.
+    events.clear()
+    engine.call("learn", on=True, what="knob")
+    engine.call("midi_test", message=[0x90, 60, 100])       # a key is not a knob
+    engine.call("midi_test", message=[0x80, 60, 0])
+    cc(0, 3)                                                # nor is bank select
+    time.sleep(0.2)
+    early = [ev for ev in events if ev.get("event") == "learned"]
+    cc(74, 9)
+    ev = wait_event("learned")
+    check(not early and ev == {"event": "learned", "kind": "cc", "channel": 1, "number": 74, "value": 9, "device": "Made-up keys"},
+          f"learning: a key and bank select are passed over, the first knob moved is told with the keyboard's name: {ev}")
+    cc(74, 80)
+    time.sleep(0.2)
+    check(abs(setting({"track": tid}, volume["id"]).get("value", 0) - volume["value"]) < 1e-6
+          and not [e for e in events if e.get("event") == "learned"],
+          "  the knob that was learned does nothing more until it is given its job, and learning is over")
+    engine.call("learn", on=True, what="button")
+    engine.call("midi_test", message=[0x99, 36, 90])
+    ev = wait_event("learned")
+    engine.call("midi_test", message=[0x89, 36, 0])
+    check(ev is not None and (ev.get("kind"), ev.get("channel"), ev.get("number")) == ("note", 10, 36),
+          f"  for a button, a pad is learned too: {ev}")
+    engine.call("learn", on=True)
+    engine.call("learn", on=False)
+    cc(20, 5)
+    time.sleep(0.2)
+    check(not [e for e in events if e.get("event") == "learned"], "  learning that was called off learns nothing")
+
+    # The knob turns the setting: over its whole range, at once.
+    said = controls.bind(song, ("track", 0), volume, knob)
+    r, c = send(song)
+    check(c.get("ok") and c.get("bound") == 1 and c.get("unresolved") == [], f"the engine takes the knob ({said!r}): {c}")
+    events.clear()
+    cc(74, 127)
+    top = setting({"track": tid}, volume["id"])
+    loud = render(song, "knob-up")
+    cc(74, 64)
+    half = setting({"track": tid}, volume["id"])
+    quiet = render(song, "knob-half")
+    cc(74, 0)
+    bottom = setting({"track": tid}, volume["id"])
+    check(abs(top.get("value", 0) - 1.0) < 1e-6 and abs(half.get("value", 0) - 64 / 127) < 1e-3 and bottom.get("value") == 0.0,
+          f"the knob sets the setting over its whole range: {top.get('text')}, {half.get('text')}, {bottom.get('text')}")
+    check(loud - quiet > 6, f"  and the sound changes: the song is {loud - quiet:.1f} dB quieter with the volume knob half way down")
+
+    # Said once, when the knob has stopped.
+    told("control")
+    for value in range(10, 100, 6):
+        cc(74, value)
+        time.sleep(0.02)
+    time.sleep(0.15)
+    during = [ev for ev in events if ev.get("event") == "control"]
+    after = told("control", 0.8)
+    now = setting({"track": tid}, volume["id"])
+    check(not during and len(after) == 1 and after[0].get("text") == now.get("text") and after[0].get("n") == volume["n"]
+          and after[0].get("track") == tid and after[0].get("name") == "Global Volume",
+          f"fifteen moves of the knob are told once, a moment after it stopped: {after}")
+
+    # Kept with the song, and back from the song file.
+    cc(74, 64)
+    st = engine.call("plugin_state", track=tid)
+    kept = controls.keep_knob_state(song, ("track", 0), st.get("state", ""))
+    path = os.path.join(scratch, "Knob song" + song_mod.EXTENSION)
+    song.name = "Knob song"
+    song.save(path)
+    send(Song())                # the track and its instrument are gone
+    cc(74, 100)                 # (and nothing breaks when the knob has nothing to turn)
+    again = Song.load(path)
+    r, c = send(again)
+    tid2 = again.tracks[0]["id"]
+    back = setting({"track": tid2}, volume["id"])
+    reopened = render(again, "knob-reopened")
+    check(kept and c.get("bound") == 1 and c.get("unresolved") == [] and abs(back.get("value", 0) - 64 / 127) < 1e-3
+          and abs(reopened - quiet) < 1.0,
+          f"saved and opened again, the song sounds as the knob left it ({reopened - quiet:+.2f} dB) ...")
+    cc(74, 127)
+    turned = setting({"track": tid2}, volume["id"])
+    check(abs(turned.get("value", 0) - 1.0) < 1e-6, f"  ... and the knob still turns the setting: {turned.get('text')}")
+    told("control")
+
+    # A knob with a job is not passed on to the instrument. The pedal is a
+    # controller too (64): as it comes it holds a note; given a job, it
+    # does that and the note ends with the key.
+    organ = Song()
+    organ.tempo = 120
+    organ.new_track("organ")
+    oid = organ.tracks[0]["id"]
+    send(organ)
+    engine.call("live", track=oid)
+    time.sleep(0.5)
+
+    def pedalled():
+        engine.call("midi_test", message=[0x90, 60, 100])
+        time.sleep(0.3)
+        cc(64, 127)
+        engine.call("midi_test", message=[0x80, 60, 0])
+        time.sleep(0.8)
+        held = peak(0.3)
+        cc(64, 0)
+        time.sleep(1.0)
+        return held, peak(0.3)
+
+    free, _up = pedalled()
+    organ_volume = next(q for q in engine.call("params", track=oid).get("params", []) if q["name"] == "Global Volume")
+    controls.bind(organ, ("track", 0), organ_volume, {"kind": "cc", "channel": 1, "number": 64})
+    send(organ)
+    bound, _up = pedalled()
+    check(free > 0.01 and bound < free / 10,
+          f"a controller with a job does not reach the instrument: the pedal holds a note as it comes ({free:.3f}); "
+          f"given a setting to turn, it does not ({bound:.4f})")
+    told("control")
+
+    # A setting of an effect, one of Tracktion's own; and a knob whose setting is not there.
+    echo, _said = sounds.add_effect(organ, 0, {"kind": "builtin", "type": "delay", "name": "Echo"})
+    send(organ)
+    fx = engine.call("params", track=oid, effect=echo).get("params", [])
+    mix = next((q for q in fx if "ix" in q["name"]), None)
+    if mix is not None:
+        controls.bind(organ, ("effect", 0, echo), mix, {"kind": "cc", "channel": 3, "number": 12})
+    organ.tracks[0].setdefault("controls", []).append({"kind": "cc", "channel": 1, "number": 99, "param": "no-such-setting",
+                                                         "name": "Gone"})
+    r, c = send(organ)
+    cc(12, 127, channel=3)
+    high = setting({"track": oid, "effect": echo}, mix["id"]) if mix else {}
+    cc(12, 0, channel=3)
+    low = setting({"track": oid, "effect": echo}, mix["id"]) if mix else {}
+    cc(12, 127, channel=1)      # the same number on another channel is another knob
+    other = setting({"track": oid, "effect": echo}, mix["id"]) if mix else {}
+    check(mix is not None and high.get("value") == 1.0 and low.get("value") == 0.0 and other.get("value") == 0.0,
+          f"a knob on channel 3 turns a setting of an effect ({high.get('text')}, {low.get('text')}); the same number on "
+          f"channel 1 does not")
+    check(c.get("bound") == 3 and c.get("unresolved") == [f"{oid}//no-such-setting"],
+          f"a knob whose setting is not on this sound is named as such: {c.get('unresolved')}")
+    cc(99, 50)
+    told("control", 0.6)
+
+    # Buttons for what the program does: the window is told, once for each press.
+    program = controls.Program()
+    program.set("play_stop", {"kind": "cc", "channel": 1, "number": 41})
+    program.set("record", {"kind": "note", "channel": 10, "number": 37})
+    r, c = send(organ, program)
+    events.clear()
+    cc(41, 127)
+    cc(41, 0)
+    time.sleep(0.4)
+    cc(41, 127)
+    cc(41, 0)
+    engine.call("midi_test", message=[0x99, 37, 100])
+    engine.call("midi_test", message=[0x89, 37, 0])
+    acts = [ev.get("action") for ev in told("control_action", 0.4)]
+    check(acts == ["play_stop", "play_stop", "record"],
+          f"buttons: a press is told once (not its letting go), and a pad can be one: {acts}")
+    quiet_pad = peak(0.3)
+    check(quiet_pad < 0.001, f"  a pad with a job plays no note ({quiet_pad:.4f})")
+
+    # A controller's own Play, Stop and Record buttons (MIDI Machine Control).
+    for command in (0x02, 0x01, 0x06, 0x05):
+        engine.call("midi_test", message=[0xF0, 0x7F, 0x7F, 0x06, command, 0xF7])
+    acts = [ev.get("action") for ev in told("control_action", 0.4)]
+    check(acts == ["play", "stop", "record", "start"], f"the standard Play, Stop, Record and Rewind messages are told: {acts}")
+    check(not engine.call("state").get("playing"), "  (the engine leaves the doing to the window)")
+    engine.call("controls", bindings=[])
     send(Song())
 
 

@@ -10,7 +10,23 @@ says.
 December 9, 2026
 ----------------
 
-- Sona Studio: an octave higher or lower for a track.
+- Sona Studio: knobs and buttons of a MIDI controller, and an octave
+  higher or lower for a track.
+  - Knobs and sliders: in the settings of a sound (P) or of an effect,
+    go to a setting and press L, then move a knob or slider on your
+    MIDI controller. Sona Studio says, for example, "Knob 74 on
+    Launchkey now turns Filter Cutoff". From then on the knob turns that
+    setting whichever track you are on, and the new value is said once
+    when you stop turning. L again, or Shift+Delete, takes the knob
+    away. Knobs are kept with the song.
+  - Buttons: Control+Shift+M opens MIDI controls. Enter on Play and
+    stop, Record, Click on and off or Go to the start, then press a
+    button, pad or key on your controller: it does that from now on, in
+    every song. Delete takes it away. The same window lists the knobs
+    set in this song. Play, Stop and Record buttons that send the
+    standard messages work without learning.
+  - Nothing changes until you set a knob or a button: a controller's
+    knobs do what they did before.
   - In Song, Shift+Up and Shift+Down move the track you are on an
     octave higher or lower: its loops, its parts, and what you play on
     it with a MIDI keyboard or the computer's keys. Sona Studio says,
