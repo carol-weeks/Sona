@@ -23,8 +23,10 @@ December 9, 2026
   still there, on Shift+F1.
 
 - Games: Open Road Trucker has been removed, and Open World is updated to
-  version 2.4.0 with Kenney sounds, 42 new world sounds, four new towns,
-  and twelve new homes.
+  version 2.6.0 with a new Mall and Grocery Market, a Full-Size Kitchen
+  (with Coffee Pot and Fridge) in every home, $50,000 minimum starting
+  cash, an owned SkyRunner Prop Plane from day 1, Fighting & Combat Arena
+  and Gym (Alt+C), and 158 modern CC0/Public Domain stereo sounds.
 
 - Sona Studio: a plugin that crashes no longer takes your work down with
   it, and Windows plugins.
