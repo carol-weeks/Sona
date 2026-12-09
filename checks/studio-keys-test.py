@@ -589,10 +589,11 @@ if part("studio"):
             _, words = studio_since(ms)
             text = " / ".join(words)
             if "is the only drum kit" in text:
-                NOTES.append("O on the drum track of a new song, in a new account, said: \"" + text + "\" "
-                             "Sona Studio comes with five more drum kits, but nothing had looked for "
-                             "plugins yet: the engine only looks when a song first needs one, or at F5.")
-                return f"{out}; {text}; Linda: {said(ml, 'only drum kit')[:120]}"
+                # (That was the fault this test found: in a new account
+                # nothing had looked for plugins yet. Now the Sounds window
+                # has the engine look first: ui_plugins.with_plugins.)
+                raise AssertionError("O on the drum track of a new song, in a new account, said: \"" + text + "\" "
+                                     "Sona Studio comes with five more drum kits: it must look for plugins first.")
             if "Sounds for Drum kit" in text:
                 now = wait_active("^Sounds for Drum kit$", timeout=20)
                 heard = said(ml, "Sounds for Drum kit")
@@ -602,7 +603,7 @@ if part("studio"):
             time.sleep(0.3)
         raise AssertionError("O arrived, but neither the drum kits nor a reason was said")
 
-    check("O on the drum track offers the drum kits (or says there is only one)", drum_sounds)
+    check("O on the drum track offers the drum kits, in an account where nothing ever looked for plugins", drum_sounds)
 
     def settings():
         ms, ml = size(STUDIO_LOG), mark()
