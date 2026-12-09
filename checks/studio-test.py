@@ -920,6 +920,7 @@ def engine_tests(studio, surge, demo, extra=""):
     midi_engine_tests(studio, env, loops, song_mod, drums, patches, scratch)
     errors.close()
     scan_tests(studio, surge, loops, song_mod, drums, scratch)
+    first_look_tests(studio, surge, extra, patches, scratch)
     crash_tests(studio, surge, loops, song_mod, drums, patches, scratch)
     left = none_left(scratch, 2.0)
     check(not left, f"no second process of a plugin scan is left from this whole run: {len(left)}")
@@ -3215,6 +3216,99 @@ def scan_tests(studio, surge, loops, song_mod, drums, scratch):
         check(bool(stuck) and not left,
               f"the engine {how} while a second process is stuck in a plugin: that process is ended too ({len(left)} left)")
     errors.close()
+
+
+def first_look_tests(studio, surge, extra, patches, scratch):
+    """A new account: nothing was ever looked for, so the engine's lists of
+    plugins are empty until something asks for a look. The engine says so
+    ("unlooked"), and the window looks before it shows the Sounds or the
+    Effects window (ui_plugins.with_plugins); here, what the engine says
+    before and after. And the same after an update, when a plugin that was
+    known is no longer where it was."""
+    from sonastudio import sounds
+    from sonastudio.engine import Engine
+    program = os.path.join(studio, "bin", "sona-studio-engine")
+
+    def fresh(name, plugin_path):
+        home = os.path.join(scratch, name)
+        os.makedirs(home, exist_ok=True)
+        return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "TMPDIR": scratch, "XDG_RUNTIME_DIR": home,
+                "XDG_CONFIG_HOME": os.path.join(home, "config"), "XDG_DATA_HOME": os.path.join(home, "data"),
+                "XDG_CACHE_HOME": os.path.join(home, "cache"),
+                "SONA_STUDIO_PLUGIN_PATH": plugin_path, "SONA_STUDIO_AUDIO": "null"}
+
+    def look(engine, events):
+        """What the window does: asks for a look in the background, and
+        for the lists again when the engine says it is done."""
+        began = time.monotonic()
+        started = engine.call("scan", background=True, timeout=30)
+        while time.monotonic() - began < 240 and not any(e.get("event") == "scanned" for e in events):
+            time.sleep(0.1)
+        return started, engine.call("plugins"), time.monotonic() - began
+
+    log = open(os.path.join(scratch, "first-look-engine.log"), "w")
+    env = fresh("new-account", surge + (":" + extra if extra else ""))
+    events = []
+    engine = Engine(program, env=env, stderr=log, on_event=events.append)
+    engine.ready.wait(60)
+    before = engine.call("plugins")
+    check(before.get("ok") and before.get("unlooked") is True and before.get("instruments") == []
+          and before.get("effects") == [] and not before.get("scanning"),
+          "in a new account the engine knows no plugins, and says that it has not looked yet")
+    kits = sum(len(k["sounds"]) for k in sounds.kinds("drums", before.get("instruments", []), patches))
+    check(kits == 1, f"  (which is why a drum track was offered {kits} drum kit, and no real instruments)")
+    started, after, took = look(engine, events)
+    names = [p["name"] for p in after.get("instruments", [])]
+    check(started.get("scanning") is True and after.get("unlooked") is False and "Surge XT" in names
+          and len(after.get("effects", [])) >= 1,
+          f"asked to, it looks in the background ({took:.1f} s) and then has them: {len(names)} instruments, "
+          f"{len(after.get('effects', []))} effects")
+    if extra:
+        kits = [s["label"] for k in sounds.kinds("drums", after.get("instruments", []), patches) for s in k["sounds"]]
+        real = [k["label"] for k in sounds.kinds("electric-piano", after.get("instruments", []), patches)
+                if k["label"].startswith("Real instruments")]
+        check(len([k for k in kits if "real recorded drums" in k]) == 5 and len(real) == 16,
+              f"  a drum track is then offered the kits of real drums, and a track of notes the real instruments: {kits[:3]} ...")
+    code = engine.close(timeout=30)
+    events = []
+    engine = Engine(program, env=env, stderr=log, on_event=events.append)
+    engine.ready.wait(60)
+    asked = time.monotonic()
+    again = engine.call("plugins")
+    check(code == 0 and again.get("unlooked") is False and len(again.get("instruments", [])) == len(names)
+          and time.monotonic() - asked < 1.0 and not events[1:],
+          "opened again, it knows them from last time and does not look")
+    engine.close(timeout=30)
+
+    # After an update a plugin that was known is no longer where it was.
+    old = os.path.join(scratch, "old-version")
+    bundle = os.path.join(old, "lib", "vst3", "Surge XT Effects.vst3")
+    shutil.copytree(os.path.join(surge, "lib", "vst3", "Surge XT Effects.vst3"), bundle)
+    for folder, dirs, files in os.walk(old):
+        for name in dirs + files:
+            os.chmod(os.path.join(folder, name), 0o755)
+    env = fresh("updated", old)
+    events = []
+    engine = Engine(program, env=env, stderr=log, on_event=events.append)
+    engine.ready.wait(60)
+    _started, first, _took = look(engine, events)
+    engine.close(timeout=30)
+    shutil.rmtree(old)
+    env = dict(env, SONA_STUDIO_PLUGIN_PATH=surge)
+    events = []
+    engine = Engine(program, env=env, stderr=log, on_event=events.append)
+    engine.ready.wait(60)
+    stale = engine.call("plugins")
+    _started, fresh_list, _took = look(engine, events)
+    paths = [p.get("id", "") for p in fresh_list.get("effects", []) if p["name"] == "Surge XT Effects" and p["format"] == "VST3"]
+    check([p["name"] for p in first.get("effects", [])] == ["Surge XT Effects"] and stale.get("unlooked") is True
+          and fresh_list.get("unlooked") is False and len(paths) == 1 and old not in paths[0]
+          and any(p["name"] == "Surge XT" for p in fresh_list.get("instruments", [])),
+          "after an update, when a plugin it knew is no longer where it was, it says so too, and a look puts it right")
+    engine.close(timeout=30)
+    left = none_left(scratch, 2.0)
+    check(not left, f"  and none of the second processes of these looks is left: {len(left)}")
+    log.close()
 
 
 # ----- a plugin that crashes while the song plays -----
