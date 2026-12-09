@@ -3151,6 +3151,18 @@ def windows_model_tests(loops, song_mod, scratch):
     check(windows.add_from_folder(os.path.join(folder, "VST3", "Glass Pad.vst3"), tools)[1][0].startswith("Glass Pad is already")
           and windows.add_from_folder(base + "/bin", tools)[0] == [],
           "  the plugin's own folder can be chosen too; a folder with no plugin in it adds nothing")
+    old_folder = os.path.join(base, "old")
+    os.makedirs(old_folder)
+    windows_bundle(old_folder, "Old Bundle", arch="x86-win")
+    with open(os.path.join(old_folder, "Old File.vst3"), "wb") as f:
+        f.write(b"MZ" + bytes(0x3a) + (0x80).to_bytes(4, "little") + bytes(0x40) + b"PE\0\0" + (0x14c).to_bytes(2, "little"))
+    with open(os.path.join(old_folder, "New File.vst3"), "wb") as f:
+        f.write(b"MZ" + bytes(0x3a) + (0x80).to_bytes(4, "little") + bytes(0x40) + b"PE\0\0" + (0x8664).to_bytes(2, "little"))
+    added, problems = windows.add_from_folder(old_folder, tools)
+    check(added == ["New File"] and len(problems) == 2 and all("is a 32-bit plugin. Only 64-bit Windows plugins can be used" in p
+                                                                for p in problems),
+          f"a 32-bit plugin is refused, with the reason (the yabridge Sona brings bridges 64-bit plugins): {problems[0]!r}")
+    windows.remove("New File", tools)
     found = windows.plugins(wine)
     check([p["name"] for p in found] == ["Fake Effect", "Fake Synth", "Glass Pad", "Single"]
           and windows.list_words(found)[0] == ("Fake Effect", "Fake Effect, 1 of 4"),

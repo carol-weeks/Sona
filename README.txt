@@ -907,8 +907,9 @@ then A), is "Windows plugins...". Enter on it opens a small window:
   looks for them.
 Sona Studio keeps Windows plugins in a Wine folder of its own (in your
 home folder, .local/share/sona-studio/wine), apart from your games and
-other Windows programs. Not every Windows plugin works this way, and
-plugins with strong copy protection often do not. If the Windows side of
+other Windows programs. Only 64-bit plugins in the VST3 format can be
+used. Not every Windows plugin works this way, and plugins with strong
+copy protection often do not. If the Windows side of
 a plugin crashes, Sona Studio deals with it as with any plugin that
 crashes (below).
 
