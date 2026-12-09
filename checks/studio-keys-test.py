@@ -433,7 +433,11 @@ time.sleep(15)
 press("esc")
 time.sleep(3)
 machine.succeed(f"mkdir -p {WORK} && chmod 777 {WORK}")
-OCTAVE_KEYS = bool(re.search(r"^\s+Shift\+Up", run("sona-studio --help"), re.M))
+# Keys that newer Sona Studios have: tried where the one under test has them.
+KEYS_HELP = run("sona-studio --help")
+OCTAVE_KEYS = bool(re.search(r"^\s+Shift\+Up", KEYS_HELP, re.M))
+MIDI_CONTROLS = "Control+Shift+M" in KEYS_HELP
+MIDI_FILES = "Control+Shift+O" in KEYS_HELP
 
 # ----- how long a key takes, with Linda as Sona starts it, and without -----
 
@@ -721,22 +725,36 @@ if part("studio"):
         m = mark()
         press("down")
         heard_down = said(m, ":")
+        learn = ""
+        if MIDI_CONTROLS:
+            # L on a setting learns a knob of a MIDI controller for it.
+            # None is plugged in here, and it says so: the letter arrived.
+            ms, m = size(STUDIO_LOG), mark()
+            press("l")
+            learn = "; L, Linda: " + said(m, "No MIDI controller is connected")[:80]
+            _, words = studio_since(ms)
+            assert any("No MIDI controller is connected" in w for w in words), words
         press("esc")
         wait_active(MAIN, timeout=20)
-        return (f"{out[:160]}; window {now!r}, keyboard on: {where}; Down, Linda: {heard_down[:100]}; "
+        return (f"{out[:160]}; window {now!r}, keyboard on: {where}; Down, Linda: {heard_down[:100]}{learn}; "
                 f"closed with Escape; Linda: {heard[:100]}")
 
-    check("P on a track of notes opens the settings of its sound, Escape closes them", settings_window)
+    check("P on a track of notes opens the settings of its sound"
+          + (", L there asks for a knob" if MIDI_CONTROLS else "") + ", Escape closes them", settings_window)
     check("E on a track of notes opens its effects, Escape closes them",
           window("e", "e", ["Effects of Electric piano"], "^Effects of Electric piano$"))
 
     if OCTAVE_KEYS:
-        key_check("Shift+Up moves the track an octave up", "shift-up", "Up", ["octave"], shift=True)
-        key_check("Shift+Down moves it back down", "shift-down", "Down", ["octave"], shift=True)
+        key_check("Shift+Up moves the track an octave higher", "shift-up", "Up",
+                  ["Electric piano: an octave higher"], shift=True)
+        key_check("Shift+Down moves it back", "shift-down", "Down", ["Electric piano: as it comes"], shift=True)
     else:
         NOTES.append("Shift+Up and Shift+Down (the track's octave) are not in this Sona Studio, "
                      "so they were not tried.")
     key_check("Up in Song goes back to the drum track", "up", "Up", linda=("Drum kit: Basic beat",))
+    if OCTAVE_KEYS:
+        key_check("Shift+Up on the drum track says it has no octave", "shift-up", "Up",
+                  ["Drum kit is a drum track"], shift=True)
 
     # The keys that are not letters.
     key_check("Right moves the playhead a bar on", "right", "Right", ["Bar 2, Basic beat"])
@@ -814,12 +832,41 @@ if part("studio"):
               ["The whole song: normal volume"], ctrl=True, shift=True)
     key_check("Control+M says which MIDI keyboards there are", "ctrl-m", "m", ["MIDI keyboard"], ctrl=True)
 
+    def midi_controls():
+        out = typed("ctrl-shift-m", "M", ["MIDI controls: "], ctrl=True, shift=True)
+        now = wait_active("^MIDI controls$", timeout=20)
+        time.sleep(1.5)
+        where = look("focus", "sona-studio")
+        assert " | list | Buttons for every song" in where, \
+            f"In MIDI controls the keyboard should be in the plain list of buttons: {where}"
+        # L learns the button for this line. No controller is plugged in
+        # here, and it says so: the letter arrived.
+        ms, m = size(STUDIO_LOG), mark()
+        press("l")
+        heard = said(m, "No MIDI controller is connected")
+        _, words = studio_since(ms)
+        assert any("No MIDI controller is connected" in w for w in words), words
+        press("esc")
+        wait_active(MAIN, timeout=20)
+        return f"{out[:200]}; window {now!r}, keyboard on: {where}; L, Linda: {heard[:80]}; closed with Escape"
+
+    if MIDI_CONTROLS:
+        check("Control+Shift+M opens MIDI controls, L in its list asks for a button, Escape closes it",
+              midi_controls)
+    else:
+        NOTES.append("Control+Shift+M (MIDI controls) is not in this Sona Studio, so it was not tried.")
+
     def asks(key, name, title, words, shift=False):
+        """A key with Control that opens a window with a question. Linda
+        must say these words of it ("": anything at all, as for the
+        windows that choose a file, which GTK makes); Escape closes it."""
         def fn():
             m = mark()
             out = typed(key, name, ctrl=True, shift=shift)
             now = wait_active(title, timeout=15)
-            heard = said(m, words)
+            said(m, words)
+            time.sleep(1)
+            heard = spoken(m)
             press("esc")
             wait_active(MAIN, timeout=15)
             return f"{out}; window {now!r}, closed with Escape; Linda: {heard[:120]}"
@@ -831,6 +878,14 @@ if part("studio"):
     check("Control+S asks for the song's name", asks("ctrl-s", "s", "^Save the song$", "Name of the song"))
     key_check("Control+E exports the song", "ctrl-e", "e", ["Exporting the song", "Exported New song.wav"],
               ctrl=True, timeout=90)
+    if MIDI_FILES:
+        key_check("Control+Shift+E exports the song's notes as a MIDI file", "ctrl-shift-e", "E",
+                  ["Exported New song.mid", "It is in Music, Sona Studio"], ctrl=True, shift=True)
+        check("Control+Shift+O asks which MIDI file to import",
+              asks("ctrl-shift-o", "O", "^Import a MIDI file$", "", shift=True))
+    else:
+        NOTES.append("Control+Shift+O and Control+Shift+E (MIDI files) are not in this Sona Studio, "
+                     "so they were not tried.")
 
     def notes_window():
         m = mark()
@@ -882,15 +937,7 @@ if part("studio"):
               ["Deleted the track Electric piano"], ctrl=True)
     key_check("Control+N starts a new song", "ctrl-n", "n", ["A new, empty song"], ctrl=True)
 
-    def open_song():
-        m = mark()
-        out = typed("ctrl-o", "o", ctrl=True)
-        now = wait_active("^Open a song$", timeout=15)
-        press("esc")
-        wait_active(MAIN, timeout=15)
-        return f"{out}; window {now!r}, closed with Escape; Linda: {spoken(m)[:120]}"
-
-    check("Control+O asks which song to open", open_song)
+    check("Control+O asks which song to open", asks("ctrl-o", "o", "^Open a song$", ""))
 
     def messages():
         text = look("text", "sona-studio", "Messages")
