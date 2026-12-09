@@ -956,7 +956,7 @@ print("== Claude Code Window: unchanged by the move to sonaagent")
 # The help as it was before the move (its SHA-256). When the help is
 # changed on purpose, put the new one's here.
 check("its help is word for word as before", hashlib.sha256(cl.HELP.encode()).hexdigest() ==
-      "914369c97bd764203d6ba1390991faae2ff676dd7a267d6eb12688062fa00181",
+      "7bfbec946da939ddf96b8c05331459cded1504031ecbe1040e74c4e6afd96e07",
       hashlib.sha256(cl.HELP.encode()).hexdigest())
 check("the files it keeps are where they were", [os.path.basename(p) for p in (
     cl.SETTINGS, cl.HISTORY, cl.SESSIONS)] == ["claude.json", "claude-history.json",
@@ -998,6 +998,57 @@ check("lines from a claude program that was ended are left alone",
       len(w.called("turn_done")) == 2)
 check("Commands: its own, and not the ones for a terminal", [k for k, _ in b.command_rows()]
       == ["compact"], str(b.command_rows()))
+
+# ---------- Permissions (Control+Shift+U), in every window ----------
+print("== Permissions: rules and folders, in each agent's own files")
+from sonaagent import permissions as perms  # noqa: E402  (loaded with the windows above)
+check("the Claude Code Window has its rules, in Claude Code's own settings",
+      isinstance(cl.CLAUDE.permissions, perms.ClaudeRules)
+      and cl.CLAUDE.permissions.path == os.path.join(HOME, ".claude", "settings.json"))
+
+c = perms.ClaudeRules(os.path.join(SCRATCH, "claude-settings.json"))
+with open(c.path, "w") as f:
+    json.dump({"theme": "dark", "permissions": {"defaultMode": "plan"}}, f)
+os.chmod(c.path, 0o640)
+c.add("allow", c.command_rule("npm   test"))
+c.add("allow", c.change_rule(os.path.join(HOME, "notes"), True))
+c.add("deny", c.change_rule("/etc/hosts", False))
+with open(c.path) as f:
+    data = json.load(f)
+check("Claude Code: Bash(...:*), Edit(~/...) and Edit(//...), the rest left as it was",
+      data == {"theme": "dark", "permissions": {
+          "defaultMode": "plan", "allow": ["Bash(npm test:*)", "Edit(~/notes/**)"],
+          "deny": ["Edit(//etc/hosts)"]}}, str(data))
+check("the file keeps who may read it", stat.S_IMODE(os.stat(c.path).st_mode) == 0o640)
+c.add("ask", "Bash(npm test:*)")
+check("a rule is in one list only: the newest choice",
+      ("ask", "Bash(npm test:*)") in c.rules() and ("allow", "Bash(npm test:*)") not in c.rules())
+c.remove("ask", "Bash(npm test:*)")
+check("and it can be removed", all(r != "Bash(npm test:*)" for _k, r in c.rules()))
+w = fresh(cl.CLAUDE)
+c.set_folders(w, [os.path.join(HOME, "more")])
+check("Claude Code's more folders are its additionalDirectories",
+      c.folders(w) == [os.path.join(HOME, "more")])
+c.set_folders(w, [])
+with open(c.path) as f:
+    check("none left: the setting goes", "additionalDirectories" not in json.load(f)["permissions"])
+with open(c.path, "w") as f:
+    f.write("{not json")
+try:
+    c.add("allow", "Bash(ls:*)")
+    refused = False
+except perms.RulesError as e:
+    refused = "can't be read" in str(e)
+with open(c.path) as f:
+    check("a settings file that can't be read is refused, and left as it was",
+          refused and f.read() == "{not json")
+check("words that are no command make no rule",
+      c.command_rule("  ") is None and c.command_rule("echo (hi)") is None)
+
+w = fresh(cl.CLAUDE)
+w.backend.permissions_changed()
+check("a change in Permissions starts Claude Code again, carrying on",
+      w.called("reload_agent") == [()])
 
 print()
 print(f"{passed[0]} checks passed, {len(failures)} failed.")
