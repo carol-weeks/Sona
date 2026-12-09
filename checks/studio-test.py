@@ -226,6 +226,7 @@ def model_tests(loops, song_mod, scratch):
     volume_model_tests(loops, song_mod, scratch)
     sounds_model_tests(loops, song_mod, scratch)
     samples_model_tests(loops, song_mod, scratch)
+    demos_model_tests(loops, song_mod, scratch)
     midi_model_tests(loops, song_mod, scratch)
     guard_model_tests(loops, song_mod, scratch)
     windows_model_tests(loops, song_mod, scratch)
@@ -826,6 +827,50 @@ def make_sample_packs(folder, sevenzip=None):
              "size": os.path.getsize(z), "sha256": sha256(z), "license": "CC0", "by": "the test",
              "page": "https://example.org/flute", "files": {"Flute": "Flute"}}]})
     return out
+
+
+def demos_model_tests(loops, song_mod, scratch):
+    """The demos the Sounds window and Instruments play (demos.py)."""
+    from sonastudio import demos, sounds
+    Song = song_mod.Song
+    cases = [("Real instruments: Bass", "Fretless bass", "bass"), ("Real instruments: Piano", "Acoustic grand piano", "chords"),
+             ("Surge XT: Leads", "Brassy", "melody"), ("Surge XT: Pads", "Wide Pad", "chords"),
+             ("Sampled instruments: Woodwinds", "Bassoon, held", "melody"), ("Sampled instruments: Strings",
+             "Cello section, plucked", "melody"), ("Sampled instruments: Keys and organs", "Pipe organ, loud", "chords"),
+             ("Dexed", "E.PIANO 1", "chords"), ("Some Plugin", "Some Plugin", "neutral"),
+             ("Real instruments: Sound effects", "Helicopter", "neutral"), ("Drum kits", "Black Pearl drum kit", "drums")]
+    got = [(n, demos.role_of(k, {"kind": "plugin", "name": n}, "drums" if k == "Drum kits" else "electric-piano"))
+           for k, n, _r in cases]
+    check(all(r == c[2] for (_n, r), c in zip(got, cases)) and demos.role_of("", {"kind": "sona", "sound": "synth-bass"}) == "bass",
+          f"each sound has the demo of its kind (a bassoon is no bass): {got}")
+    ok = True
+    for role in demos.ROLES:
+        for root, mode in ((0, "major"), (9, "minor"), (7, "major")):
+            notes, beats = demos.phrase(role, root, mode)
+            scale = {(root + d) % 12 for d in demos._SCALE[mode]}
+            if beats != 8 or not notes or max(n["beat"] + n["length"] for n in notes) > 8 + 1e-9:
+                ok = False
+            if role != "drums" and not all(n["pitch"] % 12 in scale for n in notes):
+                ok = False
+    kick = [n["beat"] for n in demos.phrase("drums")[0] if n["pitch"] == 36]
+    low = min(n["pitch"] for n in demos.phrase("bass", 9, "minor")[0])
+    check(ok and kick[:2] == [0, 2.5] and low == 45,
+          f"  every demo is two bars, every note in the song's key; the drums on General MIDI's keys; the bass low (A 2 = {low})")
+    path = os.path.join(scratch, "cfg", "hearing.json")
+    first = demos.load_choice(path)
+    demos.save_choice("demo", path)
+    check(first == "track" and demos.load_choice(path) == "demo" and "Hear its demo" in demos.choice_words("demo"),
+          "  the choice (D) starts with the track's notes and is kept")
+    song = Song()
+    song.paste(loops.BY_ID["drums-crash"], 0, 0)
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 1, new_track=True)
+    few = song.tracks[0]
+    many = song.tracks[1]
+    check(demos.use_demo("track", song, Song().new_track("lead")) and not demos.use_demo("track", song, many)
+          and demos.use_demo("demo", song, many),
+          f"  the demo is used on a track with too few notes ({demos.track_notes(song, few)} and "
+          f"{demos.track_notes(song, many)} notes), and always when chosen")
+    del sounds
 
 
 def samples_model_tests(loops, song_mod, scratch):
@@ -4482,7 +4527,8 @@ def first_look_tests(studio, surge, extra, patches, scratch):
     check(before.get("ok") and before.get("unlooked") is True and before.get("instruments") == []
           and before.get("effects") == [] and not before.get("scanning"),
           "in a new account the engine knows no plugins, and says that it has not looked yet")
-    kits = sum(len(k["sounds"]) for k in sounds.kinds("drums", before.get("instruments", []), patches))
+    kits = sum(len(k["sounds"]) for k in sounds.kinds("drums", before.get("instruments", []), patches)
+               if not k.get("action"))       # (not the collections to get: sampled instruments)
     check(kits == 1, f"  (which is why a drum track was offered {kits} drum kit, and no real instruments)")
     started, after, took = look(engine, events)
     names = [p["name"] for p in after.get("instruments", [])]

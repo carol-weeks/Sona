@@ -10,6 +10,17 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio: hear an instrument before you choose it. In the Sounds
+  window (O), a sound is now played as a short demo made for its kind of
+  instrument (chords for a piano, a bass line for a bass, a tune for a
+  violin or a flute, a groove for a drum kit) when the track has only a
+  few notes; D switches between hearing it with your track's notes and
+  always hearing the demo, and Sona Studio remembers which. And
+  "Instruments" in Loop kinds lets you browse every sound like loops:
+  Up and Down play each demo, Control+C copies one, and in Song
+  Control+V gives the track that sound while Control+T makes a new track
+  with it.
+
 - Sona Studio: real recorded instruments. In the Sounds window (O on a
   track), the new kind "Get sampled instruments" offers four free
   collections, each downloaded once when you ask: Pianos (the Salamander

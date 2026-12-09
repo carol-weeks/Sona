@@ -913,7 +913,17 @@ and delete):
   percussion). A track of recorded loops has its own sound and none to
   choose. A plugin's own sounds (programs and presets, and VST3 preset
   files in .vst3/presets in your home folder or /usr/share/vst3/presets)
-  are listed under its name.
+  are listed under its name. When the track has only a few notes, Up
+  and Down play a demo made for that kind of instrument (chords, a bass
+  line, a tune or a groove, in the song's key); D switches between
+  "Hear it with your track's notes" and "Hear its demo", and the choice
+  is kept.
+- Instruments, the last lines of Loop kinds: every sound a track can
+  have, to browse like loops. Enter goes into a kind, Backspace goes
+  back, Up and Down play each instrument's demo, Search finds them.
+  Control+C copies one; in Song, Control+V gives the track you are on
+  that sound (a drum kit goes on a drum track), Control+T makes a new
+  track with it, and in an empty song Control+V makes that track.
 - Sampled instruments: real recorded instruments, free for any music.
   They are downloaded once, when you ask: in Sounds (O), the kind "Get
   sampled instruments" has a line for each collection, with what is in
