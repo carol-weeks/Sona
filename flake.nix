@@ -811,8 +811,10 @@
           # the quick checks GitHub runs on every pull request.
           # Sounds, settings and effects are tried on more than Surge XT: the
           # General MIDI Synth (instruments chosen with a MIDI program), the
-          # AVL drum kits, Dexed (its own programs) and the MDA effects are
-          # here for this test only. The C compiler builds two made-up
+          # AVL drum kits, Dexed (its own programs and a VST3 preset file),
+          # sfizz (sampled instruments, from made-up SFZ files; 7zz unpacks a
+          # made-up 7z download) and the MDA effects are here for this test
+          # only. The C compiler builds two made-up
           # plugins, one that crashes and one that never answers when it is
           # looked at, which the engine must skip and name (and whose scan
           # process must not be left running), four that crash while a
@@ -822,10 +824,10 @@
           studio =
             let
               studio = self.packages.x86_64-linux.sona-studio;
-              morePlugins = lib.concatStringsSep ":" [ pkgs.x42-gmsynth pkgs.x42-avldrums pkgs.mda_lv2 pkgs.dexed ];
+              morePlugins = lib.concatStringsSep ":" [ pkgs.x42-gmsynth pkgs.x42-avldrums pkgs.mda_lv2 pkgs.dexed pkgs.sfizz-ui ];
             in
             pkgs.runCommand "sona-studio-check"
-              { nativeBuildInputs = [ pkgs.python3 studio.passthru.ffmpeg-headless pkgs.stdenv.cc ]; } ''
+              { nativeBuildInputs = [ pkgs.python3 studio.passthru.ffmpeg-headless pkgs.stdenv.cc pkgs._7zz ]; } ''
               export HOME=$TMPDIR
               python3 ${./checks/studio-test.py} ${studio} ${studio.passthru.surge-xt} --plugins ${morePlugins}
               touch $out
