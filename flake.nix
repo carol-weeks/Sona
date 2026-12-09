@@ -510,6 +510,130 @@
             };
             testScript = builtins.readFile ./checks/desktop-keys-test.py;
           };
+          # The keys of Sona Studio, typed on the virtual machine's own
+          # keyboard while the screen reader runs, so that every key goes
+          # the way a person's does: through Linda first. Each key must
+          # arrive (Sona Studio writes down the keys it gets) and do what it
+          # is for (what it says, and what Linda then speaks). Tests that
+          # read a window with no screen reader running cannot see a key
+          # the screen reader keeps for itself: that is how L, M, S and the
+          # other letters in Sona Studio's lists were lost once. The same
+          # keys are then tried on Sona Studio as it was before that was put
+          # right, where the letters must be lost: if they arrive there,
+          # this test proves nothing any more. Then the letter keys of
+          # Virtual Cables and Sona Manager, the same two ways, and how long
+          # a key takes with and without Linda (checks/studio-keys-test.py).
+          # Not run by GitHub; by hand, before a release and after a change
+          # to keys or lists, or a new Linda:
+          #     nix build -L .#sona-studio-keys-test
+          sona-studio-keys-test =
+            let
+              # A program as it was before its lists were given the plain
+              # role "list": made for this test only, never installed.
+              before = package: file: package.overrideAttrs (old: {
+                pname = "${old.pname}-before-letter-keys";
+                postPatch = (old.postPatch or "") + ''
+                  substituteInPlace ${file} --replace-fail \
+                    "get_accessible().set_role(Atk.Role.LIST)" "get_accessible()"
+                '';
+              });
+              studioBefore = before self.packages.x86_64-linux.sona-studio "sonastudio/a11y.py";
+              cablesBefore = before self.packages.x86_64-linux.virtual-cables "virtual-cables";
+              managerBefore = before self.packages.x86_64-linux.sona-manager "sona";
+            in
+            nixpkgs.lib.nixos.runTest {
+              name = "sona-studio-keys-with-linda";
+              hostPkgs = nixpkgs.legacyPackages.x86_64-linux;
+              node.specialArgs = sonaArgs;
+              nodes.machine = { pkgs, config, ... }: {
+                imports = sonaModules {
+                  dir = ./.;
+                  users = [ "sona" ];
+                  modules = [ testPerson ];
+                };
+                virtualisation.memorySize = 4096;
+                virtualisation.cores = 4;
+                virtualisation.diskSize = 8192;
+                # A sound card that leads nowhere, with a microphone that
+                # hears nothing: Virtual Cables lists the microphone, and
+                # its cables are made in the machine's own sound system.
+                virtualisation.qemu.options = [
+                  "-audiodev none,id=nowhere"
+                  "-device intel-hda"
+                  "-device hda-duplex,audiodev=nowhere"
+                ];
+                environment.systemPackages = [
+                  (pkgs.writeShellScriptBin "sona-test-as" ''
+                    uid=$(id -u sona)
+                    file=$(${pkgs.coreutils}/bin/mktemp /tmp/sona-test-as.XXXXXX)
+                    {
+                      echo "export DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid"
+                      echo "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+                      echo "rm -f $file"
+                      printf '%s\n' "$1"
+                    } > "$file"
+                    ${pkgs.coreutils}/bin/chown sona "$file"
+                    exec su - sona -c ". $file"
+                  '')
+                  (pkgs.writeShellScriptBin "sona-test-loudness" ''
+                    ${pkgs.sox}/bin/sox "$1" -n stat 2>&1 | ${pkgs.gawk}/bin/awk '/RMS +amplitude/ { print $3 }'
+                  '')
+                  # What a screen reader finds in a window: where the
+                  # keyboard is, and the words in Messages
+                  # (checks/window-look.py).
+                  (pkgs.writeShellScriptBin "sona-test-look" ''
+                    export GI_TYPELIB_PATH=${pkgs.at-spi2-core}/lib/girepository-1.0:${pkgs.glib.out}/lib/girepository-1.0:${pkgs.gobject-introspection}/lib/girepository-1.0
+                    exec ${pkgs.python3.withPackages (ps: [ ps.pyatspi ps.pygobject3 ])}/bin/python3 ${./checks/window-look.py} "$@"
+                  '')
+                  # The programs as they were before (see above).
+                  (pkgs.writeShellScriptBin "sona-test-studio-before" ''exec ${studioBefore}/bin/sona-studio "$@"'')
+                  (pkgs.writeShellScriptBin "sona-test-cables-before" ''exec ${cablesBefore}/bin/virtual-cables "$@"'')
+                  (pkgs.writeShellScriptBin "sona-test-manager-before" ''exec ${managerBefore}/bin/sona "$@"'')
+                  # A stand-in for "nix", for Sona Manager's window only: it
+                  # is what T (try a program) runs. Sona Manager looks in
+                  # the system's own folder of programs first, so the
+                  # stand-in has to be there. It is itself only for a
+                  # program started with SONA_TEST_NIX_LOG set (the test's
+                  # Sona Manager): there it answers a search with two
+                  # made-up programs, says they exist, and refuses to fetch
+                  # or start anything, writing down each thing it was
+                  # asked. For everything else in the machine it is the
+                  # real nix.
+                  (lib.hiPrio (pkgs.writeShellScriptBin "nix" ''
+                    real=${config.nix.package}/bin/nix
+                    if [ -z "$SONA_TEST_NIX_LOG" ]; then
+                      exec "$real" "$@"
+                    fi
+                    case "$1" in
+                      search)
+                        echo "nix $*" >> "$SONA_TEST_NIX_LOG"
+                        echo '{"legacyPackages.x86_64-linux.keystest-first": {"pname": "keystest-first", "version": "1.0", "description": "A made-up program for the keys test"}, "legacyPackages.x86_64-linux.keystest-second": {"pname": "keystest-second", "version": "2.0", "description": "Another made-up program, tried with T"}}'
+                        ;;
+                      eval)
+                        echo "nix $*" >> "$SONA_TEST_NIX_LOG"
+                        case "$*" in
+                          *keystest-*.name) printf '%s' keystest ;;
+                          *keystest-*.meta.mainProgram) printf '%s' keystest ;;
+                          *) exit 1 ;;
+                        esac
+                        ;;
+                      build | shell | run | profile)
+                        echo "nix $*" >> "$SONA_TEST_NIX_LOG"
+                        echo "error: unable to download: this is the keys test's stand-in for nix" >&2
+                        exit 1
+                        ;;
+                      *)
+                        exec "$real" "$@"
+                        ;;
+                    esac
+                  ''))
+                  # (For the names of windows only: every key in this test
+                  # is typed on the machine's own keyboard.)
+                  pkgs.xdotool
+                ];
+              };
+              testScript = builtins.readFile ./checks/studio-keys-test.py;
+            };
           # Sona Kids, in a virtual machine nobody sees (checks/kids-test.py):
           # it must boot straight into the locked kids launcher, show the
           # tiles, have no way to a terminal, browser or the normal menu,
