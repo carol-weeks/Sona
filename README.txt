@@ -756,9 +756,13 @@ song's tempo, and every loop but the drums follows its key, so loops
 always fit together. Loops with the same name at the start ("Pop
 chords", "Pop bass", "Pop pad") are made to be played together.
 
+F1 in Sona Studio opens its guide in the web browser: every part of
+Sona Studio explained step by step, in sections with headings, starting
+with "Your first song in five minutes". Shift+F1 shows the short list of
+keys in a window instead. What follows here is a summary.
+
 Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages
-(and Search and the filters, for recorded loops). F1 lists every key.
-The main ones:
+(and Search and the filters, for recorded loops). The main keys:
 
 - In Loops: Up and Down play each loop, at the song's tempo and key;
   Space or Escape stops it. Control+C copies the loop.
