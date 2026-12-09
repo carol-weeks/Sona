@@ -10,6 +10,12 @@ says.
 December 8, 2026
 ----------------
 
+- The Antigravity Window has the Permissions list too (Control+Shift+U,
+  or the Permissions button), like the Claude Code Window's. Its rules
+  are kept in Antigravity's own settings
+  (~/.gemini/antigravity-cli/settings.json), so they count in the
+  terminal too, and its folders are the window's Workspace folders.
+
 - The Codex Window has the Permissions list too (Control+Shift+U, or
   the Permissions button), like the Claude Code Window's. Its rules for
   commands are kept where Codex keeps them (~/.codex/rules), so they
