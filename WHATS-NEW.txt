@@ -76,6 +76,39 @@ December 9, 2026
   what you recorded until then is kept in the song, and Sona Studio
   says so.
 
+- Sona Studio: pan, any loop on the track you are on, and room for a
+  chorus in the middle of a song, as Chase asked:
+  - Pan. In Song, Alt+Left and Alt+Right move the track you are on to
+    the left or to the right: a little left, left, hard left. Alt+Down
+    puts it back in the centre; with Shift too the steps are finer. A
+    sound moved to one side stays as loud as it was. It is heard at
+    once, saved with the song, and in the sound file you export.
+  - Auto pan, a new effect (E on a track, then A): the sound moves left
+    and right by itself, in time with the song. It has two settings:
+    how fast (from once every 4 bars to twice a beat) and how wide.
+  - Control+V on the track you are on now takes any loop that track can
+    play. A bass line pasted on the piano track goes on that track and
+    is played by the piano; before, it made a track of its own. What a
+    track can't play (a drum loop on a piano track) still goes on a
+    track with its own sound, and Sona Studio now says why and where it
+    went. Control+T pastes the loop on a new track with its own sound
+    (that was only in the track's menu before).
+  - Control+I inserts empty bars at the playhead: from there on the
+    whole song moves later, on every track, so a chorus can go in the
+    middle, and after it the song carries on as it did. Control+D
+    deletes bars and closes the gap. Control+B copies bars of the whole
+    song; Control+Shift+B pastes them at the playhead and makes room
+    for them first.
+  - Sections. Control+H names the bar at the playhead (Verse, Chorus).
+    The name is said when the playhead comes into the section, also
+    while the song plays. H and Shift+H go to the next section and the
+    one before; Control+Shift+H lists them.
+  - F10 opens a Song menu with all of this. It is also the last line of
+    a track's menu, and the track's menu has the three pan lines.
+  Songs you already made open and sound exactly as before. One thing is
+  different from now on: a loop of notes pasted on a track with another
+  sound lands on that track. Press Control+T when you want a new track.
+
 - Sona Studio: MIDI files, knobs and buttons of a MIDI controller, and
   an octave higher or lower for a track.
   - MIDI files (.mid): Control+Shift+O imports one into your song, from
