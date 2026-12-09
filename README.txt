@@ -768,11 +768,20 @@ The main ones:
   to the start and the end of the song.
 - Control+V pastes the copied loop at the playhead, on the track you are
   on. Where that track already has a loop, it goes on right after it, so
-  pressing Control+V again and again carries the track on. A loop of
-  another sound goes on a track of its own. To lay a loop on top of
-  another one, on a new track, use "Paste on a new track" in the track's
-  menu (Enter on the track). Control+Shift+V asks how many times to
-  paste it, one after another. Control+G goes to a bar.
+  pressing Control+V again and again carries the track on, and Sona
+  Studio says where it went. It need not be the loop the track started
+  with: any loop of notes goes on any track of notes and is played by
+  that track's sound (a bass line pasted on the piano track is played
+  by the piano), any drum loop goes on a drum track, and any recorded
+  loop goes on a track of recorded loops. What a track can't play goes
+  on a track with its own sound, and Sona Studio says why, for example
+  "Pasted Basic beat on Drum kit, bars 5 to 8. A drum loop can't go on
+  Electric piano: it has no drums."
+- Control+T pastes the copied loop on a new track, with its own sound:
+  to lay a loop on top of another one, or to give a bass line a bass of
+  its own. It is in the track's menu too (Enter on the track).
+  Control+Shift+V asks how many times to paste a loop, one after
+  another. Control+G goes to a bar.
 - W says what is at the playhead on every track, for example "Bar 9:
   Drum kit, Basic beat; Electric bass, Pop bass". T says the tempo, the
   key and where you are.
@@ -787,6 +796,16 @@ The main ones:
   how a sound comes. A track's line in Song says its volume when it is
   not the normal one. Volumes are saved with the song, and Control+Z
   undoes them.
+- Alt+Left and Alt+Right move the track you are on to the left or to
+  the right (its "pan"), a step a press: a little left, left, hard
+  left, and the same on the right. Alt+Down puts it back in the centre.
+  With Shift too, the steps are finer and are said as a number, for
+  example "45 percent left". A track's line in Song says where it is
+  when it is not in the centre. A sound moved to one side stays as loud
+  as it was. It is heard at once while the song plays, saved with the
+  song, and in the sound file you export; Control+Z undoes it. The
+  whole song stays in the centre. For a sound that moves left and right
+  by itself, see Auto pan under effects, below.
 - C turns a click on each beat on and off, with a higher click on the
   first beat of each bar. It is heard while the song plays, not while
   you hear a loop in Loops, and it is never in the sound file you
@@ -808,6 +827,45 @@ The main ones:
 - Control+S saves the song, Control+O opens one, Control+N starts a new
   one, and Control+E makes a sound file (WAV) of the whole song. Songs
   and sound files go in Music, Sona Studio.
+
+Bars and sections: a chorus in the middle of a song
+
+A song grows in the middle as well as at its end. These keys work on
+the whole song, every track at once, at the bar the playhead is in. F10
+opens the Song menu, which has every one of them; it is also the last
+line of a track's menu.
+
+- Control+I inserts empty bars. It asks how many (8, unless you type
+  another number). Everything from the playhead's bar on moves that much
+  later, on every track, and Sona Studio says, for example, "Inserted 8
+  empty bars at bar 17. What was there now starts at bar 25." Fill the
+  new bars with other loops; after them the song carries on exactly as
+  it did. A loop that began before that bar and ran across it is cut in
+  two there: what you heard before the bar stays, and the rest moves on
+  with everything else. Sona Studio says which loop that was.
+- Control+D deletes bars: it asks how many, takes them out on every
+  track, and what came after moves earlier to close the gap. It says
+  what went with them.
+- Control+B copies bars of the whole song, every track, from the
+  playhead's bar. Control+Shift+B pastes them at the playhead: it makes
+  room there first, as Control+I does, so nothing is covered. To have a
+  chorus again later in the song, copy it once, go to the bar where it
+  should come, and press Control+Shift+B.
+- Control+H gives the bar at the playhead a name, such as Verse or
+  Chorus. A section starts there and runs to the next name. When the
+  playhead comes into a section its name is said after the bar number
+  ("Bar 17, Chorus"), also while the song plays; T says the section you
+  are in. H goes to the next section and Shift+H to the one before.
+  Control+Shift+H lists the sections with their bars: Enter goes to
+  one, F2 gives it another name, Delete takes the name away.
+- On a bar where a section starts, Control+D and Control+B offer the
+  length of that section, so deleting or copying a whole chorus is one
+  key and Enter. Where bars marked with [ start, they offer those.
+- Section names, and the bars marked with [ and ], move with inserted
+  and deleted bars. Each of these is undone with Control+Z. Section
+  names are saved with the song.
+- While Play notes is on, H is a note: use the Song menu then (F10), or
+  turn Play notes off with N first.
 
 Another sound for a track, its settings, and effects
 
@@ -849,7 +907,10 @@ and with copy, mute, solo, louder, quieter and delete):
 - E: the effects of the track; Shift+E: the effects of the whole song.
   A adds one: Reverb (the sound of a room), Echo, Tone (bass, middle,
   treble), Compressor (evens out loud and quiet), Chorus, Phaser,
-  Low-pass filter, and then every effect plugin on the computer. Some
+  Low-pass filter, Auto pan, and then every effect plugin on the
+  computer. Auto pan moves the sound left and right by itself, in time
+  with the song; its two settings are how fast (from once every 4 bars
+  to twice a beat) and how wide. Some
   come with Sona Studio: the Dragonfly reverbs (a hall, a room, a
   plate), and Automatic mastering, which belongs on the whole song
   (Shift+E): it makes a finished song even and loud enough by itself.

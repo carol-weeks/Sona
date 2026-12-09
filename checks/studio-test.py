@@ -135,8 +135,8 @@ def model_tests(loops, song_mod, scratch):
     check(i == 0 and said == "Pasted Basic beat on Drum kit, a new track, bar 9.", f"first paste: {said!r}")
     check(song.tracks[0]["items"][0]["start"] == 32, "  it lands on bar 9 (beat 32)")
     i, said = song.paste(bass, 8 * 4, 0)
-    check(i == 1 and said == "A loop of notes can't go on Drum kit: it only has drums. It went on Electric bass, "
-                             "a new track, bars 9 to 12.",
+    check(i == 1 and said == "Pasted Pop bass, root and fifth on Electric bass, a new track, bars 9 to 12. "
+                             "A loop of notes can't go on Drum kit: it only has drums.",
           f"a bass loop on the drum track goes on a new track, and why is said: {said!r}")
     i, said = song.paste(beat, 8 * 4, 0)
     check(i == 0 and said == "Pasted Basic beat on Drum kit, after Basic beat, bar 10."
@@ -147,8 +147,8 @@ def model_tests(loops, song_mod, scratch):
     check(i == 2 and said == "Pasted Basic beat on Drum kit 2, a new track, bar 9.",
           f"pasted on a new track, from the track's menu: {said!r}")
     i, said = song.paste(bass, 8 * 4 + 16, 0)
-    check(i == 1 and said == "A loop of notes can't go on Drum kit: it only has drums. It went on Electric bass, "
-                             "bars 13 to 16.",
+    check(i == 1 and said == "Pasted Pop bass, root and fifth on Electric bass, bars 13 to 16. "
+                             "A loop of notes can't go on Drum kit: it only has drums.",
           f"what a track can't play still goes on the track with its sound: {said!r}")
     song.undo()
     i, said = song.paste(beat, 0, 0, times=4)
@@ -2595,33 +2595,33 @@ def paste_model_tests(loops, song_mod):
     check(i == 0 and said == "Pasted Pop chords, electric piano on Electric piano, after Pop organ, offbeat stabs, "
                              "bars 13 to 16.", f"  a loop of the track's own sound needs no such words: {said!r}")
     i, said = song.paste(beat, 0, 0)
-    check(i == 1 and said == "A drum loop can't go on Electric piano: it has no drums. It went on Drum kit, "
-                             "a new track, bar 1.", f"a drum loop on the piano track: why not, and where it went: {said!r}")
+    check(i == 1 and said == "Pasted Basic beat on Drum kit, a new track, bar 1. A drum loop can't go on Electric piano: "
+                             "it has no drums.", f"a drum loop on the piano track: why not, and where it went: {said!r}")
     i, said = song.paste(beat, 4, 0, times=3)
-    check(i == 1 and said == "A drum loop can't go on Electric piano: it has no drums. It went on Drum kit 3 times, "
-                             "bars 2 to 4.", f"  again, a number of times: the drum track that is there takes it: {said!r}")
+    check(i == 1 and said == "Pasted Basic beat 3 times on Drum kit, bars 2 to 4. A drum loop can't go on Electric piano: "
+                             "it has no drums.", f"  again, a number of times: the drum track that is there takes it: {said!r}")
     i, said = song.paste(funk, 0, 1)
     check(i == 1 and said == "Pasted Funk on Drum kit, after Basic beat, bars 5 to 6.",
           f"another drum loop on the drum track goes on that track: {said!r}")
     i, said = song.paste(bass, 0, 1)
-    check(i == 2 and said == "A loop of notes can't go on Drum kit: it only has drums. It went on Electric bass, "
-                             "a new track, bars 1 to 4.", f"a loop of notes on the drum track: {said!r}")
+    check(i == 2 and said == "Pasted Pop bass, root and fifth on Electric bass, a new track, bars 1 to 4. "
+                             "A loop of notes can't go on Drum kit: it only has drums.", f"a loop of notes on the drum track: {said!r}")
     i, said = song.paste(rec_drums, 0, 0)
-    check(i == 3 and said == "A recorded loop can't go on Electric piano: it plays notes, not recorded sound. "
-                             "It went on Recorded drums, a new track, bars 1 to 2.", f"a recorded loop on the piano track: {said!r}")
+    check(i == 3 and said == "Pasted Funky Drums on Recorded drums, a new track, bars 1 to 2. A recorded loop can't go on "
+                             "Electric piano: it plays notes, not recorded sound.", f"a recorded loop on the piano track: {said!r}")
     i, said = song.paste(rec_drums, 0, 1)
-    check(i == 3 and said == "A recorded loop can't go on Drum kit: it plays drums, not recorded sound. "
-                             "It went on Recorded drums, bars 3 to 4." or i == 4, f"  and on the drum track: {said!r}")
+    check(i == 4 and said == "Pasted Funky Drums on Recorded drums 2, a new track, bars 1 to 2. A recorded loop can't go "
+                             "on Drum kit: it plays drums, not recorded sound.", f"  and on the drum track: {said!r}")
     song.undo()
     i, said = song.paste(rec_bass, 0, 3)
     check(i == 3 and said == "Pasted Deep Bass on Recorded drums, after Funky Drums, bar 3.",
           f"any recorded loop goes on any track of recorded loops: {said!r}")
     i, said = song.paste(chords, 0, 3)
-    check(i == 4 and said == "A loop of notes can't go on Recorded drums: it plays recorded sound, and has no "
-                             "instrument. It went on Electric piano 2, a new track, bars 1 to 4.",
+    check(i == 4 and said == "Pasted Pop chords, electric piano on Electric piano 2, a new track, bars 1 to 4. A loop of "
+                             "notes can't go on Recorded drums: it plays recorded sound, and has no instrument.",
           f"a loop of notes on a track of recorded loops (the piano track is taken there): {said!r}")
     i, said = song.paste(beat, 8, 3)
-    check(said.startswith("A drum loop can't go on Recorded drums: it plays recorded sound, and has no drums."),
+    check(said.endswith("A drum loop can't go on Recorded drums: it plays recorded sound, and has no drums."),
           f"  and a drum loop: {said!r}")
     before = len(song.tracks)
     i, said = song.paste(bass, 0, 0, new_track=True)
@@ -2632,7 +2632,7 @@ def paste_model_tests(loops, song_mod):
     i, said = song.paste(part, 40, 1)
     check(i == 1 and said == "Pasted Part 1 on Drum kit, bar 11.", f"a drum part on the drum track: {said!r}")
     i, said = song.paste(part, 40, 0)
-    check(i == 5 and said == "A drum loop can't go on Electric piano: it has no drums. It went on Drum kit 2, bar 11.",
+    check(i == 5 and said == "Pasted Part 1 on Drum kit 2, bar 11. A drum loop can't go on Electric piano: it has no drums.",
           f"  and not on the piano track: it goes on the drum track that has room there: {said!r}")
 
 
@@ -2719,6 +2719,16 @@ def bars_model_tests(loops, song_mod, scratch):
     clips = song.engine_tracks("", "", lambda lp: "/x/" + lp["file"])[0]["clips"]
     check(clips[0]["length"] == 2 and clips[1]["audio"]["offset"] == 2.0,
           "  at half the tempo the first piece still ends where it was cut in the sound (2 seconds: 2 beats)")
+    # Bars put in and taken out again: the pieces of a recorded loop are one loop again.
+    song.tempo = 120
+    song.tracks[0]["items"] = [{"start": 0, "loop": dict(rec)}, {"start": 8, "loop": dict(once)}]
+    was = [dict(i, loop=dict(i["loop"])) for i in song.tracks[0]["items"]]
+    bars.insert(song, 4, 2)
+    bars.insert(song, 20, 1)
+    check(len(song.tracks[0]["items"]) == 4, "  (two recorded loops, each cut in two by inserted bars)")
+    bars.delete(song, 20, 1)
+    bars.delete(song, 4, 2)
+    check(song.tracks[0]["items"] == was, "  the bars deleted again: each is one loop again, exactly as it was")
     take = dict(once, lead=0.25)
     t2 = bars.piece(take, 4, 6, 120)
     song.tracks[0]["items"] = [{"start": 8, "loop": t2}]
@@ -2890,11 +2900,20 @@ def bars_model_tests(loops, song_mod, scratch):
           == {(t, b_ - 16, p, min(ln, 32 - b_)) for t, b_, p, ln in before if 16 <= b_ < 32},
           "  bars 3 to 6 are the chorus now, note for note")
     check(song.undo() == "Undid: paste 4 bars at bar 3." and song.moved == ("delete", 8.0, 16), "  undo, and the marked bars move back")
+    from sonastudio import pan, sounds
+    pan.step(song, 2, -1)
+    song.step_volume(2, -1)
+    sounds.add_effect(song, 2, {"kind": "builtin", "type": "delay", "name": "Echo"})
+    clip, _said = bars.copy_bars(song, 16, 4)
     song.delete_track(2)
     said = bars.paste_bars(song, clip, 0)
+    made = song.tracks[-1]
     check(said.endswith("Electric bass is a new track: the one these bars came from is gone.")
-          and song.tracks[-1]["name"] == "Electric bass" and len(song.tracks[-1]["items"]) == 1,
+          and made["name"] == "Electric bass" and len(made["items"]) == 1,
           f"a track that was deleted since is made again for its bars: {said!r}")
+    check(pan.of(made) == -30 and made["volume"] == -1 and [e["name"] for e in made["effects"]] == ["Echo"]
+          and made["effects"][0]["uid"] not in [e["uid"] for t in song.tracks[:-1] for e in t["effects"]],
+          "  as it was: a little left, a decibel quieter, with its echo")
     empty, said = bars.copy_bars(song, 400, 2)
     check(empty is None and said == "Bars 101 to 102 are empty, so nothing was copied.", f"empty bars are not copied: {said!r}")
 
