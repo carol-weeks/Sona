@@ -1147,7 +1147,79 @@ for many songs.
   hold sound, not notes, and are left out; so are tracks that are
   muted. Sona Studio says which.
 
-Not there yet: recording sound from a microphone.
+Recording from a microphone
+
+Sona Studio records your voice, or an instrument, from a microphone or
+from any sound input: a headset, a USB microphone, a sound interface, a
+line in. Nothing is ever recorded unless you press Control+R, and the
+microphone is only open while you check it or record from it.
+
+First check the microphone: Control+Shift+R, anywhere. It lists the
+computer's sound inputs by name. The first line, "The computer's
+microphone", is whichever one the computer itself uses (the one chosen
+in Sona Manager, Sound).
+
+- Up and Down go through the inputs. Enter uses the one you are on from
+  now on, and listens to it for three seconds: speak or play as you will
+  when you record. Then Sona Studio says "Good level", "Too quiet: move
+  closer, or turn the input up", or "Too loud: it distorts". There is no
+  meter to look at; this is it. The input's volume is in Sona Manager,
+  Sound, in the list of microphones. Listen again after you change
+  something.
+- If it says "Nothing was heard", the microphone is switched off, muted,
+  or not the one you think.
+- H turns "Hear yourself while recording" on and off (it is also a
+  check box there). It is off unless you turn it on: with speakers
+  instead of headphones the microphone would hear itself, and it howls.
+  With it on you hear yourself a moment late; many people prefer it
+  off.
+- Escape closes the list. Your choices are kept.
+
+Then record: in Song, go to the bar where you want to come in, and
+press Control+R. You hear four clicks, one bar, and then it records,
+while the song plays along. After the four clicks the click is on or
+off as you set it with C. Space or Control+R ends the recording (so do
+the Stop and Record buttons of a MIDI controller, if you gave it some).
+Sona Studio then says, for example, "Recorded 12 seconds on Microphone,
+bars 5 to 9". Use headphones, or the microphone records the song as
+well.
+
+- The recording goes on the track you are on if that is a Microphone
+  track with room there. If that track is taken there, it goes on a new
+  track (Microphone 2), and stays where you sang it. From another kind
+  of track it goes on a Microphone track with room, or a new one.
+- It sits on the track like a loop: Left and Right find it, W names it,
+  I says when it was recorded and where its sound file is, Delete
+  removes it, Control+C and Control+V copy and paste it, and Control+Z
+  undoes the recording.
+- It plays as it was recorded. It is not moved when you change the
+  song's tempo or key, so set those before you record.
+- What you play on the click lands on the beat: Sona Studio takes into
+  account how long the sound takes to reach you and to come back. If
+  you come in a little early, that is kept too.
+- If it was too loud, or came in quiet, Sona Studio says so after the
+  recording. If nothing was heard at all, nothing is kept, and it says
+  so.
+- Each recording is a sound file (WAV) in Music, Sona Studio,
+  Recordings, in a folder with the song's name: take 1, take 2 and so
+  on. For a song you have not saved yet, the folder has the song's name
+  and the time; those recordings stay there when you save the song
+  later. Sona Studio never removes a recording's sound file, also not
+  when you delete or undo it in the song: remove the ones you don't
+  want in Files.
+- An exported song (Control+E) has your recordings in it. A song whose
+  recording files are gone says which are missing when it is opened;
+  the rest plays.
+- If the microphone you chose is not plugged in, Sona Studio says so
+  and records nothing. It never records from another one instead.
+- If a plugin crashes while you record (or the sound engine stops for
+  any other reason), what you recorded until about a second before is
+  kept and put in the song, and the sentence about the crash ends with
+  "The recording from the microphone stopped there, and what came
+  before is kept", and where it is. If nothing could be kept, it says
+  so.
+- Both keys are in the track's menu too, at its end (Enter or the Menu
+  key on a track; Up from its first line reaches them at once).
 
 
 Radio shows with Virtual Cables

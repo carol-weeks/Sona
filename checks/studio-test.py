@@ -25,7 +25,12 @@ sound away), and is the "studio" check in flake.nix. It:
   - plugs in and takes out a made-up MIDI keyboard while a song plays,
     plays notes live on a track and measures how soon they sound, records
     notes played exactly on the clicks (they must land on the beats) and
-    notes held by the pedal, and plays the recorded part back.
+    notes held by the pedal, and plays the recorded part back,
+  - records from made-up microphones (the stand-in device's test inputs):
+    someone who claps on every click must be found on the beats in the
+    sound file and in the exported song; silence, an input that gives
+    nothing and one that is not there are told apart; quiet, good and too
+    loud are measured; undo, copy and paste work on a recording.
 
 --demo FOLDER also leaves a 16-bar example song there, made by pasting
 loops, as a song file and as a WAV.
@@ -221,6 +226,8 @@ def model_tests(loops, song_mod, scratch):
     octave_model_tests(loops, song_mod, scratch)
     controls_model_tests(loops, song_mod, scratch)
     midifile_model_tests(loops, song_mod, scratch)
+    mic_model_tests(loops, song_mod, scratch)
+    mic_crash_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -918,10 +925,12 @@ def engine_tests(studio, surge, demo, extra=""):
     code = engine.close(timeout=30)
     check(code == 0, f"the engine quits cleanly (exit {code})")
     midi_engine_tests(studio, env, loops, song_mod, drums, patches, scratch)
+    mic_engine_tests(studio, env, loops, song_mod, drums, patches, scratch)
     errors.close()
     scan_tests(studio, surge, loops, song_mod, drums, scratch)
     first_look_tests(studio, surge, extra, patches, scratch)
     crash_tests(studio, surge, loops, song_mod, drums, patches, scratch)
+    mic_crash_engine_tests(studio, surge, loops, song_mod, drums, patches, scratch)
     left = none_left(scratch, 2.0)
     check(not left, f"no second process of a plugin scan is left from this whole run: {len(left)}")
     if failures:
@@ -1414,6 +1423,737 @@ def midi_engine_tests(studio, base_env, loops, song_mod, drums, patches, scratch
     if failures:
         with open(os.path.join(scratch, "engine-midi.log")) as f:
             print("engine's own messages (MIDI tests):\n  " + "\n  ".join(f.read().splitlines()[-30:]))
+
+
+# ----- recording from a microphone -----
+
+PACTL_SOURCES = """[
+ {"index": 52, "state": "SUSPENDED", "name": "alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
+  "description": "Monitor of Built-in Audio Analog Stereo", "monitor_source": "alsa_output.pci-0000_00_1f.3.analog-stereo",
+  "properties": {"device.class": "monitor", "device.description": "Monitor of Built-in Audio Analog Stereo"}},
+ {"index": 60, "state": "SUSPENDED", "name": "alsa_input.usb-Logitech_A50-00.mono-fallback",
+  "description": "Logitech A50 Mono", "monitor_source": "",
+  "properties": {"device.class": "sound", "device.description": "Logitech A50 Mono"}},
+ {"index": 61, "state": "SUSPENDED", "name": "alsa_input.usb-Focusrite_Scarlett_2i2-00.analog-stereo",
+  "description": "Scarlett 2i2 Analog Stereo", "monitor_source": "", "properties": {}},
+ {"index": 62, "state": "IDLE", "name": "cable-a", "description": "", "properties": {"device.description": "Cable A"}}
+]"""
+
+
+def mic_model_tests(loops, song_mod, scratch):
+    """Recording from a microphone, with no engine: the person's choice,
+    the inputs there are, the words for a level, where takes go, and a
+    recording as an item of the song."""
+    from sonastudio import library, recordings as rec
+    Song = song_mod.Song
+
+    # The choice is kept under XDG_CONFIG_HOME/sona-studio.
+    old_config = os.environ.get("XDG_CONFIG_HOME")
+    os.environ["XDG_CONFIG_HOME"] = os.path.join(scratch, "mic-config")
+    try:
+        path = rec.config_path()
+        check(path == os.path.join(scratch, "mic-config", "sona-studio", "microphone.json"),
+              f"the chosen microphone is kept under XDG_CONFIG_HOME, sona-studio: {os.path.relpath(path, scratch)}")
+        check(rec.load_choice() == {"input": "", "name": "", "hear": False},
+              "with nothing chosen: the computer's own microphone, and Hear yourself off")
+        saved = rec.save_choice({"input": "alsa_input.usb-Logitech_A50-00.mono-fallback", "name": "Logitech A50 Mono",
+                                 "hear": True})
+        check(saved and rec.load_choice() == {"input": "alsa_input.usb-Logitech_A50-00.mono-fallback",
+                                              "name": "Logitech A50 Mono", "hear": True},
+              "a choice is kept and read again")
+        with open(path, "w") as f:
+            f.write("{not json")
+        check(rec.load_choice() == {"input": "", "name": "", "hear": False}, "a damaged choice file counts as no choice")
+        with open(path, "w") as f:
+            f.write('{"input": 5, "hear": "yes"}')
+        check(rec.load_choice() == {"input": "", "name": "", "hear": False},
+              "  and so do values that make no sense (Hear yourself stays off)")
+    finally:
+        if old_config is None:
+            del os.environ["XDG_CONFIG_HOME"]
+        else:
+            os.environ["XDG_CONFIG_HOME"] = old_config
+
+    # The inputs there are, by their plain names; never the monitors.
+    found = rec.parse_sources(PACTL_SOURCES)
+    check([i["name"] for i in found] == ["Logitech A50 Mono", "Scarlett 2i2 Analog Stereo", "Cable A"]
+          and found[0]["id"] == "alsa_input.usb-Logitech_A50-00.mono-fallback",
+          f"the computer's sound inputs by plain names, without what it plays itself: {[i['name'] for i in found]}")
+    check(rec.parse_sources("not json") == [] and rec.parse_sources("{}") == [], "  nonsense from the sound system is no inputs")
+
+    class Ran:
+        def __init__(self, out, code=0):
+            self.stdout, self.returncode = out, code
+    asked = []
+
+    def fake_pactl(cmd, **_kw):
+        asked.append(cmd)
+        return Ran(PACTL_SOURCES) if "list" in cmd else Ran("alsa_input.usb-Logitech_A50-00.mono-fallback\n")
+
+    def no_pactl(cmd, **_kw):
+        raise OSError("no pactl")
+    rows = rec.inputs({"ok": True, "inputs": [], "system": True}, lambda: rec.system_inputs(fake_pactl))
+    check([r["words"] for r in rows] == ["The computer's microphone: Logitech A50 Mono", "Logitech A50 Mono",
+                                         "Scarlett 2i2 Analog Stereo", "Cable A"]
+          and rows[0]["id"] == "" and asked[0][:1] == ["pactl"],
+          f"the list to choose from starts with the computer's own microphone, by name: {[r['words'] for r in rows]}")
+    check(rec.inputs({"ok": True, "inputs": [], "system": True}, lambda: rec.system_inputs(no_pactl)) is None,
+          "  when the sound system can't be asked, that is known (None), not 'no inputs'")
+    check(rec.inputs({"ok": True, "inputs": [], "system": True}, lambda: ([], "")) == [], "  no input at all is an empty list")
+    asked.clear()
+    rows_test = rec.inputs({"ok": True, "system": False, "inputs": [{"id": "test:tone", "name": "Test tone"}]},
+                           lambda: rec.system_inputs(fake_pactl))
+    check([r["id"] for r in rows_test] == ["", "test:tone"] and not asked,
+          "  with the engine's stand-in sound device only its made-up inputs are offered, and pactl is not run")
+    check(rec.inputs({"ok": True, "system": False, "inputs": []}, lambda: rec.system_inputs(fake_pactl)) == [] and not asked,
+          "  and with none of those there is no input")
+    choice = {"input": "alsa_input.usb-Focusrite_Scarlett_2i2-00.analog-stereo", "name": "Scarlett 2i2 Analog Stereo",
+              "hear": False}
+    check(rec.chosen_index(rows, choice) == 2 and rec.gone_words(rows, choice) is None
+          and rec.chosen_index(rows, {"input": "gone"}) == 0, "the chosen input is found in the list")
+    gone = rec.gone_words(rows[:2], choice)
+    check(gone == "Scarlett 2i2 Analog Stereo is not connected. Plug it in, or choose another sound input with "
+                  "Control+Shift+R.", f"an input that was chosen and is gone is said: {gone!r}")
+    check(rec.gone_words(None, choice) is None and rec.gone_words(rows[:1], {"input": ""}) is None,
+          "  nothing is said when the list is not known, or the computer's own microphone is the choice")
+
+    # The level, in words.
+    words = {kind: rec.level_words({"peak_db": peak, "clipped": clipped, "arrived": True})
+             for kind, peak, clipped in (("quiet", -46.0, 0), ("good", -12.0, 0), ("edge", -29.0, 0),
+                                         ("loud", 0.0, 0.3), ("hot", -0.5, 0), ("nothing", -100.0, 0))}
+    check(words["good"] == "Good level." and words["edge"] == "Good level.", f"a good level: {words['good']!r}")
+    check(words["quiet"] == "Too quiet: move closer, or turn the input up in Sona Manager, Sound.",
+          f"too quiet: {words['quiet']!r}")
+    check(words["loud"] == "Too loud: it distorts. Move back, or turn the input down in Sona Manager, Sound."
+          and words["hot"] == words["loud"], f"too loud: {words['loud']!r}")
+    check(words["nothing"] == "Nothing was heard from the microphone. Is it switched on, plugged in and not muted?"
+          and rec.level_kind({"peak_db": -20, "arrived": False}) == "nothing" and rec.level_kind(None) == "nothing",
+          f"nothing at all: {words['nothing']!r}")
+    check(rec.level_words({"peak_db": -100, "arrived": False, "error": "The sound input was unplugged."}, "Scarlett")
+          == "Nothing was heard from Scarlett. The sound input was unplugged.", "  with the reason, when there is one")
+
+    # Where takes go.
+    song = Song()
+    first = rec.song_folder(song, now=1796824800)
+    check(first.startswith("New song, 20") and rec.song_folder(song, now=1796829999) == first,
+          f"a song that was never saved keeps its takes in a folder named for the moment: {first!r}")
+    song.name, song.path = "Summer/rain", os.path.join(scratch, "x.sona-song")
+    check(rec.song_folder(song) == "Summer-rain", "a saved song's takes go in a folder with its name (no slash in it)")
+    takes = os.path.join(scratch, "Recordings", "Summer-rain")
+    check(rec.next_take(takes) == (1, "take 1.wav"), "the first take is take 1")
+    os.makedirs(takes)
+    for name in ("take 1.wav", "Take 2.wav", ".take 3.4242.part.wav"):
+        open(os.path.join(takes, name), "w").close()
+    check(rec.next_take(takes) == (4, "take 4.wav"), f"the next take gets a number no file has: {rec.next_take(takes)[1]}")
+
+    # A recording in the song.
+    song = Song()
+    song.tempo = 120
+    take = {"path": os.path.join(takes, "take 1.wav"), "seconds": 9.6, "lead": 0.15, "rate": 44100.0, "channels": 1}
+    loop = rec.take_loop(1, "Summer-rain/take 1.wav", take, song.tempo, now=1796824800)
+    check(loop["kind"] == "audio" and loop["source"] == "recording" and loop["beats"] == 20 and loop["stretch"] is False
+          and loop["sound"] == "audio-mine" and loop["file"] == "Summer-rain/take 1.wav" and loop["gain_db"] == 0.0,
+          f"a take as an item of the song: {loop['name']}, {loop['beats']} beats, played as it is")
+    i, said = rec.place(song, 0, 16, loop)
+    check(i == 0 and said == "Recorded 10 seconds on Microphone, a new track, bars 5 to 9." and song.tracks[0]["name"] == "Microphone",
+          f"the first recording makes a track called Microphone: {said!r}")
+    check(song.what_is_at(16) == "Bar 5: Microphone, Take 1." and song.row_words(song.tracks[0]) == "Microphone",
+          f"  it is in the song: {song.what_is_at(16)!r}")
+    loop2 = rec.take_loop(2, "Summer-rain/take 2.wav", dict(take, seconds=3.0), song.tempo)
+    i, said = rec.place(song, 0, 40, loop2)
+    check(i == 0 and said == "Recorded 3 seconds on Microphone, bars 11 to 12." and len(song.tracks) == 1,
+          f"the next one goes on that track when there is room: {said!r}")
+    loop3 = rec.take_loop(3, "Summer-rain/take 3.wav", dict(take, seconds=65.2), song.tempo)
+    i, said = rec.place(song, 0, 32, loop3)
+    check(i == 1 and said == "Recorded 1 minute 5 seconds on Microphone 2, a new track, because Microphone is taken "
+                              "there, bars 9 to 41."
+          and song.tracks[1]["name"] == "Microphone 2" and song.tracks[1]["items"][0]["start"] == 32,
+          f"where the track is taken, it stays where it was sung, on a new track: {said!r}")
+    song.paste(loops.BY_ID["drums-basic"], 0, 0)
+    drums_at = next(n for n, t in enumerate(song.tracks) if t["sound"] == "drums")
+    i, said = rec.place(song, drums_at, 0, rec.take_loop(4, "Summer-rain/take 4.wav", dict(take, seconds=1.2), 120))
+    check(i == 0 and said == "Recorded 1 second on Microphone, bar 1.",
+          f"from a track of another kind it goes on a Microphone track that has room there, as pasting does: {said!r}")
+    i, said = rec.place(song, drums_at, 32, rec.take_loop(5, "Summer-rain/take 5.wav", dict(take, seconds=8.0), 120))
+    check(i == 3 and said == "Recorded 8 seconds on Microphone 3, a new track, bars 9 to 12.",
+          f"  and on a new track when none has: {said!r}")
+    check(song.undo() == "Undid: record Take 5 on Microphone 3, bars 9 to 12." and len(song.tracks) == 3
+          and song.redo() == "Redid: record Take 5 on Microphone 3, bars 9 to 12." and len(song.tracks) == 4,
+          "a recording is one thing to undo, and to redo")
+    said = song.delete_at(0, 16)
+    check(said == "Deleted Take 1 from Microphone, bars 5 to 9." and song.undo().startswith("Undid: delete Take 1"),
+          f"it is deleted like a loop: {said!r}")
+    copied = next(item["loop"] for item in song.tracks[0]["items"] if item["start"] == 16)
+    i, said = song.paste(copied, 64, 0)
+    said = rec.pasted(song, i, said, copied)
+    check(i == 0 and said == "Pasted Take 1 on Microphone, bars 17 to 21." and len(song.tracks[0]["items"]) == 4,
+          f"and copied and pasted like one: {said!r}")
+    i, said = song.paste(copied, 64, drums_at)
+    said = rec.pasted(song, i, said, copied)
+    check(song.tracks[i]["sound"] == "audio-mine" and "Pasted Take 1 on" in said, f"  from a track of another kind too: {said!r}")
+    alone = Song()
+    i, said = alone.paste(copied, 0, 0)
+    said = rec.pasted(alone, i, said, copied)
+    check(alone.tracks[0]["name"] == "Microphone" and said == "Pasted Take 1 on Microphone, a new track, bars 1 to 5.",
+          f"  a track that pasting makes for a recording is called Microphone too: {said!r}")
+    mine = Song()
+    mine.tempo = 120
+    mine.new_track("audio-mine")
+    i, said = rec.place(mine, 0, 0, loop)
+    check(i == 0 and said == "Recorded 10 seconds on My loops, bars 1 to 5.",
+          f"a track of your own loops counts as a track of recorded sound: {said!r}")
+
+    # With the track's octave (octave.py): recorded sound has no notes, so
+    # a Microphone track has no octave, also when the recording was made
+    # from a track that is moved, or lands on a new track.
+    from sonastudio import octave
+    low = Song()
+    low.tempo = 120
+    low.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+    octave.step(low, 0, -1)
+    i, said = rec.place(low, 0, 0, loop)
+    j, said2 = rec.place(low, i, 0, rec.take_loop(2, "Summer-rain/take 2.wav", take, 120))
+    sent = low.engine_tracks("", "", lambda lp: "/there.wav")
+    check(octave.of(low.tracks[0]) == -1 and (i, j) == (1, 2)
+          and all(octave.of(low.tracks[n]) == 0 and "octave" not in low.tracks[n] and low.tracks[n]["sound"] == "audio-mine"
+                  and low.tracks[n]["instrument"] is None and "transpose" not in sent[n] for n in (i, j))
+          and said2 == "Recorded 10 seconds on Microphone 2, a new track, because Microphone is taken there, bars 1 to 5.",
+          f"recorded from a track that is an octave lower, and again where the Microphone track is taken: the tracks "
+          f"of recorded sound have no octave and the same kind of sound ({said2!r})")
+    check(octave.step(low, i, 1) == "Microphone plays recorded sound, which has no notes to move an octave."
+          and octave.of(low.tracks[i]) == 0, "  Shift+Up on a Microphone track says that it has none")
+
+    # The song file: recordings come back; a song without them has no new keys.
+    path = os.path.join(scratch, "with-takes.sona-song")
+    song.name = "Summer rain"
+    song.save(path)
+    again = Song.load(path)
+    check(again.to_json() == song.to_json() and rec.is_recording(again.tracks[0]["items"][0]["loop"]),
+          "a song with recordings is the same when saved and opened again")
+    plain = Song()
+    plain.paste(loops.BY_ID["drums-basic"], 0, 0)
+    data = plain.to_json()
+    check(sorted(data) == ["follow_key", "format", "key", "name", "tempo", "tracks", "version", "volume"]
+          and sorted(data["tracks"][0]) == ["items", "mute", "name", "solo", "sound", "volume"] and data["version"] == 2,
+          "a song without recordings is written with the same keys as before")
+    check(song.credits() is None, "recordings need no credits")
+
+    # The sound files: found in Recordings, said when missing, never looked for outside.
+    folder = os.path.join(scratch, "Recordings")
+    resolve = rec.resolver(library.resolver(os.path.join(scratch, "no-library"), None), folder)
+    check(resolve(copied) == os.path.join(folder, "Summer-rain", "take 1.wav"), "a recording's sound file is found in Recordings")
+    missing = again.missing(resolve)
+    words_missing = rec.missing_words(missing)
+    check(sorted(lp["name"] for lp in missing) == ["Take 2", "Take 3", "Take 4", "Take 5"] and words_missing.startswith(
+          "4 recordings are missing, so they are silent: ") and "Take 3 (Summer-rain/take 3.wav)" in words_missing,
+          f"recordings whose sound files are gone are said: {words_missing!r}")
+    check(rec.missing_words([m for m in missing if m["name"] == "Take 2"]).startswith(
+          "A recording is missing, so it is silent: Take 2 (Summer-rain/take 2.wav).")
+          and rec.missing_words([loops.BY_ID["drums-basic"]]) is None, "  one of them, and none")
+    check(resolve(dict(copied, file="../take 1.wav")) is None and resolve(dict(copied, file="/etc/passwd")) is None,
+          "  a path that leads out of Recordings is not followed")
+    old = library.resolver(os.path.join(scratch, "no-library"), folder)
+    check(old(copied) is None and "Take 1" in [lp["name"] for lp in again.missing(old)],
+          "an older Sona Studio takes a recording for a loop that is missing: the song opens, and keeps it")
+
+    # What the engine is given: the file begins a moment before the bar.
+    clips = again.engine_tracks("", "", resolve)[0]["clips"]
+    at_bar_5 = next(c for c in clips if abs(c["start"] - 15.7) < 1e-6)
+    check(abs(at_bar_5["length"] - 20.3) < 1e-6 and at_bar_5["audio"]["stretch"] is False
+          and "offset" not in at_bar_5["audio"] and at_bar_5["audio"]["gain_db"] == 0.0,
+          f"the engine starts a recording at bar 5 a moment before the bar: beat {at_bar_5['start']:.2f}")
+    early = Song()
+    early.tempo = 120
+    rec.place(early, 0, 0, loop)
+    clip = early.engine_tracks("", "", resolve)[0]["clips"][0]
+    check(clip["start"] == 0.0 and abs(clip["audio"]["offset"] - 0.15) < 1e-9 and abs(clip["length"] - 20) < 1e-6,
+          f"at the very start of the song it is played from that much into its file: {clip['audio']['offset']:.2f} s")
+    early.set_tempo(240)
+    clip = early.engine_tracks("", "", resolve)[0]["clips"][0]
+    check(abs(clip["length"] - 9.6 * 4) < 1e-6 and clip["audio"]["stretch"] is False,
+          "when the tempo changes later it still plays to its end, as it is")
+
+    # Words.
+    said = rec.describe(loop)
+    check(said.startswith("Take 1: 10 seconds, recorded here on ") and "It plays once, as it is" in said
+          and said.endswith("Its sound file: Music, Sona Studio, Recordings, Summer-rain, take 1.wav."),
+          f"about a recording: {said!r}")
+    good = {"ok": True, "take": take, "level": {"peak_db": -9.0, "rms_db": -24.0, "clipped": 0.0}, "gaps": 0, "lost": 0.0}
+    check(rec.outcome(good, 5) == (take, ""), "a good recording needs no more words")
+    check(rec.outcome(dict(good, level={"peak_db": 0.0, "clipped": 0.01}), 5)[1].startswith("Careful: it was too loud"),
+          "one that was too loud is said")
+    check(rec.outcome(dict(good, level={"peak_db": -41.0, "clipped": 0.0}), 5)[1]
+          == "It came in quiet. Control+Shift+R checks the level.", "and one that came in quiet")
+    check("there are 2 short silences in it" in rec.outcome(dict(good, gaps=2), 5)[1], "gaps are said")
+    check(rec.outcome(dict(good, stopped="The sound input was unplugged."), 5)
+          == (take, "The recording ends early. The sound input was unplugged. What came before is kept."),
+          "an input that was pulled out while recording: what came before is kept, and that is said")
+    check(rec.outcome({"ok": True, "silent": True, "level": {"peak_db": -100.0}}, 5)
+          == (None, "Nothing was heard from the microphone, so nothing was kept. Control+Shift+R checks the microphone."),
+          "silence is not kept, and said")
+    check(rec.outcome({"ok": True, "nothing": True}, 5) == (None, "Stopped before bar 5, so nothing was recorded.")
+          and rec.outcome({"ok": False, "error": "That sound input is not there. Is it plugged in?"}, 5)
+          == (None, "Nothing was recorded. That sound input is not there. Is it plugged in?"),
+          "stopping in the count-in, and an input that can't be opened")
+    check(rec.seconds_words(0.4) == "1 second" and rec.seconds_words(59.6) == "1 minute"
+          and rec.seconds_words(125) == "2 minutes 5 seconds", "lengths in words")
+
+
+def read_take(path):
+    """A recording (a 24-bit WAV, or any other width; or 32-bit float, as
+    a take kept after the engine stopped in the middle is)."""
+    import array
+    from sonastudio import recordings as rec
+    layout = rec._wav_layout(path)
+    if layout is not None and layout[3]:
+        channels, rate, _bits, _float, offset, length = layout
+        with open(path, "rb") as f:
+            f.seek(offset)
+            samples = array.array("f", f.read(length))
+        sides = [list(samples[c::channels]) for c in range(channels)]
+        frames = len(sides[0])
+        mono = [max(abs(side[i]) for side in sides) for i in range(frames)]
+        return {"rate": rate, "channels": channels, "width": 4, "seconds": frames / rate,
+                "peak": max(mono, default=0), "mono": mono, "sides": sides}
+    with wave.open(path, "rb") as w:
+        rate, channels, width, frames = w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()
+        data = w.readframes(frames)
+    full = float(1 << (8 * width - 1))
+    step = width * channels
+    sides = [[int.from_bytes(data[i + c * width:i + (c + 1) * width], "little", signed=True) / full
+              for i in range(0, len(data), step)] for c in range(channels)]
+    mono = [max(abs(side[i]) for side in sides) for i in range(frames)]
+    return {"rate": rate, "channels": channels, "width": width, "seconds": frames / rate, "peak": max(mono, default=0),
+            "mono": mono, "sides": sides}
+
+
+def part_wav(path, frames, channels=2, rate=48000, value=lambda i, c: 0.0, header_frames=None, extensible=False,
+             junk=True):
+    """A part file as the engine writes it while recording: 32-bit float,
+    a JUNK chunk first (JUCE keeps room there), and a header that says
+    header_frames (what was there when it was last written: 0 before the
+    first second)."""
+    import array
+    import struct
+    header_frames = frames if header_frames is None else header_frames
+    samples = array.array("f", [value(i, c) for i in range(frames) for c in range(channels)])
+    if extensible:
+        fmt = struct.pack("<HHIIHHHHI16s", 0xFFFE, channels, rate, rate * 4 * channels, 4 * channels, 32, 22, 32, 3,
+                          b"\x03\x00" + bytes(14))
+    else:
+        fmt = struct.pack("<HHIIHHH", 3, channels, rate, rate * 4 * channels, 4 * channels, 32, 0)
+    body = b"WAVE" + ((b"JUNK" + struct.pack("<I", 28) + bytes(28)) if junk else b"")
+    body += b"fmt " + struct.pack("<I", len(fmt)) + fmt
+    body += b"data" + struct.pack("<I", header_frames * 4 * channels) + samples.tobytes()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(b"RIFF" + struct.pack("<I", len(body)) + body)
+
+
+def mic_crash_model_tests(loops, song_mod, scratch):
+    """What is left of a recording from the microphone when the engine
+    stops in the middle (recordings.rescue): kept when its part file is a
+    whole sound file and the engine said where it belongs; removed, and
+    said, when not. And the one sentence after a crash (guard.words) with
+    it."""
+    from sonastudio import guard, recordings as rec
+    folder = os.path.join(scratch, "rescue")
+    rate = 48000
+
+    def clicks(i, c):
+        # A click every half second, from 0.25 s on (the song's beats at
+        # 120, with the file beginning a quarter second before a beat).
+        return 0.8 if (i - rate // 4) % (rate // 2) < 48 and i >= rate // 4 else 0.0
+
+    def so_far(name, first=0.0, frm=2.0, lead=0.15, **more):
+        return dict({"part": os.path.join(folder, f".{name}.4242.part.wav"), "path": os.path.join(folder, f"{name}.wav"),
+                     "from": frm, "lead": lead, "first": first}, **more)
+
+    # Begun at 1.75 s in the song (the count-in), recording from 2 s, 3 s of sound in the file.
+    f = so_far("take 1", first=1.75)
+    part_wav(f["part"], 3 * rate, value=clicks)
+    kind, take = rec.rescue(f)
+    w = read_take(take["path"]) if take else None
+    hits = onsets(w) if w else []
+    off = [(h - take["lead"] - k * 0.5) * 1000 for k, h in enumerate(hits)] if hits else [99.0]
+    check(kind == "kept" and not os.path.exists(f["part"]) and abs(take["seconds"] - 2.75) < 0.001
+          and abs(take["lead"] - 0.15) < 0.001 and w["channels"] == 2 and abs(w["seconds"] - 2.9) < 0.001
+          and len(hits) == 6 and max(abs(x) for x in off) < 0.05,
+          f"a part file that is a whole sound file is kept, from the lead before the bar: {kind}, "
+          f"{(take or {}).get('seconds', 0):.2f} s, {len(hits)} clicks on the beats (at most {max(abs(x) for x in off):.3f} ms off), "
+          f"the part file removed")
+    check(w is not None and w["mono"][0] == 0.0 and w["mono"][-1] == 0.0, "  both ends are faded, as the engine does")
+    words = rec.rescue_words("kept", "Recorded 3 seconds on Microphone, bars 2 to 3.")
+    check(words == "The recording from the microphone stopped there, and what came before is kept. "
+                   "Recorded 3 seconds on Microphone, bars 2 to 3.", f"  and said: {words!r}")
+
+    # JUCE's other way of naming the format, and no JUNK chunk.
+    f = so_far("take 2", first=1.75)
+    part_wav(f["part"], 2 * rate, value=clicks, extensible=True, junk=False)
+    kind, take = rec.rescue(f)
+    check(kind == "kept" and take and abs(take["seconds"] - 1.75) < 0.001, f"  also with the extensible format header: {kind}")
+
+    # Begun later than the lead: the take starts with that much silence.
+    f = so_far("take 3", first=1.95)
+    part_wav(f["part"], 2 * rate, value=lambda i, c: 0.3)
+    kind, take = rec.rescue(f)
+    w = read_take(take["path"]) if take else None
+    check(kind == "kept" and w and abs(w["seconds"] - (2 * rate + round(0.1 * rate)) / rate) < 0.001
+          and max(w["mono"][:round(0.1 * rate)]) == 0.0 and w["mono"][round(0.12 * rate)] > 0.29,
+          "an input that was opened after the lead began: silence is put before it, as the engine does")
+
+    # What can't be kept: each is removed and said.
+    cases = []
+    f = so_far("take 4", first=1.75)
+    part_wav(f["part"], rate // 2, value=clicks, header_frames=0)      # the header not yet written again
+    cases.append(("a header that says no sound yet (before the first second)", f, "broken"))
+    f = so_far("take 5", first=1.75)
+    part_wav(f["part"], 2 * rate, value=clicks, header_frames=3 * rate)    # says more than there is
+    cases.append(("a header that says more than the file holds", f, "broken"))
+    f = so_far("take 6")
+    del f["first"]
+    part_wav(f["part"], 3 * rate, value=clicks)
+    cases.append(("nothing said where it belongs in the song", f, "broken"))
+    f = so_far("take 7", first=1.75)
+    os.makedirs(folder, exist_ok=True)
+    with open(f["part"], "wb") as out:
+        out.write(b"RIFF\x00\x00")
+    cases.append(("a part file cut off in its header", f, "broken"))
+    f = so_far("take 8", first=1.75)
+    part_wav(f["part"], int(0.2 * rate), value=clicks)
+    cases.append(("stopped before the bar it records from", f, "early"))
+    f = so_far("take 9", first=1.75)
+    part_wav(f["part"], 3 * rate)
+    cases.append(("only silence", f, "silent"))
+    f = so_far("take 10", first=1.75)
+    cases.append(("no part file at all", f, "missing"))
+    for what, f, wanted in cases:
+        kind, take = rec.rescue(f)
+        check(kind == wanted and take is None and not os.path.exists(f["part"]) and not os.path.exists(f["path"]),
+              f"  {what}: {kind}, nothing kept, the part file removed ({rec.rescue_words(kind)!r})")
+    f = so_far("take 11", first=1.75)
+    part_wav(f["part"], 3 * rate, value=clicks)
+    with open(f["path"], "wb") as out:
+        out.write(b"theirs")
+    kind, take = rec.rescue(f)
+    with open(f["path"], "rb") as back:
+        kept = back.read()
+    check(kind == "broken" and kept == b"theirs", "  a sound file that is already there is never written over")
+    check(rec.rescue_words("broken") == "What you were recording from the microphone is lost."
+          and rec.rescue_words("missing") == rec.rescue_words("broken"), "  what is lost is said plainly")
+
+    # The one sentence after a crash, with it.
+    song = song_mod.Song()
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+    g = guard.Guard(clock=lambda: 100.0)
+    g.gone(song, None, recording_words=rec.rescue_words("kept", "Recorded 3 seconds on Microphone, bars 2 to 3."))
+    said = g.said()
+    check(said == "The sound engine stopped. Sona Studio started it again. Your song is safe. The recording from the "
+                  "microphone stopped there, and what came before is kept. Recorded 3 seconds on Microphone, bars 2 to 3."
+          and g.said() == "", f"  after a crash, in the one sentence, once: {said!r}")
+
+
+def mic_engine_tests(studio, base_env, loops, song_mod, drums, patches, scratch):
+    """Recording from made-up microphones, with the real engine and its
+    stand-in sound device. No sound input of the computer is opened or
+    needed: the check runs where there is no sound hardware at all."""
+    from sonastudio import library, recordings as rec
+    from sonastudio.engine import Engine
+    Song = song_mod.Song
+    events = []
+    folder = os.path.join(scratch, "mic", "Recordings")
+    resolve = rec.resolver(library.resolver(os.path.join(scratch, "no-library"), None), folder)
+
+    def start_engine(extra=None):
+        env = dict(base_env, **(extra or {}))
+        log = open(os.path.join(scratch, "engine-mic.log"), "a")
+        e = Engine(os.path.join(studio, "bin", "sona-studio-engine"), env=env, stderr=log, on_event=events.append)
+        return e, e.ready.wait(60) and not e.gone, log
+
+    def wait_event(name, seconds=8.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            for ev in events:
+                if ev.get("event") == name:
+                    events.remove(ev)
+                    return ev
+            time.sleep(0.02)
+        return None
+
+    def send(e, song):
+        return e.call("song", timeout=120, bpm=song.tempo, master_db=song.master_db(),
+                      tracks=song.engine_tracks(drums, patches, resolve))
+
+    def peak(e, seconds):
+        e.call("state")
+        time.sleep(seconds)
+        return e.call("state").get("null_peak", 0)
+
+    def parts_left():
+        return [f for _d, _s, fs in os.walk(folder) for f in fs if f.endswith(".part.wav")]
+
+    # With no made-up inputs (as in every other test) there is no input at all.
+    engine, ok, log = start_engine()
+    inputs = engine.call("inputs") if ok else {}
+    r = engine.call("record_audio", input="", path=os.path.join(folder, "none.wav"), **{"from": 0, "count_in": 4}) if ok else {}
+    c = engine.call("input_check", input="") if ok else {}
+    check(ok and inputs.get("inputs") == [] and inputs.get("system") is False and inputs.get("open") is False
+          and r.get("ok") is False and r.get("error") == "There is no sound input on this computer."
+          and c.get("ok") is False and rec.inputs(inputs) == [],
+          f"with the stand-in sound device there is no sound input, and that is said: {r.get('error')!r}")
+    if ok:
+        engine.close(timeout=30)
+    log.close()
+
+    engine, ok, log = start_engine({"SONA_STUDIO_TEST_INPUT": "1"})
+    check(ok, "the engine starts again, with made-up microphones")
+    if not ok:
+        log.close()
+        return
+    inputs = engine.call("inputs")
+    ids = [i["id"] for i in inputs.get("inputs", [])]
+    st = engine.call("state")
+    check("test:clicks" in ids and "test:silence" in ids and inputs.get("open") is False
+          and st.get("input_open") is False and st.get("recording_audio") is False,
+          f"the made-up inputs are listed, and none is open when the engine has just started: {len(ids)} inputs")
+    rows = rec.inputs(inputs)
+    check(rows[0]["id"] == "" and rows[1]["words"] == "Test claps on the clicks", "  the window's list is made from them")
+
+    # Someone who claps exactly when each click is heard: the claps must be
+    # on the beats, in the sound file and in the song. The drum track is
+    # muted, so only the clicks are heard.
+    def clap_along(e, tempo, start, name, bars_before=None):
+        quiet = Song()
+        quiet.tempo = tempo
+        quiet.paste(loops.BY_ID["drums-basic"], 0, 0)
+        quiet.toggle(0, "mute")
+        send(e, quiet)
+        e.call("click", on=True)
+        path = os.path.join(folder, "Claps", name)
+        r = e.call("record_audio", input="test:clicks", path=path, **{"from": start, "count_in": 4})
+        began = r.get("ok") and r.get("recording_audio") and r.get("input_open") and r.get("playing") \
+            and r.get("beat", 0) < start - 3.9
+        time.sleep((4.5 + 8.6) * 60 / tempo)
+        r = e.call("record_audio_stop")
+        e.call("click", on=False)
+        return began, r
+
+    takes = {}
+    for tempo, start in ((120, 4), (97, 0)):
+        began, r = clap_along(engine, tempo, start, f"take {len(takes) + 1}.wav")
+        take = r.get("take") or {}
+        off, w = [99.0], None
+        if take.get("path") and os.path.exists(take["path"]):
+            w = read_take(take["path"])
+            hits = onsets(w)[:8]
+            off = [(h - take["lead"] - k * 60 / tempo) * 1000 for k, h in enumerate(hits)] if len(hits) == 8 else [99.0]
+        check(began and r.get("ok") and w is not None and max(abs(x) for x in off) < 2.0 and r.get("from") == start
+              and r.get("end", 0) > start + 7.9 and abs(take.get("seconds", 0) - (r["end"] - start) * 60 / tempo) < 0.01,
+              f"recording a microphone at {tempo} beats a minute from beat {start}, after a count-in"
+              f"{' that begins before the start of the song' if start == 0 else ''}: 8 claps on the clicks are "
+              f"{min(off):.2f} to {max(off):.2f} ms from the beats in the sound file")
+        if w is not None:
+            before = max(w["mono"][:int((take["lead"] - 0.002) * w["rate"])], default=0)
+            check(w["width"] == 3 and w["channels"] == 1 and w["rate"] == 44100 and abs(take["lead"] - 0.15) < 1e-9
+                  and before < 0.001 and r.get("timing", {}).get("by") == "count",
+                  f"  a 24-bit sound file, one channel (both sides were the same), which begins {take['lead']} s before "
+                  f"the bar; the claps of the count-in are not in it (peak before the bar {before:.4f})")
+            takes[(tempo, start)] = take
+    st = engine.call("state")
+    check(st.get("recording_audio") is False and st.get("input_open") is False and not parts_left(),
+          "  the input is closed again, and nothing is left behind but the sound files")
+
+    # The takes in a song: they play back, are in the exported file on the
+    # beats, and undo, copy and paste work on them.
+    for (tempo, start), take in takes.items():
+        song = Song()
+        song.tempo = tempo
+        rel = os.path.relpath(take["path"], folder)
+        loop = rec.take_loop(1, rel, take, tempo)
+        i, said = rec.place(song, 0, start, loop)
+        r = send(engine, song)
+        path = os.path.join(scratch, f"mic-export-{tempo}.wav")
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=0)
+        hits = onsets(read_wav(path)) if r2.get("ok") and os.path.exists(path) else []
+        expected = [(start + k) * 60 / tempo for k in range(8)]
+        off = [(h - x) * 1000 for h, x in zip(hits, expected)] if len(hits) >= 8 else [99.0]
+        check(r.get("ok") and not r.get("problems") and max(abs(x) for x in off) < 3.0,
+              f"the recording is in the exported song, on the beats from bar {start // 4 + 1}"
+              f"{' (played from a moment into its file, at the very start)' if start == 0 else ''}: "
+              f"{min(off):.2f} to {max(off):.2f} ms ({said})")
+        if start == 0:
+            continue
+        engine.call("play", loop=None, **{"from": start})
+        heard = peak(engine, 1.2)
+        engine.call("stop")
+        check(heard > 0.1, f"  it plays back in the song (peak {heard:.2f})")
+        # The song at another tempo: the recording is not stretched.
+        song.set_tempo(60)
+        send(engine, song)
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=song.end() + 8, tail=0)
+        hits = onsets(read_wav(path)) if r2.get("ok") else []
+        gaps = [b - a for a, b in zip(hits, hits[1:])]
+        check(len(hits) >= 8 and abs(hits[0] - start * 1.0) < 0.003 and all(abs(g - 60 / tempo) < 0.002 for g in gaps[:7]),
+              f"  with the song at 60 it starts at its bar and plays as it was recorded: claps {60 / tempo} s apart, all there")
+        song.undo()
+        # Copy and paste, then undo and redo.
+        copied = song.tracks[0]["items"][0]["loop"]
+        j, said = song.paste(copied, start + 16, 0)
+        said = rec.pasted(song, j, said, copied)
+        send(engine, song)
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=0)
+        hits = onsets(read_wav(path)) if r2.get("ok") else []
+        first = [h for h in hits if h < (start + 16) * 60 / tempo - 0.1]
+        second = [h - 16 * 60 / tempo for h in hits if h >= (start + 16) * 60 / tempo - 0.1]
+        check(j == 0 and len(first) >= 8 and len(second) >= 8
+              and all(abs(a - b) < 0.001 for a, b in zip(first[:8], second[:8])),
+              f"  copied and pasted four bars on, it is there twice, the same ({said})")
+        song.undo()
+        song.undo()
+        r = send(engine, song)
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=16, tail=0)
+        check(r.get("tracks") == 0 and (not r2.get("ok") or read_wav(path)["peak"] < 0.001),
+              "  undone, it is gone from the song (its sound file stays)")
+        check(os.path.exists(take["path"]) and song.redo().startswith("Redid: record Take 1 on Microphone")
+              and send(engine, song).get("tracks") == 1, "  and redo brings it back")
+        gone = Song()
+        gone.tempo = tempo
+        rec.place(gone, 0, 0, dict(loop, file="Claps/not there.wav", id="rec:x"))
+        r = engine.call("song", bpm=tempo, tracks=[{"id": "t1", "sound": {"kind": "audio"}, "gain_db": 0, "audible": True,
+                                                    "clips": [{"start": 0, "length": 8, "name": "Take 9", "audio": {
+                                                        "file": os.path.join(folder, "Claps", "not there.wav"),
+                                                        "stretch": False, "bpm": 0, "beats": 8, "semitones": 0,
+                                                        "gain_db": 0}}]}])
+        check(gone.missing(resolve) and send(engine, gone).get("tracks") == 1 and "missing" in r.get("problems", ""),
+              f"  a recording whose sound file is gone: the model knows, and the engine says so too ({r.get('problems')!r})")
+
+    # Silence, an input that gives nothing, one that is not there, and stopping in the count-in.
+    engine.call("song", bpm=120, master_db=-6.0, tracks=[])
+
+    def record(kind, seconds, start=0, count_in=0, name=None, **more):
+        path = os.path.join(folder, "Kinds", name or f"{kind}.wav")
+        r = engine.call("record_audio", input="test:" + kind, path=path, **{"from": start, "count_in": count_in}, **more)
+        if not r.get("ok"):
+            return r
+        time.sleep(seconds)
+        return engine.call("record_audio_stop")
+
+    r = record("silence", 1.0)
+    check(r.get("ok") and r.get("silent") is True and not r.get("take") and not os.path.exists(os.path.join(folder, "Kinds", "silence.wav"))
+          and rec.outcome(r, 1)[1].startswith("Nothing was heard from the microphone"),
+          f"silence is told apart: nothing is kept ({rec.outcome(r, 1)[1]!r})")
+    r = record("dead", 1.0)
+    check(r.get("ok") is False and r.get("error") == "No sound arrived from the sound input. Is it still plugged in?"
+          and not parts_left(), f"an input that gives nothing: {r.get('error')!r}")
+    r = record("missing", 1.0)
+    st = engine.call("state")
+    check(r.get("ok") is False and r.get("error") == "That sound input is not there. Is it plugged in?"
+          and st.get("playing") is False and st.get("recording_audio") is False,
+          f"an input that is not there: nothing starts ({r.get('error')!r})")
+    r = record("tone", 0.7, start=8, count_in=4)
+    check(r.get("ok") and r.get("nothing") is True and rec.outcome(r, 3) == (None, "Stopped before bar 3, so nothing was recorded."),
+          "stopped in the count-in: nothing was recorded, and that is said")
+    r = engine.call("record_audio_stop")
+    check(r.get("ok") is False and r.get("error") == "Nothing is being recorded.", f"stopping twice: {r.get('error')!r}")
+    first = record("tone", 0.6, name="twice.wav")
+    again = record("tone", 0.6, name="twice.wav")
+    check(first.get("ok") and again.get("ok") is False and "already" in again.get("error", ""),
+          f"a sound file that is there is never written over: {again.get('error')!r}")
+
+    # How loud: a tone that is quiet, good, too loud, in the recording and in a check.
+    for kind, wanted in (("quiet", "quiet"), ("tone", "good"), ("loud", "loud")):
+        r = record(kind, 0.8)
+        level = dict(r.get("level") or {}, arrived=True)
+        took = time.monotonic()
+        c = engine.call("input_check", input="test:" + kind, seconds=1.0, skip=0.4)
+        ev = wait_event("input_level") or {}
+        took = time.monotonic() - took
+        check(r.get("ok") and rec.level_kind(level) == wanted and c.get("ok") and rec.level_kind(ev) == wanted
+              and abs(ev.get("peak_db", 0) - level["peak_db"]) < 0.1 and abs(ev.get("seconds", 0) - 1.0) < 0.03
+              and 1.3 < took < 2.2 and engine.call("state").get("input_open") is False,
+              f"a {kind if kind != 'tone' else 'good'} level is measured (peak {level['peak_db']:.1f} dB) and said: "
+              f"{rec.level_words(ev)!r}; the check listened {ev.get('seconds', 0):.2f} s and closed the input")
+    c = engine.call("input_check", input="test:silence", seconds=0.5)
+    ev = wait_event("input_level") or {}
+    check(c.get("ok") and rec.level_kind(ev) == "nothing" and ev.get("arrived") is True, f"a check that hears silence: {rec.level_words(ev)!r}")
+    c = engine.call("input_check", input="test:dead", seconds=0.5)
+    ev = wait_event("input_level") or {}
+    check(c.get("ok") and ev.get("arrived") is False and rec.level_kind(ev) == "nothing", "  and one that gets nothing at all ends by itself")
+    c = engine.call("input_check", input="test:missing")
+    check(c.get("ok") is False and "not there" in c.get("error", ""), f"  an input that is not there can't be checked: {c.get('error')!r}")
+    engine.call("input_check", input="test:tone", seconds=5.0)
+    time.sleep(0.3)
+    was_open = engine.call("state").get("input_open")
+    engine.call("input_check_stop")
+    check(was_open is True and engine.call("state").get("input_open") is False and wait_event("input_level", 0.8) is None,
+          "  a check can be ended early: the input is closed at once and nothing more is said")
+
+    # One side only is put in the middle; two different sides stay two.
+    one, two = record("left", 0.8), record("stereo", 0.8)
+    w1 = read_take(one["take"]["path"]) if one.get("take") else None
+    w2 = read_take(two["take"]["path"]) if two.get("take") else None
+    check(w1 is not None and w2 is not None and w1["channels"] == 1 and w1["peak"] > 0.2 and w2["channels"] == 2
+          and max(abs(a - b) for a, b in zip(*w2["sides"])) > 0.05,
+          "a microphone on one side of a sound interface becomes one channel (in the middle); two different sides stay two")
+
+    # Hear yourself while recording: off unless asked for.
+    heard = {}
+    for monitor in (False, True):
+        engine.call("record_audio", input="test:tone", path=os.path.join(folder, "Kinds", f"hear-{monitor}.wav"),
+                    monitor=monitor, **{"from": 0, "count_in": 0})
+        time.sleep(0.3)
+        heard[monitor] = peak(engine, 0.8)
+        engine.call("record_audio_stop")
+    time.sleep(0.3)
+    after = peak(engine, 0.4)
+    check(heard[False] < 0.001 and 0.2 < heard[True] < 0.3 and after < 0.001,
+          f"hear yourself while recording: silent unless asked for ({heard[False]:.4f}), heard when asked ({heard[True]:.2f}), "
+          f"and not after the recording ({after:.4f})")
+
+    # The count-in clicks with the click off; playing, stopping and exporting end a recording.
+    engine.call("record_audio", input="test:silence", path=os.path.join(folder, "Kinds", "count.wav"), **{"from": 8, "count_in": 4})
+    time.sleep(0.3)
+    count_in = peak(engine, 1.6)
+    engine.call("stop")
+    st = engine.call("state")
+    check(count_in > 0.05 and st.get("recording_audio") is False and st.get("input_open") is False and not parts_left()
+          and not os.path.exists(os.path.join(folder, "Kinds", "count.wav")),
+          f"the count-in clicks with the click off ({count_in:.2f}); Stop ends a recording, closes the input and keeps nothing")
+    engine.call("record_audio", input="test:tone", path=os.path.join(folder, "Kinds", "play.wav"), **{"from": 0, "count_in": 4})
+    time.sleep(0.3)
+    engine.call("play", loop=None, **{"from": 0})
+    st = engine.call("state")
+    engine.call("stop")
+    check(st.get("recording_audio") is False and st.get("input_open") is False and not parts_left(), "  and so does Play")
+    code = engine.close(timeout=30)
+    check(code == 0, f"the engine quits cleanly after the microphone tests (exit {code})")
+    log.close()
+
+    # An input that is late (and says so), with the clock fed the way a
+    # real sound card feeds it.
+    engine, ok, log = start_engine({"SONA_STUDIO_TEST_INPUT": "clicks", "SONA_STUDIO_TEST_INPUT_LATENCY_MS": "37",
+                                    "SONA_STUDIO_CLOCK": "plugin"})
+    if ok:
+        began, r = clap_along(engine, 120, 4, "late.wav")
+        take = r.get("take") or {}
+        off = [99.0]
+        if take.get("path"):
+            hits = onsets(read_take(take["path"]))[:8]
+            off = [(h - take["lead"] - k * 0.5) * 1000 for k, h in enumerate(hits)] if len(hits) == 8 else [99.0]
+        check(began and max(abs(x) for x in off) < 3.0,
+              f"an input that is 37 ms late and says so, with the clock as a real sound card feeds it: the claps are "
+              f"{min(off):.2f} to {max(off):.2f} ms from the beats (spread {r.get('timing', {}).get('spread_ms', 99):.2f} ms)")
+        # The input with no name is the one the environment names here.
+        r = engine.call("input_check", input="", seconds=0.3)
+        ev = wait_event("input_level") or {}
+        check(r.get("ok") and ev.get("arrived") is True, "  the computer's own microphone can be checked too")
+        engine.close(timeout=30)
+    else:
+        check(False, "the engine starts with a late input")
+    log.close()
+    if failures:
+        with open(os.path.join(scratch, "engine-mic.log")) as f:
+            print("engine's own messages (microphone tests):\n  " + "\n  ".join(f.read().splitlines()[-30:]))
 
 
 def joined_tests(engine, peak, loops, song_mod, drums, patches, scratch):
@@ -4103,6 +4843,147 @@ case "$cmd" in
   *) exit 2 ;;
 esac
 """
+
+
+def mic_crash_engine_tests(studio, surge, loops, song_mod, drums, patches, scratch):
+    """A plugin crashes, or the engine is killed, while a recording from a
+    (made-up) microphone is going: the engine has said where the part
+    file belongs, the part file is a whole sound file up to the last
+    second, the window's rescue keeps it with the claps on the beats, a
+    new engine plays it there; and a crash in the count-in keeps
+    nothing and leaves no part file."""
+    from sonastudio import library, recordings as rec, sounds
+    from sonastudio.engine import Engine
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        print("     (no C compiler: a plugin that crashes while recording from the microphone is not tried)")
+        return
+    Song = song_mod.Song
+    plugins = build_crash_plugins(os.path.join(scratch, "mic-crash-plugins"), cc)
+    home = os.path.join(scratch, "mic-crash-home")
+    os.makedirs(home)
+    folder = os.path.join(home, "Recordings", "Crash")
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "TMPDIR": scratch, "XDG_RUNTIME_DIR": home,
+           "XDG_CONFIG_HOME": os.path.join(home, "config"), "XDG_DATA_HOME": os.path.join(home, "data"),
+           "XDG_CACHE_HOME": os.path.join(home, "cache"), "SONA_STUDIO_PLUGIN_PATH": surge + ":" + plugins,
+           "SONA_STUDIO_AUDIO": "null", "SONA_STUDIO_TEST_INPUT": "clicks"}
+    log = open(os.path.join(scratch, "mic-crash-engine.log"), "w")
+    resolve = rec.resolver(library.resolver(os.path.join(scratch, "no-library"), None), os.path.join(home, "Recordings"))
+
+    def start():
+        events = []
+        e = Engine(os.path.join(studio, "bin", "sona-studio-engine"), env=env, stderr=log, on_event=events.append,
+                   gone_error="")
+        return e, events, e.ready.wait(60) and not e.gone
+
+    def send(e, song):
+        return e.call("song", timeout=120, bpm=song.tempo, master_db=song.master_db(),
+                      tracks=song.engine_tracks(drums, patches, resolve))
+
+    def record_until_gone(e, name, frm, count_in, kill_after=None, seconds=20):
+        """Records, asking "state" four times a second as the window does,
+        until the engine is gone. (take_so_far last told, the states)."""
+        r = e.call("record_audio", input="test:clicks", path=os.path.join(folder, name), **{"from": frm, "count_in": count_in})
+        told, states, began = None, [], time.monotonic()
+        while r.get("ok") and not e.gone and time.monotonic() - began < seconds:
+            st = e.call("state", timeout=2)
+            if st.get("ok"):
+                states.append(st)
+                told = st.get("take_so_far", told)
+            if kill_after is not None and time.monotonic() - began > kill_after:
+                e.proc.kill()
+                kill_after = None
+            time.sleep(0.25)
+        e.close(timeout=10)
+        return r, told, states
+
+    def claps(take):
+        w = read_take(take["path"])
+        hits = onsets(w)
+        off = [(h - take["lead"] - k * 0.5) * 1000 for k, h in enumerate(hits)]
+        return w, hits, off
+
+    # The crash synth plays from bar 5; recording from bar 2, with four clicks first.
+    e, events, ok = start()
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["keys-pop-chords"], 16, 0)
+    sounds.set_instrument(song, 0, {"kind": "plugin", "plugin": CRASH_URI + "synth", "name": "Crash Synth",
+                                    "plugin_name": "Crash Synth"})
+    found = e.call("scan", timeout=300) if ok else {}
+    r = send(e, song) if ok else {}
+    e.call("click", on=True)
+    check(ok and r.get("ok") and any(p["name"] == "Crash Synth" for p in found.get("instruments", [])),
+          "an engine with made-up microphones, and a song whose instrument will crash at bar 5")
+    r, told, states = record_until_gone(e, "take 1.wav", 4, 4)
+    crashed = [ev for ev in events if ev.get("event") == "crashed"]
+    part = (told or {}).get("part", "")
+    layout = rec._wav_layout(part) if part and os.path.exists(part) else None
+    last = states[-1].get("beat", 0) if states else 0
+    check(r.get("ok") and e.gone and crashed and crashed[0].get("plugin") == "Crash Synth" and 16 <= last < 18,
+          f"the plugin crashes while the microphone records ({crashed[0].get('plugin') if crashed else None}, "
+          f"last heard at beat {last:.2f})")
+    check(told and told.get("path") == os.path.join(folder, "take 1.wav") and abs(told.get("from", 0) - 2.0) < 1e-6
+          and abs(told.get("lead", 0) - 0.15) < 1e-6 and abs(told.get("first", 99)) < 0.5
+          and os.path.basename(part).startswith(".take 1.") and part.endswith(".part.wav"),
+          f"  while it recorded, the engine told the window where the part file is and where it belongs "
+          f"(first sample at {(told or {}).get('first', 99):.4f} s in the song)")
+    check(layout is not None and layout[3] and layout[0] == 2 and 7.0 <= layout[5] / (8 * layout[1]) <= 8.6,
+          f"  the part file it left is a whole sound file up to the last second "
+          f"({(layout[5] / (8 * layout[1])) if layout else 0:.2f} s of about 8.3 recorded)")
+    kind, take = rec.rescue(told)
+    w, hits, off = claps(take) if take else (None, [], [99.0])
+    check(kind == "kept" and not os.path.exists(part) and 5.0 <= take["seconds"] <= 6.4 and len(hits) >= 10
+          and max(abs(x) for x in off) < 3.0,
+          f"  the window keeps it ({kind}): {(take or {}).get('seconds', 0):.2f} s from bar 2, {len(hits)} claps, "
+          f"{min(off):.2f} to {max(off):.2f} ms from the beats; the part file is gone")
+
+    # In the song, a new engine plays it on the beats.
+    e, events, ok = start()
+    song = Song()
+    song.tempo = 120
+    if take:
+        loop = rec.take_loop(1, os.path.relpath(take["path"], os.path.join(home, "Recordings")), take, 120)
+        index, said = rec.place(song, 0, 4, loop)
+    r = send(e, song) if ok and take else {}
+    out = os.path.join(scratch, "mic-crash-song.wav")
+    rendered = e.call("render", timeout=120, path=out, start=0, end=song.end(), tail=0.5) if r.get("ok") else {}
+    w = read_wav(out) if rendered.get("ok") else None
+    hits = onsets(w) if w else []
+    off = [(h - 2.0 - k * 0.5) * 1000 for k, h in enumerate(hits)] or [99.0]
+    check(r.get("ok") and not r.get("problems") and len(hits) >= 10 and max(abs(x) for x in off) < 3.0,
+          f"  and a new engine plays it in the song from bar 2, on the beats ({len(hits)} claps, "
+          f"{min(off):.2f} to {max(off):.2f} ms off)")
+
+    # The engine killed while recording, with no plugin at all.
+    e.call("song", bpm=120, master_db=-6.0, tracks=[])
+    e.call("click", on=True)
+    r, told, states = record_until_gone(e, "take 2.wav", 4, 4, kill_after=5.3)
+    kind, take = rec.rescue(told)
+    w, hits, off = claps(take) if take else (None, [], [99.0])
+    check(r.get("ok") and e.gone and kind == "kept" and 2.5 <= take["seconds"] <= 3.5 and len(hits) >= 5
+          and max(abs(x) for x in off) < 3.0 and not [f for f in os.listdir(folder) if f.endswith(".part.wav")],
+          f"the engine killed while recording: kept too ({kind}, {(take or {}).get('seconds', 0):.2f} s, {len(hits)} claps "
+          f"{min(off):.2f} to {max(off):.2f} ms from the beats)")
+
+    # A crash in the count-in: nothing to keep, no part file left.
+    e, events, ok = start()
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+    sounds.set_instrument(song, 0, {"kind": "plugin", "plugin": CRASH_URI + "synth", "name": "Crash Synth",
+                                    "plugin_name": "Crash Synth"})
+    if ok:
+        e.call("scan", timeout=300)
+        send(e, song)
+    r, told, states = record_until_gone(e, "take 3.wav", 8, 4)
+    last = states[-1].get("beat", 99) if states else 0
+    kind, take = rec.rescue(told)
+    check(r.get("ok") and e.gone and last < 8 and kind in ("broken", "early") and take is None
+          and not os.path.exists(os.path.join(folder, "take 3.wav"))
+          and not [f for f in os.listdir(folder) if f.endswith(".part.wav")],
+          f"a crash in the count-in (beat {last:.2f}): nothing is kept ({kind}), and no part file is left")
+    log.close()
 
 
 def write_windows_standin(folder):
