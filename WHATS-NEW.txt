@@ -10,6 +10,20 @@ says.
 December 8, 2026
 ----------------
 
+- Apple Music in Sona Media Center has Play next and Add to queue.
+  Select a song or an album and press Play next (Control+Shift+N) to
+  hear it right after the song playing, or Add to queue
+  (Control+Shift+E) to hear it after the last one. With nothing from
+  Apple Music playing, it plays straight away.
+
+- With Crossfade on (in the Media menu), Apple Music songs no longer
+  leave a silent gap between them, which helps when you broadcast
+  through virtual cables. Apple's web player can only play one song at
+  a time, so the songs can't overlap as files do: each one fades out
+  over the Crossfade time and the next starts at once, a second before
+  the end. This is not Apple's own AutoMix, which only Apple's apps
+  have. With Crossfade off, nothing changes.
+
 - Sona Manager's Sound page now says the new level when you change it:
   Speaker louder, Speaker quieter, Microphone louder and Microphone
   quieter say, for example, "Speaker volume 45%", and Mute or unmute

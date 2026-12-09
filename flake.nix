@@ -677,8 +677,9 @@
               python3 ${./checks/apple-convert-test.py} ${self}
               # Apple Music played in Apple's own web player, driven through
               # Firefox's remote control, against a stand-in Firefox
-              # (checks/apple-web-test.py; needs Python's websockets).
-              ${pkgs.python3.withPackages (ps: [ ps.websockets ])}/bin/python3 ${./checks/apple-web-test.py} ${self}
+              # (checks/apple-web-test.py; needs Python's websockets), and
+              # its smooth endings in Node (checks/apple-mix-test.js).
+              PATH=${pkgs.nodejs}/bin:$PATH ${pkgs.python3.withPackages (ps: [ ps.websockets ])}/bin/python3 ${./checks/apple-web-test.py} ${self}
               touch $out
             '';
           # Sona Studio with its real sound engine and Surge XT, and no sound
