@@ -50,7 +50,7 @@ port = int(args[args.index("--remote-debugging-port") + 1])
 log = open(os.environ["FAKE_FIREFOX_LOG"], "a", buffering=1)
 log.write("ARGS " + json.dumps(args) + "\n")
 st = {"auth": False, "state": 0, "position": 0.0, "duration": 30.0, "ids": [], "index": 0, "volume": 0.5,
-      "mix": -1}
+      "mix": -1, "autoplay": True}
 NAMES = {"11": "Eleven", "12": "Twelve", "13": "Thirteen"}
 
 def status():
@@ -60,7 +60,8 @@ def status():
                        "position": st["position"], "duration": st["duration"] if ids else 0,
                        "volume": st["volume"], "id": song, "name": NAMES.get(song, ""),
                        "artist": "The Testers" if song else "", "album": "Tests" if song else "",
-                       "index": i, "count": len(ids), "mix": st["mix"]})
+                       "index": i, "count": len(ids), "mix": st["mix"],
+                       "autoplay": st["autoplay"]})
 
 def evaluate(expr):
     log.write("JS " + expr.replace("\n", " ") + "\n")
@@ -72,6 +73,9 @@ def evaluate(expr):
         return "ok"
     if "nowPlayingItemIndex" in expr:
         return status()
+    if "autoplayEnabled = " in expr:
+        st["autoplay"] = "= true" in expr
+        return "ok"
     if "playNext" in expr or "playLater" in expr:
         new = json.loads(re.search(r"songs: (\[.*?\])", expr).group(1))
         at = st["index"] + 1 if "playNext" in expr else len(st["ids"])
@@ -262,6 +266,11 @@ check("Play next and Add to queue reach Apple's queue",
       and "m.playLater({songs: [\"23\"]})" in js_log() and lib.count == 6)
 check("adding songs doesn't stop the song playing", lib.active and lib.song == "12")
 check("Crossfade off: the watcher is put in, idle", "})(0.0)" in js_log())
+check("Apple's Autoplay is turned off at first", "m.autoplayEnabled = false" in js_log())
+lib.set_autoplay(True)
+time.sleep(1.5)
+check("the switch turns Autoplay on", "m.autoplayEnabled = true" in js_log())
+lib.set_autoplay(False)
 lib.set_mix(6)
 time.sleep(1.5)
 check("Crossfade on reaches Apple's page", "})(6.0)" in js_log())
@@ -431,6 +440,18 @@ check("Crossfade reaches the Apple Music player, and says so",
 with patch.object(mc, "save_json"):
     win.crossfade_set(0)
 check("Crossfade off reaches it too", playing.mix == 0)
+
+playing.set_autoplay = Mock()
+with patch.object(mc, "save_json") as saved:
+    win.apple_autoplay_toggled(Mock(get_active=Mock(return_value=True)))
+check("the Autoplay switch on: kept, sent to Apple's player, and said",
+      win.prefs["apple_autoplay"] is True and saved.called
+      and playing.set_autoplay.call_args.args == (True,) and said[-1].startswith("Autoplay on"))
+with patch.object(mc, "save_json"):
+    win.apple_autoplay_toggled(Mock(get_active=Mock(return_value=False)))
+check("the Autoplay switch off: the music stops when the queue ends",
+      playing.set_autoplay.call_args.args == (False,)
+      and said[-1] == "Autoplay off: the music stops after the last song in the queue.")
 
 # The smooth-endings watcher itself, in a real JavaScript engine.
 node = shutil.which("node")
