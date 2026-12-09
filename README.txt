@@ -1017,9 +1017,15 @@ While Play notes is on, the letters play notes, E, O and P among them:
 open Sounds, Settings and Effects from the track's menu then (Enter or
 the Menu key), or turn Play notes off with N first.
 
-Plugins: Sona Studio uses instruments and effects in the VST3 and LV2
-formats. It finds those installed with Sona Manager, and those you put in
-the folders .vst3 and .lv2 in your home folder. The first time you open
+Plugins: Sona Studio uses instruments and effects in the VST3, LV2 and
+VST2 formats. It finds those installed with Sona Manager, and those you
+put in these folders in your home folder: .vst3 (VST3), .lv2 (LV2), and
+.vst or .lxvst (VST2 for Linux: files that end in .so). A plugin that is
+there in more than one format is offered once: VST3 first, then LV2,
+then VST2. A VST2 plugin's own programs (its presets) are sounds in the
+Sounds window, as any plugin's are. CLAP plugins can't be used yet: the
+sound engine Sona Studio is built on can't load them; many CLAP plugins
+come as VST3 or LV2 too (Surge XT does). The first time you open
 the Sounds window or the Effects window, Sona Studio looks for plugins
 by itself, and says "Looking for plugins." if that takes more than a
 moment. F5 in the Sounds window
@@ -1036,7 +1042,7 @@ window), but many Kontakt libraries also come as SFZ files, which sfizz
 plays: the sampled instruments above are SFZ too.
 
 Windows plugins: instruments and effects made for Windows, in the VST3
-format, can be used too. They run in Wine, through a program called
+or the VST2 format, can be used too. They run in Wine, through a program called
 yabridge. This needs an extra program that is not installed by itself,
 because it takes about 1.9 GB: in Sona Manager, go to Popular Software,
 and under Making audio and video choose "Windows plugins for Sona
@@ -1048,16 +1054,20 @@ then A), is "Windows plugins...". Enter on it opens a small window:
   Software. Press Look again, or F5, when it is installed.
 - When it is, the window lists your Windows plugins. A adds one, and
   asks where it comes from: an installer (.exe or .msi) or a zip file;
-  an installer, going through its own window; or a folder. From a zip
-  file or a folder, Sona Studio takes whatever in it ends in .vst3. An
+  an installer, going through its own window; or a folder. A VST2
+  plugin's .dll file can also be chosen on its own. From a zip file or a
+  folder, Sona Studio takes whatever in it ends in .vst3, and each .dll
+  that is a VST2 plugin (not the other .dll files beside it). An
   installer is run without showing its window when it is of a kind that
   can be; Sona Studio then says whether a plugin appeared. If none did,
   add it again the second way: the installer's own window opens, which
-  is a Windows window that the screen reader reads; choose the VST3
-  version there if it asks, and leave the folder as it suggests. The
+  is a Windows window that the screen reader reads; choose the 64-bit
+  VST3 version there if it asks (VST2 works too), and leave the folder
+  as it suggests. The
   first time, Wine needs a minute to get ready.
 - Sona Studio then looks for the plugin and says whether it can be used,
-  for example "Glass Pad is ready: an instrument." It is then among the
+  for example "Glass Pad is ready: an instrument." In the list, a VST2
+  plugin has "(VST2)" after its name. It is then among the
   kinds of sound, or the effects to add, with "(Windows)" after its name
   in the Sounds window.
 - Delete removes the plugin that is chosen, after asking. Songs that
@@ -1065,8 +1075,9 @@ then A), is "Windows plugins...". Enter on it opens a small window:
   looks for them.
 Sona Studio keeps Windows plugins in a Wine folder of its own (in your
 home folder, .local/share/sona-studio/wine), apart from your games and
-other Windows programs. Only 64-bit plugins in the VST3 format can be
-used. Not every Windows plugin works this way, and plugins with strong
+other Windows programs. VST2 plugins go in its folder Program Files,
+VstPlugins, which installers are told about; Sona Studio also looks in
+the other usual VST2 folders there. Only 64-bit plugins can be used. Not every Windows plugin works this way, and plugins with strong
 copy protection often do not. If the Windows side of
 a plugin crashes, Sona Studio deals with it as with any plugin that
 crashes (below).
