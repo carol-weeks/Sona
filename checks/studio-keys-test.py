@@ -438,6 +438,7 @@ KEYS_HELP = run("sona-studio --help")
 OCTAVE_KEYS = bool(re.search(r"^\s+Shift\+Up", KEYS_HELP, re.M))
 MIDI_CONTROLS = "Control+Shift+M" in KEYS_HELP
 MIDI_FILES = "Control+Shift+O" in KEYS_HELP
+ARRANGE_KEYS = "Alt+Left" in KEYS_HELP and "Control+Shift+H" in KEYS_HELP
 
 # ----- how long a key takes, with Linda as Sona starts it, and without -----
 
@@ -751,6 +752,99 @@ if part("studio"):
     else:
         NOTES.append("Shift+Up and Shift+Down (the track's octave) are not in this Sona Studio, "
                      "so they were not tried.")
+    # Pan, sections and bars of the whole song (sonastudio/ui_arrange.py),
+    # on the Electric piano track, with the playhead at bar 1.
+    def name_here(name, bar):
+        def fn():
+            ms, m = size(STUDIO_LOG), mark()
+            out = typed("ctrl-h", "h", ctrl=True)
+            now = wait_active("^Name a section$", timeout=15)
+            said(m, "Name of the section")
+            type_words(name)
+            press("ret")
+            wait_active(MAIN, timeout=15)
+            heard = said(m, f"{name} starts at bar {bar}")
+            _, words = studio_since(ms)
+            assert any(f"{name} starts at bar {bar}" in w for w in words), words
+            return f"{out}; window {now!r}; typed {name}, Enter; Linda: {heard[-120:]}"
+        return fn
+
+    def answered(key, name, title, question, *after, shift=False):
+        """A key with Control that asks a number; Enter takes the number
+        offered, and Sona Studio must then say each of "after" (none:
+        Escape instead, and nothing changes)."""
+        def fn():
+            ms, m = size(STUDIO_LOG), mark()
+            out = typed(key, name, ctrl=True, shift=shift)
+            now = wait_active(title, timeout=15)
+            said(m, question)
+            if not after:
+                press("esc")
+                wait_active(MAIN, timeout=15)
+                return f"{out}; window {now!r}, closed with Escape; Linda: {spoken(m)[:120]}"
+            press("ret")
+            wait_active(MAIN, timeout=15)
+            heard = said(m, *after)
+            _, words = studio_since(ms)
+            text = " / ".join(words)
+            assert all(a in text for a in after), f"Sona Studio did not say {after}: {text}"
+            return f"{out}; window {now!r}, Enter; said: {text[:160]}; Linda: {heard[-120:]}"
+        return fn
+
+    def song_menu():
+        m = mark()
+        out = typed("f10", "F10")
+        heard = said(m, "Insert bars")
+        press("esc")
+        time.sleep(1)
+        return f"{out}; Linda: {heard[:120]}"
+
+    def sections_window():
+        m = mark()
+        out = typed("ctrl-shift-h", "H", ["Sections: 2"], ctrl=True, shift=True)
+        now = wait_active("^Sections$", timeout=15)
+        heard = said(m, "Verse")
+        time.sleep(1)
+        where = look("focus", "sona-studio")
+        assert " | list | Sections" in where, f"In Sections the keyboard should be in a plain list: {where}"
+        press("esc")
+        wait_active(MAIN, timeout=15)
+        return f"{out}; window {now!r}, keyboard on: {where}; Linda: {heard[:120]}; closed with Escape"
+
+    if ARRANGE_KEYS:
+        key_check("Alt+Right moves the track a little to the right", "alt-right", "Right",
+                  ["Electric piano: a little right"])
+        key_check("Alt+Right again: right", "alt-right", "Right", ["Electric piano: right"])
+        key_check("Alt+Shift+Left: a finer step back, said as a number", "alt-shift-left", "Left",
+                  ["Electric piano: 55 percent right"], shift=True)
+        key_check("Alt+Down puts the track back in the centre", "alt-down", "Down", ["Electric piano: centre"])
+        check("Control+H names the section at bar 1 (Verse)", name_here("Verse", 1))
+        key_check("Right goes to bar 2", "right", "Right", ["Bar 2"])
+        check("Control+H names the section at bar 2 (Chorus)", name_here("Chorus", 2))
+        key_check("Home goes to bar 1, into Verse", "home", "Home", ["Bar 1, Verse"])
+        key_check("H goes to the next section", "h", "h", ["Chorus, bar 2"])
+        key_check("Shift+H goes to the section before", "shift-h", "H", ["Verse, bar 1"], shift=True)
+        check("Control+Shift+H lists the sections, Escape closes the list", sections_window)
+        check("F10 opens the Song menu", song_menu)
+        check("Control+I asks how many bars to insert (Escape: none)",
+              answered("ctrl-i", "i", "^Insert bars$", "Insert how many empty bars"))
+        check("Control+D asks how many bars to delete (Escape: none)",
+              answered("ctrl-d", "d", "^Delete bars$", "Delete how many bars"))
+        check("Control+B copies the bars of Verse",
+              answered("ctrl-b", "b", "^Copy bars$", "Copy how many bars", "Copied bar 1"))
+        key_check("Control+Shift+B pastes them at the playhead", "ctrl-shift-b", "B",
+                  ["Pasted 1 bar at bar 1"], ctrl=True, shift=True)
+        key_check("Control+Z undoes the pasted bars", "ctrl-z", "z", ["Undid: paste 1 bar at bar 1"], ctrl=True)
+        key_check("Control+T pastes the copied loop on a new track", "ctrl-t", "t",
+                  ["Pasted Home chords, electric piano on", "a new track"], ctrl=True)
+        key_check("Control+Z undoes that paste", "ctrl-z", "z", ["Undid: paste Home chords"], ctrl=True)
+        key_check("Control+Z takes the name Chorus away again", "ctrl-z", "z", ["Undid: name bar 2 Chorus"],
+                  ctrl=True)
+        key_check("Control+Z takes the name Verse away again", "ctrl-z", "z", ["Undid: name bar 1 Verse"],
+                  ctrl=True)
+    else:
+        NOTES.append("Pan, sections and bars (Alt+arrows, H, Control+H, I, D, B, T, F10) are not in this "
+                     "Sona Studio, so they were not tried.")
     key_check("Up in Song goes back to the drum track", "up", "Up", linda=("Drum kit: Basic beat",))
     if OCTAVE_KEYS:
         key_check("Shift+Up on the drum track says it has no octave", "shift-up", "Up",
