@@ -787,6 +787,16 @@ The main ones:
   how a sound comes. A track's line in Song says its volume when it is
   not the normal one. Volumes are saved with the song, and Control+Z
   undoes them.
+- Shift+Up and Shift+Down move the track you are on an octave higher or
+  lower: its loops, its parts, and what you play on it with a MIDI
+  keyboard or the computer's keys. Sona Studio says where it is now, for
+  example "Electric piano: an octave lower", and the track's line in
+  Song says it too, until it is back "as it comes". It goes three
+  octaves each way. Use it when a sound sits too low or too high: a
+  bass line you gave to bells stays low until you move the track up.
+  What you record on such a track plays back as you heard it. The Drum
+  kit has no octave (its notes are drums), nor has a track of recorded
+  loops. It is saved with the song, and Control+Z undoes it.
 - C turns a click on each beat on and off, with a higher click on the
   first beat of each bar. It is heard while the song plays, not while
   you hear a loop in Loops, and it is never in the sound file you
@@ -807,14 +817,16 @@ The main ones:
   them exactly.
 - Control+S saves the song, Control+O opens one, Control+N starts a new
   one, and Control+E makes a sound file (WAV) of the whole song. Songs
-  and sound files go in Music, Sona Studio.
+  and sound files go in Music, Sona Studio. (MIDI files: see "MIDI
+  files" below.)
 
 Another sound for a track, its settings, and effects
 
 A track starts with the sound of the first loop you paste on it. In Song,
 on a track, these open a window each (and Enter or the Menu key on a
 track opens a menu with all of them, with playing and recording notes,
-and with copy, mute, solo, louder, quieter and delete):
+and with copy, mute, solo, louder, quieter, an octave higher or lower,
+and delete):
 
 - O: Sounds. On the left are the kinds of sound: Sona Studio's own;
   then "Real instruments", 128 of them by family (pianos, organs,
@@ -831,7 +843,9 @@ and with copy, mute, solo, louder, quieter and delete):
   Words typed in Search find sounds in every kind; Down goes to them.
   A sound you take is made about as loud as the one before it, so your
   song stays balanced. Loops you paste later on a track whose sound you
-  chose are played by that sound. A drum track is offered drum kits:
+  chose are played by that sound. A new sound plays the same notes as
+  the old one, as high or as low as they were; Shift+Up and Shift+Down
+  in Song move the track an octave. A drum track is offered drum kits:
   Sona Studio's own, and five kits of real recorded drums (Black Pearl,
   Red Zeppelin, Blonde Bop, Blonde Bop HotRod, and Buskman's Holiday
   percussion). A track of recorded loops has its own sound and none to
@@ -997,6 +1011,75 @@ playhead, one line for each note, said the way a musician would say it:
 
 F2 on one of Sona Studio's own loops shows its notes too. If you change
 them, that loop becomes a part of this song, with the notes it has now.
+
+Knobs, sliders and buttons of a MIDI controller
+
+A MIDI keyboard or controller with knobs, sliders or buttons can turn the
+settings of a sound or an effect, and start and stop the song.
+
+- A knob for a setting: open the settings of a track's sound (P) or of
+  an effect (Enter on it in Effects), go to a setting, and press L. Sona
+  Studio says "Move a knob or a slider on your MIDI controller". Move
+  one, and it says, for example, "Knob 74 on Launchkey now turns Filter
+  Cutoff". From then on that knob turns that setting, over its whole
+  range, whichever track you are on and whether the song plays or not.
+  A moment after you stop turning, Sona Studio says the new value once.
+  The setting's line shows its knob ("... , knob 74").
+- L again on that setting, or Shift+Delete, takes the knob away. Escape
+  stops learning. A knob has one job: learned for another setting, it
+  leaves the first.
+- Knobs are kept with the song, on the sound or the effect they belong
+  to, and what a knob changed is kept too and undone with Control+Z.
+- Control+Shift+M opens MIDI controls. Its first list is the buttons
+  for every song: Play and stop, Record, Click on and off, Go to the
+  start. Enter on a line, then press a button, a pad or a key on your
+  controller: that button does that from now on, in every song. Delete
+  takes it away. Its second list (Tab) is the knobs set in this song,
+  for example "Knob 74: Electric piano, Filter Cutoff"; Enter or Delete
+  on one takes it away.
+- If your controller has Play, Stop and Record buttons that send the
+  standard messages (MIDI Machine Control), they work without learning.
+- A knob or button that has a job no longer plays or changes the
+  instrument itself. Knobs that turn endlessly and send steps instead of
+  a position are not supported yet.
+
+MIDI files
+
+Sona Studio reads and writes MIDI files (.mid): the files of notes that
+music programs and keyboards pass to one another, and that can be found
+for many songs.
+
+- Control+Shift+O imports a MIDI file into the song you have open, from
+  the bar the playhead is in. Each track of the file becomes a track of
+  the song, with one part holding its notes. (A file that keeps
+  everything in one track gets a track for each instrument.) Its drums
+  go on a drum track with Sona Studio's drum kit. Every other track gets
+  the instrument the file asks for, from the 128 real instruments, and
+  is named as the file names it, or else for its instrument. Sona Studio
+  then says, for example, "Imported Yesterday.mid: 5 tracks, 812 notes,
+  bars 1 to 64". One Control+Z takes the whole import back.
+- The tempo: an empty song takes the file's tempo, and its key if the
+  file names one. If your song already has loops or parts, Sona Studio
+  asks whether to keep the song's tempo or take the file's; either way
+  the notes keep their places in the bars.
+- If the file changes its tempo on the way, all of it plays at its first
+  tempo, and Sona Studio says so. A file that is not in four-four time
+  is imported too, but Sona Studio counts bars in fours, so its bar
+  numbers are not the file's; it says that as well.
+- Control+O opens a MIDI file as a new song: the same, into an empty
+  song. Control+S then saves it as a Sona Studio song.
+- What you imported are parts like those you record: F2 shows their
+  notes, Q tidies them, O gives a track another sound, Shift+Up and
+  Shift+Down move it an octave, and they can be copied and pasted.
+- Control+Shift+E exports your song as a MIDI file: NAME.mid in Music,
+  Sona Studio, where the sound file from Control+E goes too. It has one
+  track for each track of the song that has notes: its loops as they
+  sound in the song's key, its parts, in the octave the track is in,
+  with the song's tempo and key. Each track is given the standard
+  (General MIDI) instrument it plays, or the nearest to its sound, and
+  drums are where other programs expect them. Tracks of recorded loops
+  hold sound, not notes, and are left out; so are tracks that are
+  muted. Sona Studio says which.
 
 Not there yet: recording sound from a microphone.
 

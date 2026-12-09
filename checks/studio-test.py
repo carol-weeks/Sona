@@ -201,6 +201,9 @@ def model_tests(loops, song_mod, scratch):
     volume_model_tests(loops, song_mod, scratch)
     sounds_model_tests(loops, song_mod, scratch)
     midi_model_tests(loops, song_mod, scratch)
+    octave_model_tests(loops, song_mod, scratch)
+    controls_model_tests(loops, song_mod, scratch)
+    midifile_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -890,6 +893,7 @@ def engine_tests(studio, surge, demo, extra=""):
     volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch)
     sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, bool(extra))
     recorded_loop_tests(engine, song_mod, scratch, read_wav)
+    midifile_engine_tests(engine, loops, song_mod, drums, patches, scratch)
 
     if demo:
         make_demo(engine, loops, song_mod, drums, patches, demo)
@@ -1340,6 +1344,8 @@ def midi_engine_tests(studio, base_env, loops, song_mod, drums, patches, scratch
           f"{[round(h, 3) for h in hits]} ({[round(e, 3) for e in expected]})")
 
     joined_tests(engine, peak, loops, song_mod, drums, patches, scratch)
+    octave_engine_tests(engine, peak, loops, song_mod, drums, patches, scratch)
+    controls_engine_tests(engine, peak, wait_event, events, loops, song_mod, drums, patches, scratch)
 
     code = engine.close(timeout=30)
     check(code == 0, f"the engine quits cleanly after the MIDI tests (exit {code})")
@@ -1515,6 +1521,942 @@ def joined_tests(engine, peak, loops, song_mod, drums, patches, scratch):
 
 def decibels(ratio):
     return 20 * math.log10(max(ratio, 1e-9))
+
+
+# ----- a track's octave -----
+
+def octave_model_tests(loops, song_mod, scratch):
+    """Shift+Up and Shift+Down in Song: what is said, what is sent to the
+    engine, undo, the song file, and a recording on a moved track."""
+    from sonastudio import notes as note_words, octave, parts
+    Song = song_mod.Song
+    check([octave.words(n) for n in (0, -1, 2, -3)] == ["as it comes", "an octave lower", "two octaves higher",
+                                                        "three octaves lower"], "octaves are said in plain words")
+    song = Song()
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)        # Electric piano
+    song.paste(loops.BY_ID["drums-basic"], 0, 1)            # Drum kit
+    before = json.dumps(song.to_json(), sort_keys=True)
+    plain = [n["pitch"] for n in song.engine_tracks("/drums", "")[0]["clips"][0]["notes"]]
+    undos = len(song.undo_stack)
+    said = octave.step(song, 0, -1)
+    check(said == "Electric piano: an octave lower." and song.tracks[0]["octave"] == -1, f"Shift+Down: {said!r}")
+    sent = song.engine_tracks("/drums", "")
+    lower = [n["pitch"] for n in sent[0]["clips"][0]["notes"]]
+    check(lower == [p - 12 for p in plain] and sent[0].get("transpose") == -12 and "transpose" not in sent[1],
+          "  its loop goes to the engine an octave lower, and the engine is told to move what is played live")
+    check(song.tracks[0]["items"][0]["loop"]["notes"] == loops.BY_ID["keys-pop-chords"]["notes"],
+          "  the loop itself is kept as it was")
+    check(song.row_words(song.tracks[0]) == "Electric piano, an octave lower" and "octave" not in song.what_is_at(0),
+          f"  the track's line in Song says it: {song.row_words(song.tracks[0])!r}")
+    song.step_volume(0, -2)
+    check(song.row_words(song.tracks[0]) == "Electric piano, an octave lower, 2 decibels quieter",
+          f"  with its volume after it: {song.row_words(song.tracks[0])!r}")
+    song.undo()
+    said = octave.step(song, 0, -1)
+    said = octave.step(song, 0, -1)
+    check(said == "Electric piano: three octaves lower.", f"twice more: {said!r}")
+    said = octave.step(song, 0, -1)
+    check(said == "Electric piano is as low as it goes: three octaves lower." and song.tracks[0]["octave"] == -3,
+          f"the lowest: {said!r}")
+    check(len(song.undo_stack) == undos + 3, "  each press that changes something is a thing to undo, the last one is not")
+    said = song.undo()
+    check(said == "Undid: move Electric piano an octave lower." and song.tracks[0]["octave"] == -2, f"undo: {said!r}")
+    said = song.redo()
+    check(said == "Redid: move Electric piano an octave lower." and song.tracks[0]["octave"] == -3, f"redo: {said!r}")
+    for _ in range(3):
+        said = octave.step(song, 0, 1)
+    check(said == "Electric piano: as it comes." and "octave" not in song.tracks[0]
+          and "transpose" not in song.engine_tracks("/drums", "")[0], f"back up three times: {said!r}")
+    check(json.dumps(song.to_json(), sort_keys=True) == before, "  and the song file is as it was before any of it")
+    for _ in range(4):
+        said = octave.step(song, 0, 1)
+    check(said == "Electric piano is as high as it goes: three octaves higher.", f"the highest: {said!r}")
+    high = [n["pitch"] for n in song.engine_tracks("/drums", "")[0]["clips"][0]["notes"]]
+    check(all(0 <= p <= 127 for p in high) and all((p - q) % 12 == 0 for p, q in zip(high, plain)),
+          f"  no note leaves the range: {min(high)} to {max(high)}")
+    check(octave.shifted(120, 12) == 120 and octave.shifted(5, -12) == 5 and octave.shifted(60, -36) == 24,
+          "  a note that would go too high or too low stays in the last octave there is")
+    said = octave.step(song, 1, 1)
+    check(said == "Drum kit is a drum track: its notes are drums, not high or low notes, so it has no octave to change."
+          and "octave" not in song.tracks[1], f"a drum track: {said!r}")
+    audio = song.new_track("audio-bass")
+    said = octave.step(song, 2, -1)
+    check(said == "Recorded bass plays recorded sound, which has no notes to move an octave." and "octave" not in audio,
+          f"a track of recorded sound: {said!r}")
+    del song.tracks[2]
+
+    # The song file.
+    song.tracks[0]["octave"] = -2
+    path = os.path.join(scratch, "Octaves" + song_mod.EXTENSION)
+    song.name = "Octaves"
+    song.save(path)
+    with open(path) as f:
+        data = json.load(f)
+    check(data["tracks"][0].get("octave") == -2 and "octave" not in data["tracks"][1],
+          "the octave is kept in the song file, only on the track that has one")
+    again = Song.load(path)
+    check(again.tracks[0].get("octave") == -2 and again.to_json() == song.to_json(), "  and comes back when it is opened")
+    data["tracks"][0]["octave"] = 40
+    data["tracks"][1]["octave"] = 1
+    with open(path, "w") as f:
+        json.dump(data, f)
+    odd = Song.load(path)
+    check(odd.tracks[0]["octave"] == 3 and "octave" not in odd.tracks[1],
+          "  a wrong number is kept in bounds, and a drum track never has one")
+
+    # What is played on a moved track is kept as the keys that were played,
+    # and sounds as it did: the part is moved when it plays, as the live
+    # notes were.
+    song = Song()
+    song.new_track("electric-piano")
+    octave.step(song, 0, -1)
+    played = [{"pitch": 60, "beat": 0.0, "length": 1.0, "velocity": 100}]
+    i, said = parts.from_recording(song, 0, 0, played)
+    part = song.tracks[0]["items"][0]["loop"]
+    sent = song.engine_tracks("/drums", "")[0]
+    check(i == 0 and part["notes"][0]["pitch"] == 60 and sent["clips"][0]["notes"][0]["pitch"] == 48
+          and sent["transpose"] == -12,
+          "a key played on a track an octave lower is kept as that key and plays an octave lower, as it was heard")
+    edit = parts.Notes(song, 0, song.tracks[0]["items"][0])
+    check(edit.line(edit.notes[0]).startswith("C 3, ") and note_words.note_name(48) == "C 3",
+          f"  the Notes list names it as it sounds: {edit.line(edit.notes[0])!r}")
+    # The track has no room at bar 1 any more: the next recording there
+    # goes on a new track, which takes the octave, so it sounds the same.
+    i, said = parts.from_recording(song, 0, 0, played)
+    check(i == 1 and song.tracks[1].get("octave") == -1
+          and song.engine_tracks("/drums", "")[1]["clips"][0]["notes"][0]["pitch"] == 48,
+          f"  a recording that has to go on a new track takes the octave with it: {said!r}")
+    # And should it ever land on a track that was there already, with
+    # another octave, its notes are moved by the difference.
+    other = song.new_track("electric-piano")
+    part = parts.make("Part 9", "electric-piano", played, 4)
+    octave.landed(song.tracks[0], other, False, part)
+    other["items"].append({"start": 0.0, "loop": part})
+    got = part["notes"][0]["pitch"]
+    check(got == 48 and "octave" not in other and song.engine_tracks("/drums", "")[2]["clips"][0]["notes"][0]["pitch"] == 48,
+          f"  on another track that is not moved, its notes are kept as they sounded ({got})")
+    check(octave.keys_words(song.tracks[0]) == " This track is an octave lower, so the keys sound an octave lower than that."
+          and octave.keys_words(other) == "", "the computer's keys say so when the track is moved")
+
+
+def pitch_of(w, start, seconds=0.25):
+    """The pitch of a steady note in a sound file (from read_signed), in
+    hertz: the shortest time after which the sound repeats itself."""
+    step = 4
+    rate = w["rate"] / step
+    a = int(start * w["rate"])
+    x = w["x"][a:a + int(seconds * w["rate"])]
+    x = [sum(x[i:i + step]) / step for i in range(0, len(x) - step, step)]
+    mean = sum(x) / max(1, len(x))
+    x = [v - mean for v in x]
+    low, high = int(rate / 1500), int(rate / 40)
+    if len(x) < 3 * high:
+        return 0.0
+    n = len(x) - high
+    energy = sum(v * v for v in x[:n]) or 1e-12
+    alike = [0.0] * (high + 1)
+    for lag in range(low, high + 1):
+        alike[lag] = sum(x[i] * x[i + lag] for i in range(n)) / energy
+    best = max(alike)
+    if best < 0.3:
+        return 0.0
+    for lag in range(low + 1, high):
+        if alike[lag] >= 0.9 * best and alike[lag] >= alike[lag - 1] and alike[lag] >= alike[lag + 1]:
+            # Between two samples: where a curve through the three is highest.
+            y0, y1, y2 = alike[lag - 1], alike[lag], alike[lag + 1]
+            shift = 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2) if (y0 - 2 * y1 + y2) else 0.0
+            return rate / (lag + shift)
+    return 0.0
+
+
+def octave_engine_tests(engine, peak, loops, song_mod, drums, patches, scratch):
+    """A track's octave with the real engine: the notes of the song, the
+    notes played live, and what is recorded (the MIDI tests' engine)."""
+    from sonastudio import octave, parts
+    Song = song_mod.Song
+
+    def send(song):
+        return engine.call("song", timeout=240, bpm=song.tempo, master_db=song.master_db(),
+                           effects=song.engine_effects(), tracks=song.engine_tracks(drums, patches))
+
+    def render(name, end, tail=0.5):
+        path = os.path.join(scratch, name + ".wav")
+        r = engine.call("render", timeout=300, path=path, start=0, end=end, tail=tail)
+        return path if r.get("ok") and os.path.exists(path) else None
+
+    # One long C 4 on an electric piano, as it comes, an octave lower, an octave higher.
+    song = Song()
+    song.tempo = 120
+    song.new_track("electric-piano")
+    parts.from_recording(song, 0, 0, [{"pitch": 60, "beat": 0.0, "length": 3.5, "velocity": 100}])
+    heard = {}
+    for name, steps in (("as it comes", 0), ("an octave lower", -1), ("an octave higher", 2)):
+        for _ in range(abs(steps)):
+            octave.step(song, 0, 1 if steps > 0 else -1)
+        send(song)
+        path = render("octave-" + name.replace(" ", "-"), song.end())
+        heard[name] = pitch_of(read_signed(path), 0.4) if path else 0.0
+    c4 = 261.63
+    check(abs(heard["as it comes"] / c4 - 1) < 0.03 and abs(heard["an octave lower"] / c4 - 0.5) < 0.02
+          and abs(heard["an octave higher"] / c4 - 2) < 0.08,
+          f"a C 4 on a track sounds at {heard['as it comes']:.1f} Hz as it comes (261.6), "
+          f"{heard['an octave lower']:.1f} an octave lower (130.8), {heard['an octave higher']:.1f} an octave higher (523.3)")
+
+    # Notes played live are moved as well. The drum kit has a sound on some
+    # notes only, so it tells which note arrived: 50 has none, 38 is the
+    # snare. (The window gives a drum track no octave; the engine does not
+    # mind which track is moved.)
+    kit = loops.engine_sound("drums", drums, patches)
+
+    def kit_track(transpose, clips=()):
+        track = {"id": "k1", "sound": kit, "gain_db": 0.0, "audible": True, "clips": list(clips)}
+        if transpose:
+            track["transpose"] = transpose
+        return [track]
+
+    engine.call("song", bpm=120, master_db=-6.0, tracks=kit_track(0))
+    engine.call("live", track="k1")
+    time.sleep(0.5)
+    engine.call("note", on=True, pitch=50, velocity=110)
+    plain = peak(0.3)
+    engine.call("note", on=False, pitch=50)
+    engine.call("song", bpm=120, master_db=-6.0, tracks=kit_track(-12))
+    engine.call("note", on=True, pitch=50, velocity=110)
+    moved = peak(0.3)
+    engine.call("note", on=False, pitch=50)
+    time.sleep(0.4)
+    engine.call("midi_test", message=[0x90, 50, 110])
+    from_keys = peak(0.3)
+    engine.call("midi_test", message=[0x80, 50, 0])
+    check(plain < 0.001 and moved > 0.02 and from_keys > 0.02,
+          f"live notes on a track that is an octave lower sound an octave lower: the same key is silent on the drum kit "
+          f"as it comes ({plain:.4f}) and hits the snare when moved, from the computer's keys ({moved:.3f}) and from a "
+          f"MIDI keyboard ({from_keys:.3f})")
+
+    # What is recorded is the key that was played; played back through the
+    # track's octave it is what was heard.
+    engine.call("song", bpm=120, master_db=-6.0, tracks=[dict(kit_track(-12)[0], audible=False)])
+    engine.call("live", track="k1")
+    engine.call("click", on=True)
+    engine.call("midi_test", play_on_clicks=50, count=12, ms=100)
+    engine.call("record", **{"from": 4, "count_in": 4})
+    time.sleep((4.5 + 8.6) * 0.5)
+    r = engine.call("record_stop")
+    engine.call("click", on=False)
+    got = r.get("notes", [])
+    check(len(got) == 8 and all(n["pitch"] == 50 for n in got),
+          f"recording on a moved track keeps the keys that were played: {sorted({n['pitch'] for n in got})}, {len(got)} notes")
+    clip = {"start": 0, "length": 16, "notes": [dict(n, length=0.25) for n in got]}
+    engine.call("song", bpm=120, master_db=-6.0, tracks=kit_track(-12, [dict(clip, notes=octave.notes(clip["notes"], -12))]))
+    path = render("octave-recorded", 16, tail=0)
+    hits = onsets(read_wav(path)) if path else []
+    engine.call("song", bpm=120, master_db=-6.0, tracks=kit_track(0, [clip]))
+    path = render("octave-recorded-not-moved", 16, tail=0)
+    silent = read_wav(path)["peak"] if path else 1.0
+    expected = [(4 + n) * 0.5 for n in range(8)]
+    check(len(hits) == 8 and all(abs(h - e) < 0.004 for h, e in zip(hits, expected)) and silent < 0.001,
+          f"  and the part, moved as the track is, plays what was heard: the snare on the 8 beats "
+          f"({[round(h, 3) for h in hits]}); not moved it would be silent ({silent:.4f})")
+
+    # A key held while the track's octave changes is let go as the note it began as.
+    song = Song()
+    song.tempo = 120
+    song.new_track("organ")
+    send(song)
+    engine.call("live", track=song.tracks[0]["id"])
+    time.sleep(0.5)
+    engine.call("midi_test", message=[0x90, 60, 100])
+    time.sleep(0.3)
+    held = peak(0.3)
+    octave.step(song, 0, -1)
+    send(song)
+    engine.call("midi_test", message=[0x80, 60, 0])
+    time.sleep(1.0)
+    after = peak(0.4)
+    check(held > 0.01 and after < held / 10,
+          f"a key held while the octave is changed stops when it is let go ({held:.3f}, then {after:.4f})")
+    send(Song())
+
+
+# ----- the knobs and buttons of a MIDI controller -----
+
+def controls_model_tests(loops, song_mod, scratch):
+    """MIDI learn with no engine: what is said, what the song keeps, undo,
+    the song file, the program's own buttons and their file."""
+    from sonastudio import controls, sounds
+    Song = song_mod.Song
+    knob = {"kind": "cc", "channel": 1, "number": 74, "device": "Launchkey"}
+    other = {"kind": "cc", "channel": 2, "number": 75, "device": "Launchkey"}
+    pad = {"kind": "note", "channel": 10, "number": 36, "device": "Launchkey"}
+    cw = controls.control_words
+    check((cw(knob), cw(knob, capital=True, device=True), cw(other), cw(knob, button=True), cw(pad))
+          == ("knob 74", "Knob 74 on Launchkey", "knob 75, channel 2", "button 74", "the key C 2, channel 10"),
+          f"controls are named: {cw(knob, capital=True, device=True)!r}, {cw(other)!r}, {cw(pad)!r}")
+    check(controls.read_source({"kind": "cc", "channel": 1, "number": 300}) is None
+          and controls.read_source({"kind": "cc", "number": True}) is None
+          and controls.read_source({"kind": "sysex", "number": 1}) is None
+          and controls.read_source({"kind": "cc", "number": 7}) == {"kind": "cc", "channel": 1, "number": 7},
+          "what is not a control is not taken for one")
+
+    song = Song()
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)        # Electric piano, t1
+    song.paste(loops.BY_ID["drums-basic"], 0, 1)            # Drum kit, t2
+    song.name = "Knobs"
+    plain = json.dumps(song.to_json(), sort_keys=True)
+    cutoff = {"id": "p-cutoff", "name": "Filter Cutoff", "n": 3}
+    volume = {"id": "p-volume", "name": "Volume", "n": 4}
+    undos = len(song.undo_stack)
+    said = controls.bind(song, ("track", 0), cutoff, knob)
+    check(said == "Knob 74 on Launchkey now turns Filter Cutoff."
+          and song.tracks[0].get("controls") == [dict(knob, param="p-cutoff", name="Filter Cutoff")]
+          and len(song.undo_stack) == undos + 1, f"a knob is given a setting: {said!r}")
+    check(controls.lines(song)[0][1] == "Knob 74: Electric piano, Filter Cutoff"
+          and controls.suffix(song, ("track", 0), "p-cutoff") == ", knob 74"
+          and controls.suffix(song, ("track", 0), "p-volume") == "",
+          f"  the list of knobs has it: {controls.lines(song)[0][1]!r}")
+    sent = controls.engine_bindings(song)
+    check(sent == [{"id": "t1//p-cutoff", "kind": "cc", "channel": 1, "number": 74, "track": "t1", "param": "p-cutoff"}],
+          f"  and the engine is told: {sent}")
+    said = controls.bind(song, ("track", 0), volume, knob)
+    check(said == "Knob 74 on Launchkey now turns Volume. It no longer turns Filter Cutoff of Electric piano."
+          and [b["param"] for b in song.tracks[0]["controls"]] == ["p-volume"],
+          f"the same knob for another setting leaves the first: {said!r}")
+    said = controls.bind(song, ("track", 0), volume, other)
+    check(said == "Knob 75, channel 2, on Launchkey now turns Volume." and len(song.tracks[0]["controls"]) == 1
+          and song.tracks[0]["controls"][0]["number"] == 75, f"another knob for a setting takes the first one's place: {said!r}")
+    said = song.undo()
+    check(said == "Undid: give knob 75, channel 2 to Volume of Electric piano."
+          and song.tracks[0]["controls"][0]["number"] == 74, f"  undo: {said!r}")
+
+    # An effect's settings: of a track, and of the whole song.
+    echo, _said = sounds.add_effect(song, 1, {"kind": "builtin", "type": "delay", "name": "Echo"})
+    hall, _said = sounds.add_effect(song, None, {"kind": "builtin", "type": "reverb", "name": "Reverb"})
+    controls.bind(song, ("effect", 1, echo), {"id": "mix", "name": "Mix proportion"}, other)
+    said = controls.bind(song, ("effect", None, hall), {"id": "room", "name": "Room size"}, {"kind": "cc", "channel": 1, "number": 21})
+    check(said == "Knob 21 now turns Room size."
+          and [text for _key, text in controls.lines(song)] == [
+              "Knob 74: Electric piano, Volume", "Knob 75, channel 2: Echo on Drum kit, Mix proportion",
+              "Knob 21: Reverb on the whole song, Room size"],
+          f"knobs for effects: {[text for _key, text in controls.lines(song)]}")
+    sent = controls.engine_bindings(song)
+    check(sent[1] == {"id": f"t2/{echo}/mix", "kind": "cc", "channel": 2, "number": 75, "track": "t2", "effect": echo, "param": "mix"}
+          and sent[2] == {"id": f"/{hall}/room", "kind": "cc", "channel": 1, "number": 21, "effect": hall, "param": "room"},
+          "  the engine is told which effect each belongs to")
+    gone = [text for _key, text in controls.lines(song, missing={"t1//p-volume"})]
+    check(gone[0] == "Knob 74: Electric piano, Volume, which is not there now" and "not there" not in gone[1],
+          f"  a knob whose setting the engine did not find says so in the list: {gone[0]!r}")
+
+    # The song file.
+    path = os.path.join(scratch, "Knobs" + song_mod.EXTENSION)
+    song.save(path)
+    with open(path) as f:
+        data = json.load(f)
+    check(data["tracks"][0]["controls"][0]["param"] == "p-volume" and "controls" not in data["tracks"][1]
+          and data["tracks"][1]["effects"][0]["controls"][0]["param"] == "mix"
+          and data["effects"][0]["controls"][0]["name"] == "Room size",
+          "knobs are kept in the song file, on the track or the effect they belong to")
+    again = Song.load(path)
+    check([text for _key, text in controls.lines(again)] == [text for _key, text in controls.lines(song)]
+          and again.to_json() == song.to_json(), "  and come back when it is opened")
+    data["tracks"][0]["controls"] += [{"kind": "cc", "number": 500, "param": "x"}, {"kind": "note", "number": 1, "param": "y"},
+                                      {"kind": "cc", "number": 3}, "nonsense",
+                                      {"kind": "cc", "channel": 1, "number": 74, "param": "twice"}]
+    data["tracks"][1]["effects"][0]["controls"] = {"not": "a list"}
+    with open(path, "w") as f:
+        json.dump(data, f)
+    odd = Song.load(path)
+    check([b["param"] for b in odd.tracks[0]["controls"]] == ["p-volume"] and "controls" not in odd.tracks[1]["effects"][0],
+          "  what is not a knob in the file is left out, and a knob is taken once")
+
+    # Taking away; an effect that goes takes its knobs with it.
+    where, binding = controls.find_source(song, other)
+    said = controls.unbind(song, where, binding)
+    check(said == "Knob 75, channel 2 no longer turns Mix proportion of Echo on Drum kit."
+          and "controls" not in song.tracks[1]["effects"][0], f"a knob is taken away: {said!r}")
+    said = song.undo()
+    check(said == "Undid: take knob 75, channel 2 away from Mix proportion of Echo on Drum kit."
+          and len(controls.every(song)) == 3, f"  undo: {said!r}")
+    sounds.remove_effect(song, None, hall)
+    check(len(controls.every(song)) == 2, "an effect that is removed takes its knob with it")
+    song.undo()
+    check(len(controls.every(song)) == 3 and controls.find_source(song, {"kind": "cc", "channel": 1, "number": 21}) is not None,
+          "  and undo brings both back")
+    for where, binding in list(controls.every(song)):
+        controls.unbind(song, where, binding)
+    sounds.remove_effect(song, 1, echo)
+    sounds.remove_effect(song, None, hall)
+    check(json.dumps(song.to_json(), sort_keys=True) == plain,
+          "a song with no knobs is written as it was before there were any")
+
+    # A knob's moves are kept with the song as the plugin's state: one
+    # after another they are one thing to undo.
+    undos = len(song.undo_stack)
+    first = controls.keep_knob_state(song, ("track", 0), "x1:-1:AAAA")
+    second = controls.keep_knob_state(song, ("track", 0), "x1:-1:BBBB")
+    same = controls.keep_knob_state(song, ("track", 0), "x1:-1:BBBB")
+    check(first and second and not same and song.tracks[0]["instrument"]["state"] == "x1:-1:BBBB"
+          and len(song.undo_stack) == undos + 1, "a knob's moves are kept with the song, and are one thing to undo")
+    song.step_volume(0, -1)
+    controls.keep_knob_state(song, ("track", 0), "x1:-1:CCCC")
+    check(len(song.undo_stack) == undos + 3, "  after something else was done, the next move is a new thing to undo")
+    said = song.undo()
+    check(said == "Undid: settings of Electric piano." and song.tracks[0]["instrument"]["state"] == "x1:-1:BBBB",
+          f"  undo: {said!r}")
+
+    # The program's own buttons: kept for the person, in a small file.
+    path = os.path.join(scratch, "config", "sona-studio", "midi-controls.json")
+    program = controls.Program(path)
+    check(program.actions == {} and program.line("play_stop") == "Play and stop: not set",
+          f"with no file, no button is set: {program.line('play_stop')!r}")
+    button = {"kind": "cc", "channel": 1, "number": 41, "device": "Launchkey"}
+    said = program.set("play_stop", button)
+    check(said == "Button 41 on Launchkey now plays and stops the song."
+          and program.line("play_stop") == "Play and stop: button 41 on Launchkey", f"a button is learned: {said!r}")
+    said = program.set("record", pad)
+    check(said == "The key C 2, channel 10, on Launchkey now starts and ends recording.", f"a pad for Record: {said!r}")
+    said = program.set("click", button)
+    check(said == "Button 41 on Launchkey now turns the click on and off. It is no longer the button for Play and stop."
+          and "play_stop" not in program.actions, f"a button has one job: {said!r}")
+    again = controls.Program(path)
+    check(again.actions == program.actions and again.find(pad) == "record" and again.find(knob) is None,
+          "the buttons are kept in a file in the settings folder, and read again")
+    song = Song()
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+    controls.bind(song, ("track", 0), cutoff, button)
+    controls.bind(song, ("track", 0), volume, knob)
+    sent = controls.engine_bindings(song, program)
+    check([b["id"] for b in sent] == ["action:record", "action:click", "t1//p-volume"]
+          and sent[0] == {"id": "action:record", "kind": "note", "channel": 10, "number": 36, "action": "record"},
+          f"the engine is told the buttons first; a knob of the song that is one of them is left to the button: "
+          f"{[b['id'] for b in sent]}")
+    said = program.clear("click")
+    check(said == "Button 41 no longer turns the click on and off." and controls.Program(path).actions == {"record": pad},
+          f"a button is taken away: {said!r}")
+    check(program.clear("start") == "No button is set for Go to the start.", "  one that was never set says so")
+    with open(path, "w") as f:
+        f.write("{not json")
+    check(controls.Program(path).actions == {}, "a damaged file is no buttons, not an error")
+
+
+def controls_engine_tests(engine, peak, wait_event, events, loops, song_mod, drums, patches, scratch):
+    """MIDI learn with the real engine (the MIDI tests' engine, whose
+    made-up keyboard is plugged in): a knob turns a setting and the sound
+    changes, it is told once when it stops, it comes back from a saved
+    song, and a knob with a job does not reach the instrument."""
+    from sonastudio import controls, parts, sounds
+    Song = song_mod.Song
+
+    def send(song, program=None):
+        r = engine.call("song", timeout=240, bpm=song.tempo, master_db=song.master_db(),
+                        effects=song.engine_effects(), tracks=song.engine_tracks(drums, patches))
+        c = engine.call("controls", bindings=controls.engine_bindings(song, program))
+        return r, c
+
+    def render(song, name):
+        path = os.path.join(scratch, name + ".wav")
+        r = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=0.5)
+        return level(read_signed(path), 0.1, 1.5) if r.get("ok") and os.path.exists(path) else -200.0
+
+    def cc(number, value, channel=1):
+        engine.call("midi_test", message=[0xB0 + channel - 1, number, value])
+
+    def setting(target, param_id):
+        return next((q for q in engine.call("params", **target).get("params", []) if q.get("id") == param_id), {})
+
+    def told(name, seconds=1.0):
+        """The news of that kind that came within the time."""
+        time.sleep(seconds)
+        got = [ev for ev in events if ev.get("event") == name]
+        for ev in got:
+            events.remove(ev)
+        return got
+
+    song = Song()
+    song.tempo = 120
+    song.new_track("electric-piano")
+    tid = song.tracks[0]["id"]
+    parts.from_recording(song, 0, 0, [{"pitch": 60 + p, "beat": 0.0, "length": 3.5, "velocity": 100} for p in (0, 4, 7)])
+    send(song)
+    listed = engine.call("params", track=tid).get("params", [])
+    volume = next((q for q in listed if q["name"] == "Global Volume"), None)
+    check(volume is not None and all(isinstance(q.get("id"), str) and q["id"] for q in listed)
+          and len({q["id"] for q in listed}) == len(listed),
+          f"every setting has an id of its own that a knob can be tied to ({len(listed)} settings)")
+    if volume is None:
+        return
+    knob = {"kind": "cc", "channel": 1, "number": 74, "device": "Made-up keys"}
+
+    # Learning: the next knob moved is told, and nothing else is done with it.
+    events.clear()
+    engine.call("learn", on=True, what="knob")
+    engine.call("midi_test", message=[0x90, 60, 100])       # a key is not a knob
+    engine.call("midi_test", message=[0x80, 60, 0])
+    cc(0, 3)                                                # nor is bank select
+    time.sleep(0.2)
+    early = [ev for ev in events if ev.get("event") == "learned"]
+    cc(74, 9)
+    ev = wait_event("learned")
+    check(not early and ev == {"event": "learned", "kind": "cc", "channel": 1, "number": 74, "value": 9, "device": "Made-up keys"},
+          f"learning: a key and bank select are passed over, the first knob moved is told with the keyboard's name: {ev}")
+    cc(74, 80)
+    time.sleep(0.2)
+    check(abs(setting({"track": tid}, volume["id"]).get("value", 0) - volume["value"]) < 1e-6
+          and not [e for e in events if e.get("event") == "learned"],
+          "  the knob that was learned does nothing more until it is given its job, and learning is over")
+    engine.call("learn", on=True, what="button")
+    engine.call("midi_test", message=[0x99, 36, 90])
+    ev = wait_event("learned")
+    engine.call("midi_test", message=[0x89, 36, 0])
+    check(ev is not None and (ev.get("kind"), ev.get("channel"), ev.get("number")) == ("note", 10, 36),
+          f"  for a button, a pad is learned too: {ev}")
+    engine.call("learn", on=True)
+    engine.call("learn", on=False)
+    cc(20, 5)
+    time.sleep(0.2)
+    check(not [e for e in events if e.get("event") == "learned"], "  learning that was called off learns nothing")
+
+    # The knob turns the setting: over its whole range, at once.
+    said = controls.bind(song, ("track", 0), volume, knob)
+    r, c = send(song)
+    check(c.get("ok") and c.get("bound") == 1 and c.get("unresolved") == [], f"the engine takes the knob ({said!r}): {c}")
+    events.clear()
+    cc(74, 127)
+    top = setting({"track": tid}, volume["id"])
+    loud = render(song, "knob-up")
+    cc(74, 64)
+    half = setting({"track": tid}, volume["id"])
+    quiet = render(song, "knob-half")
+    cc(74, 0)
+    bottom = setting({"track": tid}, volume["id"])
+    check(abs(top.get("value", 0) - 1.0) < 1e-6 and abs(half.get("value", 0) - 64 / 127) < 1e-3 and bottom.get("value") == 0.0,
+          f"the knob sets the setting over its whole range: {top.get('text')}, {half.get('text')}, {bottom.get('text')}")
+    check(loud - quiet > 6, f"  and the sound changes: the song is {loud - quiet:.1f} dB quieter with the volume knob half way down")
+
+    # Said once, when the knob has stopped.
+    told("control")
+    for value in range(10, 100, 6):
+        cc(74, value)
+        time.sleep(0.02)
+    time.sleep(0.15)
+    during = [ev for ev in events if ev.get("event") == "control"]
+    after = told("control", 0.8)
+    now = setting({"track": tid}, volume["id"])
+    check(not during and len(after) == 1 and after[0].get("text") == now.get("text") and after[0].get("n") == volume["n"]
+          and after[0].get("track") == tid and after[0].get("name") == "Global Volume",
+          f"fifteen moves of the knob are told once, a moment after it stopped: {after}")
+
+    # Kept with the song, and back from the song file.
+    cc(74, 64)
+    st = engine.call("plugin_state", track=tid)
+    kept = controls.keep_knob_state(song, ("track", 0), st.get("state", ""))
+    path = os.path.join(scratch, "Knob song" + song_mod.EXTENSION)
+    song.name = "Knob song"
+    song.save(path)
+    send(Song())                # the track and its instrument are gone
+    cc(74, 100)                 # (and nothing breaks when the knob has nothing to turn)
+    again = Song.load(path)
+    r, c = send(again)
+    tid2 = again.tracks[0]["id"]
+    back = setting({"track": tid2}, volume["id"])
+    reopened = render(again, "knob-reopened")
+    check(kept and c.get("bound") == 1 and c.get("unresolved") == [] and abs(back.get("value", 0) - 64 / 127) < 1e-3
+          and abs(reopened - quiet) < 1.0,
+          f"saved and opened again, the song sounds as the knob left it ({reopened - quiet:+.2f} dB) ...")
+    cc(74, 127)
+    turned = setting({"track": tid2}, volume["id"])
+    check(abs(turned.get("value", 0) - 1.0) < 1e-6, f"  ... and the knob still turns the setting: {turned.get('text')}")
+    told("control")
+
+    # A knob with a job is not passed on to the instrument. The pedal is a
+    # controller too (64): as it comes it holds a note; given a job, it
+    # does that and the note ends with the key.
+    organ = Song()
+    organ.tempo = 120
+    organ.new_track("organ")
+    oid = organ.tracks[0]["id"]
+    send(organ)
+    engine.call("live", track=oid)
+    time.sleep(0.5)
+
+    def pedalled():
+        engine.call("midi_test", message=[0x90, 60, 100])
+        time.sleep(0.3)
+        cc(64, 127)
+        engine.call("midi_test", message=[0x80, 60, 0])
+        time.sleep(0.8)
+        held = peak(0.3)
+        cc(64, 0)
+        time.sleep(1.0)
+        return held, peak(0.3)
+
+    free, _up = pedalled()
+    organ_volume = next(q for q in engine.call("params", track=oid).get("params", []) if q["name"] == "Global Volume")
+    controls.bind(organ, ("track", 0), organ_volume, {"kind": "cc", "channel": 1, "number": 64})
+    send(organ)
+    bound, _up = pedalled()
+    check(free > 0.01 and bound < free / 10,
+          f"a controller with a job does not reach the instrument: the pedal holds a note as it comes ({free:.3f}); "
+          f"given a setting to turn, it does not ({bound:.4f})")
+    told("control")
+
+    # A setting of an effect, one of Tracktion's own; and a knob whose setting is not there.
+    echo, _said = sounds.add_effect(organ, 0, {"kind": "builtin", "type": "delay", "name": "Echo"})
+    send(organ)
+    fx = engine.call("params", track=oid, effect=echo).get("params", [])
+    mix = next((q for q in fx if "ix" in q["name"]), None)
+    if mix is not None:
+        controls.bind(organ, ("effect", 0, echo), mix, {"kind": "cc", "channel": 3, "number": 12})
+    organ.tracks[0].setdefault("controls", []).append({"kind": "cc", "channel": 1, "number": 99, "param": "no-such-setting",
+                                                         "name": "Gone"})
+    r, c = send(organ)
+    cc(12, 127, channel=3)
+    high = setting({"track": oid, "effect": echo}, mix["id"]) if mix else {}
+    cc(12, 0, channel=3)
+    low = setting({"track": oid, "effect": echo}, mix["id"]) if mix else {}
+    cc(12, 127, channel=1)      # the same number on another channel is another knob
+    other = setting({"track": oid, "effect": echo}, mix["id"]) if mix else {}
+    check(mix is not None and high.get("value") == 1.0 and low.get("value") == 0.0 and other.get("value") == 0.0,
+          f"a knob on channel 3 turns a setting of an effect ({high.get('text')}, {low.get('text')}); the same number on "
+          f"channel 1 does not")
+    check(c.get("bound") == 3 and c.get("unresolved") == [f"{oid}//no-such-setting"],
+          f"a knob whose setting is not on this sound is named as such: {c.get('unresolved')}")
+    cc(99, 50)
+    told("control", 0.6)
+
+    # Buttons for what the program does: the window is told, once for each press.
+    program = controls.Program()
+    program.set("play_stop", {"kind": "cc", "channel": 1, "number": 41})
+    program.set("record", {"kind": "note", "channel": 10, "number": 37})
+    r, c = send(organ, program)
+    events.clear()
+    cc(41, 127)
+    cc(41, 0)
+    time.sleep(0.4)
+    cc(41, 127)
+    cc(41, 0)
+    engine.call("midi_test", message=[0x99, 37, 100])
+    engine.call("midi_test", message=[0x89, 37, 0])
+    acts = [ev.get("action") for ev in told("control_action", 0.4)]
+    check(acts == ["play_stop", "play_stop", "record"],
+          f"buttons: a press is told once (not its letting go), and a pad can be one: {acts}")
+    quiet_pad = peak(0.3)
+    check(quiet_pad < 0.001, f"  a pad with a job plays no note ({quiet_pad:.4f})")
+
+    # A controller's own Play, Stop and Record buttons (MIDI Machine Control).
+    for command in (0x02, 0x01, 0x06, 0x05):
+        engine.call("midi_test", message=[0xF0, 0x7F, 0x7F, 0x06, command, 0xF7])
+    acts = [ev.get("action") for ev in told("control_action", 0.4)]
+    check(acts == ["play", "stop", "record", "start"], f"the standard Play, Stop, Record and Rewind messages are told: {acts}")
+    check(not engine.call("state").get("playing"), "  (the engine leaves the doing to the window)")
+    engine.call("controls", bindings=[])
+    send(Song())
+
+
+# ----- MIDI files -----
+
+def midi_chunk(tag, body):
+    return tag + struct.pack(">I", len(body)) + body
+
+
+# A format 0 file written by hand, byte for byte: one track with two
+# channels, running status, note-ons with no velocity for note-offs, and
+# a time between events that takes two bytes.
+MIDI_FORMAT_0 = midi_chunk(b"MThd", bytes.fromhex("0000 0001 0060")) + midi_chunk(b"MTrk", bytes.fromhex(
+    "00 FF 03 05 54 75 6E 65 30"    # the name: Tune0
+    "00 FF 51 03 07 A1 20"          # 500,000 microseconds a beat: 120 beats a minute
+    "00 C0 05"                      # channel 1: program 5, Electric piano 2
+    "00 90 3C 64"                   # C 4 down, at the start
+    "60 3C 00"                      # a beat later (96 ticks): C 4 with no velocity, so up; no status byte
+    "00 40 50"                      # E 4 down, still no status byte
+    "30 80 40 00"                   # half a beat later: E 4 up, a real note-off
+    "00 99 24 7F"                   # channel 10: the kick
+    "0C 24 00"                      # up
+    "81 00 23 60"                   # 128 ticks later (two bytes): note 35, the other bass drum
+    "0C 23 00"
+    "00 FF 2F 00"))
+
+# A format 1 file by hand: a track of tempo, time and key; a flute with a
+# name, a volume and the pedal; and a track with two channels in it.
+MIDI_FORMAT_1 = midi_chunk(b"MThd", bytes.fromhex("0000 0006 0001 0003 01E0")[4:]) + midi_chunk(b"MTrk", bytes.fromhex(
+    "00 FF 03 05 57 61 6C 74 7A"    # Waltz
+    "00 FF 58 04 03 02 18 08"       # 3/4 time
+    "00 FF 59 02 FE 00"             # two flats, major: B flat major
+    "00 FF 51 03 0A 2C 2B"          # 90 beats a minute
+    "8F 00 FF 51 03 09 27 C0"       # at beat 4: 100 beats a minute
+    "00 FF 2F 00")) + midi_chunk(b"MTrk", bytes.fromhex(
+    "00 FF 03 05 46 6C 75 74 65"    # Flute
+    "00 C1 49"                      # channel 2: program 73, Flute
+    "00 B1 07 40"                   # its volume: 64
+    "00 91 48 5A"                   # C 5 for a beat
+    "83 60 81 48 40"
+    "83 60 B1 40 7F"                # at beat 2 the pedal goes down
+    "00 91 4C 5A"                   # E 5, let go after half a beat ...
+    "81 70 81 4C 00"
+    "85 50 B1 40 00"                # ... but held by the pedal until beat 4
+    "00 FF 2F 00")) + midi_chunk(b"MTrk", bytes.fromhex(
+    "00 93 30 64"                   # channel 4: C 3 for two beats (no program: a piano)
+    "00 92 43 64"                   # channel 3: G 4 for a beat
+    "83 60 82 43 00"
+    "83 60 83 30 00"
+    "00 C2 28"                      # channel 3's program comes late: 40, Violin
+    "00 FF 2F 00"))
+
+
+def midifile_model_tests(loops, song_mod, scratch):
+    """Reading MIDI files written by hand, putting one into a song, and a
+    song written as a MIDI file and read back."""
+    from sonastudio import midifile, octave, parts, sounds
+    Song = song_mod.Song
+
+    def near(a, b, by=1 / 480 + 0.0002):
+        return abs(a - b) <= by
+
+    def brief(notes):
+        return [(n["pitch"], round(n["beat"], 3), round(n["length"], 3), n["velocity"]) for n in notes]
+
+    # ----- reading -----
+    m = midifile.parse(MIDI_FORMAT_0)
+    keys, kit = (m["parts"] + [None, None])[:2]
+    check(m["format"] == 0 and m["name"] == "Tune0" and m["tempo"] == 120.0 and m["tempo_changes"] == 0
+          and m["signatures"] == [(4, 4)] and m["key"] is None and len(m["parts"]) == 2 and m["notes"] == 4,
+          f"a format 0 file written by hand is read: {m['name']!r}, {m['tempo']} beats a minute, {len(m['parts'])} channels")
+    check(keys and keys["channel"] == 1 and keys["program"] == 5 and not keys["drums"] and keys["name"] == ""
+          and brief(keys["notes"]) == [(60, 0.0, 1.0, 100), (64, 1.0, 0.5, 80)],
+          f"  channel 1: running status and a note-on with no velocity are understood: {brief(keys['notes']) if keys else None}")
+    check(kit and kit["channel"] == 10 and kit["drums"] and brief(kit["notes"]) == [(36, 1.5, 0.125, 127), (35, 2.958, 0.125, 96)],
+          f"  channel 10 is drums, and a time of two bytes is read: {brief(kit['notes']) if kit else None}")
+    m = midifile.parse(MIDI_FORMAT_1)
+    names = [(p["name"], p["channel"], p["program"], p["volume"]) for p in m["parts"]]
+    check(m["format"] == 1 and m["name"] == "Waltz" and abs(m["tempo"] - 90) < 0.01 and m["tempo_changes"] == 1
+          and m["signatures"] == [(3, 4)] and m["key"] == (10, "major"),
+          f"a format 1 file: {m['name']!r}, {m['tempo']:.2f} beats a minute and one change, {m['signatures']}, key {m['key']}")
+    check(names == [("Flute", 2, 73, 64), ("", 4, None, None), ("", 3, 40, None)],
+          f"  its tracks, and the two channels of one track apart: {names}")
+    check(brief(m["parts"][0]["notes"]) == [(72, 0.0, 1.0, 90), (76, 2.0, 2.0, 90)],
+          f"  a note held by the pedal lasts until the pedal comes up: {brief(m['parts'][0]['notes'])}")
+    for what, data in (("a text file", b"This is not music."), ("half a file", MIDI_FORMAT_1[:20]),
+                       ("a header with no tracks", MIDI_FORMAT_0[:14]),
+                       ("a track that ends in the middle of a number", MIDI_FORMAT_0[:14] + midi_chunk(b"MTrk", b"\x81"))):
+        try:
+            midifile.parse(data)
+            check(False, f"{what} is refused")
+        except midifile.NotMidi as e:
+            check(str(e).endswith("."), f"{what} is refused: {e}")
+    cut = midifile.parse(MIDI_FORMAT_0[:-6])        # the end of the track is missing
+    check(len(cut["parts"]) == 2, "a file that stops early gives the notes it has")
+    path = os.path.join(scratch, "tune.mid")
+    with open(path, "wb") as f:
+        f.write(MIDI_FORMAT_0)
+    check(midifile.load(path)["notes"] == 4, "a file is read from the disc")
+    try:
+        midifile.load(os.path.join(scratch, "no-such.mid"))
+        check(False, "a file that is not there is refused")
+    except midifile.NotMidi as e:
+        check("could not be read" in str(e), f"a file that is not there: {e}")
+
+    # ----- into a song -----
+    song = Song()
+    i, said = midifile.into_song(song, midifile.parse(MIDI_FORMAT_0), 0, "tune.mid", gm=True, take_tempo=True, take_key=True)
+    check(i == 0 and said == "Imported tune.mid: 2 tracks, 4 notes, bar 1. The tempo is the file's, 120 beats a minute.",
+          f"into an empty song: {said!r}")
+    t0, t1 = song.tracks
+    check(song.tempo == 120 and t0["name"] == "Electric piano 2" and t0["sound"] == "electric-piano"
+          and t0["instrument"]["plugin"] == sounds.GM_SYNTH and t0["instrument"]["midi_program"] == 5
+          and t1["name"] == "Drum kit" and t1["sound"] == "drums" and not t1.get("instrument"),
+          f"  the piano is the General MIDI Synth's, channel 10 is Sona Studio's drum kit: {[t['name'] for t in song.tracks]}")
+    check([n["pitch"] for n in t1["items"][0]["loop"]["notes"]] == [36, 36] and parts.is_part(t0["items"][0]["loop"])
+          and t0["items"][0]["loop"]["name"] == "tune" and t0["items"][0]["start"] == 0,
+          "  each is a part, and a drum the kit has not is the nearest it has")
+    check(song.undo() == "Undid: import tune.mid." and song.tracks == [] and song.tempo == 110, "  one Control+Z takes it all back")
+    song.redo()
+    # A second file, at bar 5 of a song that has notes: the song's tempo stays.
+    i, said = midifile.into_song(song, midifile.parse(MIDI_FORMAT_1), 17, "Waltz.mid", gm=True)
+    check(i == 2 and said == ("Imported Waltz.mid: 3 tracks, 4 notes, bar 5. The file changes its tempo 1 time; Sona Studio "
+                              "plays all of it at one tempo, the file's first. The file is in 3/4 time; Sona Studio counts "
+                              "bars in fours, so its bars are not the file's."), f"into a song with notes, at bar 5: {said!r}")
+    names = [(t["name"], t["volume"], t["items"][0]["start"]) for t in song.tracks[2:]]
+    check(song.tempo == 120 and song.root == 0 and names == [("Flute", 0, 16.0), ("Acoustic grand piano", 0, 16.0), ("Violin", 0, 16.0)],
+          f"  names from the file, else the instrument's; the song keeps its tempo and key: {names}")
+    i, said = midifile.into_song(song, midifile.parse(MIDI_FORMAT_1), 0, "Waltz.mid", gm=False)
+    names = [(t["name"], t["sound"], bool(t.get("instrument"))) for t in song.tracks[5:]]
+    check(names == [("Flute 2", "lead", False), ("Electric piano", "electric-piano", False), ("Warm pad", "warm-pad", False)]
+          and said.endswith("The General MIDI Synth is not on this computer, so the nearest of Sona Studio's own sounds play it."),
+          f"without the General MIDI Synth, the nearest of Sona Studio's own sounds: {names}")
+    empty = Song()
+    i, said = midifile.into_song(empty, {"parts": []}, 0, "silence.mid")
+    check(i is None and said == "silence.mid has no notes, so nothing was imported." and not empty.undo_stack,
+          f"a file with no notes: {said!r}")
+    fast = dict(midifile.parse(MIDI_FORMAT_0), tempo=300.0)
+    i, said = midifile.into_song(empty, fast, 0, "fast.mid", take_tempo=True)
+    check(empty.tempo == 240 and "The file's tempo, 300, is faster than Sona Studio goes: it plays at 240." in said,
+          f"a tempo Sona Studio does not go to: {said!r}")
+    long_one = {"parts": [{"name": "", "channel": 1, "program": 0, "drums": False, "volume": 100,
+                           "notes": [{"pitch": 60, "beat": float(b), "length": 1.0, "velocity": 90} for b in (0, 3994, 4100)]},
+                          {"name": "", "channel": 2, "program": 0, "drums": False, "volume": 50,
+                           "notes": [{"pitch": 60, "beat": 8.5, "length": 1.0, "velocity": 90}]}],
+                "tempo": 100.0, "tempo_changes": 0, "signatures": [(4, 4)], "key": None}
+    late = Song()
+    i, said = midifile.into_song(late, long_one, 0, "long.mid")
+    check(said == "Imported long.mid: 2 tracks, 3 notes, bars 1 to 999. It goes on past bar 999, the end, and was cut off there."
+          and late.tracks[1]["items"][0]["start"] == 8.0 and late.tracks[1]["items"][0]["loop"]["bars"] == 1
+          and late.tracks[1]["volume"] == -12 and late.tracks[0]["volume"] == 0,
+          f"a part begins with the bar of its first note; the file's volumes set the tracks apart; too long is cut: {said!r}")
+
+    # ----- a song as a MIDI file, and back -----
+    song = Song()
+    song.name = "Round trip"
+    song.tempo = 96
+    song.set_key(2, "minor")
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)                    # in D minor
+    song.paste(loops.BY_ID["bass-pop-fifth"], 0, 1, times=2)
+    song.paste(loops.BY_ID["drums-funk"], 4, 2)
+    song.new_track("lead")
+    played = [{"pitch": 67, "beat": 0.3333, "length": 0.6667, "velocity": 77}, {"pitch": 72, "beat": 1.0, "length": 2.51, "velocity": 101},
+              {"pitch": 74, "beat": 5.125, "length": 0.05, "velocity": 1}]
+    parts.from_recording(song, 3, 8, played)
+    octave.step(song, 1, -1)                                            # the bass an octave lower
+    sounds.set_instrument(song, 3, {"kind": "plugin", "plugin": sounds.GM_SYNTH, "plugin_name": "General MIDI Synth",
+                                    "name": "Trumpet", "midi_program": 56, "gain_db": 6.0})
+    song.step_volume(1, -6)
+    audio = song.new_track("audio-drums")
+    audio["items"].append({"start": 0.0, "loop": {"kind": "audio", "name": "Break", "file": "x.flac", "beats": 8,
+                                                  "sound": "audio-drums", "bpm": 96}})
+    song.paste(loops.BY_ID["synth-pop-pad"], 0, 5)
+    song.toggle(5, "mute")
+    data, info = midifile.from_song(song)
+    check(data is not None and data[:4] == b"MThd" and info == {"tracks": 4, "notes": info["notes"], "audio": 1,
+                                                                "muted": ["Warm pad"], "shared": False},
+          f"a song is written as a MIDI file: {info}")
+    said = midifile.export_words("Round trip.mid", info)
+    check(said == "Exported Round trip.mid: 4 tracks. 1 track of recorded sound was left out: a MIDI file holds notes only. "
+                  "Left out because it is not heard now: Warm pad.", f"  what is said: {said!r}")
+    m = midifile.parse(data)
+    got = [(p["name"], p["channel"], p["program"], p["drums"]) for p in m["parts"]]
+    check(m["format"] == 1 and m["name"] == "Round trip" and abs(m["tempo"] - 96) < 0.001 and m["key"] == (2, "minor")
+          and got == [("Electric piano", 1, 4, False), ("Electric bass", 2, 33, False), ("Drum kit", 10, None, True),
+                      ("Trumpet", 3, 56, False)],
+          f"  read back: the name, 96 beats a minute, D minor, a program for each track, drums on channel 10: {got}")
+    back = Song()
+    i, said = midifile.into_song(back, m, 0, "Round trip.mid", gm=True, take_tempo=True, take_key=True)
+    same = True
+    worst = 0.0
+    for was, now in zip([song.tracks[i] for i in (0, 1, 2, 3)], back.tracks):
+        a, b = midifile.track_notes(song, was), midifile.track_notes(back, now)
+        same = same and len(a) == len(b)
+        for x, y in zip(a, b):
+            same = same and x[2:] == y[2:] and near(x[0], y[0]) and near(max(x[1], 0.05), max(y[1], 0.05))
+            worst = max(worst, abs(x[0] - y[0]))
+    total = sum(len(midifile.track_notes(song, t)) for t in song.tracks[:4])
+    check(same and len(back.tracks) == 4 and info["notes"] == total == m["notes"],
+          f"  export and import again: the same {total} notes, each within {worst * 60000 / 96:.2f} ms of where it was")
+    bass = midifile.track_notes(song, song.tracks[1])
+    check(min(n[2] for n in bass) < 36 and back.tracks[1]["volume"] == -6 and back.tracks[0]["volume"] == 0
+          and back.tempo == 96 and (back.root, back.mode) == (2, "minor")
+          and back.tracks[3]["instrument"]["midi_program"] == 56 and "octave" not in back.tracks[1],
+          "  the bass is written an octave lower, as it sounds; volumes, tempo, key and the trumpet come back")
+    check(midifile.from_song(Song())[0] is None
+          and midifile.nothing_words(midifile.from_song(Song())[1]) == "The song has no notes, so there is nothing to export as a MIDI file.",
+          "a song with no notes is not written")
+    many = Song()
+    for n in range(17):
+        many.new_track("organ")
+        parts.from_recording(many, n, 0, [{"pitch": 60, "beat": 0.0, "length": 1.0, "velocity": 90}])
+    data, info = midifile.from_song(many)
+    channels = sorted({p["channel"] for p in midifile.parse(data)["parts"]})
+    check(info["tracks"] == 17 and info["shared"] and channels == [c for c in range(1, 17) if c != 10]
+          and "more tracks of notes than a MIDI file has channels" in midifile.export_words("Many.mid", info),
+          f"more tracks than channels: they share, and it is said (channels {channels})")
+
+
+def midifile_engine_tests(engine, loops, song_mod, drums, patches, scratch):
+    """MIDI files with the real engine: a file written by hand is heard
+    with the right notes at the right moments, and a song written as a
+    MIDI file and read back sounds as it did."""
+    from sonastudio import midifile, sounds
+    Song = song_mod.Song
+
+    def send(song):
+        return engine.call("song", timeout=300, bpm=song.tempo, master_db=song.master_db(),
+                           effects=song.engine_effects(), tracks=song.engine_tracks(drums, patches))
+
+    def render_solo(song, index, name, end=None):
+        for i in range(len(song.tracks)):
+            song.tracks[i]["solo"] = i == index
+        send(song)
+        path = os.path.join(scratch, name + ".wav")
+        r = engine.call("render", timeout=300, path=path, start=0, end=end or song.end(), tail=0.5)
+        for track in song.tracks:
+            track["solo"] = False
+        return path if r.get("ok") and os.path.exists(path) else None
+
+    gm = sounds.has_plugin(engine.call("plugins").get("instruments", []), sounds.GM_SYNTH)
+    if not gm:
+        print("     (no --plugins: the General MIDI Synth is not there, so Sona Studio's own sounds play the file)")
+    path = os.path.join(scratch, "by-hand.mid")
+    with open(path, "wb") as f:
+        f.write(MIDI_FORMAT_0)
+    song = Song()
+    i, said = midifile.into_song(song, midifile.load(path), 0, "by-hand.mid", gm=gm, take_tempo=True, take_key=True)
+    r = send(song)
+    check(i == 0 and r.get("ok") and not r.get("problems") and song.tempo == 120,
+          f"a MIDI file written by hand goes to the engine: {said!r} {r.get('problems', '')}")
+    keys = render_solo(song, 0, "midi-keys", end=4)
+    kit = render_solo(song, 1, "midi-kit", end=4)
+    if keys and kit:
+        w = read_signed(keys)
+        first, second = pitch_of(w, 0.12, 0.3), pitch_of(w, 0.62, 0.3)
+        start = first_sound(read_wav(keys), 0.01)
+        check(abs(first / 261.63 - 1) < 0.03 and abs(second / 329.63 - 1) < 0.03 and start is not None and start < 0.03,
+              f"  its piano plays C 4 at the start ({first:.1f} Hz) and E 4 on the second beat ({second:.1f} Hz)")
+        hits = onsets(read_wav(kit), gap=0.4)
+        check(len(hits) == 2 and abs(hits[0] - 0.75) < 0.004 and abs(hits[1] - 284 / 96 * 0.5) < 0.004,
+              f"  its two bass drums are heard at {[round(h, 3) for h in hits]} s (0.75 and 1.479): the one the drum kit "
+              f"has not is played by the one it has")
+    else:
+        check(False, "  the imported song is rendered")
+    if gm and keys:
+        plain = Song()
+        midifile.into_song(plain, midifile.load(path), 0, "by-hand.mid", gm=False, take_tempo=True)
+        own = render_solo(plain, 0, "midi-keys-own", end=4)
+        different, why = other_sound(read_signed(keys), read_signed(own)) if own else (False, "no sound file")
+        loud, soft = level(read_signed(keys), 0.0, 1.0), level(read_signed(own), 0.0, 1.0) if own else -200
+        check(different and abs(loud - soft) < 9,
+              f"  the General MIDI Synth's electric piano is another sound than Sona Studio's own ({why}), "
+              f"and about as loud ({loud - soft:+.1f} dB)")
+
+    # A song of Sona Studio's own loops, written as a MIDI file and read
+    # back: the same sounds play it, so it must sound the same.
+    song = Song()
+    song.name = "As MIDI"
+    song.tempo = 104
+    song.set_key(7, "major")
+    song.paste(loops.BY_ID["drums-basic"], 0, 0, times=2)
+    song.paste(loops.BY_ID["bass-home-walk"], 0, 1)
+    data, info = midifile.from_song(song)
+    path = os.path.join(scratch, "As MIDI.mid")
+    with open(path, "wb") as f:
+        f.write(data or b"")
+    back = Song()
+    i, said = midifile.into_song(back, midifile.load(path), 0, "As MIDI.mid", gm=False, take_tempo=True, take_key=True)
+    check(info["tracks"] == 2 and [t["sound"] for t in back.tracks] == ["drums", "electric-bass"] and back.tempo == 104
+          and (back.root, back.mode) == (7, "major"), f"a song written as a MIDI file and read back: {said!r}")
+    results = []
+    for index, name in ((0, "drums"), (1, "bass")):
+        a = render_solo(song, index, f"asmidi-{name}-before")
+        b = render_solo(back, index, f"asmidi-{name}-after")
+        if not (a and b):
+            results.append(None)
+            continue
+        wa, wb = read_wav(a), read_wav(b)
+        ha, hb = onsets(wa, gap=0.1), onsets(wb, gap=0.1)
+        apart = max((abs(x - y) for x, y in zip(ha, hb)), default=9.0) if len(ha) == len(hb) else 9.0
+        results.append((len(ha), apart * 1000, abs(level(read_signed(a)) - level(read_signed(b)))))
+    check(all(r is not None and r[0] >= 4 and r[1] < 2.0 and r[2] < 1.0 for r in results),
+          f"  it sounds the same: the drums' {results[0][0] if results[0] else 0} beginnings of sound within "
+          f"{results[0][1] if results[0] else 0:.2f} ms and {results[0][2] if results[0] else 0:.2f} dB, the bass's "
+          f"{results[1][0] if results[1] else 0} within {results[1][1] if results[1] else 0:.2f} ms and "
+          f"{results[1][2] if results[1] else 0:.2f} dB")
+    send(Song())
 
 
 # ----- sounds, plugins and effects -----

@@ -10,6 +10,42 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio: MIDI files, knobs and buttons of a MIDI controller, and
+  an octave higher or lower for a track.
+  - MIDI files (.mid): Control+Shift+O imports one into your song, from
+    the bar the playhead is in. Each of its tracks becomes a track with
+    its notes as a part, played by the instrument the file asks for
+    (one of the 128 real instruments), its drums by the drum kit. Sona
+    Studio says, for example, "Imported Yesterday.mid: 5 tracks, 812
+    notes, bars 1 to 64". An empty song takes the file's tempo; a song
+    with music in it asks first. Control+O opens a MIDI file as a new
+    song. Control+Shift+E exports your song's notes as NAME.mid in
+    Music, Sona Studio, for other music programs and keyboards.
+  - Knobs and sliders: in the settings of a sound (P) or of an effect,
+    go to a setting and press L, then move a knob or slider on your
+    MIDI controller. Sona Studio says, for example, "Knob 74 on
+    Launchkey now turns Filter Cutoff". From then on the knob turns that
+    setting whichever track you are on, and the new value is said once
+    when you stop turning. L again, or Shift+Delete, takes the knob
+    away. Knobs are kept with the song.
+  - Buttons: Control+Shift+M opens MIDI controls. Enter on Play and
+    stop, Record, Click on and off or Go to the start, then press a
+    button, pad or key on your controller: it does that from now on, in
+    every song. Delete takes it away. The same window lists the knobs
+    set in this song. Play, Stop and Record buttons that send the
+    standard messages work without learning.
+  - Nothing changes until you set a knob or a button: a controller's
+    knobs do what they did before.
+  - In Song, Shift+Up and Shift+Down move the track you are on an
+    octave higher or lower: its loops, its parts, and what you play on
+    it with a MIDI keyboard or the computer's keys. Sona Studio says,
+    for example, "Electric piano: an octave lower", and the track's
+    line in Song says it too. Three octaves each way. A bass line you
+    gave to bells stays low until you move it up. The Drum kit and
+    tracks of recorded loops have no octave. It is kept with the song,
+    Control+Z undoes it, and it is in the track's menu.
+  Songs you already made sound as before.
+
 - Sona Studio, pasting and looping, as Chase asked after trying it:
   - Control+V on a track that already has a loop at the playhead no
     longer makes a new track: the loop goes on right after what is
