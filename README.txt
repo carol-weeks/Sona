@@ -813,7 +813,8 @@ The main ones:
   them exactly.
 - Control+S saves the song, Control+O opens one, Control+N starts a new
   one, and Control+E makes a sound file (WAV) of the whole song. Songs
-  and sound files go in Music, Sona Studio.
+  and sound files go in Music, Sona Studio. (MIDI files: see "MIDI
+  files" below.)
 
 Another sound for a track, its settings, and effects
 
@@ -1037,6 +1038,44 @@ settings of a sound or an effect, and start and stop the song.
 - A knob or button that has a job no longer plays or changes the
   instrument itself. Knobs that turn endlessly and send steps instead of
   a position are not supported yet.
+
+MIDI files
+
+Sona Studio reads and writes MIDI files (.mid): the files of notes that
+music programs and keyboards pass to one another, and that can be found
+for many songs.
+
+- Control+Shift+O imports a MIDI file into the song you have open, from
+  the bar the playhead is in. Each track of the file becomes a track of
+  the song, with one part holding its notes. (A file that keeps
+  everything in one track gets a track for each instrument.) Its drums
+  go on a drum track with Sona Studio's drum kit. Every other track gets
+  the instrument the file asks for, from the 128 real instruments, and
+  is named as the file names it, or else for its instrument. Sona Studio
+  then says, for example, "Imported Yesterday.mid: 5 tracks, 812 notes,
+  bars 1 to 64". One Control+Z takes the whole import back.
+- The tempo: an empty song takes the file's tempo, and its key if the
+  file names one. If your song already has loops or parts, Sona Studio
+  asks whether to keep the song's tempo or take the file's; either way
+  the notes keep their places in the bars.
+- If the file changes its tempo on the way, all of it plays at its first
+  tempo, and Sona Studio says so. A file that is not in four-four time
+  is imported too, but Sona Studio counts bars in fours, so its bar
+  numbers are not the file's; it says that as well.
+- Control+O opens a MIDI file as a new song: the same, into an empty
+  song. Control+S then saves it as a Sona Studio song.
+- What you imported are parts like those you record: F2 shows their
+  notes, Q tidies them, O gives a track another sound, Shift+Up and
+  Shift+Down move it an octave, and they can be copied and pasted.
+- Control+Shift+E exports your song as a MIDI file: NAME.mid in Music,
+  Sona Studio, where the sound file from Control+E goes too. It has one
+  track for each track of the song that has notes: its loops as they
+  sound in the song's key, its parts, in the octave the track is in,
+  with the song's tempo and key. Each track is given the standard
+  (General MIDI) instrument it plays, or the nearest to its sound, and
+  drums are where other programs expect them. Tracks of recorded loops
+  hold sound, not notes, and are left out; so are tracks that are
+  muted. Sona Studio says which.
 
 Not there yet: recording sound from a microphone.
 

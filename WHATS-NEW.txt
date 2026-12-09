@@ -10,8 +10,17 @@ says.
 December 9, 2026
 ----------------
 
-- Sona Studio: knobs and buttons of a MIDI controller, and an octave
-  higher or lower for a track.
+- Sona Studio: MIDI files, knobs and buttons of a MIDI controller, and
+  an octave higher or lower for a track.
+  - MIDI files (.mid): Control+Shift+O imports one into your song, from
+    the bar the playhead is in. Each of its tracks becomes a track with
+    its notes as a part, played by the instrument the file asks for
+    (one of the 128 real instruments), its drums by the drum kit. Sona
+    Studio says, for example, "Imported Yesterday.mid: 5 tracks, 812
+    notes, bars 1 to 64". An empty song takes the file's tempo; a song
+    with music in it asks first. Control+O opens a MIDI file as a new
+    song. Control+Shift+E exports your song's notes as NAME.mid in
+    Music, Sona Studio, for other music programs and keyboards.
   - Knobs and sliders: in the settings of a sound (P) or of an effect,
     go to a setting and press L, then move a knob or slider on your
     MIDI controller. Sona Studio says, for example, "Knob 74 on

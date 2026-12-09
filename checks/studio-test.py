@@ -194,6 +194,7 @@ def model_tests(loops, song_mod, scratch):
     midi_model_tests(loops, song_mod, scratch)
     octave_model_tests(loops, song_mod, scratch)
     controls_model_tests(loops, song_mod, scratch)
+    midifile_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -859,6 +860,7 @@ def engine_tests(studio, surge, demo, extra=""):
     volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch)
     sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, bool(extra))
     recorded_loop_tests(engine, song_mod, scratch, read_wav)
+    midifile_engine_tests(engine, loops, song_mod, drums, patches, scratch)
 
     if demo:
         make_demo(engine, loops, song_mod, drums, patches, demo)
@@ -2110,6 +2112,313 @@ def controls_engine_tests(engine, peak, wait_event, events, loops, song_mod, dru
     check(acts == ["play", "stop", "record", "start"], f"the standard Play, Stop, Record and Rewind messages are told: {acts}")
     check(not engine.call("state").get("playing"), "  (the engine leaves the doing to the window)")
     engine.call("controls", bindings=[])
+    send(Song())
+
+
+# ----- MIDI files -----
+
+def midi_chunk(tag, body):
+    return tag + struct.pack(">I", len(body)) + body
+
+
+# A format 0 file written by hand, byte for byte: one track with two
+# channels, running status, note-ons with no velocity for note-offs, and
+# a time between events that takes two bytes.
+MIDI_FORMAT_0 = midi_chunk(b"MThd", bytes.fromhex("0000 0001 0060")) + midi_chunk(b"MTrk", bytes.fromhex(
+    "00 FF 03 05 54 75 6E 65 30"    # the name: Tune0
+    "00 FF 51 03 07 A1 20"          # 500,000 microseconds a beat: 120 beats a minute
+    "00 C0 05"                      # channel 1: program 5, Electric piano 2
+    "00 90 3C 64"                   # C 4 down, at the start
+    "60 3C 00"                      # a beat later (96 ticks): C 4 with no velocity, so up; no status byte
+    "00 40 50"                      # E 4 down, still no status byte
+    "30 80 40 00"                   # half a beat later: E 4 up, a real note-off
+    "00 99 24 7F"                   # channel 10: the kick
+    "0C 24 00"                      # up
+    "81 00 23 60"                   # 128 ticks later (two bytes): note 35, the other bass drum
+    "0C 23 00"
+    "00 FF 2F 00"))
+
+# A format 1 file by hand: a track of tempo, time and key; a flute with a
+# name, a volume and the pedal; and a track with two channels in it.
+MIDI_FORMAT_1 = midi_chunk(b"MThd", bytes.fromhex("0000 0006 0001 0003 01E0")[4:]) + midi_chunk(b"MTrk", bytes.fromhex(
+    "00 FF 03 05 57 61 6C 74 7A"    # Waltz
+    "00 FF 58 04 03 02 18 08"       # 3/4 time
+    "00 FF 59 02 FE 00"             # two flats, major: B flat major
+    "00 FF 51 03 0A 2C 2B"          # 90 beats a minute
+    "8F 00 FF 51 03 09 27 C0"       # at beat 4: 100 beats a minute
+    "00 FF 2F 00")) + midi_chunk(b"MTrk", bytes.fromhex(
+    "00 FF 03 05 46 6C 75 74 65"    # Flute
+    "00 C1 49"                      # channel 2: program 73, Flute
+    "00 B1 07 40"                   # its volume: 64
+    "00 91 48 5A"                   # C 5 for a beat
+    "83 60 81 48 40"
+    "83 60 B1 40 7F"                # at beat 2 the pedal goes down
+    "00 91 4C 5A"                   # E 5, let go after half a beat ...
+    "81 70 81 4C 00"
+    "85 50 B1 40 00"                # ... but held by the pedal until beat 4
+    "00 FF 2F 00")) + midi_chunk(b"MTrk", bytes.fromhex(
+    "00 93 30 64"                   # channel 4: C 3 for two beats (no program: a piano)
+    "00 92 43 64"                   # channel 3: G 4 for a beat
+    "83 60 82 43 00"
+    "83 60 83 30 00"
+    "00 C2 28"                      # channel 3's program comes late: 40, Violin
+    "00 FF 2F 00"))
+
+
+def midifile_model_tests(loops, song_mod, scratch):
+    """Reading MIDI files written by hand, putting one into a song, and a
+    song written as a MIDI file and read back."""
+    from sonastudio import midifile, octave, parts, sounds
+    Song = song_mod.Song
+
+    def near(a, b, by=1 / 480 + 0.0002):
+        return abs(a - b) <= by
+
+    def brief(notes):
+        return [(n["pitch"], round(n["beat"], 3), round(n["length"], 3), n["velocity"]) for n in notes]
+
+    # ----- reading -----
+    m = midifile.parse(MIDI_FORMAT_0)
+    keys, kit = (m["parts"] + [None, None])[:2]
+    check(m["format"] == 0 and m["name"] == "Tune0" and m["tempo"] == 120.0 and m["tempo_changes"] == 0
+          and m["signatures"] == [(4, 4)] and m["key"] is None and len(m["parts"]) == 2 and m["notes"] == 4,
+          f"a format 0 file written by hand is read: {m['name']!r}, {m['tempo']} beats a minute, {len(m['parts'])} channels")
+    check(keys and keys["channel"] == 1 and keys["program"] == 5 and not keys["drums"] and keys["name"] == ""
+          and brief(keys["notes"]) == [(60, 0.0, 1.0, 100), (64, 1.0, 0.5, 80)],
+          f"  channel 1: running status and a note-on with no velocity are understood: {brief(keys['notes']) if keys else None}")
+    check(kit and kit["channel"] == 10 and kit["drums"] and brief(kit["notes"]) == [(36, 1.5, 0.125, 127), (35, 2.958, 0.125, 96)],
+          f"  channel 10 is drums, and a time of two bytes is read: {brief(kit['notes']) if kit else None}")
+    m = midifile.parse(MIDI_FORMAT_1)
+    names = [(p["name"], p["channel"], p["program"], p["volume"]) for p in m["parts"]]
+    check(m["format"] == 1 and m["name"] == "Waltz" and abs(m["tempo"] - 90) < 0.01 and m["tempo_changes"] == 1
+          and m["signatures"] == [(3, 4)] and m["key"] == (10, "major"),
+          f"a format 1 file: {m['name']!r}, {m['tempo']:.2f} beats a minute and one change, {m['signatures']}, key {m['key']}")
+    check(names == [("Flute", 2, 73, 64), ("", 4, None, None), ("", 3, 40, None)],
+          f"  its tracks, and the two channels of one track apart: {names}")
+    check(brief(m["parts"][0]["notes"]) == [(72, 0.0, 1.0, 90), (76, 2.0, 2.0, 90)],
+          f"  a note held by the pedal lasts until the pedal comes up: {brief(m['parts'][0]['notes'])}")
+    for what, data in (("a text file", b"This is not music."), ("half a file", MIDI_FORMAT_1[:20]),
+                       ("a header with no tracks", MIDI_FORMAT_0[:14]),
+                       ("a track that ends in the middle of a number", MIDI_FORMAT_0[:14] + midi_chunk(b"MTrk", b"\x81"))):
+        try:
+            midifile.parse(data)
+            check(False, f"{what} is refused")
+        except midifile.NotMidi as e:
+            check(str(e).endswith("."), f"{what} is refused: {e}")
+    cut = midifile.parse(MIDI_FORMAT_0[:-6])        # the end of the track is missing
+    check(len(cut["parts"]) == 2, "a file that stops early gives the notes it has")
+    path = os.path.join(scratch, "tune.mid")
+    with open(path, "wb") as f:
+        f.write(MIDI_FORMAT_0)
+    check(midifile.load(path)["notes"] == 4, "a file is read from the disc")
+    try:
+        midifile.load(os.path.join(scratch, "no-such.mid"))
+        check(False, "a file that is not there is refused")
+    except midifile.NotMidi as e:
+        check("could not be read" in str(e), f"a file that is not there: {e}")
+
+    # ----- into a song -----
+    song = Song()
+    i, said = midifile.into_song(song, midifile.parse(MIDI_FORMAT_0), 0, "tune.mid", gm=True, take_tempo=True, take_key=True)
+    check(i == 0 and said == "Imported tune.mid: 2 tracks, 4 notes, bar 1. The tempo is the file's, 120 beats a minute.",
+          f"into an empty song: {said!r}")
+    t0, t1 = song.tracks
+    check(song.tempo == 120 and t0["name"] == "Electric piano 2" and t0["sound"] == "electric-piano"
+          and t0["instrument"]["plugin"] == sounds.GM_SYNTH and t0["instrument"]["midi_program"] == 5
+          and t1["name"] == "Drum kit" and t1["sound"] == "drums" and not t1.get("instrument"),
+          f"  the piano is the General MIDI Synth's, channel 10 is Sona Studio's drum kit: {[t['name'] for t in song.tracks]}")
+    check([n["pitch"] for n in t1["items"][0]["loop"]["notes"]] == [36, 36] and parts.is_part(t0["items"][0]["loop"])
+          and t0["items"][0]["loop"]["name"] == "tune" and t0["items"][0]["start"] == 0,
+          "  each is a part, and a drum the kit has not is the nearest it has")
+    check(song.undo() == "Undid: import tune.mid." and song.tracks == [] and song.tempo == 110, "  one Control+Z takes it all back")
+    song.redo()
+    # A second file, at bar 5 of a song that has notes: the song's tempo stays.
+    i, said = midifile.into_song(song, midifile.parse(MIDI_FORMAT_1), 17, "Waltz.mid", gm=True)
+    check(i == 2 and said == ("Imported Waltz.mid: 3 tracks, 4 notes, bar 5. The file changes its tempo 1 time; Sona Studio "
+                              "plays all of it at one tempo, the file's first. The file is in 3/4 time; Sona Studio counts "
+                              "bars in fours, so its bars are not the file's."), f"into a song with notes, at bar 5: {said!r}")
+    names = [(t["name"], t["volume"], t["items"][0]["start"]) for t in song.tracks[2:]]
+    check(song.tempo == 120 and song.root == 0 and names == [("Flute", 0, 16.0), ("Acoustic grand piano", 0, 16.0), ("Violin", 0, 16.0)],
+          f"  names from the file, else the instrument's; the song keeps its tempo and key: {names}")
+    i, said = midifile.into_song(song, midifile.parse(MIDI_FORMAT_1), 0, "Waltz.mid", gm=False)
+    names = [(t["name"], t["sound"], bool(t.get("instrument"))) for t in song.tracks[5:]]
+    check(names == [("Flute 2", "lead", False), ("Electric piano", "electric-piano", False), ("Warm pad", "warm-pad", False)]
+          and said.endswith("The General MIDI Synth is not on this computer, so the nearest of Sona Studio's own sounds play it."),
+          f"without the General MIDI Synth, the nearest of Sona Studio's own sounds: {names}")
+    empty = Song()
+    i, said = midifile.into_song(empty, {"parts": []}, 0, "silence.mid")
+    check(i is None and said == "silence.mid has no notes, so nothing was imported." and not empty.undo_stack,
+          f"a file with no notes: {said!r}")
+    fast = dict(midifile.parse(MIDI_FORMAT_0), tempo=300.0)
+    i, said = midifile.into_song(empty, fast, 0, "fast.mid", take_tempo=True)
+    check(empty.tempo == 240 and "The file's tempo, 300, is faster than Sona Studio goes: it plays at 240." in said,
+          f"a tempo Sona Studio does not go to: {said!r}")
+    long_one = {"parts": [{"name": "", "channel": 1, "program": 0, "drums": False, "volume": 100,
+                           "notes": [{"pitch": 60, "beat": float(b), "length": 1.0, "velocity": 90} for b in (0, 3994, 4100)]},
+                          {"name": "", "channel": 2, "program": 0, "drums": False, "volume": 50,
+                           "notes": [{"pitch": 60, "beat": 8.5, "length": 1.0, "velocity": 90}]}],
+                "tempo": 100.0, "tempo_changes": 0, "signatures": [(4, 4)], "key": None}
+    late = Song()
+    i, said = midifile.into_song(late, long_one, 0, "long.mid")
+    check(said == "Imported long.mid: 2 tracks, 3 notes, bars 1 to 999. It goes on past bar 999, the end, and was cut off there."
+          and late.tracks[1]["items"][0]["start"] == 8.0 and late.tracks[1]["items"][0]["loop"]["bars"] == 1
+          and late.tracks[1]["volume"] == -12 and late.tracks[0]["volume"] == 0,
+          f"a part begins with the bar of its first note; the file's volumes set the tracks apart; too long is cut: {said!r}")
+
+    # ----- a song as a MIDI file, and back -----
+    song = Song()
+    song.name = "Round trip"
+    song.tempo = 96
+    song.set_key(2, "minor")
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)                    # in D minor
+    song.paste(loops.BY_ID["bass-pop-fifth"], 0, 1, times=2)
+    song.paste(loops.BY_ID["drums-funk"], 4, 2)
+    song.new_track("lead")
+    played = [{"pitch": 67, "beat": 0.3333, "length": 0.6667, "velocity": 77}, {"pitch": 72, "beat": 1.0, "length": 2.51, "velocity": 101},
+              {"pitch": 74, "beat": 5.125, "length": 0.05, "velocity": 1}]
+    parts.from_recording(song, 3, 8, played)
+    octave.step(song, 1, -1)                                            # the bass an octave lower
+    sounds.set_instrument(song, 3, {"kind": "plugin", "plugin": sounds.GM_SYNTH, "plugin_name": "General MIDI Synth",
+                                    "name": "Trumpet", "midi_program": 56, "gain_db": 6.0})
+    song.step_volume(1, -6)
+    audio = song.new_track("audio-drums")
+    audio["items"].append({"start": 0.0, "loop": {"kind": "audio", "name": "Break", "file": "x.flac", "beats": 8,
+                                                  "sound": "audio-drums", "bpm": 96}})
+    song.paste(loops.BY_ID["synth-pop-pad"], 0, 5)
+    song.toggle(5, "mute")
+    data, info = midifile.from_song(song)
+    check(data is not None and data[:4] == b"MThd" and info == {"tracks": 4, "notes": info["notes"], "audio": 1,
+                                                                "muted": ["Warm pad"], "shared": False},
+          f"a song is written as a MIDI file: {info}")
+    said = midifile.export_words("Round trip.mid", info)
+    check(said == "Exported Round trip.mid: 4 tracks. 1 track of recorded sound was left out: a MIDI file holds notes only. "
+                  "Left out because it is not heard now: Warm pad.", f"  what is said: {said!r}")
+    m = midifile.parse(data)
+    got = [(p["name"], p["channel"], p["program"], p["drums"]) for p in m["parts"]]
+    check(m["format"] == 1 and m["name"] == "Round trip" and abs(m["tempo"] - 96) < 0.001 and m["key"] == (2, "minor")
+          and got == [("Electric piano", 1, 4, False), ("Electric bass", 2, 33, False), ("Drum kit", 10, None, True),
+                      ("Trumpet", 3, 56, False)],
+          f"  read back: the name, 96 beats a minute, D minor, a program for each track, drums on channel 10: {got}")
+    back = Song()
+    i, said = midifile.into_song(back, m, 0, "Round trip.mid", gm=True, take_tempo=True, take_key=True)
+    same = True
+    worst = 0.0
+    for was, now in zip([song.tracks[i] for i in (0, 1, 2, 3)], back.tracks):
+        a, b = midifile.track_notes(song, was), midifile.track_notes(back, now)
+        same = same and len(a) == len(b)
+        for x, y in zip(a, b):
+            same = same and x[2:] == y[2:] and near(x[0], y[0]) and near(max(x[1], 0.05), max(y[1], 0.05))
+            worst = max(worst, abs(x[0] - y[0]))
+    total = sum(len(midifile.track_notes(song, t)) for t in song.tracks[:4])
+    check(same and len(back.tracks) == 4 and info["notes"] == total == m["notes"],
+          f"  export and import again: the same {total} notes, each within {worst * 60000 / 96:.2f} ms of where it was")
+    bass = midifile.track_notes(song, song.tracks[1])
+    check(min(n[2] for n in bass) < 36 and back.tracks[1]["volume"] == -6 and back.tracks[0]["volume"] == 0
+          and back.tempo == 96 and (back.root, back.mode) == (2, "minor")
+          and back.tracks[3]["instrument"]["midi_program"] == 56 and "octave" not in back.tracks[1],
+          "  the bass is written an octave lower, as it sounds; volumes, tempo, key and the trumpet come back")
+    check(midifile.from_song(Song())[0] is None
+          and midifile.nothing_words(midifile.from_song(Song())[1]) == "The song has no notes, so there is nothing to export as a MIDI file.",
+          "a song with no notes is not written")
+    many = Song()
+    for n in range(17):
+        many.new_track("organ")
+        parts.from_recording(many, n, 0, [{"pitch": 60, "beat": 0.0, "length": 1.0, "velocity": 90}])
+    data, info = midifile.from_song(many)
+    channels = sorted({p["channel"] for p in midifile.parse(data)["parts"]})
+    check(info["tracks"] == 17 and info["shared"] and channels == [c for c in range(1, 17) if c != 10]
+          and "more tracks of notes than a MIDI file has channels" in midifile.export_words("Many.mid", info),
+          f"more tracks than channels: they share, and it is said (channels {channels})")
+
+
+def midifile_engine_tests(engine, loops, song_mod, drums, patches, scratch):
+    """MIDI files with the real engine: a file written by hand is heard
+    with the right notes at the right moments, and a song written as a
+    MIDI file and read back sounds as it did."""
+    from sonastudio import midifile, sounds
+    Song = song_mod.Song
+
+    def send(song):
+        return engine.call("song", timeout=300, bpm=song.tempo, master_db=song.master_db(),
+                           effects=song.engine_effects(), tracks=song.engine_tracks(drums, patches))
+
+    def render_solo(song, index, name, end=None):
+        for i in range(len(song.tracks)):
+            song.tracks[i]["solo"] = i == index
+        send(song)
+        path = os.path.join(scratch, name + ".wav")
+        r = engine.call("render", timeout=300, path=path, start=0, end=end or song.end(), tail=0.5)
+        for track in song.tracks:
+            track["solo"] = False
+        return path if r.get("ok") and os.path.exists(path) else None
+
+    gm = sounds.has_plugin(engine.call("plugins").get("instruments", []), sounds.GM_SYNTH)
+    if not gm:
+        print("     (no --plugins: the General MIDI Synth is not there, so Sona Studio's own sounds play the file)")
+    path = os.path.join(scratch, "by-hand.mid")
+    with open(path, "wb") as f:
+        f.write(MIDI_FORMAT_0)
+    song = Song()
+    i, said = midifile.into_song(song, midifile.load(path), 0, "by-hand.mid", gm=gm, take_tempo=True, take_key=True)
+    r = send(song)
+    check(i == 0 and r.get("ok") and not r.get("problems") and song.tempo == 120,
+          f"a MIDI file written by hand goes to the engine: {said!r} {r.get('problems', '')}")
+    keys = render_solo(song, 0, "midi-keys", end=4)
+    kit = render_solo(song, 1, "midi-kit", end=4)
+    if keys and kit:
+        w = read_signed(keys)
+        first, second = pitch_of(w, 0.12, 0.3), pitch_of(w, 0.62, 0.3)
+        start = first_sound(read_wav(keys), 0.01)
+        check(abs(first / 261.63 - 1) < 0.03 and abs(second / 329.63 - 1) < 0.03 and start is not None and start < 0.03,
+              f"  its piano plays C 4 at the start ({first:.1f} Hz) and E 4 on the second beat ({second:.1f} Hz)")
+        hits = onsets(read_wav(kit), gap=0.4)
+        check(len(hits) == 2 and abs(hits[0] - 0.75) < 0.004 and abs(hits[1] - 284 / 96 * 0.5) < 0.004,
+              f"  its two bass drums are heard at {[round(h, 3) for h in hits]} s (0.75 and 1.479): the one the drum kit "
+              f"has not is played by the one it has")
+    else:
+        check(False, "  the imported song is rendered")
+    if gm and keys:
+        plain = Song()
+        midifile.into_song(plain, midifile.load(path), 0, "by-hand.mid", gm=False, take_tempo=True)
+        own = render_solo(plain, 0, "midi-keys-own", end=4)
+        different, why = other_sound(read_signed(keys), read_signed(own)) if own else (False, "no sound file")
+        loud, soft = level(read_signed(keys), 0.0, 1.0), level(read_signed(own), 0.0, 1.0) if own else -200
+        check(different and abs(loud - soft) < 9,
+              f"  the General MIDI Synth's electric piano is another sound than Sona Studio's own ({why}), "
+              f"and about as loud ({loud - soft:+.1f} dB)")
+
+    # A song of Sona Studio's own loops, written as a MIDI file and read
+    # back: the same sounds play it, so it must sound the same.
+    song = Song()
+    song.name = "As MIDI"
+    song.tempo = 104
+    song.set_key(7, "major")
+    song.paste(loops.BY_ID["drums-basic"], 0, 0, times=2)
+    song.paste(loops.BY_ID["bass-home-walk"], 0, 1)
+    data, info = midifile.from_song(song)
+    path = os.path.join(scratch, "As MIDI.mid")
+    with open(path, "wb") as f:
+        f.write(data or b"")
+    back = Song()
+    i, said = midifile.into_song(back, midifile.load(path), 0, "As MIDI.mid", gm=False, take_tempo=True, take_key=True)
+    check(info["tracks"] == 2 and [t["sound"] for t in back.tracks] == ["drums", "electric-bass"] and back.tempo == 104
+          and (back.root, back.mode) == (7, "major"), f"a song written as a MIDI file and read back: {said!r}")
+    results = []
+    for index, name in ((0, "drums"), (1, "bass")):
+        a = render_solo(song, index, f"asmidi-{name}-before")
+        b = render_solo(back, index, f"asmidi-{name}-after")
+        if not (a and b):
+            results.append(None)
+            continue
+        wa, wb = read_wav(a), read_wav(b)
+        ha, hb = onsets(wa, gap=0.1), onsets(wb, gap=0.1)
+        apart = max((abs(x - y) for x, y in zip(ha, hb)), default=9.0) if len(ha) == len(hb) else 9.0
+        results.append((len(ha), apart * 1000, abs(level(read_signed(a)) - level(read_signed(b)))))
+    check(all(r is not None and r[0] >= 4 and r[1] < 2.0 and r[2] < 1.0 for r in results),
+          f"  it sounds the same: the drums' {results[0][0] if results[0] else 0} beginnings of sound within "
+          f"{results[0][1] if results[0] else 0:.2f} ms and {results[0][2] if results[0] else 0:.2f} dB, the bass's "
+          f"{results[1][0] if results[1] else 0} within {results[1][1] if results[1] else 0:.2f} ms and "
+          f"{results[1][2] if results[1] else 0:.2f} dB")
     send(Song())
 
 
