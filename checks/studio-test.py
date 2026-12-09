@@ -2398,6 +2398,14 @@ def guard_model_tests(loops, song_mod, scratch):
           "a track or an effect that is no longer in the song changes nothing")
     check("crashed" not in plain and json.dumps(new_song().to_json()) == plain,
           "a song in which nothing crashed is written as it always was")
+    hung = new_song()
+    h_uid, _said = sounds.add_effect(hung, 0, {"kind": "plugin", "plugin": "VST3:Slow:1", "name": "Slow"})
+    clock[0] += 100
+    g.gone(hung, {"plugin": "Slow", "where": hung.tracks[0]["id"], "effect": h_uid, "doing": "playing", "hung": True, "signal": 0})
+    said = g.said()
+    check(hung.tracks[0]["effects"][0].get("crashed") is True
+          and said == "The plugin Slow stopped answering. Sona Studio started its sound engine again and switched Slow off "
+                      "on Electric piano. Your song is safe.", f"a plugin that never came back with its sound: {said!r}")
 
     # When the engine is started again, and when not.
     clock[0] += 100
@@ -2455,6 +2463,7 @@ CRASH_PLUGIN = r"""
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct { const char* URI; void* data; } Feature;
 typedef struct Descriptor {
@@ -2476,7 +2485,7 @@ typedef struct {
 #define FUSE 30     /* blocks of playing before it crashes */
 
 typedef struct { int kind; void* port[3]; double rate, phase; int lit, blocks; } Plugin;
-enum { SYNTH, EFFECT, ON_LOAD, ON_STATE };
+enum { SYNTH, EFFECT, ON_LOAD, ON_STATE, STUCK };
 
 static void crash_now(int how)
 {
@@ -2489,7 +2498,8 @@ static void* make(const Descriptor* d, double rate, const char* path, const Feat
 {
     Plugin* p = calloc(1, sizeof(Plugin));
     p->rate = rate;
-    p->kind = strstr(d->URI, "synth") ? SYNTH : strstr(d->URI, "effect") ? EFFECT : strstr(d->URI, "on-load") ? ON_LOAD : ON_STATE;
+    p->kind = strstr(d->URI, "synth") ? SYNTH : strstr(d->URI, "stuck") ? STUCK : strstr(d->URI, "effect") ? EFFECT
+            : strstr(d->URI, "on-load") ? ON_LOAD : ON_STATE;
     if (p->kind == ON_LOAD)
         crash_now(1);
     return p;
@@ -2524,6 +2534,9 @@ static void run(void* h, uint32_t n)
     }
     if (p->lit && (p->kind == SYNTH || p->kind == EFFECT) && ++p->blocks >= FUSE)
         crash_now(p->kind == EFFECT);
+    if (p->lit && p->kind == STUCK && ++p->blocks >= FUSE)
+        for (;;)
+            pause();        /* never comes back with its block of sound */
 }
 
 static void cleanup(void* h) { free(h); }
@@ -2549,11 +2562,12 @@ static const Descriptor plugins[] = {
     { "urn:sona-studio:test:crash-effect", make, connect_port, 0, run, 0, cleanup, 0 },
     { "urn:sona-studio:test:crash-on-load", make, connect_port, 0, run, 0, cleanup, 0 },
     { "urn:sona-studio:test:crash-on-state", make, connect_port, 0, run, 0, cleanup, extension },
+    { "urn:sona-studio:test:stuck-effect", make, connect_port, 0, run, 0, cleanup, 0 },
 };
 
 __attribute__((visibility("default"))) const Descriptor* lv2_descriptor(uint32_t index)
 {
-    return index < 4 ? &plugins[index] : 0;
+    return index < 5 ? &plugins[index] : 0;
 }
 """
 
@@ -2563,6 +2577,7 @@ CRASH_MANIFEST = """@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
 <urn:sona-studio:test:crash-effect> a lv2:Plugin ; lv2:binary <crash.so> ; rdfs:seeAlso <crash.ttl> .
 <urn:sona-studio:test:crash-on-load> a lv2:Plugin ; lv2:binary <crash.so> ; rdfs:seeAlso <crash.ttl> .
 <urn:sona-studio:test:crash-on-state> a lv2:Plugin ; lv2:binary <crash.so> ; rdfs:seeAlso <crash.ttl> .
+<urn:sona-studio:test:stuck-effect> a lv2:Plugin ; lv2:binary <crash.so> ; rdfs:seeAlso <crash.ttl> .
 """
 
 CRASH_TTL = """@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
@@ -2588,6 +2603,11 @@ CRASH_TTL = """@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
     lv2:port [ a lv2:InputPort , lv2:AudioPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In" ] ,
              [ a lv2:OutputPort , lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out" ] .
 
+<urn:sona-studio:test:stuck-effect> a lv2:Plugin , lv2:DelayPlugin ;
+    doap:name "Stuck Effect" ;
+    lv2:port [ a lv2:InputPort , lv2:AudioPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In" ] ,
+             [ a lv2:OutputPort , lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out" ] .
+
 <urn:sona-studio:test:crash-on-state> a lv2:Plugin , lv2:DelayPlugin ;
     doap:name "Crash On State" ;
     lv2:extensionData state:interface ;
@@ -2598,15 +2618,17 @@ CRASH_TTL = """@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
 """
 
 CRASH_URI = "LV2:urn:sona-studio:test:crash-"
+STUCK_URI = "LV2:urn:sona-studio:test:stuck-effect"
 
 
 def build_crash_plugins(folder, cc):
-    """Four made-up LV2 plugins in FOLDER/lib/lv2: an instrument that
+    """Five made-up LV2 plugins in FOLDER/lib/lv2: an instrument that
     crashes (a bad pointer) 30 blocks after its first note, an effect that
     crashes (abort) after 30 blocks of sound, an instrument that crashes
-    when it is made, and an effect that crashes when it is given a state
-    (the second time: the first is the host's own, when it gets the plugin
-    ready to play)."""
+    when it is made, an effect that crashes when it is given a state (the
+    second time: the first is the host's own, when it gets the plugin ready
+    to play), and an effect that never comes back after 30 blocks of
+    sound."""
     import subprocess
     bundle = os.path.join(folder, "lib", "lv2", "sona-test-crash.lv2")
     os.makedirs(bundle, exist_ok=True)
@@ -2686,7 +2708,9 @@ def crash_tests(studio, surge, loops, song_mod, drums, patches, scratch):
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "TMPDIR": scratch, "XDG_RUNTIME_DIR": home,
            "XDG_CONFIG_HOME": os.path.join(home, "config"), "XDG_DATA_HOME": os.path.join(home, "data"),
            "XDG_CACHE_HOME": os.path.join(home, "cache"),
-           "SONA_STUDIO_PLUGIN_PATH": surge + ":" + folder, "SONA_STUDIO_AUDIO": "null"}
+           "SONA_STUDIO_PLUGIN_PATH": surge + ":" + folder, "SONA_STUDIO_AUDIO": "null",
+           # (A plugin that holds a block of sound this long has hung: 15 seconds when nothing is said.)
+           "SONA_STUDIO_HANG_SECONDS": "2"}
     log = open(os.path.join(scratch, "crash-engine.log"), "w")
 
     def new_song():
@@ -2721,8 +2745,9 @@ def crash_tests(studio, surge, loops, song_mod, drums, patches, scratch):
     k = Keeper(studio, env, log, song, drums, patches)
     found = k.engine.call("scan", timeout=300)
     names = sorted(p["name"] for p in found.get("instruments", []) + found.get("effects", []) if p["name"].startswith("Crash"))
-    check(names == ["Crash Effect", "Crash On Load", "Crash On State", "Crash Synth"],
-          f"four made-up plugins that crash are found: {names}")
+    stuck = [p["name"] for p in found.get("effects", []) if p["name"] == "Stuck Effect"]
+    check(names == ["Crash Effect", "Crash On Load", "Crash On State", "Crash Synth"] and stuck == ["Stuck Effect"],
+          f"four made-up plugins that crash, and one that hangs, are found: {names + stuck}")
     r, own = export(k, "crash-own", only=0)
     sounds.set_instrument(song, 0, {"kind": "plugin", "plugin": CRASH_URI + "synth", "name": "Crash Synth",
                                     "plugin_name": "Crash Synth"})
@@ -2885,6 +2910,36 @@ def crash_tests(studio, surge, loops, song_mod, drums, patches, scratch):
           and crash.get("signal") == signal.SIGSEGV and song.tracks[0]["effects"][0].get("crashed") is True
           and k.starts == starts + 1 and not k.engine.gone,
           f"given its state from the song file, it crashes and is named: {crash}")
+
+    # An effect that never comes back with its block of sound: the sound
+    # would stop for good. The engine notices, names it, and ends.
+    k.guard = guard.Guard()
+    song = k.song = new_song()
+    uid, _said = sounds.add_effect(song, 1, {"kind": "plugin", "plugin": STUCK_URI, "name": "Stuck Effect"})
+    r = k.send()
+    starts, count = k.starts, len(k.crashes)
+    began = time.monotonic()
+    k.engine.send("play", loop=[0, 16], **{"from": 0})
+    settled = k.wait()
+    took = time.monotonic() - began
+    crash = k.crashes[-1] if len(k.crashes) > count else {}
+    check(r.get("ok") and settled and crash.get("plugin") == "Stuck Effect" and crash.get("hung") is True
+          and crash.get("where") == song.tracks[1]["id"] and crash.get("effect") == uid and crash.get("doing") == "playing"
+          and crash.get("signal") == 0 and 2.0 < took < 8.0,
+          f"a plugin that never comes back while the song plays is noticed after {took:.1f} s (2 are allowed here) and named: {crash}")
+    check(k.starts == starts + 1 and not k.engine.gone and song.tracks[1]["effects"][0].get("crashed") is True
+          and k.said[-1] == "The plugin Stuck Effect stopped answering. Sona Studio started its sound engine again and "
+                            "switched Stuck Effect off on Drum kit. Your song is safe.",
+          f"  the engine is started again and the plugin switched off: {k.said[-1]!r}")
+    p = k.engine.call("play", loop=[0, 16], **{"from": 0})
+    s1 = heard(k.engine, 3.0)
+    check(s1.get("playing") and s1.get("null_peak", 0) > 0.02 and not k.engine.gone and k.starts == starts + 1,
+          f"  and the song plays on, for longer than that (peak {s1.get('null_peak', 0):.3f})")
+    k.engine.call("stop")
+    # A long export is not taken for a plugin that hangs (each block comes back).
+    r2 = k.engine.call("render", timeout=120, path=os.path.join(scratch, "long.wav"), start=0, end=16 * 16, tail=0)
+    check(r2.get("ok") and not k.engine.gone and k.starts == starts + 1,
+          f"  a long export is left alone ({r2.get('render_seconds', 0):.1f} s for {r2.get('expected_seconds', 0):.0f} s of sound)")
 
     # The engine stops and no plugin was running: started again once, and
     # not when it stops again right away.

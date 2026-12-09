@@ -914,7 +914,10 @@ crashes (below).
 
 If a plugin crashes: plugins are programs by other people, and one that
 crashes while your song plays, or while it is loaded, stops Sona Studio's
-sound engine. Your song is not in that engine, and is never lost. Sona
+sound engine. So does one that stops answering while the song plays: the
+sound would stop for good, so after fifteen seconds Sona Studio treats
+it the same way, and says "stopped answering" instead of "crashed". Your
+song is not in that engine, and is never lost. Sona
 Studio starts the engine again by itself, switches that plugin off in
 your song, and says so in one sentence, for example "The plugin Fuzz
 crashed. Sona Studio started its sound engine again and switched Fuzz

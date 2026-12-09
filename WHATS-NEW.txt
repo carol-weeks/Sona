@@ -23,8 +23,11 @@ December 9, 2026
     B switches it on again. An instrument that crashed is set aside with
     its settings, its track plays Sona Studio's own sound meanwhile, and
     the track's menu (Enter) has "Switch NAME on again". This is kept
-    with the song and can be undone. If the engine keeps stopping, Sona
-    Studio stops trying and asks you to save and open it again.
+    with the song and can be undone. A plugin that stops answering
+    while the song plays, so that the sound would stop for good, is
+    dealt with the same way after fifteen seconds. If the engine keeps
+    stopping, Sona Studio stops trying and asks you to save and open it
+    again.
   - Windows plugins: instruments and effects made for Windows (VST3) can
     be used in Sona Studio, through yabridge and Wine. This needs an
     extra program that is not installed by itself, because it takes

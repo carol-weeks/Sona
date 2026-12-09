@@ -698,9 +698,10 @@
           # here for this test only. The C compiler builds two made-up
           # plugins, one that crashes and one that never answers when it is
           # looked at, which the engine must skip and name (and whose scan
-          # process must not be left running), and four that crash while a
-          # song plays, when loaded or when given a state: each must be
-          # named, and the song must play on without it.
+          # process must not be left running), four that crash while a
+          # song plays, when loaded or when given a state, and one that
+          # never comes back while it plays: each must be named, and the
+          # song must play on without it.
           studio =
             let
               studio = self.packages.x86_64-linux.sona-studio;
