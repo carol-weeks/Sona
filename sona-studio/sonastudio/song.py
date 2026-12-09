@@ -11,12 +11,19 @@ import copy
 import json
 import os
 
-from . import library, loops
+from . import bars, controls, guard, library, loops, octave, pan, recordings, sounds
 
 BEATS_PER_BAR = 4
 MAX_BARS = 999
 FORMAT = "sona-studio-song"
 EXTENSION = ".sona-song"
+
+# Volumes are whole decibels away from "normal": for a track, the level its
+# sound comes at (every sound is balanced to be about as loud as the
+# others); for the whole song, the level that leaves room for a band.
+TRACK_VOLUME = (-30, 12)
+SONG_VOLUME = (-30, 6)
+MASTER_DB = -6.0     # the whole song at normal volume, in the engine
 
 
 def loop_beats(loop):
@@ -37,6 +44,22 @@ def is_audio(loop):
 
 def sound_name(sound):
     return (loops.SOUNDS.get(sound) or library.AUDIO_SOUNDS.get(sound) or {}).get("name", "Track")
+
+
+def volume_words(db):
+    """'normal volume', '3 decibels quieter', '1 decibel louder'."""
+    db = int(db)
+    if db == 0:
+        return "normal volume"
+    return f"{abs(db)} decibel{'s' if abs(db) != 1 else ''} {'louder' if db > 0 else 'quieter'}"
+
+
+def as_volume(value, limits):
+    """A volume read from a song file, kept inside its limits."""
+    try:
+        return max(limits[0], min(limits[1], int(round(float(value)))))
+    except (TypeError, ValueError):
+        return 0
 
 
 def bar_of(beat):
@@ -64,6 +87,12 @@ class Song:
         self.root = 0
         self.mode = "major"
         self.follow_key = True      # recorded loops are moved to the song's key
+        self.volume = 0             # the whole song, decibels from normal
+        self.volume_run = None      # (whose, from): volume steps that undo as one
+        self.effects = []           # the effects of the whole song (sounds.py)
+        self.sections = []          # names for parts of the song: [{"beat", "name"}] (bars.py)
+        self.moved = None           # how places moved with the last change of bars (bars.py)
+        self.next_effect = 1
         self.tracks = []
         self.next_track = 1
         self.undo_stack = []
@@ -112,6 +141,18 @@ class Song:
             return f"{where}: nothing." if self.tracks else f"{where}: nothing. The song is empty."
         return f"{where}: " + "; ".join(here) + "."
 
+    def row_words(self, track):
+        """A track as its line in Song says it: with its octave and its
+        volume, when they are not as the track comes."""
+        words = self.track_words(track)
+        if pan.of(track):
+            words += f", {pan.words(pan.of(track))}"       # left or right of the centre (pan.py)
+        if octave.of(track):
+            words += f", {octave.words(octave.of(track))}"
+        if track.get("volume"):
+            words += f", {volume_words(track['volume'])}"
+        return words + guard.row_note(track)       # its sound crashed and is switched off
+
     def audible(self, track):
         if any(t.get("solo") for t in self.tracks):
             return bool(track.get("solo"))
@@ -122,12 +163,19 @@ class Song:
 
     # ----- changes that can be undone -----
     def _snapshot(self):
-        return {"tempo": self.tempo, "root": self.root, "mode": self.mode,
+        return {"tempo": self.tempo, "root": self.root, "mode": self.mode, "volume": self.volume,
+                "effects": copy.deepcopy(self.effects), "next_effect": self.next_effect,
+                "sections": copy.deepcopy(self.sections),
                 "tracks": copy.deepcopy(self.tracks), "next_track": self.next_track}
 
     def _restore(self, snap):
         self.tempo, self.root, self.mode = snap["tempo"], snap["root"], snap["mode"]
+        self.volume = snap.get("volume", 0)
+        self.effects = copy.deepcopy(snap.get("effects", []))
+        self.next_effect = max(self.next_effect, snap.get("next_effect", 1))
+        self.sections = copy.deepcopy(snap.get("sections", []))
         self.tracks, self.next_track = copy.deepcopy(snap["tracks"]), snap["next_track"]
+        self.volume_run = None
 
     def change(self, words):
         """Call before changing the song; words say what the change is."""
@@ -135,12 +183,14 @@ class Song:
         del self.undo_stack[:-200]
         self.redo_stack.clear()
         self.changed = True
+        self.volume_run = None
 
     def undo(self):
         if not self.undo_stack:
             return "Nothing to undo."
         words, snap = self.undo_stack.pop()
         self.redo_stack.append((words, self._snapshot()))
+        bars.carry(self, snap, self.redo_stack[-1][1], back=True)      # how places moved, for the window
         self._restore(snap)
         self.changed = True
         return f"Undid: {words}."
@@ -150,6 +200,7 @@ class Song:
             return "Nothing to redo."
         words, snap = self.redo_stack.pop()
         self.undo_stack.append((words, self._snapshot()))
+        bars.carry(self, snap, self.undo_stack[-1][1], back=False)     # how places moved, for the window
         self._restore(snap)
         self.changed = True
         return f"Redid: {words}."
@@ -163,15 +214,34 @@ class Song:
                 n += 1
             name = f"{name} {n}"
         track = {"id": f"t{self.next_track}", "name": name, "sound": sound,
-                 "mute": False, "solo": False, "items": []}
+                 "mute": False, "solo": False, "volume": 0, "instrument": None, "effects": [], "items": []}
         self.next_track += 1
         self.tracks.append(track)
         return track
 
-    def paste(self, loop, beat, track_index, times=1):
+    def first_room(self, track, beat, length):
+        """The first place at or after the beat where the track has room
+        for so many beats: the beat itself, or the end of the loops that
+        are in the way."""
+        place = beat
+        for _ in range(10000):
+            blocking = [self.item_end(i) for i in track["items"]
+                        if i["start"] < place + length and self.item_end(i) > place]
+            if not blocking:
+                return place
+            place = max(blocking)
+        return place
+
+    def paste(self, loop, beat, track_index, times=1, new_track=False):
         """Puts the loop at the beat, "times" times one after another, on
-        the track the person is on if it has the same sound and room there;
-        otherwise on another such track with room, or on a new track.
+        the track the person is on if that track can play it (takes()):
+        any loop of notes on any track of notes, played by that track's
+        sound; any drum loop on a drum track; any recorded loop on a track
+        of recorded loops. Where that track already has a loop, the paste
+        goes on after it, so pasting again and again carries the track on.
+        A loop the track can't play goes on a track with the loop's own
+        sound and room there, or on a new track, and the words end with why;
+        with new_track it always goes on a new track with its own sound.
         Returns (index of the track it went on, words to say)."""
         times = max(1, min(64, int(times)))
         loop = song_copy(loop)
@@ -183,15 +253,32 @@ class Song:
         if beat + total > MAX_BARS * BEATS_PER_BAR:
             return track_index, f"That would go past bar {MAX_BARS}, the end."
         what = loop["name"] + ("" if times == 1 else f" {times} times")
+        here = self.tracks[track_index] if 0 <= track_index < len(self.tracks) else None
+        note = ""
+        if here is not None and not new_track and self.takes(here, loop):
+            # On the track the person is on; where it is taken, after
+            # what is there.
+            start = self.first_room(here, beat, total)
+            if start + total > MAX_BARS * BEATS_PER_BAR:
+                return track_index, f"That would go past bar {MAX_BARS}, the end."
+            if start != beat:
+                before = self.item_at(here, start - 0.001)
+                note = f", after {before['loop']['name']}" if before else ""
+            if here["sound"] != loop["sound"] and sounds.family(loop["sound"]) == "notes":
+                note += ", played by this track's sound"
+            beat = start
         where = bars_words(beat, beat + total)
         self.change(f"paste {what} at {place_words(beat, False)}")
 
         fits = [i for i, t in enumerate(self.tracks)
                 if t["sound"] == loop["sound"] and self.is_free(t, beat, total)]
-        here = self.tracks[track_index] if 0 <= track_index < len(self.tracks) else None
-        note = ""
-        if track_index in fits:
+        why = ""
+        if here is not None and not new_track and self.takes(here, loop):
             index = track_index
+        elif new_track:
+            self.new_track(loop["sound"])
+            index = len(self.tracks) - 1
+            note = ", a new track"
         else:
             if fits:
                 index = fits[0]
@@ -200,14 +287,39 @@ class Song:
                 index = len(self.tracks) - 1
                 note = ", a new track"
             if here is not None:
-                why = "has another sound" if here["sound"] != loop["sound"] else "already has a loop there"
-                note += f", because {here['name']} {why}"
+                why = self.why_not(here, loop)
         track = self.tracks[index]
         for n in range(times):
             item = {"start": beat + n * length, "loop": copy.deepcopy(loop)}
             track["items"].append(item)
         track["items"].sort(key=lambda i: i["start"])
-        return index, f"Pasted {what} on {track['name']}{note}, {where}."
+        # Where it went comes first, always in the same words; then why,
+        # when it is not the track the person was on: "Pasted Basic beat
+        # on Drum kit, a new track, bars 5 to 8. A drum loop can't go on
+        # Electric piano: it has no drums."
+        return index, f"Pasted {what} on {track['name']}{note}, {where}.{' ' + why if why else ''}"
+
+    @staticmethod
+    def takes(track, loop):
+        """Whether a loop can go on a track: both are notes (the track's
+        sound plays the loop, whatever sound the loop was written for),
+        both are drums, or both are recorded sound."""
+        return sounds.family(track["sound"]) == sounds.family(loop["sound"])
+
+    @staticmethod
+    def why_not(track, loop):
+        """Why a loop can't go on a track, in plain words."""
+        kinds = {"notes": "A loop of notes", "drums": "A drum loop", "audio": "A recorded loop"}
+        lacks = {
+            ("drums", "notes"): "it has no drums",
+            ("drums", "audio"): "it plays recorded sound, and has no drums",
+            ("notes", "drums"): "it only has drums",
+            ("notes", "audio"): "it plays recorded sound, and has no instrument",
+            ("audio", "notes"): "it plays notes, not recorded sound",
+            ("audio", "drums"): "it plays drums, not recorded sound",
+        }
+        loop_kind, track_kind = sounds.family(loop["sound"]), sounds.family(track["sound"])
+        return f"{kinds[loop_kind]} can't go on {track['name']}: {lacks.get((loop_kind, track_kind), 'it is another kind of track')}."
 
     def delete_at(self, track_index, beat):
         if not 0 <= track_index < len(self.tracks):
@@ -240,6 +352,55 @@ class Song:
         if (root, mode) != (self.root, self.mode):
             self.change(f"key {self.key_words()} to {loops.key_name(root, mode)}")
             self.root, self.mode = root % 12, mode
+
+    # ----- volume -----
+    def _volume_step(self, whose, name, old, new):
+        """Notes a change of volume for undo. Steps on the same thing, one
+        after another, are undone as one: "volume of Drum kit, normal
+        volume to 3 decibels quieter"."""
+        run = self.volume_run
+        if run and run[0] == whose and self.undo_stack:
+            first = run[1]
+            if new == first:
+                # Back where it began: there is nothing to undo.
+                self.undo_stack.pop()
+                self.volume_run = None
+            else:
+                self.undo_stack[-1] = (f"volume of {name}, {volume_words(first)} to {volume_words(new)}",
+                                       self.undo_stack[-1][1])
+            self.changed = True
+            return
+        self.change(f"volume of {name}, {volume_words(old)} to {volume_words(new)}")
+        self.volume_run = (whose, old)
+
+    def step_volume(self, track_index, step):
+        """This track louder (step 1) or quieter (step -1)."""
+        if not 0 <= track_index < len(self.tracks):
+            return "There is no track here."
+        track = self.tracks[track_index]
+        old = int(track.get("volume", 0))
+        new = max(TRACK_VOLUME[0], min(TRACK_VOLUME[1], old + step))
+        if new == old:
+            if step > 0:
+                return f"{track['name']} is as loud as it goes: {volume_words(old)}."
+            return f"{track['name']} is as quiet as it goes: {volume_words(old)}. M mutes it."
+        self._volume_step(track["id"], track["name"], old, new)
+        track["volume"] = new
+        return f"{track['name']}: {volume_words(new)}."
+
+    def step_song_volume(self, step):
+        """The whole song louder or quieter."""
+        old = self.volume
+        new = max(SONG_VOLUME[0], min(SONG_VOLUME[1], old + step))
+        if new == old:
+            return f"The whole song is as {'loud' if step > 0 else 'quiet'} as it goes: {volume_words(old)}."
+        self._volume_step("song", "the whole song", old, new)
+        self.volume = new
+        return f"The whole song: {volume_words(new)}."
+
+    def master_db(self):
+        """The whole song's level, for the engine."""
+        return MASTER_DB + self.volume
 
     def toggle_follow_key(self):
         """Recorded loops moved to the song's key, or left in their own."""
@@ -277,9 +438,10 @@ class Song:
         return f"{track['name']} solo." if track["solo"] else f"{track['name']}: solo off."
 
     # ----- for the engine -----
-    def engine_clip(self, item, resolve):
+    def engine_clip(self, item, resolve, track=None):
         """One item of a track as the engine wants it; None for a recorded
-        loop whose sound file is missing."""
+        loop whose sound file is missing. With the track, its notes are
+        moved by the track's octave (octave.py)."""
         lp = item["loop"]
         clip = {"start": item["start"], "length": self.item_length(item), "name": lp["name"]}
         if is_audio(lp):
@@ -287,9 +449,10 @@ class Song:
             if path is None:
                 return None
             clip["audio"] = library.engine_audio(lp, path, self.root, self.mode, self.follow_key)
+            recordings.engine_clip(clip, lp, self.tempo)     # a microphone recording begins a moment before its bar
         else:
-            clip["notes"] = loops.realise(lp, self.root, self.mode)
-        return clip
+            clip["notes"] = octave.notes(loops.realise(lp, self.root, self.mode), octave.semitones(track))
+        return bars.engine_clip(clip, item, self.tempo)     # a piece of a recorded loop that was cut (bars.py)
 
     def engine_tracks(self, drums_dir, surge_patches, resolve=None):
         """resolve(loop) gives the full path of a recorded loop's sound."""
@@ -298,25 +461,58 @@ class Song:
             if track["sound"] in library.AUDIO_SOUNDS:
                 sound, gain = {"kind": "audio"}, 0.0
             else:
-                sound = loops.engine_sound(track["sound"], drums_dir, surge_patches)
-                gain = loops.SOUNDS.get(track["sound"], {}).get("gain_db", 0.0)
-            clips = [self.engine_clip(i, resolve) for i in track["items"]]
+                # Its own sound, or the instrument it was given (sounds.py).
+                sound = sounds.engine_sound(track.get("instrument"), track["sound"], drums_dir, surge_patches)
+                gain = sounds.gain_of(track.get("instrument"), track["sound"])
+            clips = [self.engine_clip(i, resolve, track) for i in track["items"]]
             out.append({
                 "id": track["id"],
                 "sound": sound,
-                "gain_db": gain,
+                "gain_db": gain + int(track.get("volume", 0)),
+                "effects": sounds.engine_effects(track.get("effects")),
                 "audible": self.audible(track),
                 "clips": [c for c in clips if c is not None],
             })
+            if pan.of(track):
+                out[-1]["pan"] = pan.engine(track)      # left or right of the centre (pan.py)
+            if octave.of(track):
+                # The notes played live on the track are moved as well.
+                out[-1]["transpose"] = octave.semitones(track)
         return out
+
+    def engine_effects(self):
+        """The effects of the whole song, for the engine."""
+        return sounds.engine_effects(self.effects)
 
     # ----- files -----
     def to_json(self):
-        return {"format": FORMAT, "version": 2, "name": self.name, "tempo": self.tempo,
+        data = {"format": FORMAT, "version": 2, "name": self.name, "tempo": self.tempo,
                 "key": {"root": self.root, "mode": self.mode}, "follow_key": self.follow_key,
+                "volume": self.volume,
                 "tracks": [{"name": t["name"], "sound": t["sound"], "mute": t["mute"], "solo": t["solo"],
+                            "volume": int(t.get("volume", 0)),
                             "items": [{"start": i["start"], "loop": i["loop"]} for i in t["items"]]}
                            for t in self.tracks]}
+        # A sound given by hand and effects (sounds.py): only when there
+        # are any, so a song without them is written as it always was.
+        for t, out in zip(self.tracks, data["tracks"]):
+            if t.get("instrument"):
+                out["instrument"] = t["instrument"]
+            if t.get("effects"):
+                out["effects"] = sounds.write_effects(t["effects"])
+            if pan.of(t):
+                out["pan"] = pan.of(t)      # only when it is not in the centre
+            if octave.of(t):
+                out["octave"] = octave.of(t)
+            if t.get("controls"):
+                # MIDI knobs that turn the instrument's settings (controls.py);
+                # those of an effect are written with the effect.
+                out["controls"] = copy.deepcopy(t["controls"])
+        if self.effects:
+            data["effects"] = sounds.write_effects(self.effects)
+        if self.sections:
+            data["sections"] = bars.write_sections(self.sections)      # names for parts of the song (bars.py)
+        return data
 
     def save(self, path):
         tmp = path + ".part"
@@ -346,6 +542,10 @@ class Song:
             song.root = int(key.get("root", 0)) % 12
             song.mode = "minor" if key.get("mode") == "minor" else "major"
             song.follow_key = bool(data.get("follow_key", True))
+            song.volume = as_volume(data.get("volume", 0), SONG_VOLUME)
+            song.effects = sounds.read_effects(data.get("effects"), song)
+            song.sections = bars.read_sections(data.get("sections"))
+            controls.read_effects(song.effects, data.get("effects"))
             for t in data.get("tracks", []):
                 sound = t.get("sound")
                 if sound not in loops.SOUNDS and sound not in library.AUDIO_SOUNDS:
@@ -353,6 +553,17 @@ class Song:
                 track = song.new_track(sound)
                 track["name"] = str(t.get("name") or track["name"])
                 track["mute"], track["solo"] = bool(t.get("mute")), bool(t.get("solo"))
+                track["volume"] = as_volume(t.get("volume", 0), TRACK_VOLUME)
+                if sounds.family(sound) != "audio":
+                    track["instrument"] = sounds.read_instrument(t.get("instrument"))
+                track["effects"] = sounds.read_effects(t.get("effects"), song)
+                if pan.read(t.get("pan")):
+                    track["pan"] = pan.read(t.get("pan"))
+                controls.read_effects(track["effects"], t.get("effects"))
+                if sounds.family(sound) != "audio" and controls.read_list(t.get("controls")):
+                    track["controls"] = controls.read_list(t.get("controls"))
+                if octave.read(t.get("octave"), sound):
+                    track["octave"] = octave.read(t.get("octave"), sound)
                 for i in t.get("items", []):
                     loop = i["loop"]
                     if not isinstance(loop, dict):

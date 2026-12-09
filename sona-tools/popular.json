@@ -27,6 +27,7 @@
   ["Music and video", "parabolic", "Parabolic", "download videos and music from YouTube and other sites"],
   ["Music and video", "sona-station", "Station", "radio broadcasting from the terminal, made for screen readers: live shows, carts, TeamTalk callers and streaming to AzuraCast"],
   ["Music and video", "sona-sonobus", "SonoBus", "play music and talk together over the internet with very little delay, in a window made for screen readers"],
+  ["Making audio and video", "sona-studio-windows-plugins", "Windows plugins for Sona Studio", "lets Sona Studio use instruments and effects made for Windows (VST3), through yabridge and Wine; about 1.9 GB. Add the plugins in Sona Studio: Sounds or Effects, then Windows plugins"],
   ["Making audio and video", "audacity", "Audacity", "record and edit audio"],
   ["Making audio and video", "tenacity", "Tenacity", "record and edit audio (based on Audacity)"],
   ["Making audio and video", "reaper", "REAPER", "a full recording studio"],

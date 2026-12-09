@@ -506,6 +506,9 @@ in
     (final: _: {
       sona-station = final.callPackage ./station.nix { src = station; };
       sona-sonobus = final.callPackage ./sonobus.nix { src = sonobus; };
+      # Windows plugins for Sona Studio (yabridge and the Wine it needs,
+      # about 1.9 GB: never on the install disc).
+      sona-studio-windows-plugins = final.callPackage ./sona-studio/windows-plugins.nix { };
     })
   ];
 

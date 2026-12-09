@@ -18,8 +18,19 @@
     a WAV file never needs a sound device at all.
 
     Commands (see the README for the full list and answers):
-        hello, scan, instruments, song, audition, audition_stop, play,
-        stop, state, render, quit
+        hello, scan, instruments, plugins, song, audition, audition_stop,
+        play, stop, click, state, render, measure, programs, params,
+        param, plugin_state, quit,
+        midi, live, note, notes_off, midi_echo, record, record_stop,
+        controls, learn,
+        inputs, input_check, input_check_stop, record_audio,
+        record_audio_stop
+
+    Instruments, effects and their settings are in plugins.h; MIDI
+    keyboards, playing live and recording in midi.h; the knobs and
+    buttons of a MIDI controller in controls.h; recording from a
+    microphone in audioin.h; what happens when a plugin crashes in
+    guard.h.
 
     Copyright (C) 2026 the Sona authors. GPL-3.0-or-later.
 */
@@ -33,6 +44,7 @@
 #include <csignal>
 #include <cstdio>
 #include <deque>
+#include <exception>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -40,7 +52,12 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <dirent.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
+#include <alsa/asoundlib.h>     // audioin.h: the microphone is opened with ALSA
+#include <dlfcn.h>              // audioin.h: OutputTap
 
 namespace te = tracktion;
 using namespace tracktion::literals;
@@ -94,13 +111,16 @@ juce::var okReply()
     return Reply().set ("ok", true).toVar();
 }
 
+#include "midi.h"
+#include "audioin.h"        // recording from a microphone
+
 //==============================================================================
 // The lines that arrive on standard input, read on their own thread and
 // handled on the message thread, one at a time.
 struct InputQueue
 {
     std::mutex mutex;
-    std::deque<std::string> lines;
+    std::deque<std::pair<std::string, double>> lines;   // each with the moment it arrived
     std::atomic<bool> finished { false };
 
     void start()
@@ -112,21 +132,22 @@ struct InputQueue
             while (std::getline (std::cin, line))
             {
                 const std::lock_guard<std::mutex> lock (mutex);
-                lines.push_back (line);
+                lines.emplace_back (line, wallNow());
             }
 
             finished = true;
         }).detach();
     }
 
-    bool pop (std::string& line)
+    bool pop (std::string& line, double& arrived)
     {
         const std::lock_guard<std::mutex> lock (mutex);
 
         if (lines.empty())
             return false;
 
-        line = std::move (lines.front());
+        line = std::move (lines.front().first);
+        arrived = lines.front().second;
         lines.pop_front();
         return true;
     }
@@ -143,6 +164,7 @@ struct Behaviour  : public te::EngineBehaviour
     bool autoInitialiseDeviceManager() override     { return ! useNullAudio(); }
     bool addSystemAudioIODeviceTypes() override     { return ! useNullAudio(); }
     bool shouldOpenAudioInputByDefault() override   { return false; }
+    bool canScanPluginsOutOfProcess() override      { return true; }      // plugins.h
 };
 
 //==============================================================================
@@ -182,12 +204,30 @@ struct NullAudio
         {
             buffer.clear();
             midi.clear();
+            const double began = wallNow();
             hosted.processBlock (buffer, midi);
+
+            if (auto* t = tap.load())
+                t->blockDone (began, &buffer, blockSize, sampleRate);
+
+            // audioin.h: the tests' made-up microphones "hear" this block.
+            if (auto* in = input.load())
+                in->deviceBlock (began, buffer, blockSize, sampleRate);
 
             auto level = buffer.getMagnitude (0, blockSize);
 
             if (level > peak.load())
                 peak = level;
+
+            // Each side on its own too (pan.h: the tests hear a track move).
+            const auto levelLeft = buffer.getMagnitude (0, 0, blockSize);
+            const auto levelRight = buffer.getMagnitude (1, 0, blockSize);
+
+            if (levelLeft > peakLeft.load())
+                peakLeft = levelLeft;
+
+            if (levelRight > peakRight.load())
+                peakRight = levelRight;
 
             samples += blockSize;
             next += std::chrono::duration_cast<std::chrono::steady_clock::duration> (blockTime);
@@ -199,7 +239,10 @@ struct NullAudio
     const double sampleRate = 44100.0;
     const int blockSize = 512;
     std::atomic<bool> running { true };
+    std::atomic<BlockTap*> tap { nullptr };     // told about every block (midi.h)
+    std::atomic<TestInputs*> input { nullptr }; // the tests' made-up microphones (audioin.h)
     std::atomic<float> peak { 0.0f };
+    std::atomic<float> peakLeft { 0.0f }, peakRight { 0.0f };
     std::atomic<std::int64_t> samples { 0 };
     std::thread thread;
 };
@@ -236,17 +279,6 @@ struct UI  : public te::UIBehaviour
 };
 
 //==============================================================================
-juce::var describePlugin (const juce::PluginDescription& d)
-{
-    return Reply().set ("id", d.createIdentifierString())
-                  .set ("name", d.name)
-                  .set ("maker", d.manufacturerName)
-                  .set ("format", d.pluginFormatName)
-                  .set ("category", d.category)
-                  .set ("instrument", d.isInstrument)
-                  .toVar();
-}
-
 /* A Surge XT patch file (.fxp) is a 60-byte header and then the patch
    itself, which is what Surge XT keeps as its state. Returns the patch, or
    nothing if the file is not one. */
@@ -272,12 +304,24 @@ juce::MemoryBlock readFxpChunk (const juce::File& file)
 }
 
 //==============================================================================
+// A plugin that crashes says its name before the engine goes.
+#include "guard.h"
+// A track's place between left and right, and the Auto pan effect.
+#include "pan.h"
+
+//==============================================================================
+// Instruments, effects and their settings.
+#include "plugins.h"
+
+// The knobs and buttons of a MIDI controller that were given a job.
+#include "controls.h"
+
+//==============================================================================
 class Studio
 {
 public:
     Studio()
     {
-        engine.getPluginManager().createBuiltInType<te::ExternalPlugin>();
 
         if (useNullAudio())
             nullAudio = std::make_unique<NullAudio> (engine);
@@ -301,6 +345,64 @@ public:
         // the others, and six of them together must still not clip.
         edit->getMasterVolumePlugin()->setVolumeDb (-6.0f);
         edit->tempoSequence.getTempo (0)->setBpm (110.0);
+
+        // The click on each beat (Tracktion's own, a higher one on the
+        // first beat of a bar): off until asked for. It is added after the
+        // song's own sound, so it is never in an exported file and is not
+        // counted when the song's loudness is measured.
+        edit->clickTrackEnabled = false;
+        edit->clickTrackRecordingOnly = false;
+        edit->clickTrackEmphasiseBars = true;
+        edit->clickTrackGain = clickGain;
+        plugins = std::make_unique<Plugins> (engine, *edit);      // plugins.h
+        pan::registerTypes (engine);                              // pan.h
+
+        midi = std::make_unique<MidiRig> (engine, *edit, nullAudio != nullptr,
+            [this] (const juce::String& id) -> te::AudioTrack*
+            {
+                auto found = slots.find (id);
+                return found != slots.end() && ! found->second.audition ? found->second.track.get() : nullptr;
+            },
+            [this] (const juce::String& id)
+            {
+                auto found = slots.find (id);
+                return found != slots.end() && found->second.instrument != nullptr;
+            });
+
+        if (nullAudio != nullptr)
+            nullAudio->tap = midi.get();
+
+        // audioin.h: the microphone. Nothing is opened here.
+        audioIn = std::make_unique<AudioIn> (engine, midi->songClock(), nullAudio != nullptr);
+
+        if (nullAudio != nullptr)
+            nullAudio->input = audioIn->testInputs();
+
+        // controls.h: knobs and buttons with a job are dealt with before
+        // a message is played, and a knob's setting is looked for again
+        // when its plugin went away.
+        controls = std::make_unique<Controls> (*plugins, [this] (const juce::var& target) -> te::Plugin*
+        {
+            juce::String problem;
+            return pluginFor (target, problem);
+        });
+        midi->intercept = [this] (const juce::MidiMessage& m, double arrived, const juce::String& device)
+        {
+            return controls != nullptr && controls->incoming (m, arrived, device);
+        };
+        plugins->onForget = [this] (te::Plugin* plugin)
+        {
+            if (controls != nullptr)
+                controls->forget (plugin);
+        };
+
+        // A track's octave: live notes are moved as its loops and parts are.
+        midi->transposeFor = [this] (const juce::String& id)
+        {
+            auto found = slots.find (id);
+            return found != slots.end() ? found->second.transpose : 0;
+        };
+
         edit->getTransport().ensureContextAllocated();
     }
 
@@ -309,17 +411,28 @@ public:
         if (edit != nullptr)
             edit->getTransport().stop (false, false);
 
+        if (auto* m = metered.get())
+            m->removeClient (meterClient);
+
         // The stand-in sound device stops asking for sound before the song
         // and its instruments go away.
         nullAudio.reset();
+        audioIn.reset();        // audioin.h
+        midi.reset();
+        controls.reset();
         slots.clear();
+        // The effects of the whole song are let go while the song is still
+        // there. (Kept until after it, the engine ended with "double free
+        // or corruption" when it was closed with such an effect in place.)
+        songEffects.effects.clear();
+        plugins.reset();
         edit.reset();
 
         if (stretchFolder != juce::File())
             stretchFolder.deleteRecursively();
     }
 
-    juce::var handle (const juce::var& msg)
+    juce::var handle (const juce::var& msg, double arrived)
     {
         const auto cmd = msg["cmd"].toString();
 
@@ -331,15 +444,48 @@ public:
         if (cmd == "hello")          return hello();
         if (cmd == "scan")           return scan (msg);
         if (cmd == "instruments")    return instruments();
+        // plugins.h
+        if (cmd == "plugins")        return pluginList();
+        if (cmd == "measure")        return measure (msg);
+        if (cmd == "programs")       return programs (msg);
+        if (cmd == "params")         return params (msg);
+        if (cmd == "param")          return param (msg);
+        if (cmd == "plugin_state")   return pluginState (msg);
         if (cmd == "song")           return song (msg);
         if (cmd == "audition")       return audition (msg);
-        if (cmd == "audition_stop")  return auditionStop();
+        if (cmd == "audition_stop")  return auditionStop (msg);
         if (cmd == "play")           return play (msg);
         if (cmd == "stop")           return stop();
+        if (cmd == "click")          return click (msg);
         if (cmd == "state")          return state();
         if (cmd == "render")         return render (msg);
+        if (cmd == "note")           return midi->note (msg, arrived);
+        if (cmd == "notes_off")      return midi->notesOff();
+        if (cmd == "live")           return midi->live (msg);
+        if (cmd == "midi")           return midi->midi (msg);
+        if (cmd == "midi_echo")      return midi->echo (msg);
+        if (cmd == "midi_test")      return midi->test (msg);
+        if (cmd == "record")         return record (msg);
+        if (cmd == "record_stop")    return recordStop();
+        // audioin.h: the microphone
+        if (cmd == "inputs")             return audioIn->inputs();
+        if (cmd == "input_check")        return inputCheck (msg);
+        if (cmd == "input_check_stop")   return audioIn->checkStop();
+        if (cmd == "record_audio")       return recordAudio (msg);
+        if (cmd == "record_audio_stop")  return recordAudioStop();
+        // controls.h
+        if (cmd == "controls")       return controls->set (msg);
+        if (cmd == "learn")          return controls->learn (msg);
 
         return fail ("Unknown command: " + cmd);
+    }
+
+    /* Called often from the main loop, between commands. */
+    void tick()
+    {
+        plugins->tick();      // plugins.h: a scan in the background that has ended
+        audioIn->tick();      // audioin.h: a check of the microphone that has ended
+        controls->tick();     // controls.h: a knob that has stopped moving
     }
 
 private:
@@ -347,21 +493,80 @@ private:
     te::Engine engine { "SonaStudio", std::make_unique<UI>(), std::make_unique<Behaviour>() };
     std::unique_ptr<NullAudio> nullAudio;
     std::unique_ptr<te::Edit> edit;
+    std::unique_ptr<Plugins> plugins;       // plugins.h
+    EffectChain songEffects;                // plugins.h: the effects of the whole song
+    std::unique_ptr<MidiRig> midi;      // MIDI keyboards, playing live, recording
+    std::unique_ptr<AudioIn> audioIn;   // audioin.h: recording from a microphone
+    std::unique_ptr<Controls> controls; // controls.h: knobs and buttons with a job
 
     /* One track of the song, or one used to hear a loop on its own ("audition"
        tracks, one for each sound, kept so moving through loops is quick). */
+    struct Placed
+    {
+        te::Clip::Ptr clip;
+        int count = 0;            // its notes (1 for a recorded loop)
+        juce::String stretch;     // the stretched file it plays, if any
+    };
+
     struct Slot
     {
         te::AudioTrack::Ptr track;
         juce::String soundKey;
         te::Plugin::Ptr instrument;
+        InstrumentState given;      // plugins.h: what the instrument was last given
+        EffectChain chain;          // plugins.h: the track's effects
+        te::Plugin::Ptr panner;     // pan.h: there once the track was moved out of the centre
         bool audible = true;
         bool audition = false;
+        int transpose = 0;          // semitones live notes are moved by: the track's octave ("transpose")
+        // The clips on the track, by what they were made from, so that a
+        // clip that has not changed is left alone (see setClips).
+        std::map<juce::String, Placed> placed;
     };
 
     std::map<juce::String, Slot> slots;
     juce::String auditioning;     // the audition slot playing now, if any
     juce::var songLoop;           // [start, end] in beats, or nothing
+    bool clickWanted = false;     // a click on each beat while the song plays
+    int renders = 0;              // sound files made, for their names while they are made
+    static constexpr float clickGain = 0.4f;     // of the click sound's full level
+
+    /* How loud the whole song is, after its own volume and before the
+       click: Tracktion measures it where the sound leaves for the sound
+       card. The loudest level since it was last asked for is kept. */
+    te::LevelMeasurer::Client meterClient;
+    juce::WeakReference<te::LevelMeasurer> metered;
+
+    void attachMeter()
+    {
+        auto* context = edit->getTransport().getCurrentPlaybackContext();
+        auto* now = context != nullptr ? &context->masterLevels : nullptr;
+
+        if (now == metered.get())
+            return;
+
+        if (auto* m = metered.get())
+            m->removeClient (meterClient);
+
+        metered = now;
+
+        if (now != nullptr)
+            now->addClient (meterClient);
+    }
+
+    /* The loudest level since the last time, in decibels; 0 is the most a
+       sound file or a sound card can hold, and above it the sound distorts.
+       -100 when there was nothing. */
+    float takePeakDb()
+    {
+        attachMeter();
+        float peak = -100.0f;
+
+        for (int i = 0; i < meterClient.getNumChannelsUsed(); ++i)
+            peak = std::max (peak, meterClient.getAndClearAudioLevel (i).dB);
+
+        return peak;
+    }
 
     te::TimePosition beatToTime (double beat)
     {
@@ -391,258 +596,152 @@ private:
     }
 
     //==============================================================================
-    // Plugins
-
-    static juce::StringArray splitPaths (const juce::String& s)
-    {
-        juce::StringArray a;
-        a.addTokens (s, ":", {});
-        a.removeEmptyStrings();
-        return a;
-    }
-
-    /* Where plugins are looked for. On NixOS they are not in /usr/lib, so
-       besides the usual places and VST3_PATH and LV2_PATH, every folder in
-       SONA_STUDIO_PLUGIN_PATH and the usual Nix profiles is looked in for
-       lib/vst3 and lib/lv2. */
-    juce::FileSearchPath searchPathFor (juce::AudioPluginFormat& format)
-    {
-        const bool vst3 = format.getName() == "VST3";
-        const juce::String sub = vst3 ? "lib/vst3" : "lib/lv2";
-        auto path = format.getDefaultLocationsToSearch();
-
-        for (auto& p : splitPaths (juce::SystemStats::getEnvironmentVariable (vst3 ? "VST3_PATH" : "LV2_PATH", {})))
-            path.addIfNotAlreadyThere (juce::File (p));
-
-        juce::StringArray prefixes = splitPaths (juce::SystemStats::getEnvironmentVariable ("SONA_STUDIO_PLUGIN_PATH", {}));
-        const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
-        const auto user = juce::SystemStats::getLogonName();
-        prefixes.add (home.getChildFile (".nix-profile").getFullPathName());
-        prefixes.add ("/etc/profiles/per-user/" + user);
-        prefixes.add ("/run/current-system/sw");
-
-        for (auto& prefix : prefixes)
-        {
-            auto dir = juce::File (prefix).getChildFile (sub);
-
-            if (dir.isDirectory())
-                path.addIfNotAlreadyThere (dir);
-        }
-
-        path.removeNonExistentPaths();
-        return path;
-    }
-
-    juce::Array<juce::var> doScan (bool fresh)
-    {
-        auto& pm = engine.getPluginManager();
-        auto& list = pm.knownPluginList;
-
-        if (fresh)
-            list.clear();
-
-        juce::Array<juce::var> searched;
-        // A plugin that crashes the engine while it is being looked at is
-        // named in this file, and skipped the next time.
-        auto deadMansPedal = engine.getPropertyStorage().getAppPrefsFolder().getChildFile ("scan-crashed.txt");
-
-        for (auto* format : pm.pluginFormatManager.getFormats())
-        {
-            const auto name = format->getName();
-
-            if (name != "VST3" && name != "LV2")
-                continue;
-
-            auto path = searchPathFor (*format);
-            searched.add (name + ": " + path.toString());
-
-            juce::PluginDirectoryScanner scanner (list, *format, path, true, deadMansPedal, false);
-            juce::String plugin;
-
-            while (scanner.scanNextFile (true, plugin))
-            {}
-        }
-
-        if (auto xml = list.createXml())
-            engine.getPropertyStorage().setXmlProperty (te::SettingID::knownPluginList, *xml);
-
-        scanned = true;
-        return searched;
-    }
-
-    bool scanned = false;
+    // Plugins (plugins.h does the work)
 
     juce::var scan (const juce::var& msg)
     {
-        auto searched = doScan (static_cast<bool> (msg["fresh"]));
-        return Reply().set ("ok", true).set ("searched", searched).set ("instruments", instrumentList()).toVar();
-    }
-
-    juce::Array<juce::var> instrumentList()
-    {
-        juce::Array<juce::var> result;
-
-        for (auto& d : engine.getPluginManager().knownPluginList.getTypes())
-            if (d.isInstrument)
-                result.add (describePlugin (d));
-
-        return result;
+        return plugins->scan (msg);
     }
 
     juce::var instruments()
     {
-        return Reply().set ("ok", true).set ("instruments", instrumentList()).toVar();
+        return Reply().set ("ok", true).set ("instruments", plugins->listing().obj->getProperty ("instruments")).toVar();
     }
 
-    /* The instrument called "name" (an id from the list, or a plain name;
-       VST3 is taken before LV2). Scans once if it is not known yet. */
-    std::unique_ptr<juce::PluginDescription> findPlugin (const juce::String& name)
+    /* Everything that was found: "instruments" and "effects" (each with
+       "key", "name", "maker", "format"), "builtin" (Tracktion's own
+       effects, by type), "failed" (names), "scanning", and "unlooked":
+       nothing was looked for yet, in a new account or after an update,
+       so the lists are empty or out of date (Plugins::unlooked). */
+    juce::var pluginList()
     {
-        for (int attempt = 0; attempt < 2; ++attempt)
-        {
-            std::unique_ptr<juce::PluginDescription> found;
-
-            for (auto& d : engine.getPluginManager().knownPluginList.getTypes())
-                if (d.createIdentifierString() == name || d.name == name)
-                    if (found == nullptr || (d.pluginFormatName == "VST3" && found->pluginFormatName != "VST3"))
-                        found = std::make_unique<juce::PluginDescription> (d);
-
-            if (found != nullptr || scanned)
-                return found;
-
-            doScan (false);
-        }
-
-        return {};
+        return plugins->listing().set ("ok", true).set ("builtin", Plugins::builtInEffects())
+                                 .set ("scanning", plugins->scanning())
+                                 .set ("unlooked", plugins->unlooked()).toVar();
     }
 
-    //==============================================================================
-    // Sounds: what plays a track's notes.
-    //
-    //   {"kind": "plugin", "plugin": "Surge XT", "patch": "/path/to.fxp"}
-    //   {"kind": "sampler", "samples": [{"path": "/path/kick.wav", "note": 36,
-    //                                    "gain_db": 0}, ...]}
-    //   {"kind": "synth"}   Tracktion's own four-oscillator synth, when
-    //                       there is nothing better.
-    //   {"kind": "audio"}   no instrument: the track plays recorded loops
-    //                       (audio clips, see addAudioClip).
-
+    /* Makes the slot's instrument what the sound asks for (see
+       Plugins::ensureInstrument for the kinds of sound). Returns a problem
+       in plain words, or nothing. */
     juce::String makeInstrument (Slot& slot, const juce::var& sound)
     {
-        if (slot.instrument != nullptr)
+        return plugins->ensureInstrument (*slot.track, slot.instrument, slot.soundKey, slot.given, sound);
+    }
+
+    /* The plugin a command is about:
+         {"track": "t1"}                    that track's instrument
+         {"track": "t1", "effect": "e3"}    one of its effects
+         {"effect": "e3"}                   one of the whole song's effects
+         {"sound": {...}}                   the instrument a sound is heard
+                                            with in the Sounds window (made
+                                            if it is not there yet) */
+    te::Plugin* pluginFor (const juce::var& msg, juce::String& problem)
+    {
+        const auto effect = msg.getProperty ("effect", juce::String()).toString();
+
+        if (msg.hasProperty ("sound"))
         {
-            slot.instrument->deleteFromParent();
-            slot.instrument = nullptr;
+            auto& slot = slotFor ("audition:" + Plugins::identityOf (msg["sound"]), true);
+            problem = makeInstrument (slot, msg["sound"]);
+
+            if (slot.instrument == nullptr && problem.isEmpty())
+                problem = "This sound has no instrument.";
+
+            return slot.instrument.get();
         }
 
-        slot.soundKey = {};
-        const auto kind = sound["kind"].toString();
-        te::Plugin::Ptr plugin;
-
-        if (kind == "plugin")
+        if (msg.hasProperty ("track"))
         {
-            auto desc = findPlugin (sound["plugin"].toString());
+            auto found = slots.find (msg["track"].toString());
 
-            if (desc == nullptr)
-                return "There is no instrument called " + sound["plugin"].toString() + ".";
+            if (found == slots.end())
+            {
+                problem = "There is no such track.";
+                return nullptr;
+            }
 
-            plugin = edit->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, *desc);
+            auto* plugin = effect.isNotEmpty() ? found->second.chain.find (effect) : found->second.instrument.get();
 
             if (plugin == nullptr)
-                return "The instrument could not be made.";
+                problem = effect.isNotEmpty() ? "That effect is not there." : "This track has no instrument.";
 
-            slot.track->pluginList.insertPlugin (plugin, 0, nullptr);
-            auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin.get());
-
-            // Plugins can finish loading a moment later, on this thread.
-            for (int i = 0; i < 100 && ext != nullptr && ext->getAudioPluginInstance() == nullptr; ++i)
-                juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
-
-            if (ext == nullptr || ext->getAudioPluginInstance() == nullptr)
-            {
-                auto error = ext != nullptr ? ext->getLoadError() : juce::String();
-                plugin->deleteFromParent();
-                return "The instrument did not load. " + error;
-            }
-
-            const auto patch = sound["patch"].toString();
-
-            if (patch.isNotEmpty())
-            {
-                auto chunk = readFxpChunk (juce::File (patch));
-
-                if (chunk.isEmpty())
-                {
-                    plugin->deleteFromParent();
-                    return "The sound " + juce::File (patch).getFileNameWithoutExtension() + " could not be read.";
-                }
-
-                // A VST3 plugin's state, the way JUCE keeps it: the
-                // plugin's own part, in base 64.
-                juce::XmlElement state ("VST3PluginState");
-                state.createNewChildElement ("IComponent")->addTextElement (chunk.toBase64Encoding());
-                juce::MemoryBlock blob;
-                juce::AudioProcessor::copyXmlToBinary (state, blob);
-                ext->getAudioPluginInstance()->setStateInformation (blob.getData(), (int) blob.getSize());
-            }
+            return plugin;
         }
-        else if (kind == "sampler")
+
+        auto* plugin = songEffects.find (effect);
+
+        if (plugin == nullptr)
+            problem = "That effect is not there.";
+
+        return plugin;
+    }
+
+    juce::var params (const juce::var& msg)
+    {
+        juce::String problem;
+
+        if (auto* plugin = pluginFor (msg, problem))
+            return plugins->params (*plugin);
+
+        return fail (problem);
+    }
+
+    juce::var param (const juce::var& msg)
+    {
+        juce::String problem;
+
+        if (auto* plugin = pluginFor (msg, problem))
+            return plugins->setParam (*plugin, msg);
+
+        return fail (problem);
+    }
+
+    juce::var programs (const juce::var& msg)
+    {
+        juce::String problem;
+
+        if (auto* plugin = pluginFor (msg, problem))
+            return plugins->programs (*plugin);
+
+        return fail (problem);
+    }
+
+    /* The plugin's whole state, to be kept in the song and given back in
+       "song" as the sound's or the effect's "state". What is handed out
+       here counts as given, so sending it back changes nothing. */
+    juce::var pluginState (const juce::var& msg)
+    {
+        juce::String problem;
+        auto* plugin = pluginFor (msg, problem);
+
+        if (plugin == nullptr)
+            return fail (problem);
+
+        const auto state = plugins->stateOf (*plugin);
+        const auto effect = msg.getProperty ("effect", juce::String()).toString();
+
+        if (msg.hasProperty ("track"))
         {
-            plugin = edit->getPluginCache().createNewPlugin (te::SamplerPlugin::xmlTypeName, {});
-            auto* sampler = dynamic_cast<te::SamplerPlugin*> (plugin.get());
+            auto& slot = slots[msg["track"].toString()];
 
-            if (sampler == nullptr)
-                return "The sampler could not be made.";
-
-            slot.track->pluginList.insertPlugin (plugin, 0, nullptr);
-
-            if (auto* samples = sound["samples"].getArray())
+            if (effect.isNotEmpty())
             {
-                for (auto& s : *samples)
-                {
-                    const juce::File file (s["path"].toString());
-                    const int note = juce::jlimit (0, 127, static_cast<int> (s["note"]));
-
-                    if (! file.existsAsFile())
-                        continue;
-
-                    double length = 0;
-
-                    if (auto reader = std::unique_ptr<juce::AudioFormatReader> (
-                            engine.getAudioFileFormatManager().readFormatManager.createReaderFor (file)))
-                        length = double (reader->lengthInSamples) / reader->sampleRate;
-
-                    auto error = sampler->addSound (file.getFullPathName(), file.getFileNameWithoutExtension(),
-                                                    0.0, length, static_cast<float> (s.getProperty ("gain_db", 0.0)));
-
-                    if (error.isNotEmpty())
-                        continue;
-
-                    const int index = sampler->getNumSounds() - 1;
-                    sampler->setSoundParams (index, note, note, note);
-                    sampler->setSoundOpenEnded (index, true);
-                }
+                if (auto* e = slot.chain.entry (effect))
+                    e->stateHash = hashOf (state);
+            }
+            else
+            {
+                slot.given.stateHash = hashOf (state);
+                slot.given.patch = {};
+                slot.given.program = -1;
             }
         }
-        else if (kind == "audio")
+        else if (auto* e = songEffects.entry (effect))
         {
-            // Recorded loops need no instrument.
-            slot.soundKey = juce::JSON::toString (sound, true);
-            return {};
-        }
-        else
-        {
-            plugin = edit->getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
-
-            if (plugin == nullptr)
-                return "The synthesizer could not be made.";
-
-            slot.track->pluginList.insertPlugin (plugin, 0, nullptr);
+            e->stateHash = hashOf (state);
         }
 
-        slot.instrument = plugin;
-        slot.soundKey = juce::JSON::toString (sound, true);
-        return {};
+        return Reply().set ("ok", true).set ("state", state).set ("name", plugin->getName()).toVar();
     }
 
     Slot& slotFor (const juce::String& id, bool audition)
@@ -912,10 +1011,11 @@ private:
        tempo), "semitones" (up or down to the song's key), "gain_db",
        "stretch"}. With stretch on, the loop follows the song's tempo and
        goes round to fill the clip; with it off, the sound plays once, as
-       it is. Returns false, with a problem in plain words, if it could
-       not be made. */
-    bool addAudioClip (te::AudioTrack& track, const juce::var& c, double start, double length,
-                       juce::StringArray& problems, std::set<juce::String>& inUse)
+       it is. Returns the clip, or nothing, with a problem in plain
+       words, if it could not be made. "stretchUsed" gets the stretched
+       file's key when it plays one. */
+    te::Clip::Ptr addAudioClip (te::AudioTrack& track, const juce::var& c, double start, double length,
+                                juce::StringArray& problems, juce::String& stretchUsed)
     {
         const auto& a = c["audio"];
         const auto name = c.getProperty ("name", "Loop").toString();
@@ -924,7 +1024,7 @@ private:
         if (! juce::File::isAbsolutePath (a["file"].toString()) || ! file.existsAsFile())
         {
             problems.add ("The loop " + name + " is missing, so it is silent.");
-            return false;
+            return {};
         }
 
         const double songBpm = edit->tempoSequence.getTempo (0)->getBpm();
@@ -947,11 +1047,11 @@ private:
             if (stretched.count (key) == 0)
             {
                 problems.add ("The loop " + name + " could not be made to fit the song.");
-                return false;
+                return {};
             }
 
             play = stretched[key];
-            inUse.insert (key);
+            stretchUsed = key;
         }
 
         const auto clipStart = beatToTime (start);
@@ -962,7 +1062,7 @@ private:
         if (clip == nullptr)
         {
             problems.add ("The loop " + name + " could not be read.");
-            return false;
+            return {};
         }
 
         auto info = clip->getWaveInfo();
@@ -971,7 +1071,7 @@ private:
         {
             clip->removeFromParent();
             problems.add ("The loop " + name + " could not be read.");
-            return false;
+            return {};
         }
 
         clip->setUsesProxy (false);
@@ -986,47 +1086,129 @@ private:
                              ? te::TimeDuration::fromSeconds (static_cast<double> (a["beats"]) * 60.0 / songBpm)
                              : fileLength;
             clip->setLoopRange ({ te::TimePosition(), te::TimePosition() + cycle });
+
+            // bars.py: a piece of a loop that was cut in two begins
+            // "offset" seconds into one time round the loop.
+            const double into = static_cast<double> (a.getProperty ("offset", 0.0));
+
+            if (into > 0 && cycle.inSeconds() > 0)
+                clip->setOffset (te::TimeDuration::fromSeconds (std::fmod (into, cycle.inSeconds())));
         }
         else
         {
             // Played once, as it is: the clip ends where the sound ends.
             clip->setPosition (te::ClipPosition { { clipStart, std::min (clipEnd, clipStart + fileLength) } });
+
+            // audioin.h: a recording begins a moment before its place.
+            // When that would be before the start of the song, it is
+            // played from "offset" seconds into its file instead. And
+            // bars.py: a piece of a sound that was cut in two is played
+            // from "offset" seconds into its file.
+            const double offset = static_cast<double> (a.getProperty ("offset", 0.0));
+
+            if (offset > 0)
+            {
+                const auto into = te::TimeDuration::fromSeconds (std::min (offset, fileLength.inSeconds()));
+                clip->setPosition (te::ClipPosition { { clipStart, std::min (clipEnd, clipStart + (fileLength - into)) }, into });
+            }
         }
 
-        return true;
+        // bars.py: where a sound was cut, it comes in or goes out over a
+        // few thousandths of a second, so that the cut does not click.
+        if (static_cast<bool> (a.getProperty ("fade_in", false)))
+            clip->setFadeIn (te::TimeDuration::fromSeconds (0.004));
+
+        if (static_cast<bool> (a.getProperty ("fade_out", false)))
+            clip->setFadeOut (te::TimeDuration::fromSeconds (0.004));
+
+        return clip;
     }
 
     /* The notes of a track, as one MIDI clip for each item of the song.
        Each clip is {"start": beat, "length": beats, "notes": [{"pitch",
        "beat" (from the clip's start), "length", "velocity"}]}, or, for a
        recorded loop, {"start", "length", "name", "audio": {...}} (see
-       addAudioClip). */
+       addAudioClip).
+
+       Only what changed is touched: a clip that is the same as last time
+       (and at the same tempo) stays as it is, so the song can be sent
+       again while it plays, after a volume changed or a loop was pasted
+       somewhere else, without the notes that are sounding being struck
+       again. Clips that are no longer wanted go first, then new ones are
+       made. */
     int setClips (Slot& slot, const juce::var& clips, juce::StringArray& problems, std::set<juce::String>& inUse)
     {
         auto& track = *slot.track;
-
-        clearClips (track);
-
-        int added = 0;
+        const auto tempo = juce::String (edit->tempoSequence.getTempo (0)->getBpm(), 4) + "|";
+        juce::StringArray keys;
+        juce::Array<juce::var> wanted;
 
         if (auto* list = clips.getArray())
         {
             for (auto& c : *list)
             {
-                const double start = static_cast<double> (c["start"]);
-                const double length = static_cast<double> (c["length"]);
-
-                if (start < 0 || length <= 0)
+                if (static_cast<double> (c["start"]) < 0 || static_cast<double> (c["length"]) <= 0)
                     continue;
 
-                if (c["audio"].isObject())
-                {
-                    if (addAudioClip (track, c, start, length, problems, inUse))
-                        ++added;
+                const auto key = tempo + juce::JSON::toString (c, true);
 
+                if (keys.contains (key))
                     continue;
-                }
 
+                keys.add (key);
+                wanted.add (c);
+            }
+        }
+
+        for (auto it = slot.placed.begin(); it != slot.placed.end();)
+        {
+            if (keys.contains (it->first))
+            {
+                ++it;
+                continue;
+            }
+
+            if (it->second.clip != nullptr)
+                it->second.clip->removeFromParent();
+
+            it = slot.placed.erase (it);
+        }
+
+        int added = 0;
+
+        for (int i = 0; i < wanted.size(); ++i)
+        {
+            const auto& c = wanted.getReference (i);
+            const auto& key = keys[i];
+            auto had = slot.placed.find (key);
+
+            if (had != slot.placed.end())
+            {
+                if (had->second.stretch.isNotEmpty())
+                    inUse.insert (had->second.stretch);
+
+                added += had->second.count;
+                continue;
+            }
+
+            const double start = static_cast<double> (c["start"]);
+            const double length = static_cast<double> (c["length"]);
+            Placed placed;
+
+            if (c["audio"].isObject())
+            {
+                placed.clip = addAudioClip (track, c, start, length, problems, placed.stretch);
+
+                if (placed.clip == nullptr)
+                    continue;       // tried again the next time the song is sent
+
+                placed.count = 1;
+
+                if (placed.stretch.isNotEmpty())
+                    inUse.insert (placed.stretch);
+            }
+            else
+            {
                 auto clip = track.insertMIDIClip (c.getProperty ("name", "Loop").toString(),
                                                   { beatToTime (start), beatToTime (start + length) }, nullptr);
 
@@ -1050,10 +1232,15 @@ private:
                                      te::BeatDuration::fromBeats (std::min (len, length - beat)),
                                      juce::jlimit (1, 127, static_cast<int> (n.getProperty ("velocity", 100))),
                                      0, nullptr);
-                        ++added;
+                        ++placed.count;
                     }
                 }
+
+                placed.clip = clip;
             }
+
+            added += placed.count;
+            slot.placed[key] = placed;
         }
 
         return added;
@@ -1072,10 +1259,16 @@ private:
             c->removeFromParent();
     }
 
+    static void clearSlot (Slot& slot)
+    {
+        clearClips (*slot.track);
+        slot.placed.clear();
+    }
+
     void setGain (Slot& slot, double db)
     {
         if (auto* vp = slot.track->getVolumePlugin())
-            vp->setVolumeDb (static_cast<float> (juce::jlimit (-60.0, 12.0, db)));
+            vp->setVolumeDb (static_cast<float> (juce::jlimit (-60.0, 18.0, db)));
     }
 
     /* Who is heard: while a loop is being heard on its own, only its
@@ -1092,14 +1285,28 @@ private:
     }
 
     //==============================================================================
-    /* The whole song: {"bpm": 120, "tracks": [{"id", "sound", "gain_db",
-       "audible", "clips"}]}. Tracks are matched by id: an instrument is only
+    /* The whole song: {"bpm": 120, "master_db": -6, "effects": [...],
+       "tracks": [{"id", "sound", "gain_db", "audible", "effects", "clips",
+       "transpose"}]}. "transpose" is how many semitones the notes played
+       live on the track are moved (its octave; the clips' notes come moved
+       already).
+       "master_db" is the level of everything together (-6 if never given:
+       room for a whole band). "effects" are the effects of the whole song
+       or of a track (Plugins::setEffects); left out for the song, they stay
+       as they are.
+       Tracks are matched by id: an instrument is only
        made again when the track's sound changed, so this can be sent after
        every change, even while the song plays. */
     juce::var song (const juce::var& msg)
     {
         if (msg.hasProperty ("bpm"))
             edit->tempoSequence.getTempo (0)->setBpm (juce::jlimit (30.0, 300.0, static_cast<double> (msg["bpm"])));
+
+        pan::songBpm = edit->tempoSequence.getTempo (0)->getBpm();     // pan.h: Auto pan keeps time with it
+
+        if (msg.hasProperty ("master_db"))
+            edit->getMasterVolumePlugin()->setVolumeDb (static_cast<float> (
+                juce::jlimit (-60.0, 6.0, static_cast<double> (msg["master_db"]))));
 
         std::set<juce::String> wanted;
         juce::StringArray problems;
@@ -1128,18 +1335,20 @@ private:
 
                 wanted.insert (id);
                 auto& slot = slotFor (id, false);
-                const auto key = juce::JSON::toString (t["sound"], true);
 
-                if (key != slot.soundKey)
-                {
-                    auto error = makeInstrument (slot, t["sound"]);
+                // Made anew only if it is another instrument; given a
+                // patch, program or state only if that changed (plugins.h).
+                auto error = makeInstrument (slot, t["sound"]);
 
-                    if (error.isNotEmpty())
-                        problems.add (error);
-                }
+                if (error.isNotEmpty())
+                    problems.add (error);
 
+                plugins->setEffects (slot.track->pluginList, slot.instrument.get(), slot.chain, t["effects"], problems);
                 setGain (slot, static_cast<double> (t.getProperty ("gain_db", 0.0)));
+                // pan.h: left or right of the centre, -1 to 1 (left out: the centre).
+                pan::setTrackPan (*edit, *slot.track, slot.panner, static_cast<double> (t.getProperty ("pan", 0.0)));
                 slot.audible = static_cast<bool> (t.getProperty ("audible", true));
+                slot.transpose = juce::jlimit (-48, 48, static_cast<int> (t.getProperty ("transpose", 0)));
                 notes += setClips (slot, t["clips"], problems, inUse);
             }
         }
@@ -1149,10 +1358,15 @@ private:
         stretchedInUse.insert (auditionStretches.begin(), auditionStretches.end());
         dropUnusedStretches();
 
+        if (msg.hasProperty ("effects"))
+            plugins->setEffects (edit->getMasterPluginList(), nullptr, songEffects, msg["effects"], problems);
+
         for (auto it = slots.begin(); it != slots.end();)
         {
             if (! it->second.audition && wanted.count (it->first) == 0)
             {
+                plugins->removeInstrument (it->second.instrument, it->second.given);
+                plugins->clearEffects (it->second.chain);
                 edit->deleteTrack (it->second.track.get());
                 it = slots.erase (it);
             }
@@ -1163,6 +1377,7 @@ private:
         }
 
         applyMutes();
+        midi->songChanged();
         auto reply = Reply().set ("ok", true).set ("tracks", (int) wanted.size()).set ("notes", notes);
 
         if (! problems.isEmpty())
@@ -1180,23 +1395,21 @@ private:
     {
         auto& transport = edit->getTransport();
         transport.stop (false, false);
+        giveUpRecording();
 
-        const auto key = juce::JSON::toString (msg["sound"], true);
-        const auto id = "audition:" + key;
+        // One track for each instrument, kept so moving through loops and
+        // sounds is quick; the patch or program is given to the one there.
+        const auto id = "audition:" + Plugins::identityOf (msg["sound"]);
         auto& slot = slotFor (id, true);
+        auto error = makeInstrument (slot, msg["sound"]);
 
-        if (slot.soundKey != key)
-        {
-            auto error = makeInstrument (slot, msg["sound"]);
-
-            if (error.isNotEmpty())
-                return fail (error);
-        }
+        if (error.isNotEmpty())
+            return fail (error);
 
         // Only one audition track holds notes at a time.
         for (auto& [otherId, other] : slots)
             if (other.audition && otherId != id)
-                clearClips (*other.track);
+                clearSlot (other);
 
         const double length = juce::jlimit (1.0, 256.0, static_cast<double> (msg.getProperty ("length", 4.0)));
         juce::DynamicObject::Ptr clip (new juce::DynamicObject());
@@ -1226,6 +1439,7 @@ private:
 
         auditioning = id;
         applyMutes();
+        edit->clickTrackEnabled = false;     // the click is for the song
         transport.setLoopRange ({ beatToTime (0), beatToTime (length) });
         transport.looping = true;
         transport.ensureContextAllocated();
@@ -1234,7 +1448,11 @@ private:
         return state();
     }
 
-    juce::var auditionStop()
+    /* Stops the loop or sound being heard. With "forget": true (the Sounds
+       window, when it closes) the instruments that were only loaded to be
+       heard go too; Surge XT and the drum kit stay, so moving through the
+       loops stays quick. */
+    juce::var auditionStop (const juce::var& msg = {})
     {
         auto& transport = edit->getTransport();
 
@@ -1243,9 +1461,30 @@ private:
 
         for (auto& [id, slot] : slots)
             if (slot.audition)
-                clearClips (*slot.track);
+                clearSlot (slot);
 
         auditioning = {};
+
+        if (static_cast<bool> (msg.getProperty ("forget", false)))
+        {
+            for (auto it = slots.begin(); it != slots.end();)
+            {
+                auto& slot = it->second;
+
+                if (slot.audition && slot.soundKey != "plugin|Surge XT" && ! slot.soundKey.startsWith ("sampler|")
+                     && slot.soundKey != "audio")
+                {
+                    plugins->removeInstrument (slot.instrument, slot.given);
+                    edit->deleteTrack (slot.track.get());
+                    it = slots.erase (it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+        }
+
         applyMutes();
         return state();
     }
@@ -1257,11 +1496,12 @@ private:
     {
         auto& transport = edit->getTransport();
         transport.stop (false, false);
+        giveUpRecording();
         auditioning = {};
 
         for (auto& [id, slot] : slots)
             if (slot.audition)
-                clearClips (*slot.track);
+                clearSlot (slot);
 
         applyMutes();
         double from = juce::jmax (0.0, static_cast<double> (msg.getProperty ("from", 0.0)));
@@ -1284,6 +1524,8 @@ private:
 
         transport.ensureContextAllocated();
         transport.setPosition (beatToTime (from));
+        edit->clickTrackEnabled = clickWanted;
+        takePeakDb();     // what was loud before does not count
         transport.play (false);
         return state();
     }
@@ -1291,7 +1533,187 @@ private:
     juce::var stop()
     {
         edit->getTransport().stop (false, false);
+        giveUpRecording();
         return state();
+    }
+
+    //==============================================================================
+    /* Records what is played, on the track that "live" named, while the
+       song plays along: {"from": beat, "count_in": beats (4 if left out)}.
+       Playing starts "count_in" beats before "from" (before the start of
+       the song, for bar 1), with a click on each of those beats whether
+       the click is on or not; from "from" on the click is as "click" set
+       it. Notes are kept from "from" on (midi.h), until "record_stop". */
+    juce::var record (const juce::var& msg)
+    {
+        auto& transport = edit->getTransport();
+        transport.stop (false, false);
+        giveUpRecording();
+        auditioning = {};
+
+        for (auto& [id, slot] : slots)
+            if (slot.audition)
+                clearSlot (slot);
+
+        applyMutes();
+        const double from = juce::jmax (0.0, static_cast<double> (msg.getProperty ("from", 0.0)));
+        const double countIn = juce::jlimit (0.0, 4.0, static_cast<double> (msg.getProperty ("count_in", 4.0)));
+        transport.looping = false;
+        edit->clickTrackEnabled = clickWanted;
+        transport.ensureContextAllocated();
+
+        // Half a beat more than the count-in, as Tracktion's own count-in
+        // has: a click right at the place playing starts from is not
+        // always heard.
+        transport.setPosition (beatToTime (from - countIn - (countIn > 0 ? 0.5 : 0.0)));
+        takePeakDb();
+        midi->startRecording (from);
+        transport.play (false);
+
+        // Tracktion's click sounds inside this range even when it is off,
+        // and never before it. (Starting to play clears the range, so it
+        // is set afterwards.)
+        if (countIn > 0)
+            edit->setClickTrackRange ({ beatToTime (from - countIn - 0.25), beatToTime (from - 0.25) });
+
+        return state();
+    }
+
+    /* Ends the recording and stops the song. The answer has "notes":
+       [{"pitch", "beat" (from the start of the song), "length",
+       "velocity"}], "from" and "end" (the beat it was stopped at). */
+    juce::var recordStop()
+    {
+        if (! midi->isRecording())
+            return fail ("Nothing is being recorded.");
+
+        double end = 0;
+        const double from = midi->recordingFrom();
+        auto notes = midi->finishRecording (end);
+        edit->getTransport().stop (false, false);
+        edit->setClickTrackRange ({});
+
+        auto reply = state();
+        reply.getDynamicObject()->setProperty ("notes", notes);
+        reply.getDynamicObject()->setProperty ("from", from);
+        reply.getDynamicObject()->setProperty ("end", end);
+        return reply;
+    }
+
+    void giveUpRecording()
+    {
+        if (midi != nullptr && midi->isRecording())
+        {
+            double end = 0;
+            midi->finishRecording (end);
+        }
+
+        if (audioIn != nullptr)
+            audioIn->giveUp();      // audioin.h: the microphone is closed, what it recorded thrown away
+
+        edit->setClickTrackRange ({});
+    }
+
+    //==============================================================================
+    // audioin.h: the microphone.
+
+    /* Listens to a sound input for a few seconds, to say how loud it is
+       (AudioIn::check). Whatever plays is stopped first: it would be heard
+       by the microphone too. */
+    juce::var inputCheck (const juce::var& msg)
+    {
+        edit->getTransport().stop (false, false);
+        giveUpRecording();
+        return audioIn->check (msg);
+    }
+
+    /* Records from a sound input while the song plays along: {"input": ID,
+       "path": the sound file to make, "from": beat, "count_in": beats (4 if
+       left out), "monitor": hear the input meanwhile}. The input is opened
+       first (if it can't be, nothing starts); then playing starts as for
+       "record": "count_in" beats before "from", with a click on each of
+       them whether the click is on or not. */
+    juce::var recordAudio (const juce::var& msg)
+    {
+        auto& transport = edit->getTransport();
+        transport.stop (false, false);
+        giveUpRecording();
+        auditioning = {};
+
+        for (auto& [id, slot] : slots)
+            if (slot.audition)
+                clearSlot (slot);
+
+        applyMutes();
+        const double from = juce::jmax (0.0, static_cast<double> (msg.getProperty ("from", 0.0)));
+        const double countIn = juce::jlimit (0.0, 4.0, static_cast<double> (msg.getProperty ("count_in", 4.0)));
+        const auto problem = audioIn->startRecording (msg, beatToTime (from).inSeconds());
+
+        if (problem.isNotEmpty())
+            return fail (problem);
+
+        audioFrom = from;
+        transport.looping = false;
+        edit->clickTrackEnabled = clickWanted;
+        transport.ensureContextAllocated();
+        transport.setPosition (beatToTime (from - countIn - (countIn > 0 ? 0.5 : 0.0)));
+        takePeakDb();
+        transport.play (false);
+
+        if (countIn > 0)
+            edit->setClickTrackRange ({ beatToTime (from - countIn - 0.25), beatToTime (from - 0.25) });
+
+        return state();
+    }
+
+    /* Ends it, closes the input and stops the song. The answer is the
+       state with what AudioIn::finishRecording says, and "from". */
+    juce::var recordAudioStop()
+    {
+        if (! audioIn->isRecording())
+            return fail ("Nothing is being recorded.");
+
+        auto result = audioIn->finishRecording (midi->outputDelaySeconds(), graphDelaySeconds(),
+                                                [this] (double seconds) { return timeToBeat (te::TimePosition::fromSeconds (seconds)); });
+        edit->getTransport().stop (false, false);
+        edit->setClickTrackRange ({});
+
+        if (! static_cast<bool> (result["ok"]))
+            return result;
+
+        auto reply = state();
+
+        if (auto* o = result.getDynamicObject())
+            for (auto& p : o->getProperties())
+                reply.getDynamicObject()->setProperty (p.name, p.value);
+
+        reply.getDynamicObject()->setProperty ("from", audioFrom);
+        return reply;
+    }
+
+    double audioFrom = 0;       // the beat the recording from the microphone begins at
+
+    /* audioin.h: the part of the output's delay that plugins add. */
+    double graphDelaySeconds()
+    {
+        if (auto* context = edit->getTransport().getCurrentPlaybackContext())
+            if (engine.getDeviceManager().getSampleRate() > 0)
+                return context->getLatencySamples() / engine.getDeviceManager().getSampleRate();
+
+        return 0;
+    }
+
+    /* {"on": true}: a click on each beat while the song plays, a higher
+       one on the first beat of each bar. Not while a loop is heard on its
+       own, and never in an exported file. */
+    juce::var click (const juce::var& msg)
+    {
+        clickWanted = static_cast<bool> (msg.getProperty ("on", ! clickWanted));
+
+        if (auditioning.isEmpty())
+            edit->clickTrackEnabled = clickWanted;
+
+        return Reply().set ("ok", true).set ("click", clickWanted).toVar();
     }
 
     juce::var state()
@@ -1306,7 +1728,14 @@ private:
                             .set ("bpm", edit->tempoSequence.getTempo (0)->getBpm())
                             .set ("beat", beats)
                             .set ("bar", int (beats / 4.0) + 1)
-                            .set ("seconds", pos.inSeconds());
+                            .set ("seconds", pos.inSeconds())
+                            .set ("click", clickWanted)
+                            .set ("recording", midi != nullptr && midi->isRecording())
+                            .set ("peak_db", takePeakDb());
+
+        if (audioIn != nullptr)
+            audioIn->addState (reply, midi != nullptr ? midi->outputDelaySeconds() : 0.0,
+                               graphDelaySeconds());      // audioin.h: "recording_audio", "input_open", "take_so_far"
 
         if (auto* device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice())
         {
@@ -1318,6 +1747,8 @@ private:
         if (nullAudio != nullptr)
         {
             reply.set ("null_peak", nullAudio->peak.exchange (0.0f));
+            reply.set ("null_left", nullAudio->peakLeft.exchange (0.0f));
+            reply.set ("null_right", nullAudio->peakRight.exchange (0.0f));
             reply.set ("null_seconds", double (nullAudio->samples.load()) / nullAudio->sampleRate);
         }
 
@@ -1325,8 +1756,111 @@ private:
     }
 
     //==============================================================================
+    /* How loud a sound is: {"sound", "notes", "length" (beats)} is played
+       on its own into a file, at the song's tempo, with no effects and
+       before the whole song's volume, and measured: "rms_db" (while the
+       notes last) and "peak_db" (with what rings on). The window uses it
+       to make a sound someone chose about as loud as the others. Stops
+       whatever is playing. */
+    juce::var measure (const juce::var& msg)
+    {
+        auto& transport = edit->getTransport();
+        transport.stop (false, false);
+
+        const auto id = "audition:" + Plugins::identityOf (msg["sound"]);
+        auto& slot = slotFor (id, true);
+        auto error = makeInstrument (slot, msg["sound"]);
+
+        if (error.isNotEmpty())
+            return fail (error);
+
+        for (auto& [otherId, other] : slots)
+            if (other.audition && otherId != id)
+                clearSlot (other);
+
+        const double length = juce::jlimit (1.0, 64.0, static_cast<double> (msg.getProperty ("length", 8.0)));
+        juce::DynamicObject::Ptr clip (new juce::DynamicObject());
+        clip->setProperty ("start", 0.0);
+        clip->setProperty ("length", length);
+        clip->setProperty ("notes", msg["notes"]);
+        juce::Array<juce::var> clips;
+        clips.add (juce::var (clip.get()));
+        juce::StringArray problems;
+        std::set<juce::String> inUse;
+        setClips (slot, clips, problems, inUse);
+        setGain (slot, 0.0);
+
+        const auto file = folderForStretches().getChildFile ("measure-" + juce::String (++renders) + ".wav");
+        file.deleteFile();
+
+        juce::BigInteger tracks;
+        tracks.setBit (te::getAllTracks (*edit).indexOf (slot.track.get()));
+        auditioning = id;
+        applyMutes();
+
+        te::Renderer::Parameters p (*edit);
+        p.destFile = file;
+        p.audioFormat = engine.getAudioFileFormatManager().getWavFormat();
+        p.bitDepth = 32;
+        p.sampleRateForAudio = 44100.0;
+        p.blockSizeForAudio = 512;
+        p.time = { beatToTime (0), beatToTime (length) };
+        p.endAllowance = te::TimeDuration::fromSeconds (1.5);
+        p.usePlugins = true;
+        p.useMasterPlugins = false;
+        p.canRenderInMono = false;
+        p.mustRenderInMono = false;
+        p.tracksToDo = tracks;
+
+        auto result = te::Renderer::renderToFile ("Sona Studio", p);
+        clearSlot (slot);
+        auditioning = {};
+        applyMutes();
+
+        double sum = 0;
+        float peak = 0;
+        juce::int64 counted = 0;
+
+        if (auto reader = std::unique_ptr<juce::AudioFormatReader> (
+                engine.getAudioFileFormatManager().readFormatManager.createReaderFor (result)))
+        {
+            const auto frames = (int) std::min<juce::int64> (reader->lengthInSamples, 44100 * 120);
+            const auto body = (int) std::min<juce::int64> (frames, (juce::int64) ((beatToTime (length) - beatToTime (0)).inSeconds()
+                                                                                  * reader->sampleRate));
+            juce::AudioBuffer<float> buffer (2, juce::jmax (1, frames));
+            buffer.clear();
+            reader->read (&buffer, 0, frames, 0, true, true);
+            peak = buffer.getMagnitude (0, frames);
+
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                auto* d = buffer.getReadPointer (ch);
+
+                for (int i = 0; i < body; ++i)
+                    sum += double (d[i]) * double (d[i]);
+            }
+
+            counted = (juce::int64) body * 2;
+        }
+
+        result.deleteFile();
+        file.deleteFile();
+
+        if (counted <= 0)
+            return fail ("The sound could not be measured.");
+
+        const double rms = std::sqrt (sum / double (counted));
+        return Reply().set ("ok", true)
+                      .set ("rms_db", juce::Decibels::gainToDecibels (rms, -100.0))
+                      .set ("peak_db", juce::Decibels::gainToDecibels ((double) peak, -100.0))
+                      .toVar();
+    }
+
+    //==============================================================================
     /* Renders the song's audible tracks from "start" to "end" (beats) to a
-       WAV file at "path", 44.1 kHz, 16 bits. "tail" seconds more are kept
+       WAV file at "path", 44.1 kHz, 16 bits. The answer has "peak" (the
+       loudest sample, 1 is full level) and "too_loud" (the file reached
+       full level, so it is cut off there). "tail" seconds more are kept
        for notes that ring on (2 if left out); with "wrap": true that tail
        is folded onto the start instead, so a loop repeats without a click. */
     juce::var render (const juce::var& msg)
@@ -1344,6 +1878,7 @@ private:
 
         auto& transport = edit->getTransport();
         transport.stop (false, false);
+        giveUpRecording();
         auditioning = {};
         applyMutes();
 
@@ -1359,8 +1894,17 @@ private:
 
         dest.getParentDirectory().createDirectory();
 
+        // Tracktion does not write over a sound file that is already there:
+        // the old one stays, and nothing says so. So the song is rendered
+        // to a new file beside it, which then takes its place (and if it
+        // can't be made, the old one is still there).
+        const auto fresh = dest.getSiblingFile ("." + dest.getFileNameWithoutExtension() + "."
+                                                + juce::String ((int) getpid()) + "-" + juce::String (++renders)
+                                                + ".part.wav");
+        fresh.deleteFile();
+
         te::Renderer::Parameters p (*edit);
-        p.destFile = dest;
+        p.destFile = fresh;
         p.audioFormat = engine.getAudioFileFormatManager().getWavFormat();
         p.bitDepth = 16;
         p.sampleRateForAudio = 44100.0;
@@ -1379,10 +1923,35 @@ private:
         const auto took = (juce::Time::getMillisecondCounterHiRes() - began) / 1000.0;
 
         if (! result.existsAsFile())
+        {
+            fresh.deleteFile();
             return fail ("The sound file could not be made.");
+        }
+
+        // How loud the file got. A 16-bit file holds nothing above full
+        // level: a song that is too loud is cut off there, and distorts.
+        float filePeak = 0.0f;
+
+        if (auto reader = std::unique_ptr<juce::AudioFormatReader> (
+                engine.getAudioFileFormatManager().readFormatManager.createReaderFor (result)))
+        {
+            float lowL = 0, highL = 0, lowR = 0, highR = 0;
+            reader->readMaxLevels (0, reader->lengthInSamples, lowL, highL, lowR, highR);
+            filePeak = std::max (std::max (std::abs (lowL), std::abs (highL)),
+                                 std::max (std::abs (lowR), std::abs (highR)));
+        }
+
+        if (! result.moveFileTo (dest))
+        {
+            result.deleteFile();
+            return fail ("The sound file was made, but could not be put in its place: "
+                         + dest.getFileName() + " can't be written.");
+        }
 
         return Reply().set ("ok", true)
-                      .set ("path", result.getFullPathName())
+                      .set ("path", dest.getFullPathName())
+                      .set ("peak", filePeak)
+                      .set ("too_loud", filePeak >= 0.9995f)
                       .set ("expected_seconds", (beatToTime (end) - beatToTime (start)).inSeconds())
                       .set ("render_seconds", took)
                       .toVar();
@@ -1391,8 +1960,25 @@ private:
 } // namespace
 
 //==============================================================================
+// audioin.h, OutputTap: these two take the place of ALSA's own for JUCE's
+// sound device (the program's own definition wins over the library's), call
+// ALSA's, and while a microphone is recorded ask ALSA when what was written
+// will be heard. They change nothing.
+extern "C" snd_pcm_sframes_t snd_pcm_writei (snd_pcm_t* pcm, const void* buffer, snd_pcm_uframes_t size)
+{
+    return OutputTap::writei (pcm, buffer, size);
+}
+
+extern "C" snd_pcm_sframes_t snd_pcm_writen (snd_pcm_t* pcm, void** buffers, snd_pcm_uframes_t size)
+{
+    return OutputTap::writen (pcm, buffers, size);
+}
+
+//==============================================================================
 int main (int argc, char* argv[])
 {
+    const int startedBy = (int) getppid();
+
     for (int i = 1; i < argc; ++i)
     {
         const juce::String arg (argv[i]);
@@ -1416,12 +2002,40 @@ int main (int argc, char* argv[])
     answerFd = dup (STDOUT_FILENO);
     dup2 (STDERR_FILENO, STDOUT_FILENO);
 
+    // audioin.h (AlsaInput::open) gives this variable another value for a
+    // moment while it opens a microphone. It is made here, before any
+    // thread runs, so that doing so later only swaps its value.
+    setenv ("PIPEWIRE_ALSA", "", 0);
+
     // With no display named, JUCE would try display :0 by itself. The
     // engine has no window, so it is given a display that is not there.
     if (juce::SystemStats::getEnvironmentVariable ("DISPLAY", {}).isEmpty())
         setenv ("DISPLAY", ":nowhere", 1);
 
     juce::ScopedJuceInitialiser_GUI juceInit;
+
+    // Started a second time by the scanner, to look at one plugin after
+    // another away from the engine (plugins.h): then that is all it does.
+    {
+        juce::StringArray args;
+
+        for (int i = 1; i < argc; ++i)
+            args.add (argv[i]);
+
+        if (te::PluginManager::startChildProcessPluginScan (args.joinIntoString (" ")))
+        {
+            // Should the engine go without ending this process, it ends
+            // itself (plugins.h).
+            endWithEngine (startedBy);
+            juce::MessageManager::getInstance()->runDispatchLoop();
+            return 0;
+        }
+    }
+
+    // From here on a crash is told to the window, with the name of the
+    // plugin that was running if one was (guard.h).
+    guard::install (answerFd);
+
     std::unique_ptr<Studio> studio;
     studio = std::make_unique<Studio>();
     sendLine (Reply().set ("event", "ready").toVar());
@@ -1433,8 +2047,9 @@ int main (int argc, char* argv[])
     while (! quit)
     {
         std::string line;
+        double arrived = 0;
 
-        while (! quit && input.pop (line))
+        while (! quit && input.pop (line, arrived))
         {
             if (juce::String (line).trim().isEmpty())
                 continue;
@@ -1454,7 +2069,7 @@ int main (int argc, char* argv[])
             {
                 try
                 {
-                    reply = studio->handle (msg);
+                    reply = studio->handle (msg, arrived);
                 }
                 catch (const std::exception& e)
                 {
@@ -1471,16 +2086,19 @@ int main (int argc, char* argv[])
         if (input.finished && ! quit)
         {
             std::string rest;
+            double when = 0;
 
-            if (! input.pop (rest))
+            if (! input.pop (rest, when))
                 break;
 
             const std::lock_guard<std::mutex> lock (input.mutex);
-            input.lines.push_front (rest);
+            input.lines.emplace_front (rest, when);
             continue;
         }
 
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        // Not long: a note from the computer's keys waits here.
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (2);
+        studio->tick();
     }
 
     studio.reset();
