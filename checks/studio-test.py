@@ -192,6 +192,7 @@ def model_tests(loops, song_mod, scratch):
     volume_model_tests(loops, song_mod, scratch)
     sounds_model_tests(loops, song_mod, scratch)
     midi_model_tests(loops, song_mod, scratch)
+    guard_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -866,6 +867,7 @@ def engine_tests(studio, surge, demo, extra=""):
     midi_engine_tests(studio, env, loops, song_mod, drums, patches, scratch)
     errors.close()
     scan_tests(studio, surge, loops, song_mod, drums, scratch)
+    crash_tests(studio, surge, loops, song_mod, drums, patches, scratch)
     if failures:
         with open(os.path.join(scratch, "engine.log")) as f:
             print("engine's own messages:\n  " + "\n  ".join(f.read().splitlines()[-30:]))
@@ -2143,6 +2145,637 @@ def scan_tests(studio, surge, loops, song_mod, drums, scratch):
     code = engine.close(timeout=30)
     errors.close()
     check(code == 0, f"that engine quits cleanly (exit {code})")
+
+
+# ----- a plugin that crashes while the song plays -----
+
+def guard_model_tests(loops, song_mod, scratch):
+    """What is done and said when a plugin crashed (sonastudio/guard.py):
+    the song, the words, the file, and when the engine is started again.
+    No engine."""
+    from sonastudio import guard, sounds
+    Song = song_mod.Song
+
+    def new_song():
+        song = Song()
+        song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+        song.paste(loops.BY_ID["drums-basic"], 0, 1)
+        return song
+
+    plain = json.dumps(new_song().to_json())
+    song = new_song()
+    keys = song.tracks[0]
+    uid, _said = sounds.add_effect(song, 0, {"kind": "plugin", "plugin": "VST3:Fuzz:1", "name": "Fuzz"})
+    uid2, _said = sounds.add_effect(song, 0, {"kind": "builtin", "type": "reverb", "name": "Reverb"})
+    song_uid, _said = sounds.add_effect(song, None, {"kind": "plugin", "plugin": "VST3:Glue:2", "name": "Glue"})
+
+    # An effect on a track.
+    clock = [1000.0]
+    g = guard.Guard(clock=lambda: clock[0])
+    again = g.gone(song, {"event": "crashed", "plugin": "Fuzz", "where": keys["id"], "effect": uid, "doing": "playing",
+                          "signal": 11})
+    effect = keys["effects"][0]
+    said = g.said()
+    check(again and effect.get("crashed") is True and effect["on"] is False and g.said() == ""
+          and said == "The plugin Fuzz crashed. Sona Studio started its sound engine again and switched Fuzz off on "
+                      "Electric piano. Your song is safe.", f"an effect that crashed is switched off, and one sentence says so: {said!r}")
+    sent = song.engine_tracks("/drums", "")[0]["effects"]
+    check([e["uid"] for e in sent] == [uid2] and sounds.effect_words(effect) == "Fuzz, switched off after it crashed",
+          f"  it is not given to the engine again, and its line says why: {sounds.effect_words(effect)!r}")
+    words = sounds.toggle_effect(song, 0, uid)
+    check(words == "Fuzz switched on again." and "crashed" not in effect and effect["on"] is True
+          and [e["uid"] for e in song.engine_tracks("/drums", "")[0]["effects"]] == [uid, uid2],
+          f"  switching it on again is the person's choice: {words!r}")
+    undone = [song.undo(), song.undo()]
+    check(undone == ["Undid: switch on Fuzz on Electric piano.", "Undid: switch off Fuzz on Electric piano, which crashed."]
+          and "crashed" not in song.tracks[0]["effects"][0] and song.tracks[0]["effects"][0]["on"] is True,
+          f"  both are things to undo: {undone}")
+    song.redo()
+    check(song.tracks[0]["effects"][0].get("crashed") is True, "  and to redo")
+
+    # An effect on the whole song.
+    clock[0] += 100
+    again = g.gone(song, {"plugin": "Glue", "where": "the whole song", "effect": song_uid})
+    said = g.said()
+    check(again and song.effects[0].get("crashed") and song.engine_effects() == []
+          and said == "The plugin Glue crashed. Sona Studio started its sound engine again and switched Glue off on "
+                      "the whole song. Your song is safe.", f"an effect of the whole song: {said!r}")
+
+    # A track's instrument.
+    sounds.set_instrument(song, 0, {"kind": "plugin", "plugin": "VST3:Dexed:2", "name": "BRASS 1", "plugin_name": "Dexed",
+                                    "program": 1, "gain_db": -4.5, "state": "x1:1:abc"})
+    before = song.engine_tracks("/drums", "/surge/patches_factory")[0]
+    clock[0] += 100
+    again = g.gone(song, {"plugin": "Dexed", "where": song.tracks[0]["id"], "doing": "playing"})
+    said = g.said()
+    inst = song.tracks[0]["instrument"]
+    after = song.engine_tracks("/drums", "/surge/patches_factory")[0]
+    own = loops.engine_sound("electric-piano", "/drums", "/surge/patches_factory")
+    check(again and inst.get("crashed") is True and inst["state"] == "x1:1:abc" and inst["gain_db"] == -4.5
+          and before["sound"]["plugin"] == "VST3:Dexed:2" and after["sound"] == own
+          and after["gain_db"] == loops.SOUNDS["electric-piano"].get("gain_db", 0.0),
+          "an instrument that crashed is set aside, with its settings, and the track plays its own sound")
+    check(said == "The plugin Dexed crashed. Sona Studio started its sound engine again and switched Dexed off on the "
+                  "track BRASS 1, which plays Sona Studio's own electric piano for now. Your song is safe.",
+          f"  what is said: {said!r}")
+    row = song.row_words(song.tracks[0])
+    check(row == "BRASS 1, its sound Dexed crashed and is switched off", f"  the track's line in Song: {row!r}")
+    path = os.path.join(scratch, "Crashed" + song_mod.EXTENSION)
+    song.name = "Crashed"
+    song.save(path)
+    opened = Song.load(path)
+    check(opened.tracks[0]["instrument"].get("crashed") is True and opened.tracks[0]["effects"][0].get("crashed") is True
+          and opened.tracks[0]["effects"][0]["on"] is False and opened.effects[0].get("crashed") is True
+          and opened.engine_tracks("/drums", "/surge/patches_factory")[0]["sound"] == own
+          and opened.engine_effects() == [] and opened.to_json() == song.to_json(),
+          "  the song file keeps what is switched off, and a song opened from it does not load it")
+    words = guard.switch_on(song, 0)
+    check(words == "Dexed is switched on again on BRASS 1." and "crashed" not in song.tracks[0]["instrument"]
+          and song.engine_tracks("/drums", "/surge/patches_factory")[0] == before
+          and song.undo() == "Undid: switch on the sound Dexed on BRASS 1 again."
+          and song.undo() == "Undid: switch off the sound Dexed on BRASS 1, which crashed."
+          and song.tracks[0]["instrument"] == {"kind": "plugin", "plugin": "VST3:Dexed:2", "name": "BRASS 1",
+                                               "plugin_name": "Dexed", "program": 1, "gain_db": -4.5, "state": "x1:1:abc"},
+          f"  switched on again it is as it was, settings and all: {words!r}")
+
+    # Sona Studio's own sounds are Surge XT's: when that crashes, a plain
+    # synthesizer plays. The drum kit is no plugin.
+    song = new_song()
+    clock[0] += 100
+    g.gone(song, {"plugin": "Surge XT", "where": song.tracks[0]["id"]})
+    said = g.said()
+    check(song.tracks[0]["instrument"] == {"kind": "sona", "sound": "electric-piano", "name": "Electric piano", "crashed": True}
+          and song.engine_tracks("/drums", "/surge/patches_factory")[0]["sound"] == {"kind": "synth"}
+          and "which plays a plain synthesizer for now" in said
+          and song.row_words(song.tracks[0]) == "Electric piano, its sound Surge XT crashed and is switched off",
+          f"Surge XT itself crashing on a track's own sound: {said!r}")
+    words = guard.switch_on(song, 0)
+    check(song.tracks[0]["instrument"] is None and words == "Surge XT is switched on again on Electric piano.",
+          "  switched on again, the track has its own sound as before")
+    before = json.dumps(song.to_json())
+    g.gone(song, {"plugin": "Whatever", "where": song.tracks[1]["id"]})
+    said = g.said()
+    check(song.tracks[1]["instrument"] is None and json.dumps(song.to_json()) == before
+          and said == "The plugin Whatever crashed. Sona Studio started its sound engine again. Your song is safe.",
+          f"a plugin named on a track that has none changes nothing: {said!r}")
+    clock[0] += 100
+    g.gone(song, {"plugin": "Dexed", "where": "a sound being heard", "doing": "loading"})
+    said = g.said()
+    check(json.dumps(song.to_json()) == before
+          and said == "The plugin Dexed crashed while it was being heard. Sona Studio started its sound engine again. "
+                      "Your song is safe.", f"a plugin that crashed while it was heard in the Sounds window: {said!r}")
+    clock[0] += 100
+    g.gone(song, {"plugin": "Gone", "where": "t99", "effect": "e99"})
+    check(json.dumps(song.to_json()) == before and "The plugin Gone crashed." in g.said(),
+          "a track or an effect that is no longer in the song changes nothing")
+    check("crashed" not in plain and json.dumps(new_song().to_json()) == plain,
+          "a song in which nothing crashed is written as it always was")
+
+    # When the engine is started again, and when not.
+    clock[0] += 100
+    g = guard.Guard(clock=lambda: clock[0])
+    song = new_song()
+    first = g.gone(song, None)
+    said = g.said()
+    check(first and said == "The sound engine stopped. Sona Studio started it again. Your song is safe.",
+          f"the engine stopped and no plugin is named: started again. {said!r}")
+    clock[0] += 5
+    second = g.gone(song, {"event": "crashed", "plugin": "", "where": ""}, lost_recording=True)
+    said = g.said()
+    check(not second and g.gave_up
+          and said == "The sound engine stopped again, so Sona Studio is not starting it once more by itself. Your song "
+                      "is safe: save it with Control+S, then close Sona Studio and open it again. What you were "
+                      "recording is lost.", f"  again within a short time, and still no name: not started again. {said!r}")
+    clock[0] += 100
+    g = guard.Guard(clock=lambda: clock[0])
+    clock[0] += 5
+    one = g.gone(song, None)
+    clock[0] += guard.SOON + 1
+    two = g.gone(song, None)
+    check(one and two and g.row == 1, "  after a while it is no longer \"again\"")
+    song = new_song()
+    uids = [sounds.add_effect(song, 0, {"kind": "plugin", "plugin": f"VST3:Bad {n}:1", "name": f"Bad {n}"})[0] for n in (1, 2, 3)]
+    g = guard.Guard(clock=lambda: clock[0])
+    got = []
+    for n, e_uid in enumerate(uids):
+        clock[0] += 3
+        got.append(g.gone(song, {"plugin": f"Bad {n + 1}", "where": song.tracks[0]["id"], "effect": e_uid, "doing": "loading"}))
+        if n < 2:
+            g.said()
+    said = g.said()
+    check(got == [True, True, False] and all(e.get("crashed") for e in song.tracks[0]["effects"])
+          and said == "The plugin Bad 3 crashed, and Bad 3 is switched off on Electric piano. The sound engine stopped "
+                      "three times in a row, so Sona Studio is not starting it once more by itself. Your song is safe: "
+                      "save it with Control+S, then close Sona Studio and open it again.",
+          f"three times in a row, each with a name: the third is switched off too, and it is not started again. {said!r}")
+    g = guard.Guard(clock=lambda: clock[0])
+    g.gone(song, None)
+    g.could_not_start()
+    said = g.said()
+    check(said.startswith("The sound engine stopped. Sona Studio could not start its sound engine again. Your song is safe"),
+          f"the engine can't be started again: {said!r}")
+    check(guard.heard_key({"kind": "plugin", "plugin": "VST3:Dexed:2"}) == "VST3:Dexed:2"
+          and guard.heard_key({"kind": "surge", "patch": "x"}) == "Surge XT" and guard.heard_key(None) is None
+          and guard.heard_key({"kind": "sona", "sound": "warm-pad"}) is None,
+          "the Sounds window knows a plugin that crashed while it was heard by its key")
+
+
+CRASH_PLUGIN = r"""
+/* Made-up LV2 plugins that crash, for Sona Studio's tests. No LV2 headers
+   are needed: the few structures are written out here. */
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { const char* URI; void* data; } Feature;
+typedef struct Descriptor {
+    const char* URI;
+    void* (*instantiate)(const struct Descriptor*, double, const char*, const Feature* const*);
+    void (*connect_port)(void*, uint32_t, void*);
+    void (*activate)(void*);
+    void (*run)(void*, uint32_t);
+    void (*deactivate)(void*);
+    void (*cleanup)(void*);
+    const void* (*extension_data)(const char*);
+} Descriptor;
+typedef struct { uint32_t size, type; } Atom;
+typedef struct {
+    int (*save)(void*, void*, void*, uint32_t, const Feature* const*);
+    int (*restore)(void*, void*, void*, uint32_t, const Feature* const*);
+} StateInterface;
+
+#define FUSE 30     /* blocks of playing before it crashes */
+
+typedef struct { int kind; void* port[3]; double rate, phase; int lit, blocks; } Plugin;
+enum { SYNTH, EFFECT, ON_LOAD, ON_STATE };
+
+static void crash_now(int how)
+{
+    if (how)
+        abort();
+    *(volatile int*) 0 = 1;
+}
+
+static void* make(const Descriptor* d, double rate, const char* path, const Feature* const* features)
+{
+    Plugin* p = calloc(1, sizeof(Plugin));
+    p->rate = rate;
+    p->kind = strstr(d->URI, "synth") ? SYNTH : strstr(d->URI, "effect") ? EFFECT : strstr(d->URI, "on-load") ? ON_LOAD : ON_STATE;
+    if (p->kind == ON_LOAD)
+        crash_now(1);
+    return p;
+}
+
+static void connect_port(void* h, uint32_t port, void* data)
+{
+    if (port < 3)
+        ((Plugin*) h)->port[port] = data;
+}
+
+static void run(void* h, uint32_t n)
+{
+    Plugin* p = h;
+    float* out = p->port[1];
+    if (p->kind == SYNTH) {
+        /* Port 0: an atom sequence. Anything in it is taken for a note. */
+        const Atom* seq = p->port[0];
+        if (seq && seq->size > 8)
+            p->lit = 1;
+        for (uint32_t i = 0; out && i < n; ++i) {
+            out[i] = p->lit ? (float) (0.2 * sin(p->phase)) : 0.0f;
+            p->phase += 2 * M_PI * 220.0 / p->rate;
+        }
+    } else {
+        const float* in = p->port[0];
+        for (uint32_t i = 0; in && out && i < n; ++i) {
+            if (fabsf(in[i]) > 0.001f)
+                p->lit = 1;
+            out[i] = in[i];
+        }
+    }
+    if (p->lit && (p->kind == SYNTH || p->kind == EFFECT) && ++p->blocks >= FUSE)
+        crash_now(p->kind == EFFECT);
+}
+
+static void cleanup(void* h) { free(h); }
+
+/* The host (JUCE) gives a plugin its state once by itself, when it gets
+   it ready to play. The second time is a state from a song. */
+static int restores;
+static int save(void* h, void* store, void* handle, uint32_t flags, const Feature* const* f) { return 0; }
+static int restore(void* h, void* retrieve, void* handle, uint32_t flags, const Feature* const* f)
+{
+    if (++restores >= 2)
+        crash_now(0);
+    return 0;
+}
+static const StateInterface state = { save, restore };
+static const void* extension(const char* uri)
+{
+    return strcmp(uri, "http://lv2plug.in/ns/ext/state#interface") == 0 ? &state : 0;
+}
+
+static const Descriptor plugins[] = {
+    { "urn:sona-studio:test:crash-synth", make, connect_port, 0, run, 0, cleanup, 0 },
+    { "urn:sona-studio:test:crash-effect", make, connect_port, 0, run, 0, cleanup, 0 },
+    { "urn:sona-studio:test:crash-on-load", make, connect_port, 0, run, 0, cleanup, 0 },
+    { "urn:sona-studio:test:crash-on-state", make, connect_port, 0, run, 0, cleanup, extension },
+};
+
+__attribute__((visibility("default"))) const Descriptor* lv2_descriptor(uint32_t index)
+{
+    return index < 4 ? &plugins[index] : 0;
+}
+"""
+
+CRASH_MANIFEST = """@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<urn:sona-studio:test:crash-synth> a lv2:Plugin ; lv2:binary <crash.so> ; rdfs:seeAlso <crash.ttl> .
+<urn:sona-studio:test:crash-effect> a lv2:Plugin ; lv2:binary <crash.so> ; rdfs:seeAlso <crash.ttl> .
+<urn:sona-studio:test:crash-on-load> a lv2:Plugin ; lv2:binary <crash.so> ; rdfs:seeAlso <crash.ttl> .
+<urn:sona-studio:test:crash-on-state> a lv2:Plugin ; lv2:binary <crash.so> ; rdfs:seeAlso <crash.ttl> .
+"""
+
+CRASH_TTL = """@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix atom: <http://lv2plug.in/ns/ext/atom#> .
+@prefix midi: <http://lv2plug.in/ns/ext/midi#> .
+@prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+
+<urn:sona-studio:test:crash-synth> a lv2:Plugin , lv2:InstrumentPlugin ;
+    doap:name "Crash Synth" ;
+    lv2:port [ a lv2:InputPort , atom:AtomPort ; atom:bufferType atom:Sequence ; atom:supports midi:MidiEvent ;
+               lv2:index 0 ; lv2:symbol "in" ; lv2:name "Notes" ] ,
+             [ a lv2:OutputPort , lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out" ] .
+
+<urn:sona-studio:test:crash-on-load> a lv2:Plugin , lv2:InstrumentPlugin ;
+    doap:name "Crash On Load" ;
+    lv2:port [ a lv2:InputPort , atom:AtomPort ; atom:bufferType atom:Sequence ; atom:supports midi:MidiEvent ;
+               lv2:index 0 ; lv2:symbol "in" ; lv2:name "Notes" ] ,
+             [ a lv2:OutputPort , lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out" ] .
+
+<urn:sona-studio:test:crash-effect> a lv2:Plugin , lv2:DelayPlugin ;
+    doap:name "Crash Effect" ;
+    lv2:port [ a lv2:InputPort , lv2:AudioPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In" ] ,
+             [ a lv2:OutputPort , lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out" ] .
+
+<urn:sona-studio:test:crash-on-state> a lv2:Plugin , lv2:DelayPlugin ;
+    doap:name "Crash On State" ;
+    lv2:extensionData state:interface ;
+    lv2:port [ a lv2:InputPort , lv2:AudioPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In" ] ,
+             [ a lv2:OutputPort , lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out" ] ,
+             [ a lv2:InputPort , lv2:ControlPort ; lv2:index 2 ; lv2:symbol "amount" ; lv2:name "Amount" ;
+               lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ] .
+"""
+
+CRASH_URI = "LV2:urn:sona-studio:test:crash-"
+
+
+def build_crash_plugins(folder, cc):
+    """Four made-up LV2 plugins in FOLDER/lib/lv2: an instrument that
+    crashes (a bad pointer) 30 blocks after its first note, an effect that
+    crashes (abort) after 30 blocks of sound, an instrument that crashes
+    when it is made, and an effect that crashes when it is given a state
+    (the second time: the first is the host's own, when it gets the plugin
+    ready to play)."""
+    import subprocess
+    bundle = os.path.join(folder, "lib", "lv2", "sona-test-crash.lv2")
+    os.makedirs(bundle, exist_ok=True)
+    source = os.path.join(folder, "crash.c")
+    for path, text in ((source, CRASH_PLUGIN), (os.path.join(bundle, "manifest.ttl"), CRASH_MANIFEST),
+                       (os.path.join(bundle, "crash.ttl"), CRASH_TTL)):
+        with open(path, "w") as f:
+            f.write(text)
+    subprocess.run([cc, "-shared", "-fPIC", "-o", os.path.join(bundle, "crash.so"), source, "-lm"], check=True)
+    return folder
+
+
+class Keeper:
+    """What Sona Studio's window does when the engine stops by itself
+    (sonastudio/ui_guard.py), with no window: the plugin is switched off in
+    the song, the engine is started again and given the song, and the one
+    sentence is kept in "said"."""
+
+    def __init__(self, studio, env, log, song, drums, patches):
+        from sonastudio import guard
+        self.program = os.path.join(studio, "bin", "sona-studio-engine")
+        self.env, self.log, self.song, self.drums, self.patches = env, log, song, drums, patches
+        self.guard = guard.Guard()
+        self.crash, self.crashes, self.said, self.starts, self.closing = None, [], [], 0, False
+        self.settled = threading.Event()
+        self.start()
+
+    def start(self):
+        from sonastudio.engine import Engine
+        self.starts += 1
+        self.engine = Engine(self.program, env=self.env, stderr=self.log, on_event=self.on_event, gone_error="")
+        return self.engine.ready.wait(60) and not self.engine.gone
+
+    def send(self):
+        return self.engine.call("song", timeout=120, bpm=self.song.tempo, master_db=self.song.master_db(),
+                                effects=self.song.engine_effects(),
+                                tracks=self.song.engine_tracks(self.drums, self.patches))
+
+    def on_event(self, msg):
+        if msg.get("event") == "crashed":
+            self.crash = msg
+            self.crashes.append(msg)
+        elif msg.get("event") == "gone" and not self.closing:
+            crash, self.crash = self.crash, None
+            again = self.guard.gone(self.song, crash)
+            if again and self.start():
+                self.send()
+            self.said.append(self.guard.said())
+            self.settled.set()
+
+    def wait(self, seconds=20):
+        """Until the engine has stopped and what follows is over."""
+        ok = self.settled.wait(seconds)
+        self.settled.clear()
+        return ok
+
+    def close(self):
+        self.closing = True
+        return self.engine.close(timeout=30)
+
+
+def crash_tests(studio, surge, loops, song_mod, drums, patches, scratch):
+    """Plugins that crash while a song plays, while it is exported, when
+    they are loaded and when they are given their state: the engine names
+    each, it is started again, the song plays on without the plugin, the
+    export works, and the song file keeps the plugin switched off."""
+    from sonastudio import guard, sounds
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        print("     (no C compiler: plugins that crash while a song plays are not tried)")
+        return
+    import signal
+    Song = song_mod.Song
+    folder = build_crash_plugins(os.path.join(scratch, "crash-plugins"), cc)
+    home = os.path.join(scratch, "crash-home")
+    os.makedirs(home)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "TMPDIR": scratch, "XDG_RUNTIME_DIR": home,
+           "XDG_CONFIG_HOME": os.path.join(home, "config"), "XDG_DATA_HOME": os.path.join(home, "data"),
+           "XDG_CACHE_HOME": os.path.join(home, "cache"),
+           "SONA_STUDIO_PLUGIN_PATH": surge + ":" + folder, "SONA_STUDIO_AUDIO": "null"}
+    log = open(os.path.join(scratch, "crash-engine.log"), "w")
+
+    def new_song():
+        song = Song()
+        song.tempo = 120
+        song.paste(loops.BY_ID["keys-pop-chords"], 0, 0, times=2)
+        song.paste(loops.BY_ID["drums-basic"], 0, 1, times=4)
+        return song
+
+    def heard(engine, seconds=1.2):
+        engine.call("state")
+        time.sleep(seconds)
+        return engine.call("state")
+
+    def export(keeper, name, only=None):
+        """The song (or one track of it) as a sound file; (answer, sound)."""
+        song = keeper.song
+        if only is not None:
+            for i, t in enumerate(song.tracks):
+                t["solo"] = i == only
+            keeper.send()
+        path = os.path.join(scratch, name + ".wav")
+        r = keeper.engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=0.5)
+        if only is not None:
+            for t in song.tracks:
+                t["solo"] = False
+            keeper.send()
+        return r, (read_wav(path) if r.get("ok") and os.path.exists(path) else None)
+
+    # An instrument that crashes a third of a second after its first note.
+    song = new_song()
+    k = Keeper(studio, env, log, song, drums, patches)
+    found = k.engine.call("scan", timeout=300)
+    names = sorted(p["name"] for p in found.get("instruments", []) + found.get("effects", []) if p["name"].startswith("Crash"))
+    check(names == ["Crash Effect", "Crash On Load", "Crash On State", "Crash Synth"],
+          f"four made-up plugins that crash are found: {names}")
+    r, own = export(k, "crash-own", only=0)
+    sounds.set_instrument(song, 0, {"kind": "plugin", "plugin": CRASH_URI + "synth", "name": "Crash Synth",
+                                    "plugin_name": "Crash Synth"})
+    keys = song.tracks[0]
+    r = k.send()
+    quiet = heard(k.engine, 0.8)
+    check(r.get("ok") and not r.get("problems") and not k.engine.gone and k.starts == 1,
+          f"a song with an instrument that will crash goes to the engine, and nothing happens while it is not played "
+          f"(peak {quiet.get('null_peak', 0):.3f})")
+    first_pid = k.engine.proc.pid
+    began = time.monotonic()
+    k.engine.send("play", loop=[0, 16], **{"from": 0})
+    settled = k.wait()
+    took = time.monotonic() - began
+    crash = k.crashes[-1] if k.crashes else {}
+    check(settled and crash.get("plugin") == "Crash Synth" and crash.get("where") == keys["id"] and "effect" not in crash
+          and crash.get("doing") == "playing" and crash.get("signal") == signal.SIGSEGV,
+          f"played, it crashes, and the engine names it before it goes: {crash}")
+    said = k.said[-1] if k.said else ""
+    check(k.starts == 2 and not k.engine.gone and k.engine.proc.pid != first_pid and keys["instrument"].get("crashed") is True
+          and said == "The plugin Crash Synth crashed. Sona Studio started its sound engine again and switched Crash Synth "
+                      "off on the track Crash Synth, which plays Sona Studio's own electric piano for now. Your song is safe.",
+          f"the engine is started again {took:.1f} s after Play, and the plugin is switched off: {said!r}")
+    check(song.row_words(keys) == "Crash Synth, its sound Crash Synth crashed and is switched off",
+          f"  the track's line says so: {song.row_words(keys)!r}")
+    p = k.engine.call("play", loop=[0, 16], **{"from": 0})
+    s1 = heard(k.engine, 1.5)
+    s2 = heard(k.engine, 1.0)
+    check(p.get("ok") and s1.get("playing") and s2.get("playing") and s1.get("null_peak", 0) > 0.02
+          and s2.get("null_peak", 0) > 0.02 and k.starts == 2,
+          f"the song plays on without it (peak {s1.get('null_peak', 0):.3f}, then {s2.get('null_peak', 0):.3f})")
+    k.engine.call("stop")
+    r, now = export(k, "crash-after", only=0)
+    same = now and own and abs(decibels(now["rms"] / max(own["rms"], 1e-9))) < 1.0
+    check(r.get("ok") and same, f"  its track plays Sona Studio's own sound meanwhile: {decibels(now['rms']) if now else 0:.1f} dB, "
+                                f"{decibels(own['rms']) if own else 0:.1f} dB before it was given the plugin")
+    r, whole = export(k, "crash-whole")
+    check(r.get("ok") and whole and whole["rms"] > 0.01 and abs(whole["seconds"] - (song.end() * 60 / song.tempo + 0.5)) < 0.05,
+          f"  and the song can be exported: {whole['seconds'] if whole else 0:.2f} s, RMS {whole['rms'] if whole else 0:.3f}")
+    path = os.path.join(scratch, "Crash synth" + song_mod.EXTENSION)
+    song.name = "Crash synth"
+    song.save(path)
+    again = Song.load(path)
+    check(again.tracks[0]["instrument"].get("crashed") is True and again.tracks[0]["instrument"]["plugin"] == CRASH_URI + "synth"
+          and again.engine_tracks(drums, patches)[0]["sound"].get("plugin") == "Surge XT",
+          "  the song file keeps the plugin, switched off")
+
+    # Switched on again by the person, it is loaded again (and crashes
+    # again when played: this time while the song is exported).
+    said = guard.switch_on(song, 0)
+    r = k.send()
+    began = time.monotonic()
+    r2 = k.engine.call("render", timeout=60, path=os.path.join(scratch, "never.wav"), start=0, end=song.end(), tail=0)
+    settled = k.wait()
+    crash = k.crashes[-1]
+    check(r.get("ok") and not r2.get("ok") and settled and len(k.crashes) == 2 and crash.get("plugin") == "Crash Synth"
+          and crash.get("doing") == "playing" and k.starts == 3 and keys["instrument"].get("crashed") is True
+          and not os.path.exists(os.path.join(scratch, "never.wav")),
+          f"{said} It crashes again while the song is exported, and is named and switched off again: {crash}")
+    r, whole = export(k, "crash-whole-2")
+    check(r.get("ok") and whole and whole["rms"] > 0.01, "  the export then works")
+
+    # An effect that crashes (abort) after a third of a second of sound:
+    # on a track, then on the whole song.
+    k.guard = guard.Guard()         # (a new count: these are not "in a row")
+    song.tracks[0]["instrument"] = None
+    uid, _said = sounds.add_effect(song, 1, {"kind": "plugin", "plugin": CRASH_URI + "effect", "name": "Crash Effect"})
+    r = k.send()
+    time.sleep(0.5)
+    check(r.get("ok") and not r.get("problems") and not k.engine.gone, "an effect that will crash is loaded, on the drum track")
+    k.engine.send("play", loop=[0, 16], **{"from": 0})
+    settled = k.wait()
+    crash = k.crashes[-1]
+    effect = song.tracks[1]["effects"][0]
+    check(settled and crash.get("plugin") == "Crash Effect" and crash.get("where") == song.tracks[1]["id"]
+          and crash.get("effect") == uid and crash.get("signal") == signal.SIGABRT and effect.get("crashed") is True
+          and effect["on"] is False
+          and k.said[-1] == "The plugin Crash Effect crashed. Sona Studio started its sound engine again and switched "
+                            "Crash Effect off on Drum kit. Your song is safe.",
+          f"it crashes while the song plays: {crash}; {k.said[-1]!r}")
+    p = k.engine.call("play", loop=[0, 16], **{"from": 0})
+    s1 = heard(k.engine, 1.5)
+    check(s1.get("playing") and s1.get("null_peak", 0) > 0.02 and not k.engine.gone,
+          f"  and the song plays on without it (peak {s1.get('null_peak', 0):.3f})")
+    k.engine.call("stop")
+    path = os.path.join(scratch, "Crash effect" + song_mod.EXTENSION)
+    song.name = "Crash effect"
+    song.save(path)
+    with open(path) as f:
+        kept = json.load(f)["tracks"][1]["effects"][0]
+    check(kept.get("crashed") is True and kept.get("on") is False and kept.get("plugin") == CRASH_URI + "effect",
+          f"  the song file keeps it switched off: {kept}")
+    sounds.remove_effect(song, 1, uid)
+    time.sleep(0.1)
+    k.guard = guard.Guard()
+    uid, _said = sounds.add_effect(song, None, {"kind": "plugin", "plugin": CRASH_URI + "effect", "name": "Crash Effect"})
+    k.send()
+    k.engine.send("play", loop=[0, 16], **{"from": 0})
+    settled = k.wait()
+    crash = k.crashes[-1]
+    check(settled and crash.get("where") == "the whole song" and crash.get("effect") == uid and song.effects[0].get("crashed")
+          and k.said[-1].endswith("switched Crash Effect off on the whole song. Your song is safe."),
+          f"the same effect on the whole song: {crash}")
+    sounds.remove_effect(song, None, uid)
+
+    # One that crashes as soon as it is loaded.
+    k.guard = guard.Guard()
+    sounds.set_instrument(song, 0, {"kind": "plugin", "plugin": CRASH_URI + "on-load", "name": "Crash On Load",
+                                    "plugin_name": "Crash On Load"})
+    starts = k.starts
+    k.engine.send("song", bpm=song.tempo, master_db=song.master_db(), effects=song.engine_effects(),
+                  tracks=song.engine_tracks(drums, patches))
+    settled = k.wait()
+    crash = k.crashes[-1]
+    check(settled and crash.get("plugin") == "Crash On Load" and crash.get("doing") == "loading"
+          and crash.get("where") == song.tracks[0]["id"] and k.starts == starts + 1 and not k.engine.gone
+          and song.tracks[0]["instrument"].get("crashed") is True,
+          f"a plugin that crashes when it is loaded is named, and not loaded again: {crash}")
+    r = k.send()
+    s1 = heard(k.engine, 0.5)
+    check(r.get("ok") and not r.get("problems") and not k.engine.gone and k.starts == starts + 1,
+          "  the song goes to the new engine without it")
+
+    # Hearing it in the Sounds window: nothing in the song changes.
+    k.guard = guard.Guard()
+    before = json.dumps(song.to_json())
+    notes, beats = sounds.phrase("electric-piano")
+    k.engine.send("audition", sound={"kind": "plugin", "plugin": CRASH_URI + "on-load", "name": "Crash On Load"},
+                  notes=notes, length=beats)
+    settled = k.wait()
+    crash = k.crashes[-1]
+    check(settled and crash.get("where") == "a sound being heard" and crash.get("plugin") == "Crash On Load"
+          and json.dumps(song.to_json()) == before and not k.engine.gone
+          and k.said[-1] == "The plugin Crash On Load crashed while it was being heard. Sona Studio started its sound "
+                            "engine again. Your song is safe.", f"a plugin that crashes while it is only heard: {k.said[-1]!r}")
+
+    # One that crashes when it is given its state (a song that is opened).
+    k.guard = guard.Guard()
+    song = k.song = new_song()
+    uid, _said = sounds.add_effect(song, 0, {"kind": "plugin", "plugin": CRASH_URI + "on-state", "name": "Crash On State"})
+    r = k.send()
+    time.sleep(0.6)             # (it is got ready to play meanwhile)
+    st = k.engine.call("plugin_state", track=song.tracks[0]["id"], effect=uid)
+    check(r.get("ok") and st.get("ok") and str(st.get("state", "")).startswith("x1:") and not k.engine.gone,
+          "an effect that will crash when it is given a state is loaded, and its state is asked for")
+    sounds.keep_state(song, ("effect", 0, uid), st.get("state") or "x1:-1:AAAA")
+    path = os.path.join(scratch, "Crash state" + song_mod.EXTENSION)
+    song.name = "Crash state"
+    song.save(path)
+    song = k.song = Song.load(path)
+    starts = k.starts
+    # (No effects first, so that the one in the song file is new to the engine.)
+    k.engine.send("song", bpm=song.tempo, master_db=song.master_db(), effects=song.engine_effects(),
+                  tracks=[dict(t, effects=[]) for t in song.engine_tracks(drums, patches)])
+    k.engine.send("song", bpm=song.tempo, master_db=song.master_db(), effects=song.engine_effects(),
+                  tracks=song.engine_tracks(drums, patches))
+    settled = k.wait()
+    crash = k.crashes[-1]
+    check(settled and crash.get("plugin") == "Crash On State" and crash.get("doing") == "state"
+          and crash.get("signal") == signal.SIGSEGV and song.tracks[0]["effects"][0].get("crashed") is True
+          and k.starts == starts + 1 and not k.engine.gone,
+          f"given its state from the song file, it crashes and is named: {crash}")
+
+    # The engine stops and no plugin was running: started again once, and
+    # not when it stops again right away.
+    k.guard = guard.Guard()
+    starts = k.starts
+    os.kill(k.engine.proc.pid, signal.SIGSEGV)
+    settled = k.wait()
+    crash = k.crashes[-1]
+    check(settled and crash.get("plugin") == "" and crash.get("signal") == signal.SIGSEGV and k.starts == starts + 1
+          and k.said[-1] == "The sound engine stopped. Sona Studio started it again. Your song is safe.",
+          f"the engine crashes with no plugin running: {crash}; {k.said[-1]!r}")
+    count = len(k.crashes)
+    os.kill(k.engine.proc.pid, signal.SIGKILL)
+    settled = k.wait()
+    check(settled and len(k.crashes) == count and k.starts == starts + 1 and k.engine.gone
+          and k.said[-1].startswith("The sound engine stopped again, so Sona Studio is not starting it once more by itself."),
+          f"  stopped again at once (killed, so it could say nothing): it is not started a third time. {k.said[-1]!r}")
+    k.closing = True
+    log.close()
 
 
 def volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch):
