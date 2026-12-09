@@ -10,6 +10,16 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio uses VST2 plugins now, as well as VST3 and LV2. Put a Linux
+  VST2 plugin (a file ending in .so) in the folder .vst in your home
+  folder, and press F5 in the Sounds or Effects window. Its own presets
+  are sounds in the Sounds window, like any plugin's. A plugin that is
+  there in more than one format is offered only once. Windows plugins in
+  the VST2 format (.dll files) work too, through the extra program
+  "Windows plugins for Sona Studio": add the .dll, a zip file, a folder
+  or the installer in the Windows plugins window. CLAP plugins can't be
+  used yet; most of them come as VST3 or LV2 too.
+
 - Sona Studio: recorded loops and your own loops now sound as they were
   recorded while you look through them in Loops, at their own speed and
   key. Before, they were stretched to the song's tempo and moved to its
