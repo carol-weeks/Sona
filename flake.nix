@@ -43,11 +43,8 @@
     github-notifier.flake = false;
 
     # Audio games by Josh (jhdrummer3 / sona-groop), from their own GitHub:
-    # Open Road Trucker (a talking truck driving game), Open World (an
-    # accessible open-world driving and life game), and Road Ready (a
-    # driving test practice and life game that opens in Firefox).
-    open-road-trucker.url = "github:jhdrummer3/open-road-trucker";
-    open-road-trucker.flake = false;
+    # Open World (an accessible open-world driving and life game), and
+    # Road Ready (a driving test practice and life game that opens in Firefox).
     open-world.url = "github:sona-groop/open-world";
     open-world.flake = false;
     road-ready.url = "github:jhdrummer3/road-ready";
@@ -61,7 +58,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-road-trucker, open-world, road-ready, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-world, road-ready, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -72,7 +69,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-road-trucker open-world road-ready home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-world road-ready home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -94,7 +91,7 @@
       };
       # What Sona's files are handed besides the usual: where Linda and
       # Sona's own programs come from.
-      sonaArgs = { inherit linda postroom station sonobus github-notifier open-road-trucker open-world road-ready; };
+      sonaArgs = { inherit linda postroom station sonobus github-notifier open-world road-ready; };
       # The files a Sona computer is made of. (The test in a virtual machine
       # further down is made of the same ones.)
       sonaModules = { name ? "sona", dir, users ? [ ], modules ? [ ], homeModules ? { } }:
@@ -193,7 +190,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sonobus github-notifier open-road-trucker open-world road-ready;
+          inherit linda postroom station sonobus github-notifier open-world road-ready;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -220,7 +217,7 @@
       nixosConfigurations.sona-kids-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sonobus github-notifier open-road-trucker open-world road-ready;
+          inherit linda postroom station sonobus github-notifier open-world road-ready;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -696,10 +693,6 @@
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
           audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
-          open-road-trucker =
-            if builtins.pathExists "${open-road-trucker}/package.nix"
-            then pkgs.callPackage "${open-road-trucker}/package.nix" { }
-            else import "${open-road-trucker}/default.nix" { inherit pkgs; };
           open-world =
             if builtins.pathExists "${open-world}/package.nix"
             then pkgs.callPackage "${open-world}/package.nix" { }
