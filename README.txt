@@ -16,7 +16,7 @@ Website: https://sona-linux.sourceforge.io
 Download the ISO: https://sourceforge.net/projects/sona-linux/files
 Contact: chasecichorz@gmail.com
 
-Write the ISO to a USB stick of 8 GB or more (balenaEtcher works well on
+Write the ISO to a USB stick of 16 GB or more (balenaEtcher works well on
 Windows, Mac and Linux), start the computer from it, and Sona talks
 straight away. See "Installing Sona" below.
 
@@ -64,8 +64,8 @@ What you get
   (help from a person, see below).
 - More programs: Brave (web browser), Evolution (email, contacts and
   calendar), Thunderbird (email), Spotify, TeamTalk 5, RS Games
-  (accessible online games, under Games in the menu), two audio games by
-  Josh (Open Road Trucker and Road Ready, also under Games), three
+  (accessible online games, under Games in the menu), three audio games by
+  Josh (Open World, Open Road Trucker and Road Ready, also under Games), three
   programs by Carol (LifePulse Atlas, a life simulation game, and
   Purple Desserts, three games for all ages, both under Games; Story Shelf,
   to write, read aloud and publish stories, poems and novels, under
@@ -1202,6 +1202,97 @@ The Accounts, System and Settings categories keep their changes in
 over Sona's own settings, so nothing else has to be edited.
 
 
+Faster Google Drive with your own Google key
+--------------------------------------------
+
+Sona Manager, Cloud Storage, shows Google Drive as a folder in Cloud in
+your home folder. Out of the box it signs in to Google with a key that
+rclone (the program behind the Cloud folder) shares with everybody who
+uses it. Google lets that shared key ask only so many questions, for all
+of them together, so folders are slow to show their files, and Google
+has said it will close that shared key one day.
+
+A Google key of your own fixes both. It is free, and made once, in about
+ten minutes, in your web browser. Nothing changes for an account until
+you choose it: an account you already have keeps the shared key until
+you select it in Cloud Storage and press "Use my own Google key".
+
+When you add a Google Drive account, Sona Manager asks how it should
+sign in: "With my own Google key" or "With rclone's shared key". The
+window for your own key shows these steps too, with a button that
+copies them and one that opens Google's Cloud console. The Client
+secret box shows dots, and the screen reader does not read it back.
+
+You do this once, in your web browser, signed in to the Google account
+whose Drive you want. It is free. Google's Cloud console is a big web
+page; your screen reader's headings and buttons lists help to find
+things on it. The names in quotes are the names Google shows.
+
+1. Go to console.cloud.google.com/projectcreate
+   If Google asks you to agree to its terms first, agree.
+   In "Project name", type a name, for example My Sona Drive.
+   Press "Create". Wait until Google says the project is made, and
+   make sure it is the project selected at the top of the page.
+
+2. Turn on Google Drive for the project.
+   Go to console.cloud.google.com/apis/library/drive.googleapis.com
+   Press "Enable".
+
+3. Say who the key is for.
+   Go to console.cloud.google.com/auth/overview
+   Press "Get started".
+   "App name": type a name, for example Sona Drive.
+   "User support email": choose your own address. Press "Next".
+   "Audience": choose "External". Press "Next".
+   "Contact information": type your own address. Press "Next".
+   Check the box to agree to Google's user data policy.
+   Press "Continue", then "Create".
+
+4. Add yourself as a test user.
+   In the list of pages on the left, go to "Audience".
+   Under "Test users", press "Add users", type your own Google
+   address, and press "Save".
+
+5. Publish it. Don't skip this: without it, Google signs Sona out
+   of your Drive every 7 days.
+   Still on "Audience", under "Publishing status", press
+   "Publish app", then "Confirm".
+   Google does not need to check your app. It is used by you alone.
+
+6. Make the key.
+   In the list of pages on the left, go to "Clients".
+   Press "Create client".
+   "Application type": choose "Desktop app".
+   "Name": type a name, for example Sona.
+   Press "Create".
+   Google now shows "Client ID" and "Client secret". Copy both, or
+   press "Download JSON" to keep them in a file: Google may show the
+   secret only this once.
+
+7. Put the key into Sona.
+   In Sona Manager, Cloud Storage: when you add a Google Drive
+   account, choose "With my own Google key". For an account you
+   already have, select it and press "Use my own Google key".
+   Paste the Client ID (it ends in .apps.googleusercontent.com) and
+   the Client secret, and press "Sign in".
+
+8. Sign in. Your web browser opens Google's sign in page.
+   Google says "Google hasn't verified this app". That is expected:
+   the app is your own. Press "Advanced", then "Go to" and your app's
+   name ("unsafe" is part of that link's name).
+   If Google asks which parts of your Google account the app may use,
+   check the box for your Google Drive files, then press "Continue".
+   When the browser says "Success", come back to Sona Manager.
+
+Your key is kept on this computer only, in rclone's settings file in
+your home folder, which only you can read. To stop using it, select
+the account in Cloud Storage, press "Use my own Google key", and
+choose to go back to rclone's shared key.
+
+Each line of the Cloud Storage list says which key a Google Drive
+account uses.
+
+
 Backups and saving your setup
 -----------------------------
 
@@ -1353,3 +1444,17 @@ own, how Sona Manager's choices become NixOS settings, how the Main Menu
 finds programs, and how updates stay current. It is in HOW-SONA-WORKS.txt
 (on a Sona computer: /run/current-system/sw/share/doc/sona/how-sona-works.txt)
 and on the website: https://sona-linux.sourceforge.io/how-sona-works.html
+
+Licence
+-------
+
+Sona is free software under the GNU General Public License, version 3 or
+(at your option) any later version. The full text is in the file LICENSE.
+You may use, study, share and change Sona under its terms.
+
+A few parts carry their own licence file and keep it:
+- teamtalk-bot: MIT licence (it began as Gumerov Amir Eduardovich's
+  TTMediaBot). MIT allows it to be shared as part of Sona.
+- Programs and data Sona brings in from elsewhere (NixOS, Linda, voices,
+  sound packs taken from other projects, the loop library and so on) keep
+  their own licences.

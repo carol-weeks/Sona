@@ -18,6 +18,9 @@ and are driven the same way, and this package is what they share:
                 Escape, follow-ups on Alt+1 to 3, tests followed minute
                 by minute, Resume, Save, Copy, Read aloud
     agent.py    Agent and Backend, the two classes an agent fills in
+    permissions.py  the Permissions dialog's rules and extra folders, in
+                each agent's own files (Claude Code's settings.json,
+                Codex's rules, Antigravity's settings.json)
 
 A new agent window is a program of its own (sona-tools/sona-AGENT) that
 makes an Agent (words, files, modes, models, its own buttons and keys)

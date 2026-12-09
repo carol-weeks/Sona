@@ -177,7 +177,7 @@ Part 6: how updates stay current
   it in a virtual machine, checks that it reaches the desktop and talks,
   and only then puts the newer versions on main.
 - Ready-built parts of Sona's own programs come from Sona's own store
-  (paralleledition.xyz/sona-cache), so an update doesn't have to
+  (sonalinux.com/sona-cache), so an update doesn't have to
   build them on your computer. Everything else comes ready-built from
   NixOS's own server, cache.nixos.org.
 - An update never takes away a choice you made. Your JSON files and

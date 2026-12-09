@@ -10,7 +10,7 @@ hand as well:
 
     nix build .#sona-ready-built
     ./ready-built.py --built result --key SECRET-KEY-FILE \\
-        --to chase@paralleledition.xyz:/var/www/sona-cache --port 4141
+        --to sona-upload@sonalinux.com:.
 
     --built PATH      the built package, or any path in the Nix store
     --key FILE        the secret half of the signing key
@@ -48,7 +48,7 @@ import urllib.error
 import urllib.request
 
 NIXOS = "https://cache.nixos.org"
-SONA = "http://paralleledition.xyz/sona-cache"
+SONA = "https://sonalinux.com/sona-cache"
 
 # Programs that are not ours to pass on. The list of what goes into the
 # store (sona.readyBuilt) holds free software only; this is the second

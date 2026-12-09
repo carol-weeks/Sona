@@ -1,5 +1,8 @@
 # Puts the website (the website folder) on https://sona-linux.sourceforge.io
-# each time something in that folder changes on GitHub.
+# each time something in that folder, or WHATS-NEW.txt, changes on GitHub.
+# The What's new page (whats-new.html) is made here from WHATS-NEW.txt.
+# disc.json, which says when the download was made, is written there by the
+# upload script and is left alone.
 name: Website
 
 permissions:
@@ -8,7 +11,7 @@ permissions:
 on:
   push:
     branches: [ main ]
-    paths: [ "website/**" ]
+    paths: [ "website/**", "WHATS-NEW.txt" ]
   workflow_dispatch:
 
 jobs:
@@ -21,6 +24,8 @@ jobs:
         with:
           # Don't leave GitHub's access token in the copied folder.
           persist-credentials: false
+      - name: Make the What's new page
+        run: python3 -I website/make-whats-new.py WHATS-NEW.txt website/whats-new.html
       - name: Copy to SourceForge
         env:
           SF_SSH_KEY: ${{ secrets.SF_SSH_KEY }}
@@ -30,6 +35,7 @@ jobs:
           printf '%s\n' "$SF_SSH_KEY" > ~/.ssh/sourceforge
           printf '%s\n' "$SF_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/sourceforge
-          rsync -rt --delete -e "ssh -i $HOME/.ssh/sourceforge" \
+          rsync -rt --delete --exclude=/disc.json --exclude=/make-whats-new.py \
+            -e "ssh -i $HOME/.ssh/sourceforge" \
             website/ chasecichorz@web.sourceforge.net:/home/project-web/sona-linux/htdocs/
           rm -f ~/.ssh/sourceforge
