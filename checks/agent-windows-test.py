@@ -1002,9 +1002,14 @@ check("Commands: its own, and not the ones for a terminal", [k for k, _ in b.com
 # ---------- Permissions (Control+Shift+U), in every window ----------
 print("== Permissions: rules and folders, in each agent's own files")
 from sonaagent import permissions as perms  # noqa: E402  (loaded with the windows above)
-check("the Claude Code Window has its rules, in Claude Code's own settings",
-      isinstance(cl.CLAUDE.permissions, perms.ClaudeRules)
-      and cl.CLAUDE.permissions.path == os.path.join(HOME, ".claude", "settings.json"))
+check("each window has its rules", isinstance(cl.CLAUDE.permissions, perms.ClaudeRules)
+      and isinstance(cx.CODEX.permissions, perms.CodexRules)
+      and isinstance(ag.ANTIGRAVITY.permissions, perms.AntigravityRules))
+check("in the agents' own files, in this home folder", [r.path for r in (
+    cl.CLAUDE.permissions, cx.CODEX.permissions, ag.ANTIGRAVITY.permissions)] == [
+    os.path.join(HOME, ".claude", "settings.json"),
+    os.path.join(HOME, ".codex", "rules", "default.rules"),
+    os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json")])
 
 c = perms.ClaudeRules(os.path.join(SCRATCH, "claude-settings.json"))
 with open(c.path, "w") as f:
@@ -1045,9 +1050,6 @@ with open(c.path) as f:
 check("words that are no command make no rule",
       c.command_rule("  ") is None and c.command_rule("echo (hi)") is None)
 
-check("the Codex Window has its rules, in Codex's own rules file",
-      isinstance(cx.CODEX.permissions, perms.CodexRules)
-      and cx.CODEX.permissions.path == os.path.join(HOME, ".codex", "rules", "default.rules"))
 x = perms.CodexRules(os.path.join(SCRATCH, "codex-rules", "default.rules"))
 os.makedirs(os.path.dirname(x.path))
 with open(x.path, "w") as f:
@@ -1068,7 +1070,15 @@ check("removing one keeps every other line", "# mine" in text and "other()" in t
 check("Codex has no rules for files: its more folders do that",
       x.change_rule("/srv", True) is None)
 
-print("== Permissions: the Codex Window")
+a = perms.AntigravityRules(os.path.join(SCRATCH, "agy", "settings.json"))
+a.add("allow", a.command_rule("npm test"))
+a.add("deny", a.change_rule("/srv", True))
+with open(a.path) as f:
+    check("Antigravity: command(...) and write_file(...) in its settings.json",
+          json.load(f) == {"permissions": {"allow": ["command(npm test)"],
+                                           "deny": ["write_file(/srv)"]}})
+
+print("== Permissions: more folders reach Codex, and changes start the agent again")
 extra = os.path.join(HOME, "extra")
 os.makedirs(extra)
 check("Codex keeps its more folders", cx.CODEX.load_settings({"dirs": [extra, 5]})["dirs"]
@@ -1089,10 +1099,12 @@ w.backend.permissions_changed()
 check("a change in Permissions starts Codex again, carrying on",
       w.backend.restart and w.called("reload_agent") == [()])
 w.backend.end()
+w = fresh(ag.ANTIGRAVITY)
+w.backend.permissions_changed()
+check("and Antigravity", w.backend.restart and w.called("reload_agent") == [()])
 w = fresh(cl.CLAUDE)
 w.backend.permissions_changed()
-check("a change in Permissions starts Claude Code again, carrying on",
-      w.called("reload_agent") == [()])
+check("and Claude Code", w.called("reload_agent") == [()])
 
 print()
 print(f"{passed[0]} checks passed, {len(failures)} failed.")

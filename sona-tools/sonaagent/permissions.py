@@ -13,6 +13,10 @@ tried without a window (checks/agent-windows-test.py).
                       to when you choose "always" in a terminal; more
                       folders are the window's own setting, given to Codex's
                       sandbox as its writable roots
+    AntigravityRules  ~/.gemini/antigravity-cli/settings.json:
+                      permissions.allow and deny ("command(npm test)",
+                      "write_file(/home/me/notes)"); more folders are the
+                      window's own "Workspace folders"
 
 Rules in the agent's own files count in its terminal too. A file that is
 there but can't be read as it should be is never written over: the change
@@ -194,6 +198,25 @@ class ClaudeRules(JsonRules):
     def set_folders(self, ui, dirs):
         dirs = list(dirs)
         self.change_list("additionalDirectories", lambda _old: dirs)
+
+
+class AntigravityRules(JsonRules):
+    own_example = ("For example command(npm test) for a command, write_file(/home/me/notes) "
+                   "for a folder, read_file(/home/me/.ssh) to keep it from reading a "
+                   "folder, or execute_url(*).")
+
+    def __init__(self, path=None):
+        self.path = path or os.path.expanduser("~/.gemini/antigravity-cli/settings.json")
+        self.where = home_short(self.path)
+
+    def command_rule(self, command):
+        command = " ".join(command.split())
+        if not command or "(" in command or ")" in command:
+            return None
+        return f"command({command})"
+
+    def change_rule(self, path, folder):
+        return f"write_file({path})"
 
 
 # Codex: one rule a line, as Codex itself writes them.
