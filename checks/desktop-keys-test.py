@@ -1292,6 +1292,9 @@ def reader_switch():
     key("ctrl+alt+n")
     machine.wait_until_succeeds("pgrep -u sona -x orca", timeout=120)
     machine.wait_until_fails(person("linda -k"), timeout=60)
+    # Control+Alt+N holds on until Orca has stayed up a few seconds; a
+    # switch pressed before that is let go (and says so).
+    time.sleep(8)
     key("ctrl+alt+shift+s")
     machine.wait_until_succeeds(person("linda -k"), timeout=120)
     machine.wait_until_fails("pgrep -u sona -x orca", timeout=60)

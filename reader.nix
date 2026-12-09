@@ -288,8 +288,13 @@ writeShellApplication {
         ;;
       switch)
         exec 9>"$lock"
-        # A second press while the first is still at work is let go.
-        flock -w 2 9 || exit 0
+        # A press while a screen reader is still starting, stopping or
+        # switching is let go (a second press must not switch straight
+        # back), but never in silence.
+        if ! flock -w 2 9; then
+          timeout 10 spd-say -- "One moment: the screen reader is still starting. Press again when it talks." >/dev/null 2>&1 9>&- || true
+          exit 0
+        fi
         was=$(now_running)
         [ -n "$was" ] || was=$(chosen)
         want=$(other_of "$was")
