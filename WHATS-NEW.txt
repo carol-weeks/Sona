@@ -10,6 +10,17 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio: an octave higher or lower for a track.
+  - In Song, Shift+Up and Shift+Down move the track you are on an
+    octave higher or lower: its loops, its parts, and what you play on
+    it with a MIDI keyboard or the computer's keys. Sona Studio says,
+    for example, "Electric piano: an octave lower", and the track's
+    line in Song says it too. Three octaves each way. A bass line you
+    gave to bells stays low until you move it up. The Drum kit and
+    tracks of recorded loops have no octave. It is kept with the song,
+    Control+Z undoes it, and it is in the track's menu.
+  Songs you already made sound as before.
+
 - Sona Studio: other sounds for a track, every setting of a sound as a
   list, and effects. In Song, on a track:
   - O opens Sounds: Sona Studio's own sounds, 128 real instruments

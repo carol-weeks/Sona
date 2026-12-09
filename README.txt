@@ -783,6 +783,16 @@ The main ones:
   how a sound comes. A track's line in Song says its volume when it is
   not the normal one. Volumes are saved with the song, and Control+Z
   undoes them.
+- Shift+Up and Shift+Down move the track you are on an octave higher or
+  lower: its loops, its parts, and what you play on it with a MIDI
+  keyboard or the computer's keys. Sona Studio says where it is now, for
+  example "Electric piano: an octave lower", and the track's line in
+  Song says it too, until it is back "as it comes". It goes three
+  octaves each way. Use it when a sound sits too low or too high: a
+  bass line you gave to bells stays low until you move the track up.
+  What you record on such a track plays back as you heard it. The Drum
+  kit has no octave (its notes are drums), nor has a track of recorded
+  loops. It is saved with the song, and Control+Z undoes it.
 - C turns a click on each beat on and off, with a higher click on the
   first beat of each bar. It is heard while the song plays, not while
   you hear a loop in Loops, and it is never in the sound file you
@@ -810,7 +820,8 @@ Another sound for a track, its settings, and effects
 A track starts with the sound of the first loop you paste on it. In Song,
 on a track, these open a window each (and Enter or the Menu key on a
 track opens a menu with all of them, with playing and recording notes,
-and with copy, mute, solo, louder, quieter and delete):
+and with copy, mute, solo, louder, quieter, an octave higher or lower,
+and delete):
 
 - O: Sounds. On the left are the kinds of sound: Sona Studio's own;
   then "Real instruments", 128 of them by family (pianos, organs,
@@ -827,7 +838,9 @@ and with copy, mute, solo, louder, quieter and delete):
   Words typed in Search find sounds in every kind; Down goes to them.
   A sound you take is made about as loud as the one before it, so your
   song stays balanced. Loops you paste later on a track whose sound you
-  chose are played by that sound. A drum track is offered drum kits:
+  chose are played by that sound. A new sound plays the same notes as
+  the old one, as high or as low as they were; Shift+Up and Shift+Down
+  in Song move the track an octave. A drum track is offered drum kits:
   Sona Studio's own, and five kits of real recorded drums (Black Pearl,
   Red Zeppelin, Blonde Bop, Blonde Bop HotRod, and Buskman's Holiday
   percussion). A track of recorded loops has its own sound and none to

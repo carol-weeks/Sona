@@ -192,6 +192,7 @@ def model_tests(loops, song_mod, scratch):
     volume_model_tests(loops, song_mod, scratch)
     sounds_model_tests(loops, song_mod, scratch)
     midi_model_tests(loops, song_mod, scratch)
+    octave_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -1307,6 +1308,7 @@ def midi_engine_tests(studio, base_env, loops, song_mod, drums, patches, scratch
           f"{[round(h, 3) for h in hits]} ({[round(e, 3) for e in expected]})")
 
     joined_tests(engine, peak, loops, song_mod, drums, patches, scratch)
+    octave_engine_tests(engine, peak, loops, song_mod, drums, patches, scratch)
 
     code = engine.close(timeout=30)
     check(code == 0, f"the engine quits cleanly after the MIDI tests (exit {code})")
@@ -1482,6 +1484,260 @@ def joined_tests(engine, peak, loops, song_mod, drums, patches, scratch):
 
 def decibels(ratio):
     return 20 * math.log10(max(ratio, 1e-9))
+
+
+# ----- a track's octave -----
+
+def octave_model_tests(loops, song_mod, scratch):
+    """Shift+Up and Shift+Down in Song: what is said, what is sent to the
+    engine, undo, the song file, and a recording on a moved track."""
+    from sonastudio import notes as note_words, octave, parts
+    Song = song_mod.Song
+    check([octave.words(n) for n in (0, -1, 2, -3)] == ["as it comes", "an octave lower", "two octaves higher",
+                                                        "three octaves lower"], "octaves are said in plain words")
+    song = Song()
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)        # Electric piano
+    song.paste(loops.BY_ID["drums-basic"], 0, 1)            # Drum kit
+    before = json.dumps(song.to_json(), sort_keys=True)
+    plain = [n["pitch"] for n in song.engine_tracks("/drums", "")[0]["clips"][0]["notes"]]
+    undos = len(song.undo_stack)
+    said = octave.step(song, 0, -1)
+    check(said == "Electric piano: an octave lower." and song.tracks[0]["octave"] == -1, f"Shift+Down: {said!r}")
+    sent = song.engine_tracks("/drums", "")
+    lower = [n["pitch"] for n in sent[0]["clips"][0]["notes"]]
+    check(lower == [p - 12 for p in plain] and sent[0].get("transpose") == -12 and "transpose" not in sent[1],
+          "  its loop goes to the engine an octave lower, and the engine is told to move what is played live")
+    check(song.tracks[0]["items"][0]["loop"]["notes"] == loops.BY_ID["keys-pop-chords"]["notes"],
+          "  the loop itself is kept as it was")
+    check(song.row_words(song.tracks[0]) == "Electric piano, an octave lower" and "octave" not in song.what_is_at(0),
+          f"  the track's line in Song says it: {song.row_words(song.tracks[0])!r}")
+    song.step_volume(0, -2)
+    check(song.row_words(song.tracks[0]) == "Electric piano, an octave lower, 2 decibels quieter",
+          f"  with its volume after it: {song.row_words(song.tracks[0])!r}")
+    song.undo()
+    said = octave.step(song, 0, -1)
+    said = octave.step(song, 0, -1)
+    check(said == "Electric piano: three octaves lower.", f"twice more: {said!r}")
+    said = octave.step(song, 0, -1)
+    check(said == "Electric piano is as low as it goes: three octaves lower." and song.tracks[0]["octave"] == -3,
+          f"the lowest: {said!r}")
+    check(len(song.undo_stack) == undos + 3, "  each press that changes something is a thing to undo, the last one is not")
+    said = song.undo()
+    check(said == "Undid: move Electric piano an octave lower." and song.tracks[0]["octave"] == -2, f"undo: {said!r}")
+    said = song.redo()
+    check(said == "Redid: move Electric piano an octave lower." and song.tracks[0]["octave"] == -3, f"redo: {said!r}")
+    for _ in range(3):
+        said = octave.step(song, 0, 1)
+    check(said == "Electric piano: as it comes." and "octave" not in song.tracks[0]
+          and "transpose" not in song.engine_tracks("/drums", "")[0], f"back up three times: {said!r}")
+    check(json.dumps(song.to_json(), sort_keys=True) == before, "  and the song file is as it was before any of it")
+    for _ in range(4):
+        said = octave.step(song, 0, 1)
+    check(said == "Electric piano is as high as it goes: three octaves higher.", f"the highest: {said!r}")
+    high = [n["pitch"] for n in song.engine_tracks("/drums", "")[0]["clips"][0]["notes"]]
+    check(all(0 <= p <= 127 for p in high) and all((p - q) % 12 == 0 for p, q in zip(high, plain)),
+          f"  no note leaves the range: {min(high)} to {max(high)}")
+    check(octave.shifted(120, 12) == 120 and octave.shifted(5, -12) == 5 and octave.shifted(60, -36) == 24,
+          "  a note that would go too high or too low stays in the last octave there is")
+    said = octave.step(song, 1, 1)
+    check(said == "Drum kit is a drum track: its notes are drums, not high or low notes, so it has no octave to change."
+          and "octave" not in song.tracks[1], f"a drum track: {said!r}")
+    audio = song.new_track("audio-bass")
+    said = octave.step(song, 2, -1)
+    check(said == "Recorded bass plays recorded sound, which has no notes to move an octave." and "octave" not in audio,
+          f"a track of recorded sound: {said!r}")
+    del song.tracks[2]
+
+    # The song file.
+    song.tracks[0]["octave"] = -2
+    path = os.path.join(scratch, "Octaves" + song_mod.EXTENSION)
+    song.name = "Octaves"
+    song.save(path)
+    with open(path) as f:
+        data = json.load(f)
+    check(data["tracks"][0].get("octave") == -2 and "octave" not in data["tracks"][1],
+          "the octave is kept in the song file, only on the track that has one")
+    again = Song.load(path)
+    check(again.tracks[0].get("octave") == -2 and again.to_json() == song.to_json(), "  and comes back when it is opened")
+    data["tracks"][0]["octave"] = 40
+    data["tracks"][1]["octave"] = 1
+    with open(path, "w") as f:
+        json.dump(data, f)
+    odd = Song.load(path)
+    check(odd.tracks[0]["octave"] == 3 and "octave" not in odd.tracks[1],
+          "  a wrong number is kept in bounds, and a drum track never has one")
+
+    # What is played on a moved track is kept as the keys that were played,
+    # and sounds as it did: the part is moved when it plays, as the live
+    # notes were.
+    song = Song()
+    song.new_track("electric-piano")
+    octave.step(song, 0, -1)
+    played = [{"pitch": 60, "beat": 0.0, "length": 1.0, "velocity": 100}]
+    i, said = parts.from_recording(song, 0, 0, played)
+    part = song.tracks[0]["items"][0]["loop"]
+    sent = song.engine_tracks("/drums", "")[0]
+    check(i == 0 and part["notes"][0]["pitch"] == 60 and sent["clips"][0]["notes"][0]["pitch"] == 48
+          and sent["transpose"] == -12,
+          "a key played on a track an octave lower is kept as that key and plays an octave lower, as it was heard")
+    edit = parts.Notes(song, 0, song.tracks[0]["items"][0])
+    check(edit.line(edit.notes[0]).startswith("C 3, ") and note_words.note_name(48) == "C 3",
+          f"  the Notes list names it as it sounds: {edit.line(edit.notes[0])!r}")
+    # The track has no room at bar 1 any more: the next recording there
+    # goes on a new track, which takes the octave, so it sounds the same.
+    i, said = parts.from_recording(song, 0, 0, played)
+    check(i == 1 and song.tracks[1].get("octave") == -1
+          and song.engine_tracks("/drums", "")[1]["clips"][0]["notes"][0]["pitch"] == 48,
+          f"  a recording that has to go on a new track takes the octave with it: {said!r}")
+    # And on a track that was there already, with another octave, the
+    # notes are moved by the difference.
+    song.tracks[1]["items"].clear()
+    song.tracks[1].pop("octave")
+    i, said = parts.from_recording(song, 0, 0, played)
+    got = song.tracks[1]["items"][0]["loop"]["notes"][0]["pitch"]
+    check(i == 1 and got == 48 and song.engine_tracks("/drums", "")[1]["clips"][0]["notes"][0]["pitch"] == 48,
+          f"  on another track that is not moved, its notes are kept as they sounded ({got})")
+    check(octave.keys_words(song.tracks[0]) == " This track is an octave lower, so the keys sound an octave lower than that."
+          and octave.keys_words(song.tracks[1]) == "", "the computer's keys say so when the track is moved")
+
+
+def pitch_of(w, start, seconds=0.25):
+    """The pitch of a steady note in a sound file (from read_signed), in
+    hertz: the shortest time after which the sound repeats itself."""
+    step = 4
+    rate = w["rate"] / step
+    a = int(start * w["rate"])
+    x = w["x"][a:a + int(seconds * w["rate"])]
+    x = [sum(x[i:i + step]) / step for i in range(0, len(x) - step, step)]
+    mean = sum(x) / max(1, len(x))
+    x = [v - mean for v in x]
+    low, high = int(rate / 1500), int(rate / 40)
+    if len(x) < 3 * high:
+        return 0.0
+    n = len(x) - high
+    energy = sum(v * v for v in x[:n]) or 1e-12
+    alike = [0.0] * (high + 1)
+    for lag in range(low, high + 1):
+        alike[lag] = sum(x[i] * x[i + lag] for i in range(n)) / energy
+    best = max(alike)
+    if best < 0.3:
+        return 0.0
+    for lag in range(low + 1, high):
+        if alike[lag] >= 0.9 * best and alike[lag] >= alike[lag - 1] and alike[lag] >= alike[lag + 1]:
+            # Between two samples: where a curve through the three is highest.
+            y0, y1, y2 = alike[lag - 1], alike[lag], alike[lag + 1]
+            shift = 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2) if (y0 - 2 * y1 + y2) else 0.0
+            return rate / (lag + shift)
+    return 0.0
+
+
+def octave_engine_tests(engine, peak, loops, song_mod, drums, patches, scratch):
+    """A track's octave with the real engine: the notes of the song, the
+    notes played live, and what is recorded (the MIDI tests' engine)."""
+    from sonastudio import octave, parts
+    Song = song_mod.Song
+
+    def send(song):
+        return engine.call("song", timeout=240, bpm=song.tempo, master_db=song.master_db(),
+                           effects=song.engine_effects(), tracks=song.engine_tracks(drums, patches))
+
+    def render(name, end, tail=0.5):
+        path = os.path.join(scratch, name + ".wav")
+        r = engine.call("render", timeout=300, path=path, start=0, end=end, tail=tail)
+        return path if r.get("ok") and os.path.exists(path) else None
+
+    # One long C 4 on an electric piano, as it comes, an octave lower, an octave higher.
+    song = Song()
+    song.tempo = 120
+    song.new_track("electric-piano")
+    parts.from_recording(song, 0, 0, [{"pitch": 60, "beat": 0.0, "length": 3.5, "velocity": 100}])
+    heard = {}
+    for name, steps in (("as it comes", 0), ("an octave lower", -1), ("an octave higher", 2)):
+        for _ in range(abs(steps)):
+            octave.step(song, 0, 1 if steps > 0 else -1)
+        send(song)
+        path = render("octave-" + name.replace(" ", "-"), song.end())
+        heard[name] = pitch_of(read_signed(path), 0.4) if path else 0.0
+    c4 = 261.63
+    check(abs(heard["as it comes"] / c4 - 1) < 0.03 and abs(heard["an octave lower"] / c4 - 0.5) < 0.02
+          and abs(heard["an octave higher"] / c4 - 2) < 0.08,
+          f"a C 4 on a track sounds at {heard['as it comes']:.1f} Hz as it comes (261.6), "
+          f"{heard['an octave lower']:.1f} an octave lower (130.8), {heard['an octave higher']:.1f} an octave higher (523.3)")
+
+    # Notes played live are moved as well. The drum kit has a sound on some
+    # notes only, so it tells which note arrived: 50 has none, 38 is the
+    # snare. (The window gives a drum track no octave; the engine does not
+    # mind which track is moved.)
+    kit = loops.engine_sound("drums", drums, patches)
+
+    def kit_track(transpose, clips=()):
+        track = {"id": "k1", "sound": kit, "gain_db": 0.0, "audible": True, "clips": list(clips)}
+        if transpose:
+            track["transpose"] = transpose
+        return [track]
+
+    engine.call("song", bpm=120, master_db=-6.0, tracks=kit_track(0))
+    engine.call("live", track="k1")
+    time.sleep(0.5)
+    engine.call("note", on=True, pitch=50, velocity=110)
+    plain = peak(0.3)
+    engine.call("note", on=False, pitch=50)
+    engine.call("song", bpm=120, master_db=-6.0, tracks=kit_track(-12))
+    engine.call("note", on=True, pitch=50, velocity=110)
+    moved = peak(0.3)
+    engine.call("note", on=False, pitch=50)
+    time.sleep(0.4)
+    engine.call("midi_test", message=[0x90, 50, 110])
+    from_keys = peak(0.3)
+    engine.call("midi_test", message=[0x80, 50, 0])
+    check(plain < 0.001 and moved > 0.02 and from_keys > 0.02,
+          f"live notes on a track that is an octave lower sound an octave lower: the same key is silent on the drum kit "
+          f"as it comes ({plain:.4f}) and hits the snare when moved, from the computer's keys ({moved:.3f}) and from a "
+          f"MIDI keyboard ({from_keys:.3f})")
+
+    # What is recorded is the key that was played; played back through the
+    # track's octave it is what was heard.
+    engine.call("song", bpm=120, master_db=-6.0, tracks=[dict(kit_track(-12)[0], audible=False)])
+    engine.call("live", track="k1")
+    engine.call("click", on=True)
+    engine.call("midi_test", play_on_clicks=50, count=12, ms=100)
+    engine.call("record", **{"from": 4, "count_in": 4})
+    time.sleep((4.5 + 8.6) * 0.5)
+    r = engine.call("record_stop")
+    engine.call("click", on=False)
+    got = r.get("notes", [])
+    check(len(got) == 8 and all(n["pitch"] == 50 for n in got),
+          f"recording on a moved track keeps the keys that were played: {sorted({n['pitch'] for n in got})}, {len(got)} notes")
+    clip = {"start": 0, "length": 16, "notes": [dict(n, length=0.25) for n in got]}
+    engine.call("song", bpm=120, master_db=-6.0, tracks=kit_track(-12, [dict(clip, notes=octave.notes(clip["notes"], -12))]))
+    path = render("octave-recorded", 16, tail=0)
+    hits = onsets(read_wav(path)) if path else []
+    engine.call("song", bpm=120, master_db=-6.0, tracks=kit_track(0, [clip]))
+    path = render("octave-recorded-not-moved", 16, tail=0)
+    silent = read_wav(path)["peak"] if path else 1.0
+    expected = [(4 + n) * 0.5 for n in range(8)]
+    check(len(hits) == 8 and all(abs(h - e) < 0.004 for h, e in zip(hits, expected)) and silent < 0.001,
+          f"  and the part, moved as the track is, plays what was heard: the snare on the 8 beats "
+          f"({[round(h, 3) for h in hits]}); not moved it would be silent ({silent:.4f})")
+
+    # A key held while the track's octave changes is let go as the note it began as.
+    song = Song()
+    song.tempo = 120
+    song.new_track("organ")
+    send(song)
+    engine.call("live", track=song.tracks[0]["id"])
+    time.sleep(0.5)
+    engine.call("midi_test", message=[0x90, 60, 100])
+    time.sleep(0.3)
+    held = peak(0.3)
+    octave.step(song, 0, -1)
+    send(song)
+    engine.call("midi_test", message=[0x80, 60, 0])
+    time.sleep(1.0)
+    after = peak(0.4)
+    check(held > 0.01 and after < held / 10,
+          f"a key held while the octave is changed stops when it is let go ({held:.3f}, then {after:.4f})")
+    send(Song())
 
 
 # ----- sounds, plugins and effects -----
