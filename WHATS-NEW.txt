@@ -10,6 +10,11 @@ says.
 December 8, 2026
 ----------------
 
+- Apple Music in Sona Media Center has an Autoplay switch on its page.
+  It is off at first: the music stops when the last song in the queue
+  ends. Turn it on to have Apple Music keep playing similar songs after
+  that, as it does in Apple's own apps.
+
 - Apple Music in Sona Media Center has Play next and Add to queue.
   Select a song or an album and press Play next (Control+Shift+N) to
   hear it right after the song playing, or Add to queue
