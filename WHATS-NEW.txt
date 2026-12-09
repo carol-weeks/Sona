@@ -10,6 +10,16 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio, pasting and looping, as Chase asked after trying it:
+  - Control+V on a track that already has a loop at the playhead no
+    longer makes a new track: the loop goes on right after what is
+    there, so pasting again and again carries the track on. To lay a
+    loop on top of another, use "Paste on a new track" in the track's
+    menu (Enter on the track).
+  - L with no bars marked now loops the whole song. Before, it looped
+    only the loop under the playhead, and kept that place even after
+    you moved on. [ and ] still mark bars to loop; Shift+L forgets them.
+
 - Sona Studio: other sounds for a track, every setting of a sound as a
   list, and effects. In Song, on a track:
   - O opens Sounds: Sona Studio's own sounds, 128 real instruments

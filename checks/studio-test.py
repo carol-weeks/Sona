@@ -138,8 +138,17 @@ def model_tests(loops, song_mod, scratch):
     check(i == 1 and "Electric bass, a new track, because Drum kit has another sound" in said,
           f"a bass loop on the drum track goes on a new track: {said!r}")
     i, said = song.paste(beat, 8 * 4, 0)
-    check(i == 2 and "Drum kit 2" in said and "already has a loop there" in said,
-          f"a second drum loop at the same bar: {said!r}")
+    check(i == 0 and said == "Pasted Basic beat on Drum kit, after Basic beat, bar 10."
+          and [it["start"] for it in song.tracks[0]["items"]] == [32, 36],
+          f"pasted where the track already has that loop: it carries the track on: {said!r}")
+    song.undo()
+    i, said = song.paste(beat, 8 * 4, 0, new_track=True)
+    check(i == 2 and said == "Pasted Basic beat on Drum kit 2, a new track, bar 9.",
+          f"pasted on a new track, from the track's menu: {said!r}")
+    i, said = song.paste(bass, 8 * 4 + 16, 0)
+    check(i == 1 and said == "Pasted Pop bass, root and fifth on Electric bass, because Drum kit has another sound, bars 13 to 16.",
+          f"another sound still goes on its own track: {said!r}")
+    song.undo()
     i, said = song.paste(beat, 0, 0, times=4)
     check(i == 0 and said == "Pasted Basic beat 4 times on Drum kit, bars 1 to 4.", f"paste 4 times: {said!r}")
     check([it["start"] for it in song.tracks[0]["items"]] == [0, 4, 8, 12, 32], "  four loops, one after another")
