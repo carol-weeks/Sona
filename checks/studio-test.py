@@ -2,7 +2,7 @@
 """checks/studio-test.py: Sona Studio, its loops, its songs and its engine.
 
     python3 checks/studio-test.py --model SONA        the loops and songs only
-    python3 checks/studio-test.py STUDIO SURGE [--plugins A:B:C] [--demo FOLDER]
+    python3 checks/studio-test.py STUDIO SURGE [--plugins A:B:C] [--vst2 A:B] [--fst FST] [--demo FOLDER]
 
 SONA is the Sona folder; STUDIO is the built sona-studio package, SURGE
 the Surge XT package. --model needs nothing but Python and is part of the
@@ -48,6 +48,16 @@ With a C compiler at hand (cc), two made-up VST3 plugins are built, one
 that crashes when it is looked at and one that never answers: both must
 be skipped and named while a song goes on playing, and the second process
 that looked at them must never be left running.
+
+VST2 plugins (the engine's header for them is FST, package.nix): with cc
+and --fst (FST's source), a made-up VST2 instrument with three programs
+and one setting is built, and one that crashes while it plays, and one
+that crashes when it is looked at (in ~/.vst). They must be found, their
+programs must be sounds, their settings a list, and the one that crashes
+named and switched off. --vst2 names packages with real VST2 plugins
+(lib/vst: ZynAddSubFX, ZynReverb, master_me), which are there as LV2 or
+VST3 too: each is offered once, and the VST2 reverb must ring on.
+--only-vst2 runs only that part.
 
 A plugin that crashes (sonastudio/guard.py, engine/guard.h): --model tries
 what is switched off in the song, the words, and when the engine is
@@ -773,7 +783,7 @@ def first_sound(w, threshold=0.02):
     return None
 
 
-def engine_tests(studio, surge, demo, extra=""):
+def engine_tests(studio, surge, demo, extra="", vst2_extra="", fst=""):
     sys.path.insert(0, os.path.join(studio, "share", "sona-studio"))
     from sonastudio import library, loops, song as song_mod
     from sonastudio.engine import Engine
@@ -936,6 +946,7 @@ def engine_tests(studio, surge, demo, extra=""):
     first_look_tests(studio, surge, extra, patches, scratch)
     crash_tests(studio, surge, loops, song_mod, drums, patches, scratch)
     mic_crash_engine_tests(studio, surge, loops, song_mod, drums, patches, scratch)
+    vst2_tests(studio, surge, vst2_extra, fst, scratch)
     left = none_left(scratch, 2.0)
     check(not left, f"no second process of a plugin scan is left from this whole run: {len(left)}")
     if failures:
@@ -3964,6 +3975,286 @@ def scan_tests(studio, surge, loops, song_mod, drums, scratch):
     errors.close()
 
 
+# ----- VST2 plugins -----
+
+VST2_PLUGIN = r"""/* A made-up VST2 instrument for Sona Studio's check, written with FST's
+   free header (no Steinberg file): three programs (a sine, a square and a
+   saw), one setting, notes by MIDI. With -DCRASH it is "Crash Two", which
+   crashes (a bad pointer) 30 blocks after its first note. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "aeffectx.h"
+
+#ifdef CRASH
+# define NAME "Crash Two"
+# define ID 0x536e4332      /* 'SnC2' */
+#else
+# define NAME "Sona Test Two"
+# define ID 0x536e5432      /* 'SnT2' */
+#endif
+
+static const char* programs[] = { "Sine", "Square", "Saw" };
+
+typedef struct {
+    AEffect fx;
+    int program, note, blocks, sounding;
+    float level, rate, phase;
+} Two;
+
+static void copy(void* to, const char* text, size_t room)
+{
+    strncpy((char*) to, text, room - 1);
+    ((char*) to)[room - 1] = 0;
+}
+
+static t_fstPtrInt dispatch(AEffect* e, int op, int index, t_fstPtrInt value, void* const ptr, float opt)
+{
+    Two* t = (Two*) e;
+    switch (op) {
+    case effClose: free(t); return 0;
+    case effSetProgram: if (value >= 0 && value < 3) t->program = (int) value; return 0;
+    case effGetProgram: return t->program;
+    case effGetProgramName: copy(ptr, programs[t->program], 24); return 0;
+    case effGetProgramNameIndexed: if (index < 0 || index >= 3) return 0; copy(ptr, programs[index], 24); return 1;
+    case effGetParamName: copy(ptr, "Level", 8); return 0;
+    case effGetParamLabel: copy(ptr, "%", 8); return 0;
+    case effGetParamDisplay: { char b[16]; snprintf(b, sizeof b, "%d", (int) (t->level * 100 + 0.5f)); copy(ptr, b, 8); return 0; }
+    case effSetSampleRate: t->rate = opt; return 0;
+    case effGetEffectName: case effGetProductString: copy(ptr, NAME, 32); return 1;
+    case effGetVendorString: copy(ptr, "Sona Studio check", 32); return 1;
+    case effGetPlugCategory: return kPlugCategSynth;
+    case effGetVstVersion: return 2400;
+    case effCanBeAutomated: return 1;
+    case effCanDo:
+        return ptr && (!strcmp((const char*) ptr, "receiveVstEvents") || !strcmp((const char*) ptr, "receiveVstMidiEvent")) ? 1 : 0;
+    case effGetNumMidiInputChannels: return 16;
+    case effProcessEvents: {
+        VstEvents* ev = (VstEvents*) ptr;
+        for (int i = 0; i < ev->numEvents; ++i) {
+            if (ev->events[i]->type != kVstMidiType) continue;
+            const unsigned char* m = (const unsigned char*) ((VstMidiEvent*) ev->events[i])->midiData;
+            if ((m[0] & 0xf0) == 0x90 && m[2] > 0) { t->note = m[1]; t->sounding = 1; }
+            else if (((m[0] & 0xf0) == 0x80 || (m[0] & 0xf0) == 0x90) && m[1] == t->note) t->sounding = 0;
+        }
+        return 1;
+    }
+    }
+    return 0;
+}
+
+static void setParam(AEffect* e, int i, float v) { if (i == 0) ((Two*) e)->level = v; }
+static float getParam(AEffect* e, int i) { return i == 0 ? ((Two*) e)->level : 0.0f; }
+
+static void run(AEffect* e, float** in, float** out, int n)
+{
+    Two* t = (Two*) e;
+    (void) in;
+#ifdef CRASH
+    if (t->sounding && ++t->blocks > 30) { volatile int* bad = (int*) 16; *bad = 1; }
+#endif
+    const float step = 440.0f * powf(2.0f, (t->note - 69) / 12.0f) / (t->rate > 0 ? t->rate : 48000.0f);
+    for (int i = 0; i < n; ++i) {
+        float s = 0.0f;
+        if (t->sounding) {
+            t->phase = fmodf(t->phase + step, 1.0f);
+            s = t->program == 0 ? sinf(6.2831853f * t->phase) : t->program == 1 ? (t->phase < 0.5f ? 1.0f : -1.0f)
+                                                                                : 2.0f * t->phase - 1.0f;
+            s *= 0.3f * t->level;
+        }
+        out[0][i] = s;
+        out[1][i] = s;
+    }
+}
+
+__attribute__((visibility("default"))) AEffect* VSTPluginMain(audioMasterCallback host)
+{
+    (void) host;
+    Two* t = (Two*) calloc(1, sizeof(Two));
+    t->fx.magic = 0x56737450;
+    t->fx.dispatcher = dispatch;
+    t->fx.setParameter = setParam;
+    t->fx.getParameter = getParam;
+    t->fx.processReplacing = run;
+    t->fx.numPrograms = 3;
+    t->fx.numParams = 1;
+    t->fx.numInputs = 0;
+    t->fx.numOutputs = 2;
+    t->fx.flags = effFlagsIsSynth | effFlagsCanReplacing;
+    t->fx.uniqueID = ID;
+    t->fx.version = 1;
+    t->fx.object = t;
+    t->level = 0.8f;
+    t->rate = 48000.0f;
+    return &t->fx;
+}
+"""
+
+
+def vst2_tests(studio, surge, extra, fst, scratch):
+    """VST2 plugins (engine/plugins.h; the header is FST, package.nix): a
+    made-up instrument with three programs and one setting, built here
+    with FST, and one that crashes while it plays; one that crashes when
+    it is looked at (in ~/.vst, a usual place); and the real VST2 plugins
+    in the packages "extra" names (ZynAddSubFX and ZynReverb, master_me),
+    which are there as LV2 or VST3 too. They are found and looked at in
+    the second process, offered once, their programs are sounds, their
+    settings a list, an effect changes the sound, and the one that crashes
+    is named and switched off while the song plays on."""
+    import signal
+    import subprocess
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc or not fst:
+        print("     (no C compiler or no FST: the made-up VST2 plugins are not tried)")
+        return
+    sys.path.insert(0, os.path.join(studio, "share", "sona-studio"))
+    from sonastudio import loops, sounds, song as song_mod
+    Song = song_mod.Song
+    drums = os.path.join(studio, "share", "sona-studio", "drums")
+    patches = os.path.join(surge, "share", "surge-xt", "patches_factory")
+    base = os.path.join(scratch, "vst2")
+    made = os.path.join(base, "made", "lib", "lxvst")         # (lib/lxvst: the other name VST2 folders have)
+    home = os.path.join(base, "home")
+    os.makedirs(made)
+    os.makedirs(os.path.join(home, ".vst"))
+    source = os.path.join(base, "two.c")
+    with open(source, "w") as f:
+        f.write(VST2_PLUGIN)
+    for name, flags in (("Sona Test Two", []), ("Crash Two", ["-DCRASH"])):
+        subprocess.run([cc, "-shared", "-fPIC", "-O1", "-w", *flags, "-I", os.path.join(fst, "fst"),
+                        "-o", os.path.join(made, name + ".so"), source, "-lm"], check=True)
+    scan_source = os.path.join(base, "scan.c")
+    with open(scan_source, "w") as f:
+        f.write(SCAN_PLUGIN)
+    subprocess.run([cc, "-shared", "-fPIC", "-o", os.path.join(home, ".vst", "Crash Scan Two.so"), scan_source], check=True)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "TMPDIR": base, "XDG_RUNTIME_DIR": home,
+           "XDG_CONFIG_HOME": os.path.join(home, "config"), "XDG_DATA_HOME": os.path.join(home, "data"),
+           "XDG_CACHE_HOME": os.path.join(home, "cache"),
+           "SONA_STUDIO_PLUGIN_PATH": ":".join([surge, os.path.join(base, "made")] + ([extra] if extra else [])),
+           "SONA_STUDIO_AUDIO": "null", "SONA_STUDIO_HANG_SECONDS": "2"}
+    log = open(os.path.join(base, "engine.log"), "w")
+
+    def new_song():
+        song = Song()
+        song.tempo = 120
+        song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+        return song
+
+    song = new_song()
+    k = Keeper(studio, env, log, song, drums, patches)
+    engine = k.engine
+    found = engine.call("scan", timeout=300)
+    plugins = found.get("instruments", []) + found.get("effects", [])
+    vst2 = {p["name"]: p for p in plugins if p.get("format") == "VST"}
+    two = vst2.get("Sona Test Two", {})
+    check(found.get("ok") and two.get("key") == "VST:Sona Test Two:536e5432" and two.get("instrument") is True
+          and two.get("maker") == "Sona Studio check" and "Crash Two" in vst2,
+          f"VST2 plugins are found, with names a song can keep: {two.get('key')}; all VST2: {sorted(vst2)}")
+    searched = " ".join(found.get("searched", []))
+    check("Crash Scan Two" in found.get("failed", []) and "VST2: " in searched
+          and os.path.join(home, ".vst") in searched and made in searched and engine.call("hello").get("ok"),
+          f"  one that crashes when it is looked at is named, and the engine goes on: {found.get('failed')}")
+    left = none_left(home, 2.0)
+    check(not left, f"  no second process of the scan is left behind: {len(left)}")
+    words = [w for w in found.get("new", []) if "VST2" in w]
+    check("Sona Test Two (VST2)" in words, f"  what is new says VST2: {words}")
+    if extra:
+        names = {(p["name"], p["format"]) for p in plugins}
+        offered = sounds.usable(plugins)
+        twice = [p["name"] for p in offered if p["name"] in ("ZynAddSubFX", "ZynReverb", "master_me")]
+        check(("ZynAddSubFX", "VST") in names and ("ZynReverb", "VST") in names and sorted(twice) == sorted(set(twice))
+              and next(p for p in offered if p["name"] == "ZynAddSubFX")["format"] == "LV2",
+              f"  real VST2 plugins are found too, and one that is also there as LV2 or VST3 is offered once: "
+              f"{sorted(twice)}")
+
+    # Its programs are sounds in the Sounds window.
+    kinds = sounds.kinds("electric-piano", found.get("instruments", []), patches, os.path.join(base, "none"))
+    kind = next((k2 for k2 in kinds if k2["label"] == "Sona Test Two"), None)
+    plain = {"kind": "plugin", "plugin": two.get("key"), "name": "Sona Test Two", "plugin_name": "Sona Test Two"}
+    pr = engine.call("programs", timeout=120, sound=sounds.engine_sound(plain, "electric-piano", drums, patches))
+    progs = [q["name"] for q in pr.get("programs", [])]
+    check(kind is not None and progs == ["Sine", "Square", "Saw"],
+          f"in the Sounds window, with its own programs: {progs}")
+    kind = sounds.with_programs(kind, pr.get("programs", []))
+    heard = {}
+    for sound in kind["sounds"][1:]:
+        sounds.set_instrument(song, 0, sound["instrument"])
+        r = k.send()
+        path = os.path.join(base, f"two-{sound['instrument']['program']}.wav")
+        rr = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=0.5)
+        w = read_signed(path) if rr.get("ok") and os.path.exists(path) else None
+        heard[sound["label"]] = w
+        check(r.get("ok") and not r.get("problems") and w and level(w) > -40,
+              f"  {sound['label']}: {level(w) if w else -100:.1f} dB, brightness {brightness(w) if w else 0:.0f}")
+    def rough(w):
+        """How much the sound jumps from one sample to the next, for its
+        loudness: a square or a saw much more than a sine."""
+        x = w["x"]
+        rms = math.sqrt(sum(v * v for v in x) / max(1, len(x)))
+        jumps = math.sqrt(sum((x[i] - x[i - 1]) ** 2 for i in range(1, len(x))) / max(1, len(x)))
+        return jumps / max(rms, 1e-9)
+
+    sine, square = heard.get("Sine"), heard.get("Square")
+    check(sine and square and rough(square) > rough(sine) * 1.5,
+          f"  a program is another sound: the square is harsher than the sine ({rough(square):.3f} against {rough(sine):.3f})")
+
+    # Its settings, and its whole state kept with the song.
+    tid = song.tracks[0]["id"]
+    p = engine.call("params", track=tid)
+    lvl = next((q for q in p.get("params", []) if q["name"] == "Level"), None)
+    down = engine.call("param", track=tid, n=lvl["n"], step=-1) if lvl else {}
+    st = engine.call("plugin_state", track=tid)
+    check(lvl is not None and lvl["text"].startswith("80") and down.get("changed") and down.get("value", 1) < lvl["value"]
+          and st.get("state", "").startswith("x1:2:"),
+          f"its setting is a list: Level {lvl and lvl['text']}, then {down.get('text')}; its state is kept "
+          f"({st.get('state', '')[:6]}...)")
+
+    # A real VST2 effect.
+    if extra:
+        verb = next((q for q in found.get("effects", []) if q["name"] == "ZynReverb" and q["format"] == "VST"), None)
+        song2 = new_song()
+        k.song = song2
+        k.send()
+        path = os.path.join(base, "dry.wav")
+        engine.call("render", timeout=300, path=path, start=0, end=song2.end(), tail=2)
+        dry = read_signed(path)
+        uid, said = sounds.add_effect(song2, 0, {"kind": "plugin", "plugin": verb["key"], "name": verb["name"]})
+        r = k.send()
+        path = os.path.join(base, "wet.wav")
+        engine.call("render", timeout=300, path=path, start=0, end=song2.end(), tail=2)
+        wet = read_signed(path)
+        end = song2.end() * 60 / 120
+        tail_dry, tail_wet = level(dry, end + 0.2, end + 1.5), level(wet, end + 0.2, end + 1.5)
+        check(verb is not None and r.get("ok") and not r.get("problems") and tail_wet > tail_dry + 3,
+              f"{said} A VST2 reverb rings on after the notes: {tail_dry:.0f} dB without it, {tail_wet:.0f} dB with it")
+        k.song = song
+
+    # The one that crashes while it plays.
+    song = new_song()
+    song.paste(loops.BY_ID["drums-basic"], 0, 1, times=2)
+    k.song = song
+    crash = vst2.get("Crash Two", {})
+    sounds.set_instrument(song, 0, {"kind": "plugin", "plugin": crash.get("key"), "name": "Crash Two",
+                                    "plugin_name": "Crash Two"})
+    k.send()
+    k.engine.send("play", loop=[0, 8], **{"from": 0})
+    settled = k.wait()
+    got = k.crashes[-1] if k.crashes else {}
+    check(settled and got.get("plugin") == "Crash Two" and got.get("doing") == "playing"
+          and got.get("signal") == signal.SIGSEGV and k.starts == 2 and song.tracks[0]["instrument"].get("crashed") is True,
+          f"a VST2 plugin that crashes while the song plays is named, the engine is started again, and it is switched "
+          f"off: {got}; {k.said[-1] if k.said else ''!r}")
+    k.engine.call("play", loop=[0, 8], **{"from": 0})
+    time.sleep(1.2)
+    s = k.engine.call("state")
+    k.engine.call("stop")
+    check(s.get("playing") and s.get("null_peak", 0) > 0.02, f"  the song plays on without it (peak {s.get('null_peak', 0):.3f})")
+    code = k.close()
+    check(code == 0, f"  that engine quits cleanly (exit {code})")
+    log.close()
+
+
 def first_look_tests(studio, surge, extra, patches, scratch):
     """A new account: nothing was ever looked for, so the engine's lists of
     plugins are empty until something asks for a look. The engine says so
@@ -4810,6 +5101,7 @@ def crash_tests(studio, surge, loops, song_mod, drums, patches, scratch):
 WINDOWS_STANDIN = r"""#!/bin/sh
 echo "$* | WINEPREFIX=${WINEPREFIX:-} | WINEDLLOVERRIDES=${WINEDLLOVERRIDES:-}" >> "$STANDIN_LOG"
 VST3="$WINEPREFIX/drive_c/Program Files/Common Files/VST3"
+VST2="$WINEPREFIX/drive_c/Program Files/VstPlugins"
 cmd=$1
 shift
 case "$cmd" in
@@ -4819,11 +5111,17 @@ case "$cmd" in
     mkdir -p "$WINEPREFIX/drive_c" && echo "WINE REGISTRY Version 2" > "$WINEPREFIX/system.reg" ;;
   wineserver) ;;
   wine)
+    if [ "$1" = "reg" ]; then
+      echo "[Software\\\\VST] \"VSTPluginsPath\"=\"$7\"" >> "$WINEPREFIX/system.reg"
+      exit 0
+    fi
     file=$1
     [ "$1" = "msiexec" ] && file=$3
     name=$(head -n 1 "$file" | tr -d '\r')
     case "$name" in
       NOTHING*) ;;
+      "VST2 "*) name=${name#VST2 }
+        mkdir -p "$VST2" && printf 'MZ made up VSTPluginMain\0' > "$VST2/$name.dll" ;;
       *) mkdir -p "$VST3/$name.vst3/Contents/x86_64-win" && printf 'MZ' > "$VST3/$name.vst3/Contents/x86_64-win/$name.vst3" ;;
     esac ;;
   ctl)
@@ -4843,6 +5141,14 @@ case "$cmd" in
           else
             mkdir -p "$out/$name"
           fi
+        done
+        out2="$HOME/.vst/yabridge"
+        rm -rf "$out2"
+        mkdir -p "$out2"
+        for plugin in "$VST2"/*.dll; do
+          [ -e "$plugin" ] || continue
+          name=$(basename "$plugin" .dll)
+          printf 'made up' > "$out2/$name.so"
         done ;;
       *) exit 2 ;;
     esac ;;
@@ -5069,9 +5375,13 @@ def windows_model_tests(loops, song_mod, scratch):
     problem = windows.ensure_prefix(tools)
     again = windows.ensure_prefix(tools)
     made = [c for c in calls() if c.startswith("wineboot")]
+    told = [c for c in calls() if c.startswith("wine reg add")]
     check(problem is None and again is None and len(made) == 1 and made[0].startswith("wineboot --init | WINEPREFIX=" + wine)
           and "mscoree,mshtml=" in made[0] and calls()[-1].startswith("wineserver -w | WINEPREFIX=" + wine),
           f"Wine's folder is made ready once, in that folder, with no questions about Mono or Gecko: {made}")
+    check(len(told) == 1 and "VSTPluginsPath" in told[0] and "C:\\Program Files\\VstPlugins" in told[0]
+          and os.path.isdir(os.path.join(wine, "drive_c", "Program Files", "VstPlugins")),
+          f"  and Wine's registry names Sona Studio's VST2 folder to installers, once: {told}")
 
     # From a zip file: only the .vst3 in it, and nothing outside the folder.
     zpath = os.path.join(base, "Fake Synth.zip")
@@ -5095,10 +5405,11 @@ def windows_model_tests(loops, song_mod, scratch):
     before = len(calls())
     problem = windows.sync(tools)
     made = calls()[before:]
-    check(problem is None and len(made) == 2 and made[0].startswith(f"ctl add {vst3} | WINEPREFIX={wine}")
-          and made[1].startswith("ctl sync |")
+    vst2 = os.path.join(wine, "drive_c", "Program Files", "VstPlugins")
+    check(problem is None and len(made) == 3 and made[0].startswith(f"ctl add {vst3} | WINEPREFIX={wine}")
+          and made[1].startswith(f"ctl add {vst2} |") and made[2].startswith("ctl sync |")
           and sorted(os.listdir(os.path.join(home, ".vst3", "yabridge"))) == ["Fake Effect.vst3", "Fake Synth.vst3"],
-          f"yabridgectl is given the VST3 folder, then asked to sync: {[m.split(' | ')[0] for m in made]}")
+          f"yabridgectl is given the VST3 folder and the VST2 folder, then asked to sync: {[m.split(' | ')[0] for m in made]}")
     added, problems = windows.add_from_zip(zpath, tools)
     check(added == [] and len(problems) == 2 and problems[1].startswith("Fake Synth is already among the Windows plugins."),
           f"  the same plugin a second time is refused: {problems[1]!r}")
@@ -5107,8 +5418,9 @@ def windows_model_tests(loops, song_mod, scratch):
         z.writestr("readme.txt", "hello")
     with open(os.path.join(base, "not.zip"), "w") as f:
         f.write("not a zip")
-    check(windows.add_from_zip(empty, tools) == ([], ["There is no VST3 plugin in that zip file. A VST3 plugin is a file "
-                                                      "or a folder whose name ends in .vst3."])
+    check(windows.add_from_zip(empty, tools) == ([], ["There is no plugin in that zip file. A VST3 plugin is a file or a "
+                                                      "folder whose name ends in .vst3; a VST2 plugin for Windows is a "
+                                                      "file whose name ends in .dll."])
           and windows.add_from_zip(os.path.join(base, "not.zip"), tools)[1] == ["not.zip could not be read as a zip file."],
           "  a zip file with no plugin in it, and a file that is no zip file, are said")
 
@@ -5146,6 +5458,60 @@ def windows_model_tests(loops, song_mod, scratch):
           and windows.list_words(found)[0] == ("Fake Effect", "Fake Effect, 1 of 4"),
           f"the Windows plugins there are: {[p['name'] for p in found]}")
 
+    # VST2 plugins for Windows (.dll): from a zip file, a folder, or the
+    # file itself; a library that is no plugin, a 32-bit one and a Linux
+    # one are told apart.
+    vst2 = os.path.join(wine, "drive_c", "Program Files", "VstPlugins")
+    pe32 = b"MZ" + bytes(0x3a) + (0x80).to_bytes(4, "little") + bytes(0x40) + b"PE\0\0" + (0x14c).to_bytes(2, "little")
+    zpath = os.path.join(base, "Old Verbs.zip")
+    with zipfile.ZipFile(zpath, "w") as z:
+        z.writestr("Old Verbs/Hall Two.dll", b"MZ made up VSTPluginMain\0")
+        z.writestr("Old Verbs/helper.dll", b"MZ a library and nothing more")
+        z.writestr("__MACOSX/Old Verbs/._Hall Two.dll", b"\0\5\26\7 Mac")
+        z.writestr("Old Verbs/Tiny32.dll", pe32 + b"VSTPluginMain\0")
+    added, problems = windows.add_from_zip(zpath, tools)
+    check(added == ["Hall Two"] and len(problems) == 1 and problems[0].startswith("Tiny32 is a 32-bit plugin.")
+          and sorted(os.listdir(vst2)) == ["Hall Two.dll"],
+          f"a zip file with a VST2 plugin: only the plugin goes into the VST2 folder, a library beside it does not: "
+          f"{added} {problems}")
+    folder = os.path.join(base, "vst2-download")
+    os.makedirs(os.path.join(folder, "x64"))
+    with open(os.path.join(folder, "x64", "Room Two.dll"), "wb") as f:
+        f.write(b"MZ made up VSTPluginMain\0")
+    with open(os.path.join(folder, "x64", "runtime.dll"), "wb") as f:
+        f.write(b"MZ a runtime")
+    with open(os.path.join(folder, "Linux Two.so"), "wb") as f:
+        f.write(b"\x7fELF made up")
+    added, problems = windows.add_from_folder(folder, tools)
+    linux = windows.copy_plugin(os.path.join(folder, "Linux Two.so"), tools)[1]
+    again = windows.add_from_folder(os.path.join(folder, "x64", "Room Two.dll"), tools)[1]
+    check(added == ["Room Two"] and problems == [] and linux.startswith("Linux Two is a VST2 plugin for Linux")
+          and ".vst in your home folder" in linux and again and again[0].startswith("Room Two is already"),
+          f"  from a folder too, and the .dll itself can be chosen; a Linux VST2 plugin is said: {linux!r}")
+    found = windows.plugins(wine)
+    words = dict(windows.list_words(found))
+    check(words.get("Hall Two") == f"Hall Two (VST2), {[p['name'] for p in found].index('Hall Two') + 1} of {len(found)}",
+          f"  the list says which are VST2: {words.get('Hall Two')!r}")
+    problem = windows.sync(tools)
+    check(problem is None and sorted(os.listdir(os.path.join(home, ".vst", "yabridge"))) == ["Hall Two.so", "Room Two.so"],
+          "  yabridge makes them ready in ~/.vst/yabridge, where the engine looks")
+    msg = {"instruments": [], "effects": [{"name": "Hall", "file": "Hall Two", "key": "VST Windows:Hall Two:1",
+                                           "format": "VST", "windows": True}], "failed": []}
+    said = windows.found_words(msg, ["Hall Two"])
+    offer = sounds.effect_offer(dict(msg["effects"][0], windows=False, maker="Someone"))
+    check(said == "Hall Two is ready: an effect." and offer[1] == "Hall (VST2, by Someone)",
+          f"  the engine knows a VST2 plugin by its own name and its file's: {said!r}; offered as {offer[1]!r}")
+    many = [{"name": "Ax", "format": "VST3"}, {"name": "Ax", "format": "VST"}, {"name": "Ax", "format": "LV2"},
+            {"name": "By", "format": "LV2"}, {"name": "By", "format": "VST"}, {"name": "Cz", "format": "VST"},
+            {"name": "Dw", "format": "VST3"}, {"name": "Dw", "format": "VST", "windows": True}]
+    kept = [(q["name"], q["format"], bool(q.get("windows"))) for q in sounds.usable(many)]
+    check(kept == [("Ax", "VST3", False), ("By", "LV2", False), ("Cz", "VST", False), ("Dw", "VST3", False),
+                   ("Dw", "VST", True)],
+          f"  a plugin there in several formats is offered once (VST3, else LV2, else VST2); one for Windows always: {kept}")
+    windows.remove("Room Two", tools)
+    windows.remove("Hall Two", tools)
+    check(os.listdir(vst2) == [], "  and they are removed")
+
     # Installers: quiet when their kind can be.
     def installer(name, text):
         path = os.path.join(base, name)
@@ -5175,8 +5541,12 @@ def windows_model_tests(loops, song_mod, scratch):
     check(said == "The installer put Hall Verb among the Windows plugins. Looking for it now.", f"  what is said: {said!r}")
     new, problem = windows.run_installer(nsis, tools, quiet=True)
     said = windows.installed_words(new, problem, True, "nsis")
-    check(new == [] and "no new VST3 plugin" in said and "With its window" in said,
+    check(new == [] and "no new VST3 or VST2 plugin" in said and "With its window" in said,
           f"  an installer that put no plugin there: {said!r}")
+    v2inst = installer("Echo Two Setup.exe", b"VST2 Echo Two\nMZ......Inno Setup Setup Data (6.2.0)")
+    new3, problem3 = windows.run_installer(v2inst, tools, quiet=True)
+    check(new3 == ["Echo Two"] and problem3 is None, f"  an installer that puts a VST2 plugin in the VST2 folder: {new3}")
+    windows.remove("Echo Two", tools)
     new, problem = windows.run_installer(msi, tools, quiet=True)
     new2, problem2 = windows.run_installer(plain, tools, quiet=True)
     check(new == ["Tape Echo"] and new2 == ["Odd One"] and calls()[-2].startswith(f"wine {plain} | "),
@@ -5202,7 +5572,7 @@ def windows_model_tests(loops, song_mod, scratch):
     problem = windows.sync(tools)
     made = [c.split(" | ")[0] for c in calls()[before:]]
     check(out == sorted([data, os.path.join(team, ".REPARSE_POINT")]) and problem is None
-          and made == [f"ctl add {vst3}"] + [f"ctl blacklist add {p}" for p in out] + ["ctl sync"]
+          and made == [f"ctl add {vst3}"] + [f"ctl blacklist add {p}" for p in out] + [f"ctl add {vst2}", "ctl sync"]
           and "Team Synth" in windows.names(wine) and "Not A Plugin Here" not in windows.names(wine),
           f"a junction an installer left beside its plugin is passed over, by Sona Studio and by yabridgectl: "
           f"{[os.path.relpath(p, wine) for p in out]}")
@@ -5212,7 +5582,8 @@ def windows_model_tests(loops, song_mod, scratch):
     before = len(calls())
     problem = windows.remove("Fake Synth", tools) or windows.sync(tools, prune=True)
     made = [c.split(" | ")[0] for c in calls()[before:] if not c.startswith("ctl blacklist")]
-    check(problem is None and "Fake Synth" not in windows.names(wine) and made == [f"ctl add {vst3}", "ctl sync --prune"]
+    check(problem is None and "Fake Synth" not in windows.names(wine)
+          and made == [f"ctl add {vst3}", f"ctl add {vst2}", "ctl sync --prune"]
           and "Fake Synth.vst3" not in os.listdir(os.path.join(home, ".vst3", "yabridge"))
           and windows.remove("Fake Synth", tools) == "Fake Synth is not among the Windows plugins.",
           f"a plugin is removed, and yabridgectl tidies up: {made}")
@@ -6420,15 +6791,23 @@ def main():
         i = args.index("--demo")
         demo = args[i + 1]
         del args[i:i + 2]
-    extra = ""
-    if "--plugins" in args:
-        i = args.index("--plugins")
-        extra = args[i + 1]
-        del args[i:i + 2]
+    named = {}
+    for option in ("--plugins", "--vst2", "--fst"):
+        if option in args:
+            i = args.index(option)
+            named[option] = args[i + 1]
+            del args[i:i + 2]
+    only_vst2 = "--only-vst2" in args
+    if only_vst2:
+        args.remove("--only-vst2")
     if len(args) != 2:
         print(__doc__)
         return 2
-    engine_tests(args[0], args[1], demo, extra)
+    if only_vst2:
+        vst2_tests(args[0], args[1], named.get("--vst2", ""), named.get("--fst", ""),
+                   tempfile.mkdtemp(prefix="studio-vst2-"))
+        return finish()
+    engine_tests(args[0], args[1], demo, named.get("--plugins", ""), named.get("--vst2", ""), named.get("--fst", ""))
     return finish()
 
 
