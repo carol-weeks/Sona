@@ -10,6 +10,12 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio: recorded loops and your own loops now sound as they were
+  recorded while you look through them in Loops, at their own speed and
+  key. Before, they were stretched to the song's tempo and moved to its
+  key while you only listened, which could make them sound strange. They
+  still fit the song once you paste them.
+
 - Sona Studio has a proper guide. F1 now opens it in your web browser:
   one page in 18 sections with headings, from "Your first song in five
   minutes" to every key and the words musicians use. With your screen
