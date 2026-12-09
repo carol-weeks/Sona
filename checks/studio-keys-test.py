@@ -438,6 +438,7 @@ KEYS_HELP = run("sona-studio --help")
 OCTAVE_KEYS = bool(re.search(r"^\s+Shift\+Up", KEYS_HELP, re.M))
 MIDI_CONTROLS = "Control+Shift+M" in KEYS_HELP
 MIDI_FILES = "Control+Shift+O" in KEYS_HELP
+MICROPHONE = "Control+Shift+R" in KEYS_HELP
 
 # ----- how long a key takes, with Linda as Sona starts it, and without -----
 
@@ -855,6 +856,41 @@ if part("studio"):
               midi_controls)
     else:
         NOTES.append("Control+Shift+M (MIDI controls) is not in this Sona Studio, so it was not tried.")
+
+    def microphone():
+        # Sona Studio runs on its stand-in sound device here, which has no
+        # sound input at all, and says so: both keys arrived. Nothing is
+        # recorded, no microphone is opened, and the machine's sound
+        # system is not asked.
+        out = typed("ctrl-r", "r", ["No sound input was found"], ctrl=True)
+        m = mark()
+        out += " // " + typed("ctrl-shift-r", "R", ctrl=True, shift=True)
+        now = wait_active("^Check the microphone$", timeout=20)
+        time.sleep(1.5)
+        where = look("focus", "sona-studio")
+        assert " | list | Sound inputs" in where, \
+            f"In Check the microphone the keyboard should be in the plain list of sound inputs: {where}"
+        heard = said(m, "No sound input was found")
+        # H in that list turns "Hear yourself while recording" on and off:
+        # a letter key in a list, which Linda must leave to Sona Studio.
+        both = []
+        for state in ("on", "off"):
+            ms, m = size(STUDIO_LOG), mark()
+            press("h")
+            both.append(said(m, f"Hear yourself while recording: {state}"))
+            _, words = studio_since(ms)
+            assert any(f"Hear yourself while recording: {state}" in w for w in words), words
+        press("esc")
+        wait_active(MAIN, timeout=20)
+        return (f"{out[:260]}; window {now!r}, keyboard on: {where[:120]}; Linda: {heard[:80]}; H, Linda: {both[0][:60]}; "
+                f"H again, Linda: {both[1][:50]}; closed with Escape")
+
+    if MICROPHONE:
+        check("Control+R says there is no sound input here; Control+Shift+R opens Check the microphone, "
+              "H in its list arrives, Escape closes it", microphone)
+    else:
+        NOTES.append("Control+R and Control+Shift+R (the microphone) are not in this Sona Studio, so they were "
+                     "not tried.")
 
     def asks(key, name, title, words, shift=False):
         """A key with Control that opens a window with a question. Linda
