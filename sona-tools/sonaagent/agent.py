@@ -23,6 +23,9 @@ class Agent:
     # The models offered before the program has said which it has: (key,
     # "Name: what it is"). "default" is the program's own choice.
     models = [("default", "Default")]
+    # The Permissions dialog's rules and folders (sonaagent.permissions):
+    # a Rules for the agent's own files, or None for no Permissions button.
+    permissions = None
     sign_in_label = "Sign _in"
     welcome = ""
     not_signed_in_words = ""
@@ -172,6 +175,12 @@ class Backend:
     def request_id(self, request):
         """The number of a request handed to ui.request()."""
         return None
+
+    def permissions_changed(self):
+        """Rules or folders were changed in the Permissions dialog: the
+        program is started again, carrying on the conversation, as soon
+        as it is not working, so that they count."""
+        self.ui.reload_agent()
 
     def list_conversations(self, done):
         """Earlier conversations, newest first, for Resume: done(list) with

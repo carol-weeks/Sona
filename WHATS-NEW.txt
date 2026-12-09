@@ -10,6 +10,18 @@ says.
 December 8, 2026
 ----------------
 
+- The Claude Code Window has a Permissions list: Control+Shift+U, or the
+  Permissions button. It shows the folders Claude may work in besides
+  the folder, and the rules for what it may do without asking, must
+  always ask about, or may never do. Enter on a folder or a rule
+  removes it, after asking. At the end of the list you can add a
+  folder, a command Claude may run without asking, a command it may
+  never run, a file or folder it may change without asking, or a rule
+  you type yourself. They are kept in Claude Code's own settings
+  (~/.claude/settings.json), so they count in the terminal too. A
+  change counts at once, or when Claude has finished what it is doing;
+  the conversation carries on.
+
 - Apple Music in Sona Media Center has Play next and Add to queue.
   Select a song or an album and press Play next (Control+Shift+N) to
   hear it right after the song playing, or Add to queue
