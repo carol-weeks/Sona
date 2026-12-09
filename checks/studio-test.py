@@ -1305,6 +1305,9 @@ def sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, have_e
           and "The effect Nowhere Echo is not on this computer, so it is left out." in r.get("problems", "")
           and rest and level(rest) > -40,
           f"a song with an instrument and an effect that are not here: {r.get('problems')!r}; the rest plays")
+    odd.paste(loops.BY_ID["drums-basic"], 16, 1)
+    r = send(odd)
+    check(r.get("ok") and not r.get("problems"), f"  and it is said once, not at every change of the song: {r.get('problems')!r}")
     send(Song())
 
     if not have_extra:

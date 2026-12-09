@@ -690,11 +690,21 @@
           # loops stretched to the song's tempo on the beat and moved to its
           # key (checks/studio-test.py). Builds the engine, so it is not part of
           # the quick checks GitHub runs on every pull request.
+          # Sounds, settings and effects are tried on more than Surge XT: the
+          # General MIDI Synth (instruments chosen with a MIDI program), the
+          # AVL drum kits, Dexed (its own programs) and the MDA effects are
+          # here for this test only. The C compiler builds two made-up
+          # plugins, one that crashes and one that never answers when it is
+          # looked at, which the engine must skip and name.
           studio =
-            let studio = self.packages.x86_64-linux.sona-studio; in
-            pkgs.runCommand "sona-studio-check" { nativeBuildInputs = [ pkgs.python3 studio.passthru.ffmpeg-headless ]; } ''
+            let
+              studio = self.packages.x86_64-linux.sona-studio;
+              morePlugins = lib.concatStringsSep ":" [ pkgs.x42-gmsynth pkgs.x42-avldrums pkgs.mda_lv2 pkgs.dexed ];
+            in
+            pkgs.runCommand "sona-studio-check"
+              { nativeBuildInputs = [ pkgs.python3 studio.passthru.ffmpeg-headless pkgs.stdenv.cc ]; } ''
               export HOME=$TMPDIR
-              python3 ${./checks/studio-test.py} ${studio} ${studio.passthru.surge-xt}
+              python3 ${./checks/studio-test.py} ${studio} ${studio.passthru.surge-xt} --plugins ${morePlugins}
               touch $out
             '';
           # Sona's TeamTalk bot (the teamtalk-bot folder: StreamerBot, run by
