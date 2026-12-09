@@ -42,6 +42,24 @@ December 9, 2026
   plugins are listed under the plugin in Sounds, and the guide (F1) says
   which plugins you can buy that work, and why Kontakt does not.
 
+- Sona Studio learned some of what blind REAPER users rely on (from the
+  REAPER Accessibility Wiki and OSARA):
+  - Page Down and Page Up in Song go from clip to clip on a track.
+  - Shift+Left and Shift+Right move a clip a beat; with Control, a bar.
+  - Control+K splits a clip in two at the playhead; with Delete that
+    trims a recording.
+  - Shift+Enter opens the clip's menu. A recording or a recorded loop
+    gets its own volume, Normalize, Fade in and Fade out there.
+  - Shift+Space stops the song and leaves the playhead where it stopped.
+  - Control+L says how loud the whole song is (its loudest moment and its
+    loudness in LUFS); Control+Shift+L the same of one track.
+  - In the Song menu (F10): export the marked bars, export each track as
+    a sound file of its own, save the song as a template, and start a new
+    song from a template.
+  Nothing changes in your songs until you use these. Page Down and Page
+  Up used to move between tracks a page at a time; Up and Down still go
+  through the tracks.
+
 - Sona Studio has a proper guide. F1 now opens it in your web browser:
   one page in 18 sections with headings, from "Your first song in five
   minutes" to every key and the words musicians use. With your screen

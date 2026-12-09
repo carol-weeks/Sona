@@ -237,6 +237,7 @@ def model_tests(loops, song_mod, scratch):
     midifile_model_tests(loops, song_mod, scratch)
     mic_model_tests(loops, song_mod, scratch)
     mic_crash_model_tests(loops, song_mod, scratch)
+    edit_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -1287,6 +1288,7 @@ def engine_tests(studio, surge, demo, extra=""):
     recorded_loop_tests(engine, song_mod, scratch, read_wav)
     arrange_engine_tests(engine, loops, song_mod, drums, patches, scratch)
     midifile_engine_tests(engine, loops, song_mod, drums, patches, scratch)
+    edit_engine_tests(engine, song_mod, scratch)
 
     if demo:
         make_demo(engine, loops, song_mod, drums, patches, demo)
@@ -6928,6 +6930,192 @@ def library_report(args):
     print(f"cut cleanly on a beat: {sum(1 for lp in loops_ if lp['clean_cut'])}; "
           f"key sure enough to move: {sum(1 for lp in loops_ if library.follows_key(dict(lp)))}")
     return 0
+
+
+# ----- clips, how loud, templates (clips.py, levels.py, templates.py) -----
+
+def edit_model_tests(loops, song_mod, scratch):
+    """Going from clip to clip, moving and splitting clips, a clip of
+    sound's own volume and fades, the words for how loud, and templates."""
+    from sonastudio import clips, levels, templates
+    Song = song_mod.Song
+    song = Song()
+    song.tempo = 120
+    beat = loops.BY_ID["drums-basic"]
+    song.paste(beat, 0, 0, times=2)                   # bars 1 and 2
+    song.paste(beat, 16, 0)                           # bar 5
+    b, words = clips.next_clip(song, 0, 0, 1)
+    check(b == 4 and words.startswith("Basic beat, bar 2, clip 2 of 3"), f"Page Down: the next clip: {b} {words!r}")
+    b, words = clips.next_clip(song, 0, 5, 1)
+    check(b == 16 and "clip 3 of 3" in words, f"  and the one after, past the gap: {b} {words!r}")
+    b, words = clips.next_clip(song, 0, 16, 1)
+    check(b is None and words.startswith("No more clips"), f"  none after the last: {words!r}")
+    b, _w = clips.next_clip(song, 0, 18, -1)
+    check(b == 16, f"Page Up inside a clip: its own start ({b})")
+    b, words = clips.next_clip(song, 0, 0, -1)
+    check(b is None and "before" in words, f"  none before the first: {words!r}")
+
+    new, words = clips.nudge(song, 0, 16, 1)
+    check(new == 17 and song.tracks[0]["items"][2]["start"] == 17 and "a beat later, now at bar 5 beat 2" in words,
+          f"Shift+Right moves the clip a beat later: {words!r}")
+    check(song.undo() == "Undid: move Basic beat a beat later." and song.tracks[0]["items"][2]["start"] == 16,
+          "  undone with words")
+    new, words = clips.nudge(song, 0, 0, 1)
+    check(new is None and "in the way" in words and song.tracks[0]["items"][0]["start"] == 0,
+          f"  not onto another clip: {words!r}")
+    new, words = clips.nudge(song, 0, 0, -1)
+    check(new is None and "start of the song" in words, f"  not before the start: {words!r}")
+    new, words = clips.nudge(song, 0, 16, -4)
+    check(new == 12 and song.tracks[0]["items"][2]["start"] == 12 and "a bar earlier" in words,
+          f"Control+Shift+Left: a bar earlier: {words!r}")
+    new, words = clips.nudge(song, 0, 10, 1)
+    check(new is None and words.startswith("Nothing"), f"  nothing at the playhead: {words!r}")
+
+    chords = Song()
+    chords.paste(loops.BY_ID["keys-pop-chords"], 0, 0)    # 4 bars
+    n = len(chords.tracks[0]["items"][0]["loop"]["notes"])
+    name = chords.tracks[0]["items"][0]["loop"]["name"]
+    words = clips.split(chords, 0, 8)
+    items = chords.tracks[0]["items"]
+    check(len(items) == 2 and items[1]["start"] == 8 and words == f"Split {name} in two at bar 3.",
+          f"Control+K splits a loop of notes at the playhead: {words!r}")
+    check(sum(len(i["loop"]["notes"]) for i in items) == n and chords.end() == 16,
+          "  every note is kept, in one half or the other")
+    check(clips.split(chords, 0, 8).startswith("This is where"), "  not at the very start of a clip")
+    check(chords.undo().startswith(f"Undid: split {name}") and len(chords.tracks[0]["items"]) == 1, "  undone")
+
+    # A clip of sound: a sound file played once, as it is (as a recording is).
+    folder = os.path.join(scratch, "edit-loops")
+    os.makedirs(folder, exist_ok=True)
+    tone = my_loop(folder, "Long tone", 8.0, 0, 16, freq=440.0, level=0.25)
+    audio = Song()
+    audio.tempo = 120
+    audio.paste(tone, 0, 0)
+    check(clips.step_volume(audio, 0, 0, 1) == "Long tone: 1 decibel louder." and clips.settings(
+        audio.tracks[0]["items"][0]["loop"])["db"] == 1, "a clip of sound gets its own volume")
+    words = clips.step_volume(chords, 0, 0, 1)
+    check("notes, not recorded sound" in words, f"  a loop of notes has none: {words!r}")
+    check(clips.set_fade(audio, 0, 0, "fade_in", 4) == "Long tone fades in over 1 bar.", "fade in over a bar")
+    check(clips.set_fade(audio, 0, 0, "fade_out", 2) == "Long tone fades out over 2 beats.", "fade out over 2 beats")
+    words = clips.set_fade(audio, 0, 0, "fade_out", 16)
+    check("can't fade" in words, f"  fades longer than the clip are refused: {words!r}")
+    loop = audio.tracks[0]["items"][0]["loop"]
+    check(loop["clip"] == {"db": 1, "fade_in": 4.0, "fade_out": 2.0}, f"  kept with the clip: {loop['clip']}")
+    words = clips.describe(loop)
+    check(words == " This clip: its own volume 1 decibel louder, fades in over 1 bar, fades out over 2 beats.",
+          f"  said by I: {words!r}")
+    resolve = __import__("sonastudio.library", fromlist=["x"]).resolver(None, folder)
+    clip = audio.engine_tracks("", "", resolve)[0]["clips"][0]
+    check(abs(clip["audio"]["gain_db"] - 1.0) < 1e-9 and abs(clip["audio"]["fade_in"] - 2.0) < 1e-9
+          and abs(clip["audio"]["fade_out"] - 1.0) < 1e-9, f"  the engine gets gain and fades in seconds: {clip['audio']}")
+    words = clips.split(audio, 0, 8)
+    first, second = (i["loop"] for i in audio.tracks[0]["items"])
+    check(first["clip"] == {"db": 1, "fade_in": 4.0} and second["clip"] == {"db": 1, "fade_out": 2.0},
+          f"split: the fade in stays with the first half, the fade out with the second: {first.get('clip')} {second.get('clip')}")
+    path = os.path.join(scratch, "edit.sona-song")
+    audio.save(path)
+    again = Song.load(path)
+    check(again.tracks[0]["items"][1]["loop"].get("clip") == {"db": 1, "fade_out": 2.0}, "  kept in the song file")
+    check(clips.as_it_came(audio, 0, 9).startswith("Long tone is as it came") and "clip" not in second,
+          "As it came takes volume and fades away")
+    q = clips.peak_question(first, "/x.wav", 120)
+    check(q.get("from") == 0.0 and abs(q.get("seconds") - 4.0) < 1e-6, f"normalize measures what the clip plays: {q}")
+    q = clips.peak_question(second, "/x.wav", 120)
+    check(abs(q.get("from") - 4.0) < 1e-6 and abs(q.get("seconds") - 4.0) < 1e-6, f"  a second half: {q}")
+    whole = audio.tracks[0]["items"][0]
+    check(clips.normalize_gain(whole["loop"], -12.0) == 11.0, "normalizing a clip that peaks at -12 makes it 11 louder")
+
+    # How loud, in words.
+    w = levels.words("The whole song", {"peak": 0.5, "peak_seconds": 3.0, "lufs": -10.0}, 0.0, 120)
+    check(w == "The whole song: loudest at bar 2 beat 3, 6 decibels below the top. Loudness minus 10 LUFS: "
+          "streaming services play songs at about minus 14, so they would turn it down by 4 decibels.",
+          f"how loud the song is, said: {w!r}")
+    w = levels.words("Drum kit", {"peak": 1.0, "peak_seconds": 0.0, "lufs": -20.04}, 0.0, 120)
+    check(w == "Drum kit: it reaches the top at bar 1, so it distorts there. Loudness minus 20 LUFS.", f"  a track: {w!r}")
+    w = levels.words("Drum kit", {"peak": 0.0, "lufs": -100}, 0.0, 120)
+    check(w == "Drum kit makes no sound.", f"  a silent one: {w!r}")
+
+    # Templates.
+    studio = os.path.join(scratch, "edit-studio")
+    song.tracks[0]["volume"] = -3
+    song.sections = [{"beat": 0, "name": "Verse"}]
+    ok, words = templates.save(song, studio, "Beat")
+    check(ok and templates.names(studio) == ["Beat"] and words.startswith("Saved the template Beat: 1 track"),
+          f"a song kept as a template: {words!r}")
+    new, words = templates.new_song(studio, "Beat")
+    check(new is not None and new.tracks[0]["items"] == [] and new.tracks[0]["volume"] == -3
+          and not new.sections and new.tempo == 120 and new.path is None and not new.changed,
+          f"  a new song from it: the tracks and their settings, nothing on them: {words!r}")
+    new, words = templates.new_song(studio, "Nothing")
+    check(new is None, f"  a template that is not there: {words!r}")
+
+
+def edit_engine_tests(engine, song_mod, scratch):
+    """A clip's own volume and fades, normalizing, splitting, and the
+    measuring of how loud, heard in sound files."""
+    from sonastudio import clips, library
+    Song = song_mod.Song
+    folder = os.path.join(scratch, "edit-engine-loops")
+    os.makedirs(folder, exist_ok=True)
+    resolve = library.resolver(None, folder)
+    tone = my_loop(folder, "Long tone", 8.0, 0, 16, freq=440.0, level=0.25)
+
+    def render(song, name, **more):
+        r = engine.call("song", timeout=120, bpm=song.tempo, master_db=song.master_db(),
+                        effects=song.engine_effects(), tracks=song.engine_tracks("", "", resolve))
+        path = os.path.join(scratch, name + ".wav")
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=0, **more)
+        if not (r.get("ok") and r2.get("ok") and os.path.exists(path)):
+            check(False, f"{name}: {r} {r2}")
+            return None, r2
+        return read_stereo(path), r2
+
+    song = Song()
+    song.tempo = 120
+    song.paste(tone, 0, 0)
+    base, r = render(song, "clip-plain", measure=True)
+    if base is None:
+        return
+    left, _right, rate = base
+    level = rms_of(left[int(3 * rate):int(5 * rate)])
+    check(level > 0.01, f"a tone of 8 seconds plays ({level:.4f})")
+    check(isinstance(r.get("lufs"), float) and isinstance(r.get("peak_seconds"), float),
+          f"render with measure gives loudness and where the loudest moment is: {r.get('lufs')} {r.get('peak_seconds')}")
+    fp = engine.call("file_peak", file=os.path.join(scratch, "clip-plain.wav"))
+    check(fp.get("ok") and abs(fp["lufs"] - r["lufs"]) < 0.01 and abs(fp["peak_db"] - decibels(r["peak"])) < 0.01,
+          f"  the same as file_peak measures of the file: {fp}")
+
+    clips.step_volume(song, 0, 0, 6)
+    louder, _r = render(song, "clip-louder")
+    got = decibels(rms_of(louder[0][int(3 * rate):int(5 * rate)]) / level)
+    check(abs(got - 6) < 0.1, f"its own volume 6 louder: {got:+.2f} dB")
+    clips.as_it_came(song, 0, 0)
+    clips.set_fade(song, 0, 0, "fade_in", 4)          # 2 seconds at 120
+    clips.set_fade(song, 0, 0, "fade_out", 4)
+    faded, _r = render(song, "clip-faded")
+    first = rms_of(faded[0][:int(0.2 * rate)]) / level
+    middle = rms_of(faded[0][int(3 * rate):int(5 * rate)]) / level
+    half = rms_of(faded[0][int(0.9 * rate):int(1.1 * rate)]) / level
+    last = rms_of(faded[0][int(7.8 * rate):int(8.0 * rate)]) / level
+    check(first < 0.15 and 0.3 < half < 0.85 and abs(middle - 1) < 0.02 and last < 0.15,
+          f"fades in and out over a bar: start {first:.2f}, at 1 s {half:.2f}, middle {middle:.2f}, end {last:.2f}")
+    clips.as_it_came(song, 0, 0)
+
+    item = song.tracks[0]["items"][0]
+    q = clips.peak_question(item["loop"], resolve(item["loop"]), song.tempo)
+    fp = engine.call("file_peak", **q)
+    words = clips.normalize(song, item, fp.get("peak_db"), library.gain_for(item["loop"]))
+    _n, r = render(song, "clip-normal")
+    # (The whole song at normal volume is song_mod.MASTER_DB below that.)
+    got = decibels(r.get("peak", 1e-9)) - song_mod.MASTER_DB
+    check(words.startswith("Normalized Long tone") and abs(got + 1) < 0.3,
+          f"normalized: the clip's loudest moment a decibel below the top ({got:+.2f} dB): {words!r}")
+    clips.as_it_came(song, 0, 0)
+
+    clips.split(song, 0, 6)
+    split_, _r = render(song, "clip-split")
+    diff = decibels(rms_of(split_[0][int(0.5 * rate):int(7.5 * rate)]) / rms_of(left[int(0.5 * rate):int(7.5 * rate)]))
+    check(abs(diff) < 0.1 and len(split_[0]) == len(left), f"split in two, it sounds the same ({diff:+.3f} dB)")
 
 
 def main():
