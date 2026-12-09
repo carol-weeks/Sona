@@ -293,13 +293,18 @@ with subtest("The guard brings the accessibility bus back, and the screen reader
     ask = ("dbus-send --session --print-reply=literal --dest=org.a11y.Bus "
            "/org/a11y/bus org.a11y.Bus.GetAddress | tr -d '[:space:]'")
     before = machine.succeed(person(ask)).strip()
+    print(f"accessibility bus before: {before}")
     sock = before.split("path=", 1)[1].split(",", 1)[0]
     # What went wrong once for real: the bus's socket file was deleted, so
     # nothing could reach the bus any more.
     machine.succeed(f"rm -f '{sock}'")
+    # The guard writes to the journal when it has started the bus again
+    # (which may come back at the same path), and the socket is there.
+    machine.wait_until_succeeds(
+        "journalctl -t sona-reader --no-pager | grep -q 'accessibility bus is back'",
+        timeout=120)
     machine.wait_until_succeeds(person(
-        f"a=$({ask}); [ \"$a\" != '{before}' ] && "
-        "p=${a#*path=}; p=${p%%,*}; [ -S \"$p\" ]"), timeout=120)
+        f"a=$({ask}); p=${{a#*path=}}; p=${{p%%,*}}; [ -S \"$p\" ]"), timeout=60)
     machine.wait_until_succeeds(person("linda -k"), timeout=120)
     machine.sleep(10)
     print(machine.succeed("journalctl -t sona-reader --no-pager | tail -n 20"))
