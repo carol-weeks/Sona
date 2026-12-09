@@ -10,6 +10,28 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio: record your voice or an instrument from a microphone, or
+  from any sound input (a headset, a USB microphone, a sound interface).
+  - Control+Shift+R checks the microphone. It lists the sound inputs by
+    name; Enter on one uses it and listens for three seconds while you
+    speak or play, then says "Good level", "Too quiet: move closer, or
+    turn the input up", or "Too loud: it distorts". H there turns "Hear
+    yourself while recording" on and off; it is off unless you turn it
+    on, because with speakers instead of headphones it howls.
+  - Control+R in Song records from the bar of the playhead: four clicks,
+    then it records while the song plays along, until Space. Sona Studio
+    then says, for example, "Recorded 12 seconds on Microphone, bars 5
+    to 9". What you play on the click lands on the beat.
+  - The recording sits in the song like a loop: copy, paste, delete and
+    undo work on it, and an exported song has it. It is a sound file in
+    Music, Sona Studio, Recordings, in a folder with the song's name.
+  Nothing is ever recorded unless you press Control+R, and the
+  microphone is only open while you check it or record from it. If the
+  microphone you chose is not plugged in, Sona Studio says so; it never
+  records from another one instead. Both keys are also in the track's
+  menu (Enter on a track). Use headphones while you record, or the
+  microphone hears the song too.
+
 - Sona Studio: other sounds for a track, every setting of a sound as a
   list, and effects. In Song, on a track:
   - O opens Sounds: Sona Studio's own sounds, 128 real instruments
