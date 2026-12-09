@@ -767,15 +767,19 @@ The main ones:
   number; Control+Left and Control+Right move it a beat. Home and End go
   to the start and the end of the song.
 - Control+V pastes the copied loop at the playhead, on the track you are
-  on; when that track has another sound or is taken there, it goes on
-  another track, or a new one. Control+Shift+V asks how many times to
+  on. Where that track already has a loop, it goes on right after it, so
+  pressing Control+V again and again carries the track on. A loop of
+  another sound goes on a track of its own. To lay a loop on top of
+  another one, on a new track, use "Paste on a new track" in the track's
+  menu (Enter on the track). Control+Shift+V asks how many times to
   paste it, one after another. Control+G goes to a bar.
 - W says what is at the playhead on every track, for example "Bar 9:
   Drum kit, Basic beat; Electric bass, Pop bass". T says the tempo, the
   key and where you are.
 - Space plays from the playhead and stops. Square brackets mark where a
   loop of bars starts and ends ([ at the first bar, ] at the last), and L
-  turns that loop on and off. M mutes a track, S plays it alone (solo).
+  turns that loop on and off. With no bars marked, L loops the whole
+  song, from bar 1 to its last bar. Shift+L forgets the marked bars. M mutes a track, S plays it alone (solo).
 - Control+Up and Control+Down make the track you are on louder or
   quieter, one decibel a press, and say where it is now, for example
   "Drum kit: 3 decibels quieter". Control+Shift+Up and
