@@ -20,16 +20,15 @@
 #                           with. Its public half is in ready-built.nix.
 #   SONA_CACHE_SSH_KEY      an SSH key that may only add files to the
 #                           store's folder on the server.
-#   SONA_CACHE_KNOWN_HOSTS  the servers' own SSH fingerprints (sonalinux.com,
-#                           and [paralleledition.xyz]:4141), so the upload
-#                           can't be sent to another machine by mistake.
+#   SONA_CACHE_KNOWN_HOSTS  the server's own SSH fingerprints (sonalinux.com),
+#                           so the upload can't be sent to another machine
+#                           by mistake.
 #
 # The store is on Sona's own server, sonalinux.com, where the upload key may
-# only add files to the store's folder (account sona-upload). It used to be
-# on paralleledition.xyz, Kevin's server. Sona computers that have not yet
-# updated past the move still look there, and the update that moves them
-# is itself fetched from there; so for a while new parts go there too
-# (the last step below, which may fail without failing this job).
+# only add files to the store's folder (account sona-upload). Until
+# December 2026 it was on paralleledition.xyz, Kevin's server; that copy
+# is gone. A computer that still looks there builds the parts itself for
+# its next update, which then moves it to sonalinux.com.
 name: Ready-built parts
 
 permissions:
@@ -107,26 +106,3 @@ jobs:
           printf '%s\n' "$SONA_CACHE_KNOWN_HOSTS" > ~/.ssh/known_hosts
           python3 ready-built.py --built "$built" --key keys/signing \
             --ssh-key keys/upload --port 22 --to sona-upload@sonalinux.com:.
-      # The old store, for computers that have not updated past the move
-      # (see the top). It may fail; the job still counts as done. Take this
-      # step out once no Sona computer is that old.
-      - name: Also upload to the old store (paralleledition.xyz)
-        continue-on-error: true
-        env:
-          SONA_CACHE_KEY: ${{ secrets.SONA_CACHE_KEY }}
-          SONA_CACHE_SSH_KEY: ${{ secrets.SONA_CACHE_SSH_KEY }}
-          SONA_CACHE_KNOWN_HOSTS: ${{ secrets.SONA_CACHE_KNOWN_HOSTS }}
-        run: |
-          built=$(tail -n 1 built)
-          if [ -z "$SONA_CACHE_KEY" ] || [ -z "$SONA_CACHE_SSH_KEY" ] || [ -z "$SONA_CACHE_KNOWN_HOSTS" ]; then
-            exit 0
-          fi
-          umask 077
-          mkdir -p ~/.ssh keys
-          trap 'rm -rf keys' EXIT
-          printf '%s' "$SONA_CACHE_KEY" > keys/signing
-          printf '%s\n' "$SONA_CACHE_SSH_KEY" > keys/upload
-          printf '%s\n' "$SONA_CACHE_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          python3 ready-built.py --built "$built" --key keys/signing \
-            --store http://paralleledition.xyz/sona-cache \
-            --ssh-key keys/upload --port 4141 --to chase@paralleledition.xyz:.
