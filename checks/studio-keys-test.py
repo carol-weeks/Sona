@@ -268,9 +268,9 @@ def studio_since(start):
 
 
 def studio_start(command="sona-studio"):
-    started(f"env SONA_STUDIO_DEBUG=1 SONA_STUDIO_AUDIO=null {command}", STUDIO_LOG, STUDIO_PID)
+    started(f"env SONA_STUDIO_DEBUG=1 SONA_STUDIO_AUDIO=null SONA_STUDIO_OPEN=true {command}", STUDIO_LOG, STUDIO_PID)
     wait_active(MAIN, timeout=90)
-    machine.wait_until_succeeds(f"grep -q '^say Sona Studio. F1 says the keys' {STUDIO_LOG}", timeout=secs(120))
+    machine.wait_until_succeeds(f"grep -qE '^say Sona Studio. F1 (says the keys|opens the guide)' {STUDIO_LOG}", timeout=secs(120))
     time.sleep(3)
 
 
@@ -873,16 +873,25 @@ if part("studio"):
 
     check("Space plays the song and stops it", play_stop)
 
+    GUIDE = "Shift+F1" in KEYS_HELP
+    if GUIDE:
+        # F1 opens the guide in the web browser (a stand-in here,
+        # SONA_STUDIO_OPEN=true); Shift+F1 is the window of keys.
+        check("F1 opens the guide", lambda: typed("f1", "F1", ["Opening Sona Studio's guide"]))
+
     def keys_window():
         m = mark()
-        typed("f1", "F1")
+        if GUIDE:
+            typed("shift-f1", "F1", shift=True)
+        else:
+            typed("f1", "F1")
         now = wait_active("^Sona Studio keys$", timeout=15)
         heard = said(m, "Sona Studio keys")
         press("esc")
         wait_active(MAIN, timeout=15)
         return f"window {now!r}; Linda: {heard[:120]}"
 
-    check("F1 shows the keys, Escape closes them", keys_window)
+    check("F1 (Shift+F1 with the guide) shows the keys, Escape closes them", keys_window)
 
     def menu(key, name, shift=False):
         def fn():

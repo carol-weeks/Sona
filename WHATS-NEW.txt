@@ -10,6 +10,12 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio has a proper guide. F1 now opens it in your web browser:
+  one page in 18 sections with headings, from "Your first song in five
+  minutes" to every key and the words musicians use. With your screen
+  reader, H goes from heading to heading. The short list of keys is
+  still there, on Shift+F1.
+
 - Sona Studio: a plugin that crashes no longer takes your work down with
   it, and Windows plugins.
   - When a plugin crashes while your song plays, or while it is loaded,
