@@ -1602,6 +1602,9 @@ def mic_model_tests(loops, song_mod, scratch):
     check(rec.outcome(dict(good, level={"peak_db": -41.0, "clipped": 0.0}), 5)[1]
           == "It came in quiet. Control+Shift+R checks the level.", "and one that came in quiet")
     check("there are 2 short silences in it" in rec.outcome(dict(good, gaps=2), 5)[1], "gaps are said")
+    check(rec.outcome(dict(good, stopped="The sound input was unplugged."), 5)
+          == (take, "The recording ends early. The sound input was unplugged. What came before is kept."),
+          "an input that was pulled out while recording: what came before is kept, and that is said")
     check(rec.outcome({"ok": True, "silent": True, "level": {"peak_db": -100.0}}, 5)
           == (None, "Nothing was heard from the microphone, so nothing was kept. Control+Shift+R checks the microphone."),
           "silence is not kept, and said")
