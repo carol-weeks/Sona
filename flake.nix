@@ -718,10 +718,10 @@
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
         };
 
-      # Quick checks of Sona itself. "nix flake check" runs them, and so
-      # does GitHub on every pull request (.github/workflows/checks.yml),
-      # so a mistake a computer can find is found before it is merged and
-      # sent to every Sona computer. They build no system and no install
+      # Quick checks of Sona itself. "nix flake check" runs them. Run them
+      # on every pull request before it is merged (GitHub no longer does),
+      # so a mistake a computer can find is found before it is sent to
+      # every Sona computer. They build no system and no install
       # disc, and take a few minutes.
       checks.x86_64-linux =
         let pkgs = nixpkgs.legacyPackages.x86_64-linux; in
