@@ -853,9 +853,9 @@ F1 in each of these windows says its keys. Sounds and effects are kept
 in the song file, and they are in the sound file you export. What you
 play on a MIDI keyboard or on the computer's keys, and the parts you
 record, are played by the sound the track has, through its effects.
-While Play notes is on, the letter E plays a note: open the effects from
-the track's menu then (Enter or the Menu key), or turn Play notes off
-with N first. O and P work as always.
+While Play notes is on, the letters play notes, E, O and P among them:
+open Sounds, Settings and Effects from the track's menu then (Enter or
+the Menu key), or turn Play notes off with N first.
 
 Plugins: Sona Studio uses instruments and effects in the VST3 and LV2
 formats. It finds those installed with Sona Manager, and those you put in
