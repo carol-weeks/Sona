@@ -1265,6 +1265,45 @@ def layout_back():
 check("Emptying the layouts goes back to the computer's own layout", layout_back,
       tidy=["^Run$"])
 
+# ----- switching the screen reader (last: Linda is started anew without
+# its log of what it says) -----
+
+
+def reader_switch():
+    to_desktop()
+    record("switch-orca")
+    key("ctrl+alt+shift+s")
+    machine.wait_until_succeeds("pgrep -u sona -x orca", timeout=120)
+    machine.wait_until_fails(person("linda -k"), timeout=60)
+    machine.wait_until_succeeds(person("grep -qx orca ~/.config/sona/reader"), timeout=60)
+    time.sleep(5)
+    to_orca = heard("switch-orca")
+    assert to_orca > HEARD, f"The switch to Orca said nothing ({to_orca})"
+    record("switch-linda")
+    key("ctrl+alt+shift+s")
+    machine.wait_until_succeeds(person("linda -k"), timeout=120)
+    machine.wait_until_fails("pgrep -u sona -x orca", timeout=60)
+    machine.wait_until_succeeds(person("grep -qx linda ~/.config/sona/reader"), timeout=60)
+    time.sleep(8)
+    to_linda = heard("switch-linda")
+    assert to_linda > HEARD, f"The switch back to Linda said nothing ({to_linda})"
+    # Control+Alt+N starts the chosen one: with Orca chosen, Orca.
+    run("echo orca > ~/.config/sona/reader")
+    key("ctrl+alt+n")
+    machine.wait_until_succeeds("pgrep -u sona -x orca", timeout=120)
+    machine.wait_until_fails(person("linda -k"), timeout=60)
+    # Control+Alt+N holds on until Orca has stayed up a few seconds; a
+    # switch pressed before that is let go (and says so).
+    time.sleep(8)
+    key("ctrl+alt+shift+s")
+    machine.wait_until_succeeds(person("linda -k"), timeout=120)
+    machine.wait_until_fails("pgrep -u sona -x orca", timeout=60)
+    return f"to Orca, said ({to_orca}); back to Linda, said ({to_linda}); Control+Alt+N started Orca"
+
+
+check("Control+Alt+Shift+S switches between Linda and Orca; Control+Alt+N starts the chosen one",
+      reader_switch)
+
 # ===================================================================
 
 machine.copy_from_machine(LOG)

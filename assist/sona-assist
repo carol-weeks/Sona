@@ -936,7 +936,8 @@ def screen_reader_running():
     if shutil.which("linda") and subprocess.run(
             ["linda", "-k"], capture_output=True).returncode == 0:
         return True
-    return False
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "(^|/)(orca|\\.orca-wrapped)( |$)"],
+                          capture_output=True).returncode == 0
 
 
 def system_name():
