@@ -21,7 +21,11 @@ sound away), and is the "studio" check in flake.nix. It:
   - turns a track and the whole song down and up and measures the sound
     file, hears the click on each beat (and that it is not in a sound
     file), and checks that a song that is too loud is told apart from one
-    that is not, while it plays and in the exported file.
+    that is not, while it plays and in the exported file,
+  - plugs in and takes out a made-up MIDI keyboard while a song plays,
+    plays notes live on a track and measures how soon they sound, records
+    notes played exactly on the clicks (they must land on the beats) and
+    notes held by the pedal, and plays the recorded part back.
 
 --demo FOLDER also leaves a 16-bar example song there, made by pasting
 loops, as a song file and as a WAV.
@@ -187,6 +191,7 @@ def model_tests(loops, song_mod, scratch):
           "places are said as bars and beats")
     volume_model_tests(loops, song_mod, scratch)
     sounds_model_tests(loops, song_mod, scratch)
+    midi_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -834,6 +839,7 @@ def engine_tests(studio, surge, demo, extra=""):
     song.toggle(0, "mute")
     song.toggle(1, "mute")
     send(song)
+    time.sleep(0.2)             # (a mute fades the track out over a block or two)
     engine.call("state")
     time.sleep(1)
     s = engine.call("state")
@@ -857,12 +863,621 @@ def engine_tests(studio, surge, demo, extra=""):
 
     code = engine.close(timeout=30)
     check(code == 0, f"the engine quits cleanly (exit {code})")
+    midi_engine_tests(studio, env, loops, song_mod, drums, patches, scratch)
     errors.close()
     scan_tests(studio, surge, loops, song_mod, drums, scratch)
     if failures:
         with open(os.path.join(scratch, "engine.log")) as f:
             print("engine's own messages:\n  " + "\n  ".join(f.read().splitlines()[-30:]))
     print(f"took {time.monotonic() - started:.1f} s")
+
+
+# ----- MIDI keyboards, playing live, recording, parts -----
+
+def midi_model_tests(loops, song_mod, scratch):
+    """Notes in words, parts, tidying and changing notes: no engine."""
+    from sonastudio import notes, parts
+    Song = song_mod.Song
+    check((notes.note_name(60), notes.note_name(61), notes.note_name(61, True), notes.note_name(21), notes.note_name(108))
+          == ("C 4", "C sharp 4", "D flat 4", "A 0", "C 8"), "notes are named with their octave, middle C is C 4")
+    check(notes.uses_flats(5, "major") and notes.uses_flats(0, "minor") and not notes.uses_flats(7, "major")
+          and not notes.uses_flats(9, "minor"), "flat keys call the black keys flats, sharp keys sharps")
+    chords = {(60, 64, 67): "C major", (57, 60, 64): "A minor", (64, 67, 72): "C major", (60, 64, 67, 70): "C seventh",
+              (57, 60, 64, 67): "A minor seventh", (60, 64, 67, 69): "C sixth", (62, 65, 68): "D diminished",
+              (60, 65, 67): "C suspended fourth", (60, 61, 62): None, (60, 64): None}
+    got = {k: notes.chord_name(k) for k in chords}
+    check(got == chords, f"chords are named: {[v for v in got.values() if v]}")
+    check((notes.played_words([60]), notes.played_words([60, 64]), notes.played_words([58, 62, 65], True),
+           notes.played_words([36, 42], drum_track=True))
+          == ("C 4", "C 4, E 4", "B flat major", "kick, closed hi-hat"), "what is played is said: a note, two notes, a chord, drums")
+    lengths = {0.25: "a sixteenth note", 0.5: "an eighth note", 0.47: "an eighth note", 0.75: "a dotted eighth note",
+               1: "a quarter note", 1.2: "about a quarter note", 1.5: "a dotted quarter note", 2: "a half note",
+               3: "a dotted half note", 4: "a whole note", 8: "2 bars", 0.62: "about a dotted eighth note",
+               1 / 3: "an eighth note of a triplet", 0.1: "very short", 1.25: "1 and a quarter beats",
+               2.5: "2 and a half beats", 6: "6 beats"}
+    got = {k: notes.length_words(k) for k in lengths}
+    check(got == lengths, f"lengths are said as note values: {[v for k, v in got.items() if lengths[k] != v] or 'all'}")
+    places = {0: "bar 1 beat 1", 5: "bar 2 beat 2", 5.5: "bar 2 beat 2 and a half", 5.25: "bar 2 beat 2 and a quarter",
+              5.75: "bar 2 beat 2 and three quarters", 5.03: "bar 2 beat 2", 5.1: "a little after bar 2 beat 2",
+              4.93: "a little before bar 2 beat 2"}
+    got = {k: notes.place_words(k) for k in places}
+    check(got == places, f"places are said to the sixteenth note: {[v for k, v in got.items() if places[k] != v] or 'all'}")
+    check([notes.loudness_words(v) for v in (20, 52, 96, 108, 124)] == ["very soft", "soft", "medium", "loud", "very loud"]
+          and all(notes.loudness_words(v) == name for name, v in notes.LEVELS), "loudness is said in words")
+    check(notes.describe({"pitch": 60, "beat": 5, "length": 1, "velocity": 108}) == "C 4, bar 2 beat 2, a quarter note, loud"
+          and notes.describe({"pitch": 38, "beat": 1, "length": 0.25, "velocity": 90}, drum_track=True)
+          == "snare, bar 1 beat 2, medium", "a note is one line: C 4, bar 2 beat 2, a quarter note, loud")
+    check((notes.key_pitch("a", 4), notes.key_pitch("w", 4), notes.key_pitch("k", 4), notes.key_pitch("a", 3),
+           notes.key_pitch("q", 4), notes.key_pitch("a", 4, True), notes.key_pitch("s", 4, True))
+          == (60, 61, 72, 48, None, 36, 38), "the computer's keys: A is C, W the black key after it; on drums A is the kick")
+    check("white keys from C 4" in notes.keys_words(4) and "A kick, S snare" in notes.keys_words(4, True),
+          "the keys are said when Play notes starts")
+
+    # What was played becomes a part on the song.
+    song = Song()
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)        # bars 1 to 4 of Electric piano
+    played = [{"pitch": 60, "beat": 16.02, "length": 0.9, "velocity": 100},
+              {"pitch": 64, "beat": 17.03, "length": 0.45, "velocity": 80},
+              {"pitch": 67, "beat": 21.9, "length": 1.2, "velocity": 110}]
+    i, said = parts.from_recording(song, 0, 16, played)
+    check(i == 0 and said == "Recorded 3 notes on Electric piano, bars 5 to 6.", f"a recording becomes a part: {said!r}")
+    item = song.tracks[0]["items"][1]
+    part = item["loop"]
+    check(item["start"] == 16 and part["kind"] == "part" and part["name"] == "Part 1" and part["bars"] == 2
+          and [n["beat"] for n in part["notes"]] == [0.02, 1.03, 5.9], "  whole bars, from the bar it began in, its notes counted from there")
+    check(song.what_is_at(16) == "Bar 5: Electric piano, Part 1.", f"  it is in the song like a loop: {song.what_is_at(16)!r}")
+    i, said = parts.from_recording(song, 0, 0, [{"pitch": 60, "beat": 0.0, "length": 1, "velocity": 100}])
+    check(i == 1 and said == "Recorded 1 note on Electric piano 2, a new track, because Electric piano already has a "
+                             "loop there, bar 1.", f"where the track is taken, a new track with the same sound: {said!r}")
+    check(parts.from_recording(song, 0, 32, []) == (None, "Nothing was played, so nothing was recorded."),
+          "nothing played: nothing recorded")
+    check(song.undo() == "Undid: record Part 2 on Electric piano 2, bar 1.", "undo names the recording")
+    song.redo()
+    c_major = [n["pitch"] for n in loops.realise(part, 0, "major")]
+    check(c_major == [60, 64, 67] == [n["pitch"] for n in loops.realise(part, 9, "minor")],
+          "a part keeps its notes in any key (and an older Sona Studio plays it as it is)")
+    song.set_key(9, "minor")
+    sent = song.engine_tracks("/drums", "")
+    check([n["pitch"] for n in sent[0]["clips"][1]["notes"]] == [60, 64, 67] and sent[0]["clips"][0]["notes"][0]["pitch"] == 57,
+          "  the song's key changed: the loop follows, the part does not")
+    song.undo()
+    path = os.path.join(scratch, "Parts" + song_mod.EXTENSION)
+    song.name = "Parts"
+    song.save(path)
+    check(Song.load(path).to_json() == song.to_json(), "parts are kept in the song file")
+
+    # Copy and paste.
+    i, said = song.paste(part, 32, 0)
+    check(i == 0 and said == "Pasted Part 1 on Electric piano, bars 9 to 10.", f"a part is pasted like a loop: {said!r}")
+    song.tracks[0]["items"][2]["loop"]["notes"][0]["pitch"] = 72
+    check(part["notes"][0]["pitch"] == 60, "  the copy is its own")
+    song.undo()
+
+    # Tidying the timing.
+    said = parts.tidy(song, 0, 16)
+    part = song.tracks[0]["items"][1]["loop"]       # (undo and redo made the song's tracks anew)
+    check(said == "Tidied the timing of Part 1 to sixteenth notes: 3 of 3 notes changed.", f"tidy: {said!r}")
+    check([(n["beat"], n["length"]) for n in part["notes"]] == [(0.0, 1.0), (1.0, 0.5), (6.0, 1.25)],
+          f"  starts and lengths are on sixteenth notes: {[(n['beat'], n['length']) for n in part['notes']]}")
+    check(parts.tidy(song, 0, 16) == "The timing of Part 1 is tidy already.", "  again: tidy already")
+    check(parts.tidy(song, 0, 0) == "Pop chords, electric piano is one of Sona Studio's own loops: its timing is tidy "
+                                    "already.", "  one of Sona's loops is tidy already")
+    check(parts.tidy(song, 0, 100) == "Nothing on Electric piano here to tidy.", "  nothing there")
+    check(song.undo() == "Undid: tidy the timing of Part 1." and song.tracks[0]["items"][1]["loop"]["notes"][0]["beat"] == 0.02,
+          "  undo brings the played timing back")
+    song.redo()
+
+    # Changing notes by hand.
+    item = song.tracks[0]["items"][1]
+    edit = parts.Notes(song, 0, item)
+    check(edit.lines() == ["C 4, bar 5 beat 1, a quarter note, loud", "E 4, bar 5 beat 2, an eighth note, medium",
+                           "G 4, bar 6 beat 3, 1 and a quarter beats, loud"], f"the notes as lines: {edit.lines()}")
+    said = [edit.move(1), edit.move(-1), edit.move(-1)]
+    check(said == ["Bar 5 beat 1 and a quarter.", "Bar 5 beat 1.", "It is at the start of the part."], f"earlier and later: {said}")
+    said = [edit.pitch(1), edit.pitch(12), edit.pitch(-13)]
+    check(said == ["C sharp 4.", "C sharp 5.", "C 4."], f"up and down: {said}")
+    said = [edit.length(1), edit.length(-1), edit.length(-1), edit.length(-1), edit.length(-1), edit.length(-1)]
+    check(said == ["1 and a quarter beats.", "A quarter note.", "A dotted eighth note.", "An eighth note.",
+                   "A sixteenth note.", "It is as short as it goes: a sixteenth note."], f"longer and shorter: {said}")
+    said = [edit.loudness(-1), edit.loudness(1), edit.loudness(1), edit.loudness(1)]
+    check(said == ["Medium.", "Loud.", "Very loud.", "It is as loud as it goes."], f"louder and softer: {said}")
+    said = edit.add()
+    check(said == "Added C 4, bar 5 beat 1 and a quarter." and edit.index == 1 and len(edit.notes) == 4,
+          f"a note added after the one the person is on: {said!r}")
+    said = edit.add(72, 50)
+    check(said == "Added C 5, bar 5 beat 1 and a half." and edit.current()["velocity"] == 50,
+          f"  and the note a keyboard played: {said!r}")
+    said = edit.delete()
+    check(said == "Deleted C 5, bar 5 beat 1 and a half." and len(edit.notes) == 4, f"delete: {said!r}")
+    edit.index = len(edit.notes) - 1
+    grown = [edit.add() for _ in range(3)]
+    check(any(said.endswith(" The part is 3 bars long now.") for said in grown) and edit.beats == 12,
+          f"a note past the end makes the part a bar longer: {grown}")
+    song.paste(loops.BY_ID["keys-pop-chords"], 28, 0)           # bar 8: the part may grow no further than that
+    undo_here = len(song.undo_stack)
+    said = [edit.add() for _ in range(8)][-1]
+    check(said == "There is no room for another note: the part ends here, and the track has a loop after it.",
+          f"  but not into the next loop: {said!r}")
+    said = edit.store()
+    check(said == f"Part 1 now has {len(edit.notes)} notes." and item["loop"]["bars"] == 3
+          and len(song.undo_stack) == undo_here + 1, f"closing puts them in the song, as one thing to undo: {said!r}")
+    check(song.undo() == "Undid: change the notes of Part 1." and len(song.tracks[0]["items"][1]["loop"]["notes"]) == 3,
+          "  and undo takes the whole visit back")
+    unchanged = parts.Notes(song, 0, song.tracks[0]["items"][1])
+    check(unchanged.store() is None, "  a visit that changed nothing leaves nothing to undo")
+    edit = parts.Notes(song, 0, song.tracks[0]["items"][0])
+    edit.pitch(1)
+    said = edit.store()
+    loop = song.tracks[0]["items"][0]["loop"]
+    check(said == "Pop chords, electric piano is now a part of this song, Pop chords, changed, with 24 notes. It keeps "
+                  "these notes when the key changes." and loop["kind"] == "part" and loop["name"] == "Pop chords, changed",
+          f"one of Sona's loops, changed, becomes a part of this song: {said!r}")
+    drum_song = Song()
+    drum_song.paste(loops.BY_ID["drums-basic"], 0, 0)
+    edit = parts.Notes(drum_song, 0, drum_song.tracks[0]["items"][0])
+    check(edit.lines()[0] == "kick, bar 1 beat 1, loud" or edit.lines()[0].startswith("kick, bar 1 beat 1, "),
+          f"on the drum track the notes are the drums: {edit.lines()[0]!r}")
+    check(edit.pitch(1) == "rim click.", "  and up goes to the next drum of the kit")
+    check(parts.has_instrument("drums") and parts.has_instrument("organ") and not parts.has_instrument("audio-drums"),
+          "a track of recorded loops has no instrument to play")
+
+
+def midi_engine_tests(studio, base_env, loops, song_mod, drums, patches, scratch):
+    """A made-up MIDI keyboard, live notes, and recording, with the real
+    engine and no sound card. Nothing here needs a MIDI device, and
+    nothing is sent to one."""
+    from sonastudio import parts
+    from sonastudio.engine import Engine
+    Song = song_mod.Song
+    events = []
+
+    def start_engine(extra=None):
+        env = dict(base_env, SONA_STUDIO_TEST_MIDI="1", **(extra or {}))
+        log = open(os.path.join(scratch, "engine-midi.log"), "a")
+        e = Engine(os.path.join(studio, "bin", "sona-studio-engine"), env=env, stderr=log, on_event=events.append)
+        ok = e.ready.wait(60) and not e.gone
+        return e, ok, log
+
+    engine, ok, log = start_engine()
+    check(ok, "the engine starts again, for the MIDI tests")
+
+    def send(song):
+        return engine.call("song", timeout=120, bpm=song.tempo, master_db=song.master_db(),
+                           tracks=song.engine_tracks(drums, patches))
+
+    def peak(seconds):
+        engine.call("state")
+        time.sleep(seconds)
+        return engine.call("state").get("null_peak", 0)
+
+    def wait_event(name, seconds=3.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            for ev in events:
+                if ev.get("event") == name:
+                    events.remove(ev)
+                    return ev
+            time.sleep(0.02)
+        return None
+
+    def heard_after(play, seconds=0.5):
+        """How long after "play" is called sound is first heard, or None."""
+        engine.call("state")
+        began = time.monotonic()
+        play()
+        while time.monotonic() - began < seconds:
+            if engine.call("state").get("null_peak", 0) > 0.004:
+                return time.monotonic() - began
+            time.sleep(0.002)
+        return None
+
+    m = engine.call("midi")
+    check(m.get("ok") and isinstance(m.get("keyboards"), list)
+          and not [k for k in m["keyboards"] if k.lower().startswith("midi through")],
+          f"the keyboards there are: {m.get('keyboards')} (the kernel's Midi Through is not one)")
+
+    # A keyboard is plugged in and taken out while a song plays: the song goes on.
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["drums-basic"], 0, 0, times=8)       # t1
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 1)            # t2
+    send(song)
+    engine.call("play", loop=[0, 16], **{"from": 0})
+    time.sleep(0.5)
+    before = engine.call("state")
+    engine.call("midi_test", connect="Made-up keys")
+    ev = wait_event("midi_connected")
+    check(ev is not None and ev.get("name") == "Made-up keys" and "Made-up keys" in ev.get("keyboards", []),
+          f"a keyboard plugged in is told to the window: {ev}")
+    time.sleep(1.0)
+    engine.call("midi_test", disconnect="Made-up keys")
+    ev = wait_event("midi_disconnected")
+    check(ev is not None and ev.get("name") == "Made-up keys" and "Made-up keys" not in ev.get("keyboards", ["x"]),
+          f"and one taken out: {ev}")
+    time.sleep(1.0)
+    after = engine.call("state")
+    moved = (after.get("beat", 0) - before.get("beat", 0)) % 16
+    check(after.get("playing") and 3.5 < moved < 6.5 and after.get("null_peak", 0) > 0.02,
+          f"  the song went on playing all the while ({moved:.2f} beats in about 2.5 seconds)")
+    engine.call("stop")
+    engine.call("midi_test", connect="Made-up keys")
+    wait_event("midi_connected")
+
+    # Live notes go to the track named, through its instrument, with the song stopped.
+    for _ in range(20):         # (the piano rings on for a while)
+        if peak(0.3) < 0.001:
+            break
+    check(peak(0.3) < 0.001, "the song is stopped and silent")
+    r = engine.call("live", track="t1")
+    check(r.get("ok") and r.get("track") == "t1" and r.get("instrument") is True, f"the drum track is the one to play: {r}")
+    delays = []
+    for _ in range(5):
+        d = heard_after(lambda: engine.call("note", on=True, pitch=38, velocity=110))
+        engine.call("note", on=False, pitch=38)
+        delays.append(d)
+        time.sleep(0.4)
+    check(all(d is not None and d < 0.06 for d in delays),
+          f"a note from the computer's keys sounds at once: {[round(d * 1000) if d else None for d in delays]} ms")
+    d = heard_after(lambda: engine.call("midi_test", message=[0x99, 36, 100]))    # a pad on channel 10
+    engine.call("midi_test", message=[0x89, 36, 0])
+    check(d is not None and d < 0.06, f"and a note from a keyboard: {round(d * 1000) if d else None} ms")
+    time.sleep(0.5)
+    engine.call("live", track="t2")
+    d = heard_after(lambda: engine.call("midi_test", message=[0x90, 60, 100]))
+    time.sleep(0.3)
+    held = peak(0.2)
+    engine.call("midi_test", message=[0x80, 60, 0])
+    time.sleep(1.5)
+    released = peak(0.3)
+    check(d is not None and d < 0.08 and held > 0.01 and released < held / 10,
+          f"the piano's track: a key sounds ({round(d * 1000) if d else None} ms) and stops when let go "
+          f"({held:.3f}, then {released:.4f})")
+    song.toggle(1, "mute")
+    send(song)
+    time.sleep(0.2)             # (a mute fades the track out over a block or two)
+    engine.call("midi_test", message=[0x90, 60, 100])
+    muted = peak(0.4)
+    engine.call("midi_test", message=[0x80, 60, 0])
+    song.toggle(1, "mute")
+    send(song)
+    check(muted < 0.001, f"  it is that track which plays: muted, nothing is heard ({muted:.4f})")
+
+    # A key held when the track is left is let go.
+    engine.call("midi_test", message=[0x90, 64, 100])
+    time.sleep(0.3)
+    engine.call("live", track="t1")
+    time.sleep(1.5)
+    check(peak(0.3) < 0.003, "going to another track lets go of the keys held on the one before")
+
+    # The pedal holds a note; without it the note ends when the key comes up.
+    organ = Song()
+    organ.tempo = 120
+    organ.paste(loops.BY_ID["keys-organ-pop"] if "keys-organ-pop" in loops.BY_ID else
+                next(lp for lp in loops.LOOPS if lp["sound"] == "organ"), 0, 0)
+    organ.toggle(0, "mute")
+    send(organ)
+    organ.toggle(0, "mute")
+    organ.tracks[0]["items"].clear()        # the organ's track, with nothing on it
+    send(organ)
+    engine.call("live", track=organ.tracks[0]["id"])
+    engine.call("midi_test", message=[0x90, 60, 100])
+    time.sleep(0.3)
+    engine.call("midi_test", message=[0xB0, 64, 127])
+    engine.call("midi_test", message=[0x80, 60, 0])
+    time.sleep(0.8)
+    with_pedal = peak(0.3)
+    engine.call("midi_test", message=[0xB0, 64, 0])
+    time.sleep(1.0)
+    pedal_up = peak(0.3)
+    check(with_pedal > 0.01 and pedal_up < with_pedal / 10,
+          f"the pedal holds a note on a track with no loops on it ({with_pedal:.3f}), until it comes up ({pedal_up:.4f})")
+
+    # A track with no instrument, and no track.
+    engine.call("song", bpm=120, master_db=-6.0,
+                tracks=[{"id": "a1", "sound": {"kind": "audio"}, "gain_db": 0.0, "audible": True, "clips": []}])
+    r = engine.call("live", track="a1")
+    n = engine.call("note", on=True, pitch=60)
+    engine.call("midi_test", message=[0x90, 60, 100])
+    ev = wait_event("midi_unused")
+    check(r.get("instrument") is False and n.get("ok") is False and "no instrument" in n.get("error", "")
+          and ev is not None and ev.get("reason") == "no instrument",
+          f"a track of recorded loops has no instrument: {n.get('error')!r}, {ev}")
+    engine.call("live", track=None)
+    engine.call("midi_test", message=[0x90, 60, 100])
+    ev = wait_event("midi_unused")
+    check(ev is not None and ev.get("reason") == "no track", f"and with no track, the window is told: {ev}")
+    engine.call("midi_test", message=[0x80, 60, 0])
+
+    # The window can be told each note a keyboard plays.
+    engine.call("midi_echo", on=True)
+    engine.call("midi_test", message=[0x90, 67, 90])
+    ev = wait_event("note")
+    engine.call("midi_test", message=[0x80, 67, 0])
+    off = wait_event("note")
+    engine.call("midi_echo", on=False)
+    check(ev == {"event": "note", "on": True, "pitch": 67, "velocity": 90} and off is not None and off.get("on") is False,
+          f"notes are told to the window when it asks: {ev}")
+
+    # Recording. A player who plays the snare exactly when each click is
+    # heard: the notes must be on the beats. The drum track is muted, so
+    # only the clicks are heard (by the player, and in what is measured).
+    def record_on_clicks(e, tempo, start, send_song):
+        quiet = Song()
+        quiet.tempo = tempo
+        quiet.paste(loops.BY_ID["drums-basic"], 0, 0)
+        quiet.toggle(0, "mute")
+        send_song(e, quiet)
+        e.call("live", track="t1")
+        e.call("click", on=True)
+        e.call("midi_test", play_on_clicks=38, count=12, ms=100)
+        r = e.call("record", **{"from": start, "count_in": 4})
+        ok = r.get("ok") and r.get("recording") and r.get("playing") and r.get("beat", 0) < start - 3.9
+        time.sleep((4.5 + 8.6) * 60 / tempo)
+        r = e.call("record_stop")
+        e.call("click", on=False)
+        return ok, r
+
+    def send_to(e, a_song):
+        return e.call("song", timeout=120, bpm=a_song.tempo, master_db=a_song.master_db(),
+                      tracks=a_song.engine_tracks(drums, patches))
+
+    recorded = None
+    for tempo, start in ((120, 4), (97, 0)):
+        ok, r = record_on_clicks(engine, tempo, start, send_to)
+        got = r.get("notes", [])
+        off = [abs(n["beat"] - round(n["beat"])) * 60000 / tempo for n in got]
+        beats = [round(n["beat"]) for n in got]
+        lengths = [n["length"] * 60000 / tempo for n in got]
+        check(ok and r.get("ok") and beats == list(range(start, start + 8)) and max(off, default=99) < 3.0
+              and all(85 < ms < 115 for ms in lengths) and r.get("from") == start and r.get("end", 0) > start + 7.9,
+              f"recording at {tempo} beats a minute from beat {start}, after a count-in"
+              f"{' that begins before the start of the song' if start == 0 else ''}: 8 notes played on the clicks are "
+              f"within {max(off, default=99):.2f} ms of the beats (and the four played in the count-in are left out)")
+        if recorded is None:
+            recorded = (tempo, start, got)
+    check(not engine.call("state").get("recording"), "  and the recording is over")
+
+    # The count-in clicks even with the click off; after it the click is as it was set.
+    quiet = Song()
+    quiet.tempo = 120
+    quiet.paste(loops.BY_ID["drums-basic"], 0, 0)
+    quiet.toggle(0, "mute")
+    send(quiet)
+    engine.call("live", track="t1")
+    engine.call("record", **{"from": 8, "count_in": 4})
+    time.sleep(0.3)
+    count_in = peak(1.8)
+    time.sleep(0.5)
+    in_song = peak(1.0)
+    r = engine.call("record_stop")
+    check(count_in > 0.05 and in_song < 0.001 and r.get("ok") and r.get("notes") == [],
+          f"with the click off, the count-in still clicks ({count_in:.2f}) and the song after it does not ({in_song:.4f})")
+    r = engine.call("record_stop")
+    check(r.get("ok") is False, f"  stopping twice: {r.get('error')!r}")
+
+    # The pedal while recording: the note lasts until the pedal comes up.
+    engine.call("record", **{"from": 0, "count_in": 4})
+    while engine.call("state").get("beat", -9) < 0.5:
+        time.sleep(0.02)
+    engine.call("midi_test", message=[0x90, 62, 80])
+    time.sleep(0.25)
+    engine.call("midi_test", message=[0xB0, 64, 127])
+    engine.call("midi_test", message=[0x80, 62, 0])
+    time.sleep(1.0)
+    engine.call("midi_test", message=[0xB0, 64, 0])
+    time.sleep(0.3)
+    engine.call("midi_test", message=[0x90, 65, 80])       # still held when recording ends
+    time.sleep(0.25)
+    r = engine.call("record_stop")
+    got = r.get("notes", [])
+    check(len(got) == 2 and got[0]["pitch"] == 62 and 2.3 < got[0]["length"] < 2.8 and got[0]["velocity"] == 80
+          and got[1]["pitch"] == 65 and 0.3 < got[1]["length"] < 0.8,
+          f"a note held by the pedal is as long as the pedal held it ({got[0]['length'] if got else 0:.2f} beats; the key "
+          f"was down for half a beat), and a key still down ends with the recording")
+
+    # The song plays along while recording.
+    along = Song()
+    along.tempo = 120
+    along.paste(loops.BY_ID["drums-basic"], 0, 0, times=4)
+    send(along)
+    engine.call("record", **{"from": 0, "count_in": 4})
+    time.sleep(2.6)
+    playing_along = peak(1.0)
+    engine.call("record_stop")
+    check(playing_along > 0.05, f"the song plays along while recording (peak {playing_along:.2f})")
+
+    # What was recorded, as a part on the drum track: it plays back on the beats, and is in the sound file.
+    tempo, start, got = recorded
+    song = Song()
+    song.tempo = tempo
+    song.new_track("drums")
+    i, said = parts.from_recording(song, 0, start, got)
+    check(i == 0 and said == "Recorded 8 notes on Drum kit, bars 2 to 3.", f"the recording becomes a part: {said!r}")
+    r = send(song)
+    path = os.path.join(scratch, "recorded-part.wav")
+    r2 = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=0)
+    hits = []
+    if r2.get("ok") and os.path.exists(path):
+        w = read_wav(path)
+        hits = onsets(w)
+    expected = [(start + n) * 60 / tempo for n in range(8)]
+    check(r.get("ok") and not r.get("problems") and len(hits) == 8
+          and all(abs(h - e) < 0.004 for h, e in zip(hits, expected)),
+          f"the part plays back as it was played, and is in the sound file: hits at "
+          f"{[round(h, 3) for h in hits]} ({[round(e, 3) for e in expected]})")
+
+    joined_tests(engine, peak, loops, song_mod, drums, patches, scratch)
+
+    code = engine.close(timeout=30)
+    check(code == 0, f"the engine quits cleanly after the MIDI tests (exit {code})")
+    log.close()
+
+    # The way the clock is fed when there is a real sound card (midi.h).
+    events.clear()
+    engine, ok, log = start_engine({"SONA_STUDIO_CLOCK": "plugin"})
+    if ok:
+        ok, r = record_on_clicks(engine, 120, 4, send_to)
+        got = r.get("notes", [])
+        off = [abs(n["beat"] - round(n["beat"])) * 500 for n in got]
+        check(ok and len(got) == 8 and max(off, default=99) < 4.0,
+              f"the clock as it is fed with a real sound card: notes on the clicks are within {max(off, default=99):.2f} ms "
+              f"of the beats")
+        # That clock is a plugin on the whole song, where the song's
+        # effects are too (sounds.py): they must leave it alone.
+        from sonastudio import sounds
+        fx = Song()
+        fx.tempo = 120
+        fx.paste(loops.BY_ID["drums-basic"], 0, 0)
+        first, _said = sounds.add_effect(fx, None, {"kind": "builtin", "type": "lowpass", "name": "Low-pass filter"})
+        second, _said = sounds.add_effect(fx, None, {"kind": "builtin", "type": "reverb", "name": "Reverb"})
+        r1 = engine.call("song", timeout=120, bpm=fx.tempo, master_db=fx.master_db(), effects=fx.engine_effects(),
+                         tracks=fx.engine_tracks(drums, patches))
+        ok, r = record_on_clicks(engine, 120, 4, send_to)
+        got = r.get("notes", [])
+        off = [abs(n["beat"] - round(n["beat"])) * 500 for n in got]
+        check(r1.get("ok") and ok and len(got) == 8 and max(off, default=99) < 4.0,
+              f"with two effects on the whole song, recording still works: {len(got)} notes within "
+              f"{max(off, default=99):.2f} ms of the beats")
+        sounds.move_effect(fx, None, second, -1)
+        sounds.remove_effect(fx, None, first)
+        engine.call("song", timeout=120, bpm=fx.tempo, master_db=fx.master_db(), effects=fx.engine_effects(),
+                    tracks=fx.engine_tracks(drums, patches))
+        sounds.remove_effect(fx, None, second)
+        engine.call("song", timeout=120, bpm=fx.tempo, master_db=fx.master_db(), effects=fx.engine_effects(),
+                    tracks=fx.engine_tracks(drums, patches))
+        ok, r = record_on_clicks(engine, 120, 4, send_to)
+        check(ok and len(r.get("notes", [])) == 8, f"  and after they were moved and taken away: {len(r.get('notes', []))} notes")
+        engine.close(timeout=30)
+    else:
+        check(False, "the engine starts with the other clock")
+    log.close()
+    if failures:
+        with open(os.path.join(scratch, "engine-midi.log")) as f:
+            print("engine's own messages (MIDI tests):\n  " + "\n  ".join(f.read().splitlines()[-30:]))
+
+
+def joined_tests(engine, peak, loops, song_mod, drums, patches, scratch):
+    """Playing and recording notes on a track that was given a sound, with
+    effects: the MIDI tests' engine, and the sounds of sounds.py."""
+    from sonastudio import parts, sounds
+    Song = song_mod.Song
+
+    def send(song):
+        return engine.call("song", timeout=240, bpm=song.tempo, master_db=song.master_db(),
+                           effects=song.engine_effects(), tracks=song.engine_tracks(drums, patches))
+
+    def render(song, name, tail=1.0):
+        path = os.path.join(scratch, name + ".wav")
+        r = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=tail)
+        return read_signed(path) if r.get("ok") and os.path.exists(path) else None
+
+    # A part recorded on a track that was given a sound.
+    lib = sounds.surge_library(patches, os.path.join(scratch, "no-such-folder"))
+    pick = next(p for p in lib if p["category"] == "Brass" and not p["author"])
+    song = Song()
+    song.tempo = 120
+    song.new_track("electric-piano")
+    tid = song.tracks[0]["id"]
+    sounds.set_instrument(song, 0, {"kind": "surge", "patch": pick["patch"], "name": pick["name"], "gain_db": -3.0})
+    played = [{"pitch": 60 + p, "beat": 0.0, "length": 1.9, "velocity": 100} for p in (0, 4, 7)]
+    played += [{"pitch": 72, "beat": 2.0 + i * 0.5, "length": 0.4, "velocity": 100} for i in range(4)]
+    i, said = parts.from_recording(song, 0, 0, played)
+    check(i == 0 and said == f"Recorded 7 notes on {pick['name']}, bar 1.", f"recording on a track that was given a sound: {said!r}")
+    r = send(song)
+    chosen = render(song, "joined-part-chosen")
+    sounds.set_instrument(song, 0, None)
+    send(song)
+    own = render(song, "joined-part-own")
+    different, why = other_sound(chosen, own) if chosen and own else (False, "no sound file")
+    check(r.get("ok") and not r.get("problems") and different, f"  the part plays with that sound, not the track's first one: {why}")
+    song.undo()
+    echo, _said = sounds.add_effect(song, 0, {"kind": "builtin", "type": "delay", "name": "Echo"})
+    send(song)
+    fx = engine.call("params", track=tid, effect=echo)
+    mix = next((q for q in fx.get("params", []) if "ix" in q["name"]), None)
+    if mix:
+        engine.call("param", track=tid, effect=echo, n=mix["n"], to="highest")
+        st = engine.call("plugin_state", track=tid, effect=echo)
+        sounds.keep_state(song, ("effect", 0, echo), st.get("state", ""))
+    send(song)
+    wet = render(song, "joined-part-echo")
+    start_chosen = level(chosen, 0.0, 0.1) if chosen else 0
+    start_wet = level(wet, 0.0, 0.1) if wet else 0
+    check(mix is not None and wet and start_wet < start_chosen - 20 and level(wet, 0.3, 1.0) > -50,
+          f"  and with the track's effects: an echo with nothing but echo starts late ({start_wet:.0f} dB in the first "
+          f"tenth of a second, {start_chosen:.0f} without)")
+    sounds.remove_effect(song, 0, echo)
+    send(song)
+
+    # Live notes on it.
+    r = engine.call("live", track=tid)
+    engine.call("state")
+    engine.call("note", on=True, pitch=60, velocity=100)
+    heard = peak(0.4)
+    engine.call("note", on=False, pitch=60)
+    check(r.get("ok") and r.get("instrument") is True and heard > 0.01,
+          f"the computer's keys play the sound the track was given (peak {heard:.3f})")
+    time.sleep(1.0)
+
+    plugins = engine.call("plugins").get("instruments", [])
+    if not sounds.has_plugin(plugins, sounds.GM_SYNTH):
+        print("     (no --plugins: live notes on the General MIDI Synth and a real drum kit are not tried)")
+        send(Song())
+        return
+
+    # The General MIDI Synth's instrument is chosen with a MIDI program,
+    # which live notes never send: it must hold.
+    def held(program):
+        song = Song()
+        song.tempo = 120
+        song.new_track("warm-pad")
+        sounds.set_instrument(song, 0, {"kind": "plugin", "plugin": sounds.GM_SYNTH, "plugin_name": "General MIDI Synth",
+                                        "name": sounds.GM_NAMES[program], "midi_program": program, "gain_db": 6.0})
+        parts.from_recording(song, 0, 0, [{"pitch": 60 + p, "beat": 0.0, "length": 3.9, "velocity": 100} for p in (0, 4, 7)])
+        send(song)
+        engine.call("live", track=song.tracks[0]["id"])
+        time.sleep(0.3)
+        engine.call("state")
+        engine.call("note", on=True, pitch=64, velocity=100)
+        time.sleep(0.1)
+        early = peak(0.3)
+        time.sleep(0.8)
+        late = peak(0.3)
+        engine.call("note", on=False, pitch=64)
+        for pitch in (60, 62, 65):          # a few more, as someone playing would
+            engine.call("note", on=True, pitch=pitch, velocity=90)
+            time.sleep(0.15)
+            engine.call("note", on=False, pitch=pitch)
+        time.sleep(0.5)
+        w = render(song, f"joined-gm-{program}")
+        return early, late, (level(w, 1.2, 1.5) - level(w, 0.1, 0.4)) if w else -99
+
+    # (This engine has looked for no plugins itself: it has the list the
+    # engine before it kept. An LV2 plugin must load all the same.)
+    early, late, organ = held(19)
+    check(early > 0.01 and late > early * 0.6 and organ > -3,
+          f"a key held on the church organ holds (peak {early:.3f}, a second later {late:.3f}), and after live notes "
+          f"its recorded part is still the organ ({organ:+.1f} dB over a held chord)")
+    early, late, piano = held(0)
+    check(early > 0.01 and late < early * 0.6 and piano < organ - 3,
+          f"  the piano, for comparison, dies away both ways ({early:.3f} then {late:.3f}; {piano:+.1f} dB)")
+
+    # The computer's keys hit the drums of another drum kit.
+    song = Song()
+    song.tempo = 120
+    song.new_track("drums")
+    kit = next(s["instrument"] for s in sounds.kinds("drums", plugins, patches)[0]["sounds"] if s["instrument"])
+    sounds.set_instrument(song, 0, dict(kit, gain_db=0.0))
+    send(song)
+    r = engine.call("live", track=song.tracks[0]["id"])
+    time.sleep(0.3)
+    engine.call("state")
+    engine.call("note", on=True, pitch=38, velocity=110)
+    snare = peak(0.3)
+    engine.call("note", on=False, pitch=38)
+    check(r.get("instrument") is True and parts.is_drums(song.tracks[0]["sound"]) and snare > 0.01,
+          f"on a drum track with a kit of real drums, a key hits its snare (peak {snare:.3f})")
+    send(Song())
 
 
 def decibels(ratio):

@@ -809,8 +809,8 @@ Another sound for a track, its settings, and effects
 
 A track starts with the sound of the first loop you paste on it. In Song,
 on a track, these open a window each (and Enter or the Menu key on a
-track opens a menu with all of them, and with mute, solo, louder,
-quieter and delete):
+track opens a menu with all of them, with playing and recording notes,
+and with copy, mute, solo, louder, quieter and delete):
 
 - O: Sounds. On the left are the kinds of sound: Sona Studio's own, then
   everything in Surge XT, the synthesizer that comes with Sona Studio
@@ -850,7 +850,12 @@ quieter and delete):
   it away. Each of these can be undone.
 
 F1 in each of these windows says its keys. Sounds and effects are kept
-in the song file, and they are in the sound file you export.
+in the song file, and they are in the sound file you export. What you
+play on a MIDI keyboard or on the computer's keys, and the parts you
+record, are played by the sound the track has, through its effects.
+While Play notes is on, the letter E plays a note: open the effects from
+the track's menu then (Enter or the Menu key), or turn Play notes off
+with N first. O and P work as always.
 
 Plugins: Sona Studio uses instruments and effects in the VST3 and LV2
 formats. It finds those installed with Sona Manager, and those you put in
@@ -908,7 +913,82 @@ kinds under My loops. A tempo in the file name, like "Funk 95 bpm.wav"
 or "120BPM beat.flac", makes a loop follow the song's tempo. Without one
 it plays once, as it is.
 
-Not there yet: recording, and playing notes on a keyboard.
+Playing notes, and recording what you play
+
+A MIDI keyboard works as soon as it is plugged in, before or after Sona
+Studio starts. Sona Studio says "MIDI keyboard connected" and its name.
+From then on its keys play the track you are on in Song, through that
+track's instrument, whether the song is playing or not. Its pedal, pitch
+bend and modulation wheel work too. On the Drum kit track the keys hit
+the drums. A track of recorded loops has no instrument, and Sona Studio
+says so. Control+M says which keyboards are connected.
+
+No MIDI keyboard? In Song, N turns "Play notes" on: the computer's keys
+become a piano for the track you are on.
+
+- The middle row of letters, A S D F G H J K, is the white keys from C.
+  W, E, T, Y and U, in the row above, are the black keys between them.
+  L and the semicolon go on up, with O and P as their black keys.
+- Z and X move the keys an octave down and up. Comma and period play
+  softer and louder.
+- Several keys together make a chord. (Some computer keyboards can't
+  tell more than a few keys held down at once.)
+- On the Drum kit track the middle row hits the drums: A kick, S snare,
+  D closed hi-hat, F open hi-hat, G clap, H and J toms, K crash, L ride.
+- Space, the arrow keys, C for the click and M for mute still do what
+  they always do. N or Escape turns Play notes off; so does leaving
+  Song.
+- In a song with no tracks yet, N first makes a track to play on: with
+  the sound of the loop you copied or chose in Loops, or else an
+  electric piano.
+
+F4 turns "say notes" on and off: each note is said as you play it ("C
+4"), and a chord by its name ("C major"). It is off unless you turn it
+on, because speech always comes a moment after the music.
+
+Recording: R, in Song, records what you play on the track you are on,
+from the bar the playhead is in. You hear four clicks, one bar, and then
+it records, while the rest of the song plays along. After the four
+clicks the click is on or off as you set it with C. Space or R ends the
+recording. Sona Studio then says, for example, "Recorded 14 notes on
+Electric piano, bars 5 to 8".
+
+- What you recorded is a part. It sits on the track like a loop: Left
+  and Right find it, W names it, Delete removes it, and Control+Z undoes
+  the recording.
+- If the track already has a loop where you played, the part goes on a
+  new track with the same sound, and Sona Studio says so.
+- Notes land where you played them. Q tidies the timing of the part at
+  the playhead: every note moves to the nearest sixteenth note.
+  Control+Z brings your own timing back.
+- Control+C in Song copies the loop or part at the playhead on the track
+  you are on; Control+V pastes it at another bar, as with loops.
+- A part keeps its own notes when you change the song's key. It follows
+  the tempo.
+- Notes are recorded, and how hard you played them. A note held by the
+  pedal is as long as the pedal held it. Pitch bend and the modulation
+  wheel are heard while you play, but they are not recorded.
+
+Notes as a list: F2, in Song, opens the notes of the part at the
+playhead, one line for each note, said the way a musician would say it:
+"C 4, bar 1 beat 2, a quarter note, loud".
+
+- Up and Down go through the notes, and each is played as you come to
+  it. Space plays it again.
+- Left and Right move the note earlier and later by a sixteenth note.
+- U and D move it up and down a semitone; with Shift, an octave. On the
+  Drum kit track they go to the next and the previous drum.
+- L and S make it longer and shorter. Plus and Minus make it louder and
+  softer.
+- A adds a note after the one you are on. A key played on a MIDI
+  keyboard adds that note, so a tune can be put in one note at a time.
+- Delete removes the note. Escape closes the list; one Control+Z then
+  takes back everything you changed there.
+
+F2 on one of Sona Studio's own loops shows its notes too. If you change
+them, that loop becomes a part of this song, with the notes it has now.
+
+Not there yet: recording sound from a microphone.
 
 
 Radio shows with Virtual Cables

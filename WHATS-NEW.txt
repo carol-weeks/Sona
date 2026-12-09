@@ -33,6 +33,28 @@ December 9, 2026
   in the folders .vst3 and .lv2 in your home folder. A plugin that
   crashes or hangs while Sona Studio looks at it is left out and named,
   and cannot stop the music. F1 in each new window says its keys.
+- Sona Studio: play notes yourself, and record them.
+  - A MIDI keyboard works as soon as it is plugged in: Sona Studio says
+    it is connected, and its keys play the track you are on in Song.
+    Control+M says which keyboards are connected.
+  - No MIDI keyboard? N, in Song, makes the computer's keys a piano for
+    that track: the middle row of letters is the white keys, the row
+    above it the black keys, Z and X move an octave, comma and period
+    play softer and louder. N or Escape turns it off again.
+  - R, in Song, records what you play, after four clicks, while the
+    song plays along. Space or R ends it. What you recorded is a part:
+    it sits on the track like a loop and can be copied (Control+C in
+    Song), pasted, deleted and undone like one.
+  - Q tidies the timing of a part to sixteenth notes.
+  - F2 opens the notes of a part or loop as a list, one line for each
+    note ("C 4, bar 1 beat 2, a quarter note, loud"), to read, hear and
+    change.
+  - F4 has each note or chord said as you play it. It is off unless
+    you turn it on.
+  Nothing changes for songs you already made, and nothing plays or is
+  said unless you press these keys or play a keyboard. This is new and
+  little tried with real MIDI keyboards: tell us what works and what
+  does not.
 
 - Sona Studio: volume, a click, and a warning when the song is too
   loud.
