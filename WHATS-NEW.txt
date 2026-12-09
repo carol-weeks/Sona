@@ -23,6 +23,10 @@ December 9, 2026
     now reach Sona Studio while Linda runs. Linda's "first letter
     navigation" took every letter typed in a list for itself, to jump
     to an item, so these keys did nothing.
+  - Two Sona Studio windows no longer get the loop library at the same
+    time: the second one says the first is getting it. Two at once
+    wrote into the same file, which then failed its check at the end
+    and was downloaded again.
 
 - Sona Studio: other sounds for a track, every setting of a sound as a
   list, and effects. In Song, on a track:

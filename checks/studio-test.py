@@ -658,6 +658,30 @@ def library_build_tests(library, scratch, ffmpeg="ffmpeg"):
     return out, loops_
 
 
+def library_lock_test(library, scratch):
+    """Two Sona Studio windows never get the loop library at the same time."""
+    folder = os.path.join(scratch, "lock-test")
+    said = []
+
+    class Slow(library.Job):
+        def _run(self):
+            time.sleep(0.8)
+            return True
+    a = Slow(said.append, None, lambda ok: said.append(("first", ok)), folder=folder)
+    b = Slow(said.append, None, lambda ok: said.append(("second", ok)), folder=folder)
+    a.start()
+    time.sleep(0.2)
+    b.start()
+    b.thread.join()
+    a.thread.join()
+    c = Slow(said.append, None, lambda ok: said.append(("later", ok)), folder=folder)
+    c.start()
+    c.thread.join()
+    check(said == ["The loop library is already being got by another Sona Studio window. It goes on there.",
+                   ("second", False), ("first", True), ("later", True)],
+          f"only one window gets the loop library at a time, and the next may once it is done: {said}")
+
+
 def library_job_test(library, scratch, ffmpeg="ffmpeg"):
     """Get the loop library from start to end, from a local web server."""
     data = os.path.join(scratch, "dataset-job")
@@ -2490,6 +2514,7 @@ def main():
         scratch = tempfile.mkdtemp(prefix="studio-model-")
         model_tests(loops, song, scratch)
         library_model_tests(library, song, scratch)
+        library_lock_test(library, scratch)
         return finish()
     if args[:1] == ["--library"]:
         return library_report(args[1:])
