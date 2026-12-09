@@ -10,6 +10,30 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio: other sounds for a track, every setting of a sound as a
+  list, and effects. In Song, on a track:
+  - O opens Sounds: Sona Studio's own sounds, everything in Surge XT
+    (about 3,000 sounds, by kind), and every other instrument plugin on
+    the computer. Up and Down play each sound with the track's own
+    notes; Enter takes it, Escape leaves the track as it was. Search
+    finds sounds by name. The sound you take is made about as loud as
+    the one before it.
+  - P opens the settings of the track's sound, each as a line such as
+    "A Filter 1 Cutoff: 454.53 Hz". Left and Right change it and say
+    the new value; Enter lets you type one; Backspace puts it back.
+  - E opens the track's effects, Shift+E those of the whole song: Reverb,
+    Echo, Tone, Compressor, Chorus, Phaser, a Low-pass filter, and any
+    effect plugin on the computer. A adds one, Enter opens its settings,
+    B switches it off and on, Alt+Up and Alt+Down move it, Delete takes
+    it away.
+  - Enter or the Menu key on a track opens a menu with all of this.
+  Everything can be undone and is kept with the song. Songs you already
+  made sound as before. Sona Studio now uses VST3 and LV2 plugins,
+  instruments and effects: those installed with Sona Manager and those
+  in the folders .vst3 and .lv2 in your home folder. A plugin that
+  crashes or hangs while Sona Studio looks at it is left out and named,
+  and cannot stop the music. F1 in each new window says its keys.
+
 - Sona Studio: volume, a click, and a warning when the song is too
   loud.
   - In Song, Control+Up and Control+Down make the track you are on

@@ -1405,6 +1405,22 @@ def sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, have_e
     else:
         check(False, "Dexed has a setting called ALGORITHM")
 
+    # Heard in the Sounds window and not taken: the plugin goes again.
+    piano = {"kind": "plugin", "plugin": "LV2:http://drobilla.net/plugins/mda/Piano"}
+    notes, beats = sounds.phrase("electric-piano")
+    a = engine.call("audition", timeout=120, sound=piano, notes=notes, length=beats)
+    time.sleep(0.8)
+    s = engine.call("state")
+    stopped = engine.call("audition_stop", forget=True)
+    check(a.get("ok") and s.get("auditioning") and s.get("null_peak", 0) > 0.005 and stopped.get("ok")
+          and not stopped.get("playing"), f"a plugin is heard in the Sounds window (peak {s.get('null_peak', 0):.3f}), "
+                                          f"and let go of when the window closes")
+    a = engine.call("audition", timeout=120, sound=piano, notes=notes, length=beats)
+    time.sleep(0.6)
+    s = engine.call("state")
+    engine.call("audition_stop", forget=True)
+    check(a.get("ok") and s.get("null_peak", 0) > 0.005, "  and loaded again when it is wanted again")
+
     # An effect that is a plugin.
     effects = found.get("effects", [])
     mda = next((p for p in effects if p["name"] == "MDA RingMod"), None) or next((p for p in effects if p["name"].startswith("MDA")), None)

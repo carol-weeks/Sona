@@ -805,6 +805,62 @@ The main ones:
   one, and Control+E makes a sound file (WAV) of the whole song. Songs
   and sound files go in Music, Sona Studio.
 
+Another sound for a track, its settings, and effects
+
+A track starts with the sound of the first loop you paste on it. In Song,
+on a track, these open a window each (and Enter or the Menu key on a
+track opens a menu with all of them, and with mute, solo, louder,
+quieter and delete):
+
+- O: Sounds. On the left are the kinds of sound: Sona Studio's own, then
+  everything in Surge XT, the synthesizer that comes with Sona Studio
+  (about 3,000 sounds, by kind: basses, keys, leads, pads and so on),
+  then every other instrument plugin on the computer. Tab goes to
+  Search, and again to the sounds of the kind. Up and Down play each
+  sound with the track's own notes, so you hear what your song would
+  sound like; Space stops it or plays it again. Enter takes the sound,
+  Escape leaves the track as it was. The track takes the sound's name.
+  Words typed in Search find sounds in every kind; Down goes to them.
+  A sound you take is made about as loud as the one before it, so your
+  song stays balanced. Loops you paste later on a track whose sound you
+  chose are played by that sound. A drum track is offered drum kits, if
+  there are others than Sona Studio's own (the AVL drum kits, real
+  recorded drums, are known by name). When the General MIDI Synth
+  plugin is on the computer, its 128 instruments (pianos, guitars,
+  strings, brass and so on) come right after Sona Studio's own, as
+  "Real instruments". A track of recorded loops has its own sound and
+  none to choose.
+- P: the settings of the track's sound, every one of them as a line,
+  for example "A Filters: A Filter 1 Cutoff: 454.53 Hz". Surge XT has
+  several hundred, so there is a Search field above the list. Left and
+  Right make the setting a little lower or higher and say the new
+  value; Page Down and Page Up change it more; Home and End go to the
+  lowest and the highest; Enter lets you type a value (a number the way
+  the line shows it, a name such as "Saw", or a percentage such as
+  "50%"); Backspace puts it back. Space plays the song and stops it, so
+  you hear the change. Escape closes the window; what you changed is
+  kept with the song, and Control+Z then undoes the whole visit.
+- E: the effects of the track; Shift+E: the effects of the whole song.
+  A adds one: Reverb (the sound of a room), Echo, Tone (bass, middle,
+  treble), Compressor (evens out loud and quiet), Chorus, Phaser,
+  Low-pass filter, and then every effect plugin on the computer. Effects
+  work one after another. Enter opens an effect's settings, the same
+  kind of list as above. B switches an effect off and on without taking
+  it away, Alt+Up and Alt+Down move it earlier or later, Delete takes
+  it away. Each of these can be undone.
+
+F1 in each of these windows says its keys. Sounds and effects are kept
+in the song file, and they are in the sound file you export.
+
+Plugins: Sona Studio uses instruments and effects in the VST3 and LV2
+formats. It finds those installed with Sona Manager, and those you put in
+the folders .vst3 and .lv2 in your home folder. F5 in the Sounds window
+or the Effects window looks for new ones and says what it found. A
+plugin that crashes, or never answers, while it is being looked at is
+left out and named; the song plays on meanwhile. If a song uses a
+plugin that is not on this computer, Sona Studio says which one when
+the song is opened, and plays the rest.
+
 The loop library: about 8,000 recorded loops
 
 Besides its own loops, Sona Studio can have about 8,000 loops recorded
@@ -851,8 +907,7 @@ kinds under My loops. A tempo in the file name, like "Funk 95 bpm.wav"
 or "120BPM beat.flac", makes a loop follow the song's tempo. Without one
 it plays once, as it is.
 
-Not there yet: recording, playing notes on a keyboard, changing the
-sounds, other instruments, and effects.
+Not there yet: recording, and playing notes on a keyboard.
 
 
 Radio shows with Virtual Cables
