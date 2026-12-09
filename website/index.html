@@ -78,33 +78,27 @@
 
 <section aria-labelledby="download">
   <h2 id="download">Download</h2>
-  <p>There are two downloads. Most people want the first.</p>
-  <h3>Sona, the full disc</h3>
   <p>
-    <a class="button" href="https://sourceforge.net/projects/sona-linux/files/sona-26.11.20261203.dd3cfca-x86_64-linux.iso/download">Download Sona (about 7.5 GB)</a>
+    <a class="button" href="https://sonalinux.com/sona.iso">Download Sona (about 8.7 GB)</a>
   </p>
-  <p>This is a disk image (an ISO file) for a 64-bit PC or an Intel Mac. You can try Sona from it before you install, and it installs without the internet. After it downloads, write it to a USB stick that is 8 GB or larger (see the next section).</p>
-  <h3>The network installer, a small download</h3>
-  <p>
-    <a class="button" href="https://sourceforge.net/projects/sona-linux/files/sona-netinst-26.11.20261203.dd3cfca-x86_64-linux.iso/download">Download the network installer (about 1.6 GB)</a>
-  </p>
-  <p>This one has no desktop on the stick. It talks on a plain text screen, asks a few questions, and fetches Sona from the internet while it installs. You need a network cable or Wi-Fi, and a USB stick of 2 GB or larger. Use it when the full disc is too big to download, or when you only want to install.</p>
+  <p id="disc-made" hidden></p>
+  <p>See <a href="whats-new.html">what's new in Sona</a>, newest first.</p>
+  <p>This is a disk image (an ISO file) for a 64-bit PC or an Intel Mac. You can try Sona from it before you install. Installing needs an internet connection, by network cable or Wi-Fi. After it downloads, write it to a USB stick that is 16 GB or larger (see the next section).</p>
   <h3>Other places to download from</h3>
   <ul>
-    <li>The full disc: <a href="https://95alive.net/sona.iso">95alive.net/sona.iso</a> or <a href="http://paralleledition.xyz/sona.iso">paralleledition.xyz/sona.iso</a></li>
-    <li>The network installer: <a href="https://95alive.net/sona-netinst.iso">95alive.net/sona-netinst.iso</a> or <a href="http://paralleledition.xyz/sona-netinst.iso">paralleledition.xyz/sona-netinst.iso</a></li>
-    <li>Every file, with older versions: the <a href="https://sourceforge.net/projects/sona-linux/files/">download page on SourceForge</a></li>
+    <li>SourceForge, a second copy: <a href="https://sourceforge.net/projects/sona-linux/files/sona.iso/download">sona.iso on SourceForge</a></li>
+    <li>Every file: the <a href="https://sourceforge.net/projects/sona-linux/files/">download page on SourceForge</a></li>
   </ul>
   <div class="panel">
     <h3>Check the download (optional)</h3>
-    <p>If you want to be sure the file arrived whole, compare it with the <code>.sha256</code> file next to the ISO on the <a href="https://sourceforge.net/projects/sona-linux/files/">download page</a>.</p>
+    <p>If you want to be sure the file arrived whole, compare it with the checksum file, <a href="https://sonalinux.com/sona.iso.sha256">sona.iso.sha256</a>.</p>
     <p>On Linux or Mac, run <code>sha256sum</code> (or <code>shasum -a 256</code>) on the file and compare.</p>
   </div>
 </section>
 
 <section aria-labelledby="usb">
   <h2 id="usb">Put Sona on a USB stick</h2>
-  <p>You need a USB stick of 8 GB or more for the full disc, or 2 GB or more for the network installer. Writing Sona to it erases everything already on the stick.</p>
+  <p>You need a USB stick of 16 GB or more. Writing Sona to it erases everything already on the stick.</p>
   <h3>Windows</h3>
   <ol>
     <li>Download and open <a href="https://etcher.balena.io/">balenaEtcher</a>, a simple and accessible tool.</li>
@@ -124,13 +118,12 @@
 <section aria-labelledby="try">
   <h2 id="try">Try Sona, then install it</h2>
   <p>Start your computer from the USB stick. (Most computers let you pick the boot device with a key such as F12, F10 or Escape right after turning on.) Sona starts talking by itself.</p>
-  <p>On an Intel Mac, hold the Option key at the startup chime and choose "EFI Boot". Macs from about 2008 to 2017 are the ones Sona is made to work on; both downloads carry the Wi-Fi driver the older ones need. Macs from 2018 on, with Apple's T2 chip, and Macs with Apple's own processors do not work yet.</p>
+  <p>On an Intel Mac, hold the Option key at the startup chime and choose "EFI Boot". Macs from about 2008 to 2017 are the ones Sona is made to work on; the download carries the Wi-Fi driver the older ones need. Macs from 2018 on, with Apple's T2 chip, and Macs with Apple's own processors do not work yet.</p>
   <ul>
     <li><strong>Try it first:</strong> in the menu, choose <em>Test This Computer</em> to check that the sound, network and hardware work, before you change anything.</li>
     <li><strong>Install it:</strong> when you are ready, choose <em>Install Sona</em> in the menu and follow the steps. The installer talks too.</li>
   </ul>
   <p>Trying Sona from the USB stick changes nothing on your computer until you choose to install.</p>
-  <p>The network installer has no desktop to try. It starts by helping you find a sound card you can hear, then asks about your voice, network, time zone, keyboard, name and disk, and installs. Nothing on the computer is changed until the disk step, and it says so before it erases anything.</p>
 </section>
 
 <section aria-labelledby="included">
@@ -147,7 +140,7 @@
     <li><strong>Everyday programs:</strong> Brave (web browser), Postroom, Evolution and Thunderbird (email), Spotify, VLC, Steam, and Wine, so Windows programs talk with Linda. Many more are a click away in Sona Manager.</li>
     <li><strong>Sound packs:</strong> choose Oxygen, Windows XP, Ocean, Yaru or freedesktop for your desktop sounds, including log in, log out and USB plug-in sounds.</li>
     <li><strong>Hardware set up for you:</strong> the installer sets up NVIDIA's driver by itself for GTX 16, RTX and newer cards (with PRIME on laptops that also have built-in graphics), Sona Manager sets it up afterwards for GTX 900 and 1000 cards, and the installer adds the guest tools for VMware, VirtualBox and QEMU virtual machines. On Intel Macs that need it, Broadcom's Wi-Fi driver is set up for you. An iPhone's Personal Hotspot works over a USB cable, even from the USB stick.</li>
-    <li><strong>Updates:</strong> Sona keeps itself up to date, and new features reach your computer through Check for updates in Sona Manager, which also runs each time you log in. A "What's new in Sona" file on your desktop lists each change and how to turn it off.</li>
+    <li><strong>Updates:</strong> Sona keeps itself up to date, and new features reach your computer through Check for updates in Sona Manager, which also runs each time you log in. A "What's new in Sona" file on your desktop lists each change and how to turn it off; the same list is on the <a href="whats-new.html">What's new page</a>.</li>
   </ul>
 </section>
 
@@ -169,5 +162,16 @@
   <p>The Windows XP look and the Windows XP sound pack are offered for familiarity; Microsoft owns those and they are not part of the Sona code.</p>
 </footer>
 
+<script>
+fetch("disc.json", {cache: "no-store"}).then(r => r.ok ? r.json() : null).then(d => {
+  if (!d || !d.made) return;
+  const when = new Date(d.made).toLocaleString("en-US", {dateStyle: "long", timeStyle: "short", timeZoneName: "short"});
+  for (const p of document.querySelectorAll("#disc-made")) {
+    p.textContent = "The Sona download was made on " + when + ". Changes after that day reach a Sona "
+      + "computer through Update everything in Sona Manager.";
+    p.hidden = false;
+  }
+}).catch(() => {});
+</script>
 </body>
 </html>

@@ -8,7 +8,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, postroom, station, sonobus, github-notifier, open-road-trucker, road-ready, ... }:
+{ config, lib, pkgs, linda, postroom, station, sonobus, github-notifier, open-world, road-ready, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -252,14 +252,11 @@ let
     '';
   });
   # Josh's audio games, from their own GitHub. To bring new versions in:
-  #     nix flake update open-road-trucker road-ready
-  # Open Road Trucker's recipe was package.nix and is default.nix since
-  # Carol's version (December 6); either is taken, so a rename there does
-  # not stop Sona's daily refresh again.
-  open-road-trucker-game =
-    if builtins.pathExists "${open-road-trucker}/package.nix"
-    then pkgs.callPackage "${open-road-trucker}/package.nix" { }
-    else import "${open-road-trucker}/default.nix" { inherit pkgs; };
+  #     nix flake update open-world road-ready
+  open-world-game =
+    if builtins.pathExists "${open-world}/package.nix"
+    then pkgs.callPackage "${open-world}/package.nix" { }
+    else import "${open-world}/default.nix" { inherit pkgs; };
   road-ready-game = pkgs.callPackage "${road-ready}/sona/package.nix" { };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
@@ -498,6 +495,9 @@ in
     (final: _: {
       sona-station = final.callPackage ./station.nix { src = station; };
       sona-sonobus = final.callPackage ./sonobus.nix { src = sonobus; };
+      # Windows plugins for Sona Studio (yabridge and the Wine it needs,
+      # about 1.9 GB: never on the install disc).
+      sona-studio-windows-plugins = final.callPackage ./sona-studio/windows-plugins.nix { };
     })
   ];
 
@@ -755,7 +755,7 @@ in
     # see carol/LICENSE-PENDING.txt. They are quick to make on each
     # computer.)
     github-notifier-app
-    open-road-trucker-game
+    open-world-game
     road-ready-game
     sona-dictate
     sona-reader
@@ -811,8 +811,8 @@ in
     sona-studio-app
     # GitHub Notifier, in the background, for people who use GitHub.
     github-notifier-app
-    # Josh's audio games: Open Road Trucker and Road Ready.
-    open-road-trucker-game
+    # Josh's audio games: Open World and Road Ready.
+    open-world-game
     road-ready-game
     # Carol's programs (the carol folder): LifePulse Atlas and Purple Desserts
     # in Games, Story Shelf in Office.
@@ -899,6 +899,12 @@ in
   # The Sona README, at /etc/sona/README.txt, and how Sona Assist works,
   # at /etc/sona/sona-assist.txt (the README points there).
   environment.etc."sona/README.txt".source = ./README.txt;
+  # The rules every AI helper on a Sona computer follows (Claude Code,
+  # Codex, Gemini, Antigravity): how not to break the screen reader, and how
+  # to fix it. Claude Code reads /etc/claude-code/CLAUDE.md by itself; for
+  # the others, home.nix puts the same text into their own rules files.
+  environment.etc."sona/ai-rules.md".source = ./ai-rules/on-a-sona-computer.md;
+  environment.etc."claude-code/CLAUDE.md".source = ./ai-rules/on-a-sona-computer.md;
   environment.etc."sona/sona-assist.txt".source = ./assist/README.txt;
 
   # Turns on flakes, the way this setup is organized.

@@ -22,12 +22,13 @@ in this order:
 
   1. what must be there before anything else: the keyring step and the
      other startup entries marked as early ones;
-  2. the window manager (windows, Alt+Tab, Alt+F4);
+  2. the window manager (windows, Alt+F4);
   3. Sona's own parts: the settings (sona-settings: the look, keyboard,
      mouse, power), the keys (Control+Alt+N and the rest), the password
      window for administrator tasks, notifications (sona-notify), the
-     Desktop (sona-desktop), and the guard that starts the accessibility
-     bus again if it dies (sona-reader guard);
+     Desktop (sona-desktop), the window switcher for Alt+Tab
+     (sona-switch), and the guard that starts the accessibility bus again
+     if it dies (sona-reader guard);
   4. every startup entry: the screen reader first of all, then the rest
      (the files in /etc/xdg/autostart and ~/.config/autostart, the same
      ones as before, switched on and off in Sona Manager's Startup
@@ -485,6 +486,7 @@ class Session:
         kids_keys = "/etc/sona/kids-keys"
         if os.path.isfile(kids_keys):
             self.add("the keys", KEYS + [kids_keys], restart=True)
+        self.add("the window switcher", ["sona-switch", "daemon"], restart=True)
         if self.kid_wants_reader():
             self.add("the screen reader", ["sona-reader", "start"])
             self.add("the accessibility guard", ["sona-reader", "guard"], restart=True)
@@ -534,6 +536,8 @@ class Session:
         # answers; if not, it starts it again, and the screen reader too
         # (reader.nix).
         self.add("the accessibility guard", ["sona-reader", "guard"], restart=True)
+        # Alt+Tab: waits, so that it opens at once when the keys ask.
+        self.add("the window switcher", ["sona-switch", "daemon"], restart=True)
 
         # 4. Everything else, the screen reader first.
         normal.sort(key=lambda item: 0 if item[0] == "linda.desktop" else 1)
@@ -844,8 +848,7 @@ def session_call(method, params, interface=OWN_NAME, path=OWN_PATH, reply=None):
                          Gio.DBusCallFlags.NONE, 5000, None)
 
 
-# Next to Windows (installed with the Sona Linux Installer for Windows, or
-# by hand), the boot menu (systemd-boot) has an entry for Windows. Restarting
+# Next to Windows, the boot menu (systemd-boot) has an entry for Windows. Restarting
 # straight into it saves catching the boot menu at the right moment, which
 # is hard without seeing the screen.
 REBOOT_TO_WINDOWS = ["systemctl", "reboot", "--boot-loader-entry=auto-windows"]

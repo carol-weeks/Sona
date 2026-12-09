@@ -1432,6 +1432,16 @@ def run_gui():
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, Gdk, GLib, GObject
 
+    def own_letter_keys(lb):
+        """Linda searches a GTK 3 list box by first letter itself and takes
+        every letter typed on its items, so this program's letter keys
+        never arrived while Linda ran. With the plain role "list" Linda
+        reads the list the same and leaves the letters alone."""
+        gi.require_version("Atk", "1.0")
+        from gi.repository import Atk
+        lb.get_accessible().set_role(Atk.Role.LIST)
+        return lb
+
     # pick up unit files a package just installed (not waited for long:
     # the window is not open yet, and nothing has been said)
     sysd("daemon-reload", limit=TIMEOUT)
@@ -1483,7 +1493,7 @@ def run_gui():
             ]))
 
             # View 1: cable list.
-            self.listbox = Gtk.ListBox()
+            self.listbox = own_letter_keys(Gtk.ListBox())   # L, H, S, M
             self.listbox.set_selection_mode(Gtk.SelectionMode.BROWSE)
             self.listbox.connect("key-press-event", self.on_list_key)
             self.listbox.connect("button-press-event", self.on_list_button)
@@ -1526,7 +1536,7 @@ def run_gui():
             # View 2: running apps (playback and recording streams).
             self.app_rows = {}  # (kind, index) -> (row, label)
             self.no_apps = None  # the line shown while no program is listed
-            self.apps = Gtk.ListBox()
+            self.apps = own_letter_keys(Gtk.ListBox())      # M
             self.apps.set_selection_mode(Gtk.SelectionMode.BROWSE)
             self.apps.connect("key-press-event", self.on_apps_key)
             self.apps.connect("popup-menu", lambda w: self.move_app_menu() or True)
@@ -1543,7 +1553,7 @@ def run_gui():
 
             # View 3: input devices that can feed cables.
             self.dev_rows = {}  # source node name -> (row, label)
-            self.devlist = Gtk.ListBox()
+            self.devlist = own_letter_keys(Gtk.ListBox())   # M
             self.devlist.set_selection_mode(Gtk.SelectionMode.BROWSE)
             self.devlist.connect("key-press-event", self.on_dev_key)
             self.devlist.connect("popup-menu", lambda w: self.device_menu() or True)
@@ -2128,7 +2138,9 @@ def run_gui():
             field("_Port:", port)
             mount = Gtk.Entry(text=s["mount"], activates_default=True)
             field("_Mount point:", mount, "The part of the address after the port, "
-                  "starting with a slash, for example /live.")
+                  "starting with a slash, for example /live. For a DJ port, such as "
+                  "AzuraCast's 8005 (where a live DJ takes over from the "
+                  "automation), it is just a slash: /")
             user = Gtk.Entry(text=s["user"], activates_default=True)
             field("_User name:", user, "Usually source.")
             pw = Gtk.Entry(text=stream_password(cid), visibility=False,
@@ -2184,17 +2196,21 @@ def run_gui():
                         p = u.port or (443 if secure else p)
                     except ValueError:
                         pass
-                    if u.path and u.path != "/":
+                    if u.path:
+                        # "/" too: a DJ port, such as AzuraCast's 8005.
                         m = u.path
                     h = u.hostname or ""
                 h = h.rstrip("/")
-                if not m.startswith("/"):
-                    m = "/" + m
                 bad, widget = None, None
                 if not h or any(ch.isspace() for ch in h) or "/" in h:
                     bad, widget = "The server is missing, or is not a server name.", host
-                elif m == "/" or any(ch.isspace() for ch in m):
-                    bad, widget = "The mount point is missing, or has a space in it.", mount
+                elif not m:
+                    bad, widget = ("The mount point is missing. For a DJ port, such as "
+                                   "AzuraCast's 8005, type a slash: /"), mount
+                elif any(ch.isspace() for ch in m):
+                    bad, widget = "The mount point has a space in it.", mount
+                elif not m.startswith("/"):
+                    m = "/" + m
                 if bad:
                     self.error(bad)
                     widget.grab_focus()
