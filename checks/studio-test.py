@@ -2937,6 +2937,7 @@ case "$cmd" in
   ctl)
     case "$1" in
       add) [ -d "$2" ] || exit 1 ;;
+      blacklist) ;;
       sync)
         out="$HOME/.vst3/yabridge"
         rm -rf "$out"
@@ -3138,10 +3139,34 @@ def windows_model_tests(loops, song_mod, scratch):
     check(windows.INSTALLER_WINDOW.format(name="Other.exe").startswith("The installer of Other.exe opens a window of its own now."),
           "  and that a window opens is said plainly")
 
+    # An installer that left a junction beside its plugin (Surge XT's
+    # does): Wine keeps a link to the whole Wine folder there, and through
+    # it to the whole computer. yabridgectl is told to pass those over.
+    team = os.path.join(vst3, "Some Team")
+    data = os.path.join(wine, "drive_c", "ProgramData", "Some Synth")
+    store = os.path.join(team, ".REPARSE_POINT", "SomeData", "AwAA")
+    os.makedirs(data)
+    os.makedirs(store)
+    windows_bundle(team, "Team Synth")
+    os.symlink(wine, os.path.join(store, "${WINEPREFIX}"))
+    os.symlink("${WINEPREFIX}/drive_c/ProgramData/Some Synth", os.path.join(store, "0"))
+    os.symlink(os.path.join(".REPARSE_POINT", "SomeData", "AwAA", "0"), os.path.join(team, "SomeData"))
+    windows_bundle(data, "Not A Plugin Here")
+    out = windows.ways_out(vst3)
+    before = len(calls())
+    problem = windows.sync(tools)
+    made = [c.split(" | ")[0] for c in calls()[before:]]
+    check(out == sorted([data, os.path.join(team, ".REPARSE_POINT")]) and problem is None
+          and made == [f"ctl add {vst3}"] + [f"ctl blacklist add {p}" for p in out] + ["ctl sync"]
+          and "Team Synth" in windows.names(wine) and "Not A Plugin Here" not in windows.names(wine),
+          f"a junction an installer left beside its plugin is passed over, by Sona Studio and by yabridgectl: "
+          f"{[os.path.relpath(p, wine) for p in out]}")
+    windows.remove("Team Synth", tools)
+
     # Removing.
     before = len(calls())
     problem = windows.remove("Fake Synth", tools) or windows.sync(tools, prune=True)
-    made = [c.split(" | ")[0] for c in calls()[before:]]
+    made = [c.split(" | ")[0] for c in calls()[before:] if not c.startswith("ctl blacklist")]
     check(problem is None and "Fake Synth" not in windows.names(wine) and made == [f"ctl add {vst3}", "ctl sync --prune"]
           and "Fake Synth.vst3" not in os.listdir(os.path.join(home, ".vst3", "yabridge"))
           and windows.remove("Fake Synth", tools) == "Fake Synth is not among the Windows plugins.",

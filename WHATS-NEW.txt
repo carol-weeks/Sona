@@ -10,6 +10,38 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio: a plugin that crashes no longer takes your work down with
+  it, and Windows plugins.
+  - When a plugin crashes while your song plays, or while it is loaded,
+    Sona Studio starts its sound engine again by itself, switches that
+    plugin off in your song and says so in one sentence, for example
+    "The plugin Fuzz crashed. Sona Studio started its sound engine again
+    and switched Fuzz off on Electric piano. Your song is safe." Before,
+    you had to save, close Sona Studio and open it again. The song stops;
+    Space plays it again without that plugin. An effect that crashed
+    stays in the Effects window as "switched off after it crashed", and
+    B switches it on again. An instrument that crashed is set aside with
+    its settings, its track plays Sona Studio's own sound meanwhile, and
+    the track's menu (Enter) has "Switch NAME on again". This is kept
+    with the song and can be undone. If the engine keeps stopping, Sona
+    Studio stops trying and asks you to save and open it again.
+  - Windows plugins: instruments and effects made for Windows (VST3) can
+    be used in Sona Studio, through yabridge and Wine. This needs an
+    extra program that is not installed by itself, because it takes
+    about 1.9 GB: in Sona Manager, Popular Software, Making audio and
+    video, "Windows plugins for Sona Studio". In Sona Studio, the last
+    line of the kinds in the Sounds window (O), and of the effects to
+    add (E, then A), is "Windows plugins...". It opens a small window
+    that says how to get the extra program when it is missing, and
+    otherwise lists your Windows plugins: A adds one, from its installer
+    (.exe or .msi), from a zip file, or from a folder; Delete removes
+    one. Sona Studio keeps them in a Wine folder of its own, apart from
+    your games and other Windows programs. Not every Windows plugin
+    works this way, and plugins with strong copy protection often do
+    not. Nothing changes if you do not install it.
+  - A plugin that never answers while Sona Studio looks at it no longer
+    leaves a hidden program running for ever each time.
+
 - Sona Studio, pasting and looping, as Chase asked after trying it:
   - Control+V on a track that already has a loop at the playhead no
     longer makes a new track: the loop goes on right after what is

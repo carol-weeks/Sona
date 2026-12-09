@@ -877,6 +877,41 @@ those again. If a song uses a
 plugin that is not on this computer, Sona Studio says which one when
 the song is opened, and plays the rest.
 
+Windows plugins: instruments and effects made for Windows, in the VST3
+format, can be used too. They run in Wine, through a program called
+yabridge. This needs an extra program that is not installed by itself,
+because it takes about 1.9 GB: in Sona Manager, go to Popular Software,
+and under Making audio and video choose "Windows plugins for Sona
+Studio". In Sona Studio, the last line of the kinds in the Sounds window
+(O), and the last line of the effects to add in the Effects window (E,
+then A), is "Windows plugins...". Enter on it opens a small window:
+- When the extra program is not installed, the window says so and how
+  to get it, and has a button that opens Sona Manager on Popular
+  Software. Press Look again, or F5, when it is installed.
+- When it is, the window lists your Windows plugins. A adds one, and
+  asks where it comes from: an installer (.exe or .msi) or a zip file;
+  an installer, going through its own window; or a folder. From a zip
+  file or a folder, Sona Studio takes whatever in it ends in .vst3. An
+  installer is run without showing its window when it is of a kind that
+  can be; Sona Studio then says whether a plugin appeared. If none did,
+  add it again the second way: the installer's own window opens, which
+  is a Windows window that the screen reader reads; choose the VST3
+  version there if it asks, and leave the folder as it suggests. The
+  first time, Wine needs a minute to get ready.
+- Sona Studio then looks for the plugin and says whether it can be used,
+  for example "Glass Pad is ready: an instrument." It is then among the
+  kinds of sound, or the effects to add, with "(Windows)" after its name
+  in the Sounds window.
+- Delete removes the plugin that is chosen, after asking. Songs that
+  use it then play without it. F5 makes the plugins ready again and
+  looks for them.
+Sona Studio keeps Windows plugins in a Wine folder of its own (in your
+home folder, .local/share/sona-studio/wine), apart from your games and
+other Windows programs. Not every Windows plugin works this way, and
+plugins with strong copy protection often do not. If the Windows side of
+a plugin crashes, Sona Studio deals with it as with any plugin that
+crashes (below).
+
 If a plugin crashes: plugins are programs by other people, and one that
 crashes while your song plays, or while it is loaded, stops Sona Studio's
 sound engine. Your song is not in that engine, and is never lost. Sona
