@@ -764,7 +764,8 @@ keys in a window instead. What follows here is a summary.
 Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages
 (and Search and the filters, for recorded loops). The main keys:
 
-- In Loops: Up and Down play each loop, at the song's tempo and key;
+- In Loops: Up and Down play each loop (a recorded loop as it was
+  recorded; it follows the song's tempo and key once pasted);
   Space or Escape stops it. Control+C copies the loop.
 - In Song: Up and Down go through the tracks, each saying what it has at
   the playhead. Left and Right move the playhead a bar and say the bar
@@ -1051,9 +1052,11 @@ credits with it, for example in its description.
   length, for example "Funky guitar riff, Guitar, 96 beats a minute, A
   minor, 2 bars". A long list shows 200 at a time; Enter on the last
   line, "More loops", shows the next ones.
-- Up and Down play each loop at the song's tempo, and in the song's key
-  (never moved more than 6 semitones, and drums never). K, anywhere,
-  turns that off and on: then recorded loops keep their own key.
+- Up and Down play each loop as it was recorded, at its own speed and
+  key. Pasted in the song, it plays at the song's tempo and in the
+  song's key (never moved more than 6 semitones, and drums never). K,
+  anywhere, turns the key part off and on: then recorded loops keep
+  their own key.
 - I says who made the loop, its licence, its style and its Freesound
   page. In Song, I says it for the loop at the playhead.
 - Control+C and Control+V copy and paste them like any loop; they go on
