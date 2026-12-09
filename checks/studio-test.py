@@ -2,7 +2,7 @@
 """checks/studio-test.py: Sona Studio, its loops, its songs and its engine.
 
     python3 checks/studio-test.py --model SONA        the loops and songs only
-    python3 checks/studio-test.py STUDIO SURGE [--demo FOLDER]
+    python3 checks/studio-test.py STUDIO SURGE [--plugins A:B:C] [--demo FOLDER]
 
 SONA is the Sona folder; STUDIO is the built sona-studio package, SURGE
 the Surge XT package. --model needs nothing but Python and is part of the
@@ -25,6 +25,19 @@ sound away), and is the "studio" check in flake.nix. It:
 
 --demo FOLDER also leaves a 16-bar example song there, made by pasting
 loops, as a song file and as a WAV.
+
+Sounds, plugins and effects (sonastudio/sounds.py, engine/plugins.h): a
+track is given a Surge XT patch and must sound different, and about as
+loud as before; a setting of the instrument is changed, the sound changes,
+and it comes back from the saved song; effects on a track and on the whole
+song change the sound, and switching one off puts it back; a plugin that
+is not there is said and the rest plays. --plugins names packages with
+more plugins (lib/vst3, lib/lv2), which the flake check gives: the General
+MIDI Synth (its 128 instruments are chosen with a MIDI program), the AVL
+drum kits on a drum track, Dexed with its own programs, an MDA effect.
+With a C compiler at hand (cc), two made-up VST3 plugins are built, one
+that crashes when it is looked at and one that never answers: both must
+be skipped and named while a song goes on playing.
 
 The loop library (sonastudio/library.py) is tried on a tiny made-up copy
 of the Freesound Loop Dataset, made here: a few short generated loops, one
@@ -173,6 +186,7 @@ def model_tests(loops, song_mod, scratch):
     check(song_mod.place_words(0) == "Bar 1" and song_mod.place_words(37) == "Bar 10 beat 2",
           "places are said as bars and beats")
     volume_model_tests(loops, song_mod, scratch)
+    sounds_model_tests(loops, song_mod, scratch)
 
 
 def volume_model_tests(loops, song_mod, scratch):
@@ -690,7 +704,7 @@ def first_sound(w, threshold=0.02):
     return None
 
 
-def engine_tests(studio, surge, demo):
+def engine_tests(studio, surge, demo, extra=""):
     sys.path.insert(0, os.path.join(studio, "share", "sona-studio"))
     from sonastudio import library, loops, song as song_mod
     from sonastudio.engine import Engine
@@ -709,7 +723,7 @@ def engine_tests(studio, surge, demo):
         "HOME": scratch, "TMPDIR": scratch, "XDG_RUNTIME_DIR": scratch,
         "XDG_CONFIG_HOME": os.path.join(scratch, "config"),
         "XDG_DATA_HOME": os.path.join(scratch, "data"),
-        "SONA_STUDIO_PLUGIN_PATH": surge,
+        "SONA_STUDIO_PLUGIN_PATH": surge + (":" + extra if extra else ""),
         "SONA_STUDIO_AUDIO": "null",
     }
     # No display, no session bus, no sound server: the engine must not
@@ -835,6 +849,7 @@ def engine_tests(studio, surge, demo):
     check(not s.get("playing") and s.get("null_peak", 1) < 0.001, f"stop: silent (peak {s.get('null_peak', 0):.4f})")
 
     volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch)
+    sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, bool(extra))
     recorded_loop_tests(engine, song_mod, scratch, read_wav)
 
     if demo:
@@ -843,6 +858,7 @@ def engine_tests(studio, surge, demo):
     code = engine.close(timeout=30)
     check(code == 0, f"the engine quits cleanly (exit {code})")
     errors.close()
+    scan_tests(studio, surge, loops, song_mod, drums, scratch)
     if failures:
         with open(os.path.join(scratch, "engine.log")) as f:
             print("engine's own messages:\n  " + "\n  ".join(f.read().splitlines()[-30:]))
@@ -851,6 +867,636 @@ def engine_tests(studio, surge, demo):
 
 def decibels(ratio):
     return 20 * math.log10(max(ratio, 1e-9))
+
+
+# ----- sounds, plugins and effects -----
+
+def sounds_model_tests(loops, song_mod, scratch):
+    """Choosing a sound, effects, what is said, undo and files; no engine."""
+    from sonastudio import sounds
+    Song = song_mod.Song
+    surge = os.path.join(scratch, "surge-xt", "patches_factory")
+    for rel in ("patches_factory/Keys/Soft Keys", "patches_factory/Pads/Wide Pad", "patches_factory/Templates/Init",
+                "patches_3rdparty/Bob/Keys/Glass Keys", "patches_3rdparty/Bob/Bass/Deep",
+                "patches_3rdparty/LinnStrument MPE/Keys/Bendy", "patches_3rdparty/Ann/Atmospheres/Night"):
+        path = os.path.join(scratch, "surge-xt", rel + ".fxp")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "wb").close()
+    user = os.path.join(scratch, "my-surge")
+    os.makedirs(os.path.join(user, "Mine"), exist_ok=True)
+    open(os.path.join(user, "Mine", "My sound.fxp"), "wb").close()
+    lib = sounds.surge_library(surge, user)
+    cats = sounds.surge_categories(lib)
+    check([p["name"] for p in lib] == ["Soft Keys", "Wide Pad", "Night", "Deep", "Glass Keys", "My sound"]
+          and cats == ["Keys", "Pads", "Atmospheres", "Basses", "Your own patches"],
+          f"Surge XT's patches by category, templates and MPE left out: {cats}")
+    check(sounds.surge_patch_path("patches_3rdparty/Bob/Keys/Glass Keys", surge)
+          == os.path.join(scratch, "surge-xt", "patches_3rdparty", "Bob", "Keys", "Glass Keys.fxp"),
+          "  a patch's file is found under Surge XT's folder")
+
+    plugins = [
+        {"key": "VST3:Surge XT:1", "name": "Surge XT", "format": "VST3"},
+        {"key": "LV2:https://surge", "name": "Surge XT", "format": "LV2"},
+        {"key": sounds.GM_SYNTH, "name": "General MIDI Synth", "format": "LV2"},
+        {"key": sounds.AVL_KITS + "RedZeppelin", "name": "Red Zeppelin Drumkit", "format": "LV2"},
+        {"key": sounds.AVL_KITS + "RedZeppelinMulti", "name": "Red Zeppelin Drumkit Multi", "format": "LV2"},
+        {"key": sounds.AVL_KITS + "BlackPearl", "name": "Black Pearl Drumkit", "format": "LV2"},
+        {"key": "VST3:Dexed:2", "name": "Dexed", "format": "VST3"},
+    ]
+    kinds = sounds.kinds("electric-piano", plugins, surge, user)
+    labels = [sounds.kind_label(k) for k in kinds]
+    check(labels[0] == "Sona Studio's own sounds, 8" and labels[1] == "Real instruments: Piano, 8"
+          and labels[16] == "Real instruments: Sound effects, 8" and labels[17] == "Surge XT: Keys, 2"
+          and labels[-1] == "Dexed" and len(labels) == 23,
+          f"the kinds of sound for a track of notes, real instruments before Surge XT: {labels[:2]} ... {labels[17:]}")
+    own = kinds[0]["sounds"]
+    check(own[2]["label"] == "Electric piano, this track's own sound" and own[2]["instrument"] is None
+          and own[0]["instrument"] == {"kind": "sona", "sound": "electric-bass", "name": "Electric bass"},
+          "  Sona Studio's own sounds, the track's own one said so")
+    piano = kinds[1]["sounds"][0]
+    check(piano["label"] == "Acoustic grand piano" and piano["instrument"]["midi_program"] == 0
+          and kinds[4]["sounds"][0]["instrument"]["midi_program"] == 24 and len(sounds.GM_NAMES) == 128,
+          "  the General MIDI Synth's 128 instruments, by family, each with its MIDI program")
+    check(kinds[17]["sounds"][1]["label"] == "Glass Keys, by Bob"
+          and kinds[17]["sounds"][1]["instrument"]["patch"] == "patches_3rdparty/Bob/Keys/Glass Keys",
+          "  other people's Surge XT patches say whose they are")
+    found = [f["label"] for f in sounds.search(kinds, "keys bob")]
+    check(found == ["Glass Keys, by Bob"] and len(sounds.search(kinds, "piano")) >= 9
+          and sounds.search(kinds, " ") == [], f"search looks in every kind: {found}")
+    dexed = sounds.with_programs(kinds[-1], [{"n": 0, "name": "BRASS 1"}, {"n": 1, "name": "E.PIANO 1"}])
+    check(sounds.kind_label(dexed) == "Dexed, 3" and dexed["sounds"][0]["label"] == "Dexed, as it comes"
+          and dexed["sounds"][2]["instrument"]["program"] == 1, "a plugin's own programs join its kind")
+    no_gm = [sounds.kind_label(k) for k in sounds.kinds("electric-piano", plugins[:2], surge, user)]
+    check(not any("Real instruments" in k for k in no_gm) and no_gm[1].startswith("Surge XT"),
+          "without the General MIDI Synth, real instruments are simply not listed")
+    drum_kinds = sounds.kinds("drums", plugins, surge, user)
+    check([s["label"] for s in drum_kinds[0]["sounds"]] == ["Sona Studio's drum kit", "Black Pearl drum kit, real recorded drums",
+                                                            "Red Zeppelin drum kit, real recorded drums"]
+          and [k["label"] for k in drum_kinds] == ["Drum kits", "Dexed"],
+          f"a drum track is offered drum kits: {[s['label'] for s in drum_kinds[0]['sounds']]}")
+    check(sounds.kinds("audio-drums", plugins, surge, user) == [], "a track of recorded loops has no sounds to choose")
+
+    # A track is given a sound.
+    song = Song()
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+    song.paste(loops.BY_ID["drums-basic"], 0, 1)
+    before = song.to_json()
+    check("instrument" not in before["tracks"][0] and "effects" not in before,
+          "a song with no chosen sounds and no effects is written as it always was")
+    sent = song.engine_tracks("/drums", surge)
+    said = sounds.set_instrument(song, 0, dict(piano["instrument"], gain_db=3.5))
+    check(said == "Electric piano is now Acoustic grand piano." and song.tracks[0]["name"] == "Acoustic grand piano",
+          f"a track is given a sound and takes its name: {said!r}")
+    now = song.engine_tracks("/drums", surge)[0]
+    check(now["sound"] == {"kind": "plugin", "plugin": sounds.GM_SYNTH, "name": "General MIDI Synth", "midi_program": 0}
+          and now["gain_db"] == 3.5 and now["clips"] == sent[0]["clips"],
+          f"  the engine gets the plugin, its MIDI program and its balancing gain: {now['sound']}")
+    i, said = song.paste(loops.BY_ID["keys-pop-organ"], 16, 0)
+    check(i == 0 and said == "Pasted Pop organ, offbeat stabs on Acoustic grand piano, bars 5 to 8.",
+          f"  a loop of another sound, pasted on it, is played by it: {said!r}")
+    song.undo()
+    i, said = song.paste(loops.BY_ID["drums-basic"], 16, 0)
+    check(i == 1, "  but drums still go to the drum track")
+    song.undo()
+    said = song.undo()
+    check(said == "Undid: sound of Electric piano to Acoustic grand piano." and song.tracks[0]["name"] == "Electric piano"
+          and song.tracks[0]["instrument"] is None, f"  undo: {said!r}")
+    i, said = song.paste(loops.BY_ID["keys-pop-organ"], 16, 0)
+    check(i == 2 and "because Electric piano has another sound" in said,
+          "  a track with its own sound takes only its own loops, as before")
+    song.undo()
+    song.redo()     # nothing to redo: the paste and its undo came after
+    sounds.set_instrument(song, 0, {"kind": "sona", "sound": "warm-pad", "name": "Warm pad"})
+    now = song.engine_tracks("/drums", "")[0]
+    check(now["gain_db"] == loops.SOUNDS["warm-pad"]["gain_db"] and song.tracks[0]["name"] == "Warm pad",
+          "another of Sona Studio's own sounds comes with its own balance")
+    said = sounds.set_instrument(song, 0, {"kind": "surge", "patch": "patches_factory/Keys/Soft Keys", "name": "Soft Keys"})
+    now = song.engine_tracks("/drums", surge)[0]
+    check(said == "Warm pad is now Soft Keys." and now["sound"]["plugin"] == "Surge XT"
+          and now["sound"]["patch"].endswith("surge-xt/patches_factory/Keys/Soft Keys.fxp"),
+          f"a Surge XT patch: {said!r}")
+    said = sounds.keep_state(song, ("track", 0), "x1:-1:abc")
+    check(said == "The settings of Soft Keys are kept with the song."
+          and song.engine_tracks("/drums", surge)[0]["sound"]["state"] == "x1:-1:abc"
+          and sounds.keep_state(song, ("track", 0), "x1:-1:abc") is None,
+          "changed settings are kept as the plugin's state, once")
+    check(song.undo() == "Undid: settings of Soft Keys." and "state" not in song.tracks[0]["instrument"],
+          "  and a visit to the settings is one thing to undo")
+    song.redo()
+    said = sounds.keep_state(song, ("track", 1), "t1:<PLUGIN/>")
+    check(song.tracks[1]["instrument"]["kind"] == "sona" and song.tracks[1]["name"] == "Drum kit",
+          "settings changed on a track's own sound keep that sound")
+    song.undo()
+    said = sounds.set_instrument(song, 0, None)
+    check(said == "Soft Keys is now Electric piano." and song.tracks[0]["instrument"] is None, f"back to its own sound: {said!r}")
+    song.undo()
+
+    # Effects.
+    uid, said = sounds.add_effect(song, 0, {"kind": "builtin", "type": "reverb", "name": sounds.BUILTIN_NAMES["reverb"]})
+    check(said == "Reverb added to Soft Keys, effect 1 of 1." and uid == "e1", f"an effect on a track: {said!r}")
+    uid2, said = sounds.add_effect(song, 0, {"kind": "plugin", "plugin": "LV2:urn:delay", "name": "MDA Delay"})
+    uid3, said3 = sounds.add_effect(song, None, {"kind": "builtin", "type": "compressor",
+                                                 "name": sounds.BUILTIN_NAMES["compressor"]})
+    check(said3 == "Compressor added to the whole song, effect 1 of 1." and len({uid, uid2, uid3}) == 3,
+          f"  and on the whole song: {said3!r}")
+    said = sounds.toggle_effect(song, 0, uid)
+    check(said == "Reverb switched off." and sounds.effect_words(song.tracks[0]["effects"][0]) == "Reverb, switched off",
+          f"  switched off without taking it away: {said!r}")
+    said = sounds.move_effect(song, 0, uid, 1)
+    check(said == "Reverb moved later: effect 2 of 2." and [e["name"] for e in song.tracks[0]["effects"]] == ["MDA Delay", "Reverb"]
+          and sounds.move_effect(song, 0, uid, 1) == "Reverb is already the last.", f"  moved: {said!r}")
+    sounds.keep_state(song, ("effect", 0, uid), "t1:<PLUGIN type=\"reverb\"/>")
+    eng = song.engine_tracks("/drums", surge)[0]["effects"]
+    check(eng == [{"uid": uid2, "kind": "plugin", "on": True, "name": "MDA Delay", "plugin": "LV2:urn:delay"},
+                  {"uid": uid, "kind": "builtin", "on": False, "name": "Reverb", "type": "reverb",
+                   "state": "t1:<PLUGIN type=\"reverb\"/>"}]
+          and song.engine_effects()[0]["type"] == "compressor", "  what the engine gets, in order")
+    check(song.undo() == "Undid: settings of Reverb on Soft Keys."
+          and song.undo() == "Undid: move Reverb later on Soft Keys."
+          and song.undo() == "Undid: switch off Reverb on Soft Keys.", "  each can be undone, with words")
+    song.redo(), song.redo(), song.redo()
+
+    path = os.path.join(scratch, "Sounds" + song_mod.EXTENSION)
+    song.name = "Sounds"
+    song.save(path)
+    again = Song.load(path)
+    check(again.to_json() == song.to_json() and again.tracks[0]["instrument"]["state"] == "x1:-1:abc"
+          and [e["name"] for e in again.tracks[0]["effects"]] == ["MDA Delay", "Reverb"]
+          and again.effects[0]["type"] == "compressor" and again.next_effect == 4,
+          "sounds and effects are kept in the song file")
+    said = sounds.remove_effect(again, None, again.effects[0]["uid"])
+    check(said == "Compressor removed from the whole song." and again.undo() == "Undid: remove Compressor from the whole song."
+          and len(again.effects) == 1, f"  an effect is removed, and comes back with undo: {said!r}")
+    with open(path) as f:
+        data = json.load(f)
+    data["tracks"][0]["instrument"] = {"kind": "plugin", "name": 5}
+    data["tracks"][1]["instrument"] = {"kind": "nonsense"}
+    data["tracks"][0]["effects"] = [{"kind": "builtin", "type": "no-such"}, "junk", {"kind": "builtin", "type": "delay"}]
+    data["effects"] = "junk"
+    with open(path, "w") as f:
+        json.dump(data, f)
+    odd = Song.load(path)
+    check(odd.tracks[0]["instrument"] is None and odd.tracks[1]["instrument"] is None
+          and [e["name"] for e in odd.tracks[0]["effects"]] == ["Echo"] and odd.effects == [],
+          "a song file with things that make no sense still opens; they are left out")
+
+    check(sounds.balance(-22.0, -26.0, -10.0) == 4.0 and sounds.balance(-22.0, -30.0, -3.0) == 3.0
+          and sounds.balance(-22.0, -100.0, -100.0) == 0.0 and sounds.balance(-22.0, -70.0, -60.0) == 24.0,
+          "a chosen sound is made as loud as the one before it, but its loudest moment never over full level")
+    cache = os.path.join(scratch, "loudness", "known.json")
+    known = sounds.Loudness(cache)
+    key = sounds.measure_key({"kind": "plugin", "plugin": "X", "state": "s"}, "electric-piano")
+    known.put(key, -21.123, -8.5)
+    check(sounds.Loudness(cache).get(sounds.measure_key({"kind": "plugin", "plugin": "X"}, "electric-piano")) == (-21.12, -8.5)
+          and sounds.Loudness(cache).get("other") is None, "measurements are kept between runs")
+    notes, beats = sounds.phrase("electric-bass")
+    drum_notes, drum_beats = sounds.phrase("drums")
+    check(beats == 8 and min(n["pitch"] for n in notes) == 36 and drum_beats == 8 and len(drum_notes) > 10,
+          "the notes a sound is measured with sit where the track's own notes sit")
+
+
+def read_signed(path):
+    """A sound file as one list of numbers from -1 to 1 (left and right
+    added), with its rate."""
+    with wave.open(path, "rb") as w:
+        rate, channels, frames = w.getframerate(), w.getnchannels(), w.getnframes()
+        data = w.readframes(frames)
+    samples = struct.unpack(f"<{len(data) // 2}h", data)
+    if channels == 2:
+        mono = [(samples[i] + samples[i + 1]) / 65536 for i in range(0, len(samples) - 1, 2)]
+    else:
+        mono = [s / 32768 for s in samples]
+    return {"rate": rate, "x": mono}
+
+
+def level(w, start=0.0, end=None):
+    """How loud a stretch of it is (RMS), in decibels."""
+    a = int(start * w["rate"])
+    b = len(w["x"]) if end is None else int(end * w["rate"])
+    part = w["x"][a:b]
+    return decibels(math.sqrt(sum(v * v for v in part) / max(1, len(part))))
+
+
+def brightness(w, start=0.0, end=None):
+    """Times a second the sound crosses zero: more for a brighter sound."""
+    a = int(start * w["rate"])
+    b = len(w["x"]) if end is None else int(end * w["rate"])
+    part = w["x"][a:b]
+    crossings = sum(1 for i in range(1, len(part)) if (part[i - 1] < 0) != (part[i] < 0))
+    return crossings / max(0.001, len(part) / w["rate"])
+
+
+def other_sound(a, b):
+    """Whether two sound files are plainly different sounds: brighter or
+    duller by a fifth, or one rings on where the other dies away."""
+    bright = abs(brightness(a) - brightness(b)) / max(1.0, brightness(a), brightness(b))
+    shape = abs((level(a, 0.6, 0.9) - level(a, 0.0, 0.3)) - (level(b, 0.6, 0.9) - level(b, 0.0, 0.3)))
+    return bright > 0.2 or shape > 3.0, f"brightness {brightness(a):.0f} and {brightness(b):.0f}, shape apart by {shape:.1f} dB"
+
+
+def sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, have_extra):
+    """Chosen sounds, settings, effects, with the real engine."""
+    from sonastudio import sounds
+    Song = song_mod.Song
+
+    def send(song):
+        return engine.call("song", timeout=240, bpm=song.tempo, master_db=song.master_db(),
+                           effects=song.engine_effects(), tracks=song.engine_tracks(drums, patches))
+
+    def render(song, name, tail=1.0, end=None):
+        path = os.path.join(scratch, name + ".wav")
+        r = engine.call("render", timeout=300, path=path, start=0, end=end or song.end(), tail=tail)
+        return r, (read_signed(path) if r.get("ok") and os.path.exists(path) else None)
+
+    def measured(track_sound, instrument):
+        notes, beats = sounds.phrase(track_sound)
+        m = engine.call("measure", timeout=240, sound=sounds.engine_sound(instrument, track_sound, drums, patches),
+                        notes=notes, length=beats)
+        return m.get("rms_db", -100.0), m.get("peak_db", -100.0), m
+
+    def balanced(track_sound, instrument):
+        """The instrument with the gain the window would give it."""
+        own_rms, _own_peak, _ = measured(track_sound, None)
+        rms, peak, m = measured(track_sound, instrument)
+        target = own_rms + loops.SOUNDS[track_sound]["gain_db"]
+        return dict(instrument, gain_db=sounds.balance(target, rms, peak)), m
+
+    found = engine.call("plugins")
+    plugins = found.get("instruments", [])
+    surge_key = next((p["key"] for p in plugins if p["name"] == "Surge XT" and p["format"] == "VST3"), "")
+    check(surge_key.startswith("VST3:Surge XT:") and found.get("builtin") == [t for t, _n in sounds.BUILTIN_EFFECTS],
+          f"the plugins that were found have names a song can keep: {surge_key}; Tracktion's effects: {found.get('builtin')}")
+
+    # A track is given a Surge XT patch: another sound, about as loud.
+    lib = sounds.surge_library(patches, os.path.join(scratch, "no-such-folder"))
+    check(len(lib) > 2500 and len(sounds.surge_categories(lib)) > 20,
+          f"Surge XT's library: {len(lib)} patches in {len(sounds.surge_categories(lib))} categories")
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+    tid = song.tracks[0]["id"]
+    send(song)
+    r, own = render(song, "sound-own")
+    pick = next(p for p in lib if p["category"] == "Brass" and not p["author"])
+    inst, m = balanced("electric-piano", {"kind": "surge", "patch": pick["patch"], "name": pick["name"]})
+    check(m.get("ok") and -60 < m.get("rms_db", -100) < 0, f"a sound is measured: {pick['name']} {m.get('rms_db', 0):.1f} dB, "
+                                                           f"loudest {m.get('peak_db', 0):.1f}, so {inst['gain_db']:+.1f}")
+    said = sounds.set_instrument(song, 0, inst)
+    r = send(song)
+    r2, new = render(song, "sound-new")
+    different, why = other_sound(own, new) if own and new else (False, "no sound file")
+    check(r.get("ok") and not r.get("problems") and different, f"{said} It is another sound: {why}")
+    apart = level(new) - level(own) if own and new else 99
+    check(abs(apart) < 4.5, f"  and about as loud: {apart:+.1f} dB from the sound before")
+    said = song.undo()
+    send(song)
+    r, back = render(song, "sound-back")
+    different, why = other_sound(own, back) if own and back else (True, "no sound file")
+    check(not different and abs(level(back) - level(own)) < 1.0,
+          f"  {said} It is the sound from before: {why}, {level(back) - level(own):+.2f} dB")
+    song.redo()
+    send(song)
+
+    # The instrument's settings, as a list.
+    p = engine.call("params", track=tid)
+    params = p.get("params", [])
+    names = [q["name"] for q in params]
+    check(p.get("ok") and len(params) > 300 and "Global Volume" in names and not any(n.startswith("MIDI CC") for n in names),
+          f"the instrument's settings are a list: {len(params)} of {p.get('name')}")
+    cutoff = next((q for q in params if q["name"] == "A Filter 1 Cutoff"), None)
+    check(cutoff is not None and cutoff["group"] == "A Filters" and "Hz" in cutoff["text"] and cutoff["default"] == -1,
+          f"  each with its group and its value in the plugin's words: {cutoff}")
+    volume = next(q for q in params if q["name"] == "Global Volume")
+    a = engine.call("param", track=tid, n=volume["n"], step=-10)
+    b = engine.call("param", track=tid, n=volume["n"], step=-1)
+    check(a.get("changed") and b.get("changed") and b["value"] < a["value"] < volume["value"] and a["text"] != volume["text"]
+          and b["text"] != a["text"], f"  a little less, then less: {volume['text']}, {a.get('text')}, {b.get('text')}")
+    half = engine.call("param", track=tid, n=volume["n"], text="50%")
+    odd = engine.call("param", track=tid, n=volume["n"], text="purple")
+    check(abs(half.get("value", 0) - 0.5) < 0.01 and odd.get("understood") is False and odd.get("value") == half.get("value"),
+          f"  a typed value is taken ({half.get('text')}); nonsense changes nothing")
+    none = engine.call("param", track=tid, n=volume["n"], to="default")
+    check(none.get("no_default") is True and none.get("changed") is False,
+          "  Surge XT does not say where its settings start, and nothing pretends it does")
+    low = engine.call("param", track=tid, n=volume["n"], to="lowest")
+    send(song)
+    r, quiet = render(song, "setting-quiet")
+    check(low.get("value") == 0 and quiet and level(quiet) < level(new) - 20,
+          f"  Global Volume at its lowest ({low.get('text')}): the sound file is {level(quiet) - level(new):.0f} dB quieter")
+    st = engine.call("plugin_state", track=tid)
+    said = sounds.keep_state(song, ("track", 0), st.get("state", ""))
+    check(st.get("ok") and st["state"].startswith("x1:") and said == f"The settings of {pick['name']} are kept with the song.",
+          f"  its whole state is handed out for the song: {len(st.get('state', ''))} letters")
+    path = os.path.join(scratch, "Settings" + song_mod.EXTENSION)
+    song.name = "Settings"
+    song.save(path)
+    send(Song())                      # every track goes, and its instrument with it
+    again = Song.load(path)
+    r = send(again)
+    r2, restored = render(again, "setting-restored")
+    check(r.get("ok") and not r.get("problems") and restored and abs(level(restored) - level(quiet)) < 1.5,
+          f"the saved song, opened: the setting is back ({level(restored) - level(new):.0f} dB)")
+    said = again.undo() if again.undo_stack else None
+    song.undo()                       # the settings: back to the patch as it comes
+    r = send(song)
+    r2, loud = render(song, "setting-undone")
+    check(loud and abs(level(loud) - level(new)) < 1.5, f"undo of the settings: the patch as it comes again ({level(loud) - level(new):+.1f} dB)")
+
+    # Effects on a track.
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["synth-pop-arp"], 0, 0)
+    tid = song.tracks[0]["id"]
+    send(song)
+    end = song.end() * 60 / 120       # where the notes stop, in seconds
+
+    def after(w):
+        return level(w, end + 0.1, end + 0.6)
+
+    r, dry = render(song, "fx-dry", tail=2)
+    echo, said = sounds.add_effect(song, 0, {"kind": "builtin", "type": "delay", "name": sounds.BUILTIN_NAMES["delay"]})
+    r = send(song)
+    r2, wet = render(song, "fx-echo", tail=2)
+    check(r.get("ok") and not r.get("problems") and after(wet) > after(dry) + 2,
+          f"{said} Its echoes ring on after the notes: {after(wet):.1f} dB there, {after(dry):.1f} without")
+    said = sounds.toggle_effect(song, 0, echo)
+    send(song)
+    r, off = render(song, "fx-echo-off", tail=2)
+    check(abs(after(off) - after(dry)) < 1 and abs(level(off, 0, end) - level(dry, 0, end)) < 0.5,
+          f"  {said} The sound is as it was without: {after(off):.1f} dB after the notes")
+    sounds.toggle_effect(song, 0, echo)
+    send(song)
+    fx = engine.call("params", track=tid, effect=echo)
+    fxp = {q["name"]: q for q in fx.get("params", [])}
+    check(fx.get("ok") and 2 <= len(fxp) <= 12, f"  the effect's settings: {[(q['name'], q['text']) for q in fx.get('params', [])]}")
+    feedback = next((q for q in fx.get("params", []) if "eedback" in q["name"]), None)
+    mix = next((q for q in fx.get("params", []) if "ix" in q["name"]), None)
+    if feedback and mix:
+        d = engine.call("param", track=tid, effect=echo, n=mix["n"], to="default")
+        check(d.get("ok") and not d.get("no_default") and d.get("text") == mix["text"],
+              f"  one of Tracktion's own effects does say where its settings start: {d.get('text')}")
+        s2 = engine.call("param", track=tid, effect=echo, n=mix["n"], to="lowest")
+        st = engine.call("plugin_state", track=tid, effect=echo)
+        sounds.keep_state(song, ("effect", 0, echo), st.get("state", ""))
+        send(song)
+        r, less = render(song, "fx-echo-less", tail=2)
+        check(st.get("state", "").startswith("t1:") and after(less) < after(wet) - 2 and abs(after(less) - after(dry)) < 1,
+              f"  its mix at the lowest ({s2.get('text')}): no echoes, {after(less):.1f} dB after the notes")
+        path = os.path.join(scratch, "Effects" + song_mod.EXTENSION)
+        song.name = "Effects"
+        song.save(path)
+        send(Song())
+        again = Song.load(path)
+        r = send(again)
+        r2, restored = render(again, "fx-restored", tail=2)
+        check(r.get("ok") and not r.get("problems") and abs(after(restored) - after(less)) < 1
+              and again.tracks[0]["effects"][0].get("state", "").startswith("t1:"),
+              f"  the saved song, opened: the effect and its settings are back ({after(restored):.1f} dB)")
+        song.undo()                   # the settings: the effect as it comes
+        send(song)
+        r, again_wet = render(song, "fx-echo-undone", tail=2)
+        check(abs(after(again_wet) - after(wet)) < 1.5, f"  undo of its settings: as it comes again ({after(again_wet):.1f} dB)")
+    else:
+        check(False, f"the echo has a feedback and a mix setting: {list(fxp)}")
+    room, said = sounds.add_effect(song, 0, {"kind": "builtin", "type": "reverb", "name": sounds.BUILTIN_NAMES["reverb"]})
+    r = send(song)
+    said = sounds.move_effect(song, 0, room, -1)
+    r2 = send(song)
+    r3, both = render(song, "fx-two", tail=2)
+    check(r.get("ok") and r2.get("ok") and not r2.get("problems") and both is not None,
+          f"  two effects, and one moved in front of the other: {said}")
+    said = sounds.remove_effect(song, 0, echo)
+    sounds.remove_effect(song, 0, room)
+    send(song)
+    r, gone = render(song, "fx-gone", tail=2)
+    check(abs(after(gone) - after(dry)) < 1, f"  {said} Both taken away: as it was ({after(gone):.1f} dB after the notes)")
+
+    # An effect on the whole song, in the exported file.
+    bright = brightness(dry, 0, end)
+    filt, said = sounds.add_effect(song, None, {"kind": "builtin", "type": "lowpass", "name": sounds.BUILTIN_NAMES["lowpass"]})
+    send(song)
+    fx = engine.call("params", effect=filt)
+    freq = next((q for q in fx.get("params", []) if "req" in q["name"]), None)
+    if freq:
+        engine.call("param", effect=filt, n=freq["n"], value=0.02)
+        st = engine.call("plugin_state", effect=filt)
+        sounds.keep_state(song, ("effect", None, filt), st.get("state", ""))
+    send(song)
+    r, dull = render(song, "fx-song-filter", tail=2)
+    check(freq is not None and (brightness(dull, 0, end) < bright * 0.75 or level(dull, 0, end) < level(dry, 0, end) - 3),
+          f"{said} The exported song is duller: brightness {brightness(dull, 0, end):.0f}, was {bright:.0f}; "
+          f"{level(dull, 0, end) - level(dry, 0, end):+.1f} dB")
+    sounds.toggle_effect(song, None, filt)
+    send(song)
+    r, clear = render(song, "fx-song-filter-off", tail=2)
+    check(abs(brightness(clear, 0, end) - bright) < bright * 0.1 and abs(level(clear, 0, end) - level(dry, 0, end)) < 0.5,
+          "  switched off: as bright and as loud as before")
+
+    # Something that is not on this computer.
+    odd = Song()
+    odd.tempo = 120
+    odd.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+    odd.paste(loops.BY_ID["drums-basic"], 0, 1, times=4)
+    sounds.set_instrument(odd, 0, {"kind": "plugin", "plugin": "VST3:Nowhere Synth:abc123", "name": "Nowhere Synth"})
+    sounds.add_effect(odd, 1, {"kind": "plugin", "plugin": "LV2:urn:nowhere:effect", "name": "Nowhere Echo"})
+    r = send(odd)
+    r2, rest = render(odd, "missing")
+    check(r.get("ok") and "The instrument Nowhere Synth is not on this computer." in r.get("problems", "")
+          and "The effect Nowhere Echo is not on this computer, so it is left out." in r.get("problems", "")
+          and rest and level(rest) > -40,
+          f"a song with an instrument and an effect that are not here: {r.get('problems')!r}; the rest plays")
+    send(Song())
+
+    if not have_extra:
+        print("     (no --plugins: the General MIDI Synth, the AVL drum kits, Dexed and an LV2 effect are not tried)")
+        return
+
+    # More than Surge XT.
+    names = {p["key"]: p["name"] for p in plugins}
+    check(sounds.GM_SYNTH in names and sounds.AVL_KITS + "BlackPearl" in names
+          and any(p["name"] == "Dexed" for p in plugins),
+          f"more plugins are found: {sorted(set(names.values()))[:8]} ...")
+    kinds = sounds.kinds("electric-piano", plugins, patches, os.path.join(scratch, "no-such-folder"))
+    check(sounds.kind_label(kinds[1]) == "Real instruments: Piano, 8"
+          and not any(k["label"].startswith("Black Pearl") or k["label"] == "Surge XT" for k in kinds),
+          f"the Sounds window's kinds with them: {len(kinds)} kinds, {sum(len(k['sounds']) for k in kinds)} sounds")
+
+    # The General MIDI Synth: the instrument is chosen with a MIDI program.
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["synth-pop-pad"], 0, 0)      # long chords
+    gm = {"kind": "plugin", "plugin": sounds.GM_SYNTH, "plugin_name": "General MIDI Synth"}
+    made = {}
+    for program in (0, 19, 73):
+        inst, m = balanced("warm-pad", dict(gm, name=sounds.GM_NAMES[program], midi_program=program))
+        sounds.set_instrument(song, 0, inst)
+        r = send(song)
+        r2, w = render(song, f"gm-{program}")
+        made[program] = w
+        check(r.get("ok") and not r.get("problems") and w and level(w) > -45,
+              f"General MIDI Synth, {sounds.GM_NAMES[program]}: {level(w):.1f} dB, brightness {brightness(w):.0f}, "
+              f"a chord held for 1.5 seconds changes by {level(w, 1.2, 1.5) - level(w, 0.1, 0.4):+.1f} dB")
+    piano_fades = level(made[0], 1.2, 1.5) - level(made[0], 0.1, 0.4)
+    organ_holds = level(made[19], 1.2, 1.5) - level(made[19], 0.1, 0.4)
+    check(piano_fades < organ_holds - 3, f"  the piano dies away ({piano_fades:+.1f} dB), the church organ does not ({organ_holds:+.1f} dB)")
+    apart = max(abs(level(made[a]) - level(made[b])) for a in made for b in made)
+    check(apart < 6, f"  balanced, they are within {apart:.1f} dB of each other")
+    organ = dict(song.tracks[0]["instrument"])
+    sounds.set_instrument(song, 0, dict(gm, name=sounds.GM_NAMES[19], midi_program=19, gain_db=made and 0.0))
+    send(Song())                      # the instrument goes
+    r = send(song)                    # and is made anew
+    r2, anew = render(song, "gm-anew")
+    again_holds = level(anew, 1.2, 1.5) - level(anew, 0.1, 0.4)
+    check(abs(again_holds - organ_holds) < 2, f"  made anew, it is the church organ again ({again_holds:+.1f} dB), not the piano")
+    engine.call("play", loop=None, **{"from": 0})
+    time.sleep(1.2)
+    s = engine.call("state")
+    engine.call("stop")
+    check(s.get("playing") and s.get("null_peak", 0) > 0.01, f"  and it plays: peak {s.get('null_peak', 0):.3f}")
+    gp = engine.call("params", track=song.tracks[0]["id"])
+    check(gp.get("ok") and gp.get("params") == [], "  it has no settings, and the list is simply empty")
+    del organ
+
+    # A drum track with a kit of real recorded drums.
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["drums-basic"], 0, 0, times=2)
+    send(song)
+    r, own = render(song, "kit-own")
+    kit = next(s["instrument"] for s in sounds.kinds("drums", plugins, patches)[0]["sounds"] if s["instrument"])
+    inst, m = balanced("drums", kit)
+    said = sounds.set_instrument(song, 0, inst)
+    r = send(song)
+    r2, real = render(song, "kit-real")
+    different = abs(brightness(real) - brightness(own)) / max(brightness(real), brightness(own)) > 0.1 if real and own else False
+    check(r.get("ok") and not r.get("problems") and real and different and abs(level(real) - level(own)) < 5,
+          f"{said} Other drums ({brightness(real):.0f} against {brightness(own):.0f}), {level(real) - level(own):+.1f} dB from Sona's kit")
+
+    # A plugin with programs of its own.
+    dexed = next(p for p in plugins if p["name"] == "Dexed")
+    plain = {"kind": "plugin", "plugin": dexed["key"], "name": "Dexed", "plugin_name": "Dexed"}
+    pr = engine.call("programs", timeout=120, sound=sounds.engine_sound(plain, "electric-piano", drums, patches))
+    progs = pr.get("programs", [])
+    check(pr.get("ok") and len(progs) >= 8, f"Dexed's own programs: {len(progs)}, the first {[q['name'] for q in progs[:3]]}")
+    kind = sounds.with_programs({"label": "Dexed", "plugin": dexed, "sounds": [{"label": "Dexed, as it comes", "instrument": plain}]},
+                                progs)
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+    heard = []
+    for sound in (kind["sounds"][1], kind["sounds"][4]):
+        inst, m = balanced("electric-piano", sound["instrument"])
+        sounds.set_instrument(song, 0, inst)
+        r = send(song)
+        r2, w = render(song, "dexed-" + str(sound["instrument"]["program"]))
+        heard.append(w)
+        check(r.get("ok") and not r.get("problems") and w and level(w) > -45, f"  {sound['label']}: {level(w):.1f} dB")
+    different, why = other_sound(heard[0], heard[1])
+    check(different, f"  two of its programs are two sounds: {why}")
+    dp = engine.call("params", track=song.tracks[0]["id"])
+    algo = next((q for q in dp.get("params", []) if q["name"] == "ALGORITHM"), None)
+    if algo:
+        one = engine.call("param", track=song.tracks[0]["id"], n=algo["n"], step=-1 if algo["value"] > 0.5 else 1)
+        check(one.get("changed") and one.get("text") != algo["text"],
+              f"  a setting with few places moves to the next one at a single press: ALGORITHM {algo['text']} to {one.get('text')}")
+    else:
+        check(False, "Dexed has a setting called ALGORITHM")
+
+    # An effect that is a plugin.
+    effects = found.get("effects", [])
+    mda = next((p for p in effects if p["name"] == "MDA RingMod"), None) or next((p for p in effects if p["name"].startswith("MDA")), None)
+    song = Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["keys-pop-chords"], 0, 0)
+    send(song)
+    r, dry = render(song, "lv2fx-dry")
+    uid, said = sounds.add_effect(song, 0, {"kind": "plugin", "plugin": mda["key"], "name": mda["name"]})
+    r = send(song)
+    r2, wet = render(song, "lv2fx-wet")
+    changed = abs(brightness(wet) - brightness(dry)) / max(brightness(wet), brightness(dry)) > 0.1 or abs(level(wet) - level(dry)) > 1.5
+    check(r.get("ok") and not r.get("problems") and changed,
+          f"{said} An LV2 effect changes the sound: brightness {brightness(dry):.0f} to {brightness(wet):.0f}, "
+          f"{level(wet) - level(dry):+.1f} dB")
+    fx = engine.call("params", track=song.tracks[0]["id"], effect=uid)
+    check(fx.get("ok") and len(fx.get("params", [])) >= 2, f"  and its settings are a list: {[(q['name'], q['text']) for q in fx.get('params', [])][:4]}")
+    send(Song())
+
+
+SCAN_PLUGIN = """
+#include <stdlib.h>
+#include <unistd.h>
+__attribute__((constructor)) static void sona_studio_test_plugin(void)
+{
+#ifdef HANG
+    for (;;) pause();
+#else
+    abort();
+#endif
+}
+"""
+
+
+def scan_tests(studio, surge, loops, song_mod, drums, scratch):
+    """Two made-up VST3 plugins, one that crashes when it is looked at and
+    one that never answers: skipped and named, while a song plays on."""
+    from sonastudio.engine import Engine
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        print("     (no C compiler: plugins that crash or hang in the scan are not tried)")
+        return
+    import subprocess
+    folder = os.path.join(scratch, "bad-plugins")
+    for name, flags in (("Crasher", []), ("Sleeper", ["-DHANG"])):
+        inner = os.path.join(folder, "lib", "vst3", name + ".vst3", "Contents", "x86_64-linux")
+        os.makedirs(inner)
+        source = os.path.join(scratch, name + ".c")
+        with open(source, "w") as f:
+            f.write(SCAN_PLUGIN)
+        subprocess.run([cc, "-shared", "-fPIC", *flags, "-o", os.path.join(inner, name + ".so"), source], check=True)
+    home = os.path.join(scratch, "scan-home")
+    os.makedirs(home)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "TMPDIR": scratch, "XDG_RUNTIME_DIR": home,
+           "XDG_CONFIG_HOME": os.path.join(home, "config"), "XDG_DATA_HOME": os.path.join(home, "data"),
+           "XDG_CACHE_HOME": os.path.join(home, "cache"),
+           "SONA_STUDIO_PLUGIN_PATH": surge + ":" + folder, "SONA_STUDIO_AUDIO": "null", "SONA_STUDIO_SCAN_TIMEOUT": "4"}
+    events = []
+    errors = open(os.path.join(scratch, "scan-engine.log"), "w")
+    engine = Engine(os.path.join(studio, "bin", "sona-studio-engine"), env=env, stderr=errors, on_event=events.append)
+    check(engine.ready.wait(60) and not engine.gone, "a second engine starts, with two bad plugins in its folders")
+    song = song_mod.Song()
+    song.tempo = 120
+    song.paste(loops.BY_ID["drums-basic"], 0, 0, times=4)
+    engine.call("song", bpm=song.tempo, tracks=song.engine_tracks(drums, ""))
+    engine.call("play", loop=[0, 16], **{"from": 0})
+    began = time.monotonic()
+    r = engine.call("scan", background=True, timeout=20)
+    check(r.get("ok") and r.get("scanning") is True and time.monotonic() - began < 2,
+          "looking for plugins starts and the engine answers at once")
+    slowest, playing, beats = 0.0, True, []
+    while time.monotonic() - began < 90 and not any(e.get("event") == "scanned" for e in events):
+        asked = time.monotonic()
+        s = engine.call("state", timeout=30)
+        slowest = max(slowest, time.monotonic() - asked)
+        playing = playing and bool(s.get("playing"))
+        beats.append(s.get("beat", 0))
+        time.sleep(0.25)
+    done = next((e for e in events if e.get("event") == "scanned"), {})
+    took = time.monotonic() - began
+    check(bool(done) and playing and slowest < 1.0 and len(set(round(b, 1) for b in beats)) > 5,
+          f"it took {took:.1f} s; meanwhile the song played on and the engine answered within {slowest:.2f} s")
+    failed = done.get("failed", [])
+    names = [p["name"] for p in done.get("instruments", [])]
+    check("Crasher" in failed and "Sleeper (it did not answer)" in failed and "Surge XT" in names,
+          f"the plugin that crashed and the one that never answered are named: {failed}; found: {sorted(set(names))}")
+    check(engine.call("hello").get("ok") and not engine.gone, "the engine is alive")
+    asked = time.monotonic()
+    r = engine.call("scan", timeout=60)
+    check(r.get("ok") and time.monotonic() - asked < 3 and "Crasher" in r.get("failed", []) and r.get("new") == [],
+          f"looking again is quick: what failed is remembered and not tried again ({time.monotonic() - asked:.1f} s)")
+    engine.call("stop")
+    code = engine.close(timeout=30)
+    errors.close()
+    check(code == 0, f"that engine quits cleanly (exit {code})")
 
 
 def volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch):
@@ -1197,10 +1843,15 @@ def main():
         i = args.index("--demo")
         demo = args[i + 1]
         del args[i:i + 2]
+    extra = ""
+    if "--plugins" in args:
+        i = args.index("--plugins")
+        extra = args[i + 1]
+        del args[i:i + 2]
     if len(args) != 2:
         print(__doc__)
         return 2
-    engine_tests(args[0], args[1], demo)
+    engine_tests(args[0], args[1], demo, extra)
     return finish()
 
 
