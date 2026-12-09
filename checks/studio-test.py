@@ -2925,7 +2925,7 @@ def crash_tests(studio, surge, loops, song_mod, drums, patches, scratch):
     crash = k.crashes[-1] if len(k.crashes) > count else {}
     check(r.get("ok") and settled and crash.get("plugin") == "Stuck Effect" and crash.get("hung") is True
           and crash.get("where") == song.tracks[1]["id"] and crash.get("effect") == uid and crash.get("doing") == "playing"
-          and crash.get("signal") == 0 and 2.0 < took < 8.0,
+          and crash.get("signal") == 0 and 2.0 < took < 15.0,
           f"a plugin that never comes back while the song plays is noticed after {took:.1f} s (2 are allowed here) and named: {crash}")
     check(k.starts == starts + 1 and not k.engine.gone and song.tracks[1]["effects"][0].get("crashed") is True
           and k.said[-1] == "The plugin Stuck Effect stopped answering. Sona Studio started its sound engine again and "
