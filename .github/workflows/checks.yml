@@ -12,8 +12,9 @@
 #      work out what they are made of), and that the installer still takes
 #      Sona's changes.
 #
-# It takes about ten minutes. It does not block merging by itself: a red
-# cross on a pull request means look before you merge. The same checks run
+# It takes from ten minutes to over half an hour. It does not block
+# merging by itself: a red cross on a pull request means look before you
+# merge. The same checks run
 # on any computer with: nix flake check
 #
 # What it can't check is how anything behaves when it runs, above all that
@@ -41,7 +42,9 @@ jobs:
   checks:
     name: Programs and system
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The whole system and install disc check has taken more than 45
+    # minutes since December 8, 2026, and was stopped before it finished.
+    timeout-minutes: 90
     steps:
       # Outside actions are named by their exact fingerprint, so a moved
       # version label can't swap in different code. These are v5 and v31.
