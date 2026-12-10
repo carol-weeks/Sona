@@ -4689,11 +4689,16 @@ def sound_packs():
             c = configparser.ConfigParser(interpolation=None, strict=False)
             try:
                 c.read(index, encoding="utf-8")
+                if c.getboolean("Sound Theme", "Hidden", fallback=False):
+                    # Not a pack to choose (sona-april, used on April 1st).
+                    found[n] = None
+                    continue
                 found[n] = c.get("Sound Theme", "Name", fallback=n)
-            except (configparser.Error, UnicodeDecodeError):
+            except (configparser.Error, UnicodeDecodeError, ValueError):
                 # (Not UTF-8: one such pack must not empty the whole list.)
                 found[n] = n
-    return sorted(found.items(), key=lambda kv: kv[1].lower())
+    return sorted(((n, name) for n, name in found.items() if name is not None),
+                  key=lambda kv: kv[1].lower())
 
 
 def sound_switches():

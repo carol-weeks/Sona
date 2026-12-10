@@ -784,6 +784,10 @@
               # Codex app server and a stand-in agy (ACP), turned into what is
               # shown, said and asked (checks/agent-windows-test.py).
               python3 ${./checks/agent-windows-test.py} ${self}
+              # The April 1st sounds: on that day only, each sound effect is
+              # a moo; Event sounds off still means silence
+              # (checks/april-test.py).
+              python3 ${./checks/april-test.py} ${self}
               # Play an Address: only web addresses (checks/play-address-test.py).
               python3 ${./checks/play-address-test.py} ${self}
               # Sona Media Center's Show Queue and Crossfade: saving and
