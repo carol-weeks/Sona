@@ -979,7 +979,13 @@ and delete):
   in Song move the track an octave. A drum track is offered drum kits:
   Sona Studio's own, and five kits of real recorded drums (Black Pearl,
   Red Zeppelin, Blonde Bop, Blonde Bop HotRod, and Buskman's Holiday
-  percussion). A track of recorded loops has its own sound and none to
+  percussion), and four synthesized kits made by Geonkick (Time kit,
+  Dark Side of Synth kit, Unfa's kit, Digital samba kit). A drum track
+  also has "Synthesized kicks, made by Geonkick": 44 kick drums, each of
+  which plays only the kick drum of the loops on its track. Geonkick's
+  kits and most of its kicks ask for credit when you share a song (CC
+  BY); Sona Studio writes the credits file when you export. A track of
+  recorded loops has its own sound and none to
   choose. A plugin's own sounds (programs and presets, and VST3 preset
   files in .vst3/presets in your home folder or /usr/share/vst3/presets)
   are listed under its name. When the track has only a few notes, Up

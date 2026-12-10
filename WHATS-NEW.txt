@@ -10,6 +10,15 @@ says.
 December 10, 2026
 -----------------
 
+- Sona Studio has synthesized drums, made by Geonkick. On a drum track,
+  Sounds (O) now offers four Geonkick kits under Drum kits (Time kit,
+  Dark Side of Synth kit, Unfa's kit and a Digital samba kit), and a new
+  group, "Synthesized kicks, made by Geonkick", with 44 kick drums. A
+  kick plays only the kick drum of the loops on its track, so it can sit
+  under your drums on a track of its own. Nothing needs to be
+  downloaded, and nothing changes in your songs. Sona Studio's guide
+  (F1) has a new part, "Geonkick".
+
 - Surprise.
 
 - Sona Studio has more instruments. In Sounds (O on a track):
