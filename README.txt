@@ -1019,7 +1019,9 @@ and delete):
   DrumGizmo, which comes with Sona Studio. The DRS kit (a rock and pop
   kit, 2.8 GB to download, about 410 MB stays), MuldjordKit 3 (metal and
   rock, 2.5 GB, about 480 MB stays), Aasimonster (death metal, 2.4 GB,
-  about 400 MB stays), the Shitty kit (a raw garage kit, 370 MB) and the
+  about 400 MB stays), CrocellKit (a big metal and rock kit, 5.6 GB to
+  download, about 16 GB free needed while it is made ready, about
+  1.3 GB stays), the Shitty kit (a raw garage kit, 370 MB) and the
   Sommerhack kit (things that are not drums, 12 MB). When one has downloaded, Sona Studio mixes its microphones into
   left and right and removes what it does not need, which takes a minute
   or so and is said; it is then offered on drum tracks. The Salamander

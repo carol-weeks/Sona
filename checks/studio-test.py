@@ -1058,7 +1058,7 @@ def make_geonkick_presets(folder):
     """Made-up Geonkick presets, in the folders Sona Studio offers: a kit
     (Time kit's file) with a kick on Geonkick's key 24, a "tuned" snare on
     26 and a drum on 50, each on an output of its own; and one kick of
-    the SP collection, as Geonkick writes them (with "Default" for its
+    the SP collection, as Geonkick writes them (with "kick-0" for its
     name). Returns the folder."""
     def drum(i, name, key, channel, tuned=False):
         return {"osc0": {"enabled": True, "function": 0}, "kick": {
@@ -1070,7 +1070,7 @@ def make_geonkick_presets(folder):
                    "percussions": [drum(0, "Kick", 24, 0), drum(1, "Snare", 26, 5, True), drum(2, "Odd", 50, 7)]}, f)
     os.makedirs(os.path.join(folder, "SPKickPresetsVol1"), exist_ok=True)
     with open(os.path.join(folder, "SPKickPresetsVol1", "kick-07.gkick"), "w") as f:
-        json.dump(drum(0, "Default", -1, 4, True), f)
+        json.dump(drum(0, "kick-0", -1, 4, True), f)     # (as some of them are named inside)
     return folder
 
 
