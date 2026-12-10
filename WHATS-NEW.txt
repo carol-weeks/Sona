@@ -10,6 +10,8 @@ says.
 December 10, 2026
 -----------------
 
+- Surprise.
+
 - Sona Studio has more instruments. In Sounds (O on a track):
   - Odin2, a synthesizer with about 260 sounds of its own, such as
     "Funky-D6, preset in Keys".

@@ -17,6 +17,7 @@
 
 import configparser
 import os
+import random
 import subprocess
 import sys
 import time
@@ -98,6 +99,29 @@ def findSound(events):
 	return None
 
 
+# April 1st: on that day every sound effect is a cow's moo instead (see
+# sound-packs/april/SOURCES.txt). The date is read at every sound, so it
+# ends by itself at midnight. SONA_MOO_DATE (month-day, "04-01") pretends
+# another date, for tests.
+APRIL_THEME = "sona-april"
+
+
+def aprilMoo():
+	"""On April 1st, one of the moos at random; any other day None."""
+	day = os.environ.get("SONA_MOO_DATE") or time.strftime("%m-%d")
+	if day != "04-01":
+		return None
+	for d in soundDirs():
+		folder = os.path.join(d, APRIL_THEME, "moos")
+		try:
+			moos = sorted(f for f in os.listdir(folder) if f.endswith(EXTENSIONS))
+		except OSError:
+			continue
+		if moos:
+			return os.path.join(folder, random.choice(moos))
+	return None
+
+
 # Sona Manager's Sound category can switch these off one by one:
 # {"login": false, "logout": false, "usb": false}
 SWITCHES = os.path.expanduser("~/.config/sona/sounds.json")
@@ -128,6 +152,7 @@ def play(events, wait=True, limit=8):
 	path = findSound(events)
 	if not path:
 		return
+	path = aprilMoo() or path
 	try:
 		if wait:
 			# Never hold anything up for long, even if the sound system is stuck.

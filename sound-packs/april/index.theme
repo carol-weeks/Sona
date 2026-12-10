@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Sona April
+Comment=Used on April 1st only. Not a pack to choose.
+Hidden=true
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo
