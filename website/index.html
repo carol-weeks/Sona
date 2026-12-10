@@ -82,7 +82,7 @@
 <section aria-labelledby="download">
   <h2 id="download">Download</h2>
   <p>
-    <a class="button" href="https://sonalinux.com/sona.iso">Download Sona (about 8.7 GB)</a>
+    <a class="button" href="https://sonalinux.com/sona.iso">Download Sona (about 9 GB)</a>
   </p>
   <p id="disc-made" hidden></p>
   <p>See <a href="whats-new.html">what's new in Sona</a>, newest first.</p>
@@ -97,6 +97,23 @@
     <p>If you want to be sure the file arrived whole, compare it with the checksum file, <a href="https://sonalinux.com/sona.iso.sha256">sona.iso.sha256</a>.</p>
     <p>On Linux or Mac, run <code>sha256sum</code> (or <code>shasum -a 256</code>) on the file and compare.</p>
   </div>
+</section>
+
+<section aria-labelledby="windows">
+  <h2 id="windows">Install from Windows, without a USB stick</h2>
+  <p>If your computer runs Windows 10 or 11, the Sona Linux Installer can put Sona on it with no USB stick: next to Windows, or in place of it. It works with NVDA and Narrator, and speaks each step itself when no screen reader is running.</p>
+  <p>
+    <a class="button" href="https://sonalinux.com/SonaLinuxInstaller.exe">Download the Sona Linux Installer for Windows (SonaLinuxInstaller.exe)</a>
+  </p>
+  <ol>
+    <li>Open SonaLinuxInstaller.exe and say yes when Windows asks to let it make changes. Windows may first warn that the program is not recognised; choose More info, then Run anyway.</li>
+    <li>It checks the computer and says plainly what is in the way. It needs a UEFI computer with Secure Boot off (a sighted helper switches it off in the firmware settings), the charger plugged in, the internet, and about 11 GB free on drive C.</li>
+    <li>Choose Next to Windows (and how much space Sona gets, at least 40 GB) or Replace Windows. Then your name, user name, password and computer name. If Windows is on Wi-Fi, it can carry that network over to Sona.</li>
+    <li>It downloads Sona (about 9 GB), checks it, and reads you a summary. Nothing changes until you press Install and say yes.</li>
+    <li>The computer restarts into Sona, with Linda talking. You get 30 seconds to press Escape and stop. Then Sona installs by itself, says how far it is, and restarts into your new Sona.</li>
+  </ol>
+  <p>Before replacing Windows, it offers to copy your documents, music and pictures to a USB drive. If anything goes wrong before the restart, it puts everything back as it was. This installer is new: if it gives you trouble, the USB stick way below always works.</p>
+  <p>Other places: <a href="https://github.com/chasecichorz/sona-linux-installer/releases/latest">the newest release on GitHub</a>, with its checksum, and <a href="https://github.com/chasecichorz/sona-linux-installer">its source code</a>.</p>
 </section>
 
 <section aria-labelledby="usb">
