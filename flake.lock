@@ -175,11 +175,11 @@
     "postroom": {
       "flake": false,
       "locked": {
-        "lastModified": 1796420125,
-        "narHash": "sha256-hDziMEBy9F0lGUPC9QxqZkze6lIrJ8mq8jTXJroBuuo=",
+        "lastModified": 1796847265,
+        "narHash": "sha256-Ic0JOvVG5dwq3SOFpJ3ug/wIJPIciwBS+fPCTAab87w=",
         "owner": "chasecichorz",
         "repo": "postroom",
-        "rev": "672b8cb192be45ff15b931186f887348c52151ba",
+        "rev": "a73e61ca4029a41c44897f23c912160f7f53dbdc",
         "type": "github"
       },
       "original": {
@@ -236,11 +236,11 @@
     "station": {
       "flake": false,
       "locked": {
-        "lastModified": 1796325847,
-        "narHash": "sha256-TJmE/Qt/t4rlaGdOMV1Kmq318+Q5hQp5lJ8FperZmbM=",
+        "lastModified": 1796798781,
+        "narHash": "sha256-VKlSGqEZwdFV4WmQ/lfvwHGh/VyHNhU56sBoFdNfw00=",
         "owner": "chasecichorz",
         "repo": "station",
-        "rev": "61e06a8cbf815aab2c8f767a625ed61ffcdd5f7d",
+        "rev": "71d55daaad3e93e022c2dbfd0a301b0ee277ee2e",
         "type": "github"
       },
       "original": {
