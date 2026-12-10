@@ -979,7 +979,13 @@ and delete):
   in Song move the track an octave. A drum track is offered drum kits:
   Sona Studio's own, and five kits of real recorded drums (Black Pearl,
   Red Zeppelin, Blonde Bop, Blonde Bop HotRod, and Buskman's Holiday
-  percussion). A track of recorded loops has its own sound and none to
+  percussion), and four synthesized kits made by Geonkick (Time kit,
+  Dark Side of Synth kit, Unfa's kit, Digital samba kit). A drum track
+  also has "Synthesized kicks, made by Geonkick": 44 kick drums, each of
+  which plays only the kick drum of the loops on its track. Geonkick's
+  kits and most of its kicks ask for credit when you share a song (CC
+  BY); Sona Studio writes the credits file when you export. A track of
+  recorded loops has its own sound and none to
   choose. A plugin's own sounds (programs and presets, and VST3 preset
   files in .vst3/presets in your home folder or /usr/share/vst3/presets)
   are listed under its name. When the track has only a few notes, Up
@@ -1013,7 +1019,9 @@ and delete):
   DrumGizmo, which comes with Sona Studio. The DRS kit (a rock and pop
   kit, 2.8 GB to download, about 410 MB stays), MuldjordKit 3 (metal and
   rock, 2.5 GB, about 480 MB stays), Aasimonster (death metal, 2.4 GB,
-  about 400 MB stays), the Shitty kit (a raw garage kit, 370 MB) and the
+  about 400 MB stays), CrocellKit (a big metal and rock kit, 5.6 GB to
+  download, about 16 GB free needed while it is made ready, about
+  1.3 GB stays), the Shitty kit (a raw garage kit, 370 MB) and the
   Sommerhack kit (things that are not drums, 12 MB). When one has downloaded, Sona Studio mixes its microphones into
   left and right and removes what it does not need, which takes a minute
   or so and is said; it is then offered on drum tracks. The Salamander

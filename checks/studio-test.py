@@ -50,13 +50,14 @@ be skipped and named while a song goes on playing, and the second process
 that looked at them must never be left running.
 
 The instruments added on December 10, 2026 (--instruments names their
-packages: Odin 2, Vitalium, ZynAddSubFX, DrumGizmo): each is found and
+packages: Odin 2, Vitalium, ZynAddSubFX, DrumGizmo, Geonkick): each is found and
 sounds with no display; Odin 2's own sounds (made into VST3 presets when
 Sona Studio is built, odin.py) and ZynAddSubFX's programs are sounds that
 differ, a program whose number moved is found by its name; a made-up
 recorded drum kit is got from a local web server, mixed into two channels
-(kits.py) and played on the General MIDI keys. --only-instruments runs
-only that part.
+(kits.py) and played on the General MIDI keys; Geonkick's kits play their
+drums on the General MIDI keys, its kicks only on the kick keys.
+--only-instruments runs only that part.
 
 VST2 plugins (the engine's header for them is FST, package.nix): with cc
 and --fst (FST's source), a made-up VST2 instrument with three programs
@@ -247,6 +248,7 @@ def model_tests(loops, song_mod, scratch):
     samples_model_tests(loops, song_mod, scratch)
     demos_model_tests(loops, song_mod, scratch)
     more_instruments_model_tests(loops, song_mod, scratch)
+    geonkick_model_tests(loops, song_mod, scratch)
     midi_model_tests(loops, song_mod, scratch)
     guard_model_tests(loops, song_mod, scratch)
     windows_model_tests(loops, song_mod, scratch)
@@ -1052,6 +1054,109 @@ def more_instruments_model_tests(loops, song_mod, scratch):
     del Song
 
 
+def make_geonkick_presets(folder):
+    """Made-up Geonkick presets, in the folders Sona Studio offers: a kit
+    (Time kit's file) with a kick on Geonkick's key 24, a "tuned" snare on
+    26 and a drum on 50, each on an output of its own; and one kick of
+    the SP collection, as Geonkick writes them (with "kick-0" for its
+    name). Returns the folder."""
+    def drum(i, name, key, channel, tuned=False):
+        return {"osc0": {"enabled": True, "function": 0}, "kick": {
+            "PercussionAppVersion": 197632, "id": i, "channel": channel, "midiChannel": 3, "mute": i == 2,
+            "solo": False, "name": name, "playing_key": key, "limiter": 1.0, "tuned_output": tuned}}
+    os.makedirs(os.path.join(folder, "TimeKit"), exist_ok=True)
+    with open(os.path.join(folder, "TimeKit", "TimeKit.gkit"), "w") as f:
+        json.dump({"KitAppVersion": 197632, "name": "Default", "author": "x", "url": "",
+                   "percussions": [drum(0, "Kick", 24, 0), drum(1, "Snare", 26, 5, True), drum(2, "Odd", 50, 7)]}, f)
+    os.makedirs(os.path.join(folder, "SPKickPresetsVol1"), exist_ok=True)
+    with open(os.path.join(folder, "SPKickPresetsVol1", "kick-07.gkick"), "w") as f:
+        json.dump(drum(0, "kick-0", -1, 4, True), f)     # (as some of them are named inside)
+    return folder
+
+
+def geonkick_model_tests(loops, song_mod, scratch):
+    """Geonkick's kits and kicks (kits.py, sounds.py, song.py): what is
+    offered, the state each is given, the song file and the credits; no
+    engine."""
+    import base64
+    import re as re_
+    from sonastudio import kits, sounds
+    Song = song_mod.Song
+    folder = make_geonkick_presets(os.path.join(scratch, "geonkick"))
+    gk = {"key": kits.GEONKICK, "name": "Geonkick", "format": "LV2"}
+
+    def kit_of(state):
+        turtle = juce_b64(state.split(":", 2)[2]).rstrip(b"\0").decode()
+        check_key = f"<{kits.GEONKICK_STATE_KEY}>" in turtle and turtle.startswith(
+            "<http://geonkick.org/geonkick/savedState>")
+        return check_key, json.loads(base64.b64decode(re_.search(r'"""([^"]*)"""', turtle).group(1)))
+
+    saved = os.environ.get("SONA_STUDIO_GEONKICK")
+    os.environ["SONA_STUDIO_GEONKICK"] = folder
+    try:
+        d = sounds.kinds("drums", [gk], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"), sampled=[])
+        labels = {k["label"]: [s["label"] for s in k["sounds"]] for k in d}
+        check(labels.get("Drum kits") == ["Sona Studio's drum kit", "Time kit, synthesized drums, made by Geonkick"]
+              and labels.get(sounds.GEONKICK_KICKS) == ["Kick 7, by Oleh Bardiuk"],
+              f"Geonkick's kits are drum kits on drum tracks, its kicks a kind of their own: {labels}")
+        notes = sounds.kinds("electric-piano", [gk], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"),
+                             sampled=[])
+        check(not any("Geonkick" in k["label"] or any("Geonkick" in s["label"] for s in k["sounds"]) for k in notes),
+              "  Geonkick is not offered on tracks of notes")
+        check(sounds.kinds("drums", [], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"),
+                           sampled=[])[0]["sounds"] == [{"label": "Sona Studio's drum kit", "instrument": None,
+                                                         "kind_label": "Drum kits"}],
+              "  nor when the engine has no Geonkick")
+        time_kit = next(k for k in d if k["label"] == "Drum kits")["sounds"][1]["instrument"]
+        kick = next(k for k in d if k["label"] == sounds.GEONKICK_KICKS)["sounds"][0]["instrument"]
+        es = sounds.engine_sound(time_kit, "drums", "/drums", "")
+        ok, kit = kit_of(es["state"])
+        drums = [p["kick"] for p in kit["percussions"]]
+        check(ok and es["plugin"] == kits.GEONKICK
+              and [(x["playing_key"], x["channel"], x["midiChannel"], x["tuned_output"], x["mute"]) for x in drums]
+              == [(36, 0, -1, False, False), (38, 0, -1, False, False), (50, 0, -1, False, False)],
+              "  a kit is given as Geonkick's state: its drums moved to the General MIDI keys (a drum with no "
+              "place there keeps its own), all on the output the track hears, on every MIDI channel, none tuned "
+              f"(a tuned drum would sound on every key): {[(x['name'], x['playing_key']) for x in drums]}")
+        ok, kit = kit_of(sounds.engine_sound(kick, "drums", "/drums", "")["state"])
+        drums = [p["kick"] for p in kit["percussions"]]
+        check(ok and [(x["id"], x["playing_key"], x["channel"], x["tuned_output"]) for x in drums]
+              == [(0, 36, 0, False), (1, 35, 0, False)],
+              "  a single kick is a kit of two copies of it, on the two kick keys only")
+        es2 = sounds.engine_sound(dict(time_kit, state="x1:-1:4.ABCD"), "drums", "/drums", "")
+        check(es2 == es, "  the state is always made anew from the kit's file")
+        kick_es = sounds.engine_sound(kick, "drums", "/drums", "")
+        check(sounds.measure_key(es, "drums") != sounds.measure_key(kick_es, "drums")
+              and sounds.measure_key(es, "drums") == sounds.measure_key(es2, "drums"),
+              "  each kit and kick is measured for loudness on its own (they differ only in their state)")
+        check(kits.geonkick_state("../../etc/passwd") is None and kits.geonkick_state("/etc/passwd") is None
+              and sounds.engine_sound(dict(time_kit, geonkick="Gone/Gone.gkit"), "drums", "/drums", "")
+              == loops.engine_sound("drums", "/drums", ""),
+              "  a file outside Geonkick's folder is refused; a kit that is not there plays Sona Studio's own kit")
+        song = Song()
+        song.name = "Beat"
+        song.paste(loops.BY_ID["drums-basic"], 0, 0)
+        sounds.set_instrument(song, 0, time_kit)
+        path = os.path.join(scratch, "gk-song" + song_mod.EXTENSION)
+        song.save(path)
+        back = Song.load(path)
+        check(back.tracks[0]["instrument"] == time_kit and back.missing_samples() == [],
+              f"  it is kept with the song and comes back: {back.tracks[0]['instrument']}")
+        credits = back.credits() or ""
+        check(back.needs_credit() and "Time kit (Geonkick) by Iurie Nistor, https://geonkick.org, licensed CC BY 4.0"
+              in credits, "  the credits file names the kit's maker when a song with it is exported")
+        sounds.set_instrument(back, 0, kick)
+        credits = back.credits() or ""
+        check(not back.needs_credit() and "SP kick presets (Geonkick) by Oleh Bardiuk" in credits
+              and "no credit needed" in credits, "  a CC0 kick is thanked, and needs no credit")
+    finally:
+        if saved is None:
+            os.environ.pop("SONA_STUDIO_GEONKICK", None)
+        else:
+            os.environ["SONA_STUDIO_GEONKICK"] = saved
+    del Song
+
+
 def samples_model_tests(loops, song_mod, scratch):
     """Getting sampled instruments, the lists, the song file and credits;
     no engine. The real catalogue is checked for what it promises."""
@@ -1578,8 +1683,8 @@ def more_instruments_engine_tests(studio, surge, instruments, scratch):
     plugins = found.get("instruments", [])
     names = sorted((p["name"], p["format"]) for p in plugins)
     check(("Odin2", "VST3") in names and ("Vitalium", "VST3") in names and ("ZynAddSubFX", "LV2") in names
-          and ("DrumGizmo", "LV2") in names and len(names) == 4,
-          f"Odin 2, Vitalium, ZynAddSubFX and DrumGizmo are found, with no display, each once: {names}")
+          and ("DrumGizmo", "LV2") in names and ("Geonkick", "LV2") in names and len(names) == 5,
+          f"Odin 2, Vitalium, ZynAddSubFX, DrumGizmo and Geonkick are found, with no display, each once: {names}")
     by_name = {p["name"]: p for p in plugins}
 
     def measure(sound, role="chords"):
@@ -1739,9 +1844,82 @@ def more_instruments_engine_tests(studio, surge, instruments, scratch):
                     os.environ[k_] = v
     elif "DrumGizmo" in by_name:
         print("     (no ffmpeg: a recorded kit is not made ready here)")
+
+    # Geonkick, with the kits and kicks that come with it.
+    presets = next((os.path.join(p_, "share", "geonkick", "presets") for p_ in instruments.split(":")
+                    if os.path.isdir(os.path.join(p_, "share", "geonkick", "presets"))), None)
+    if "Geonkick" in by_name and presets:
+        geonkick_engine_tests(engine, by_name, presets, base, drums, patches, Song, loops, sounds)
     code = engine.close(timeout=30)
     check(code == 0, f"  the engine quits cleanly (exit {code})")
     log.close()
+
+
+def geonkick_engine_tests(engine, by_name, presets, base, drums, patches, Song, loops, sounds):
+    """Geonkick as it comes with Sona Studio: its first output is the one
+    a track hears (package.nix), each kit plays its drums on the General
+    MIDI keys and nothing on other keys, each kick only on the kick keys,
+    and a song with it renders with sound."""
+    from sonastudio import kits
+    saved = os.environ.get("SONA_STUDIO_GEONKICK")
+    os.environ["SONA_STUDIO_GEONKICK"] = presets
+    try:
+        kit_list, kick_list = kits.geonkick_sounds()
+        check(len(kit_list) == 4 and len(kick_list) > 40,
+              f"Geonkick's kits and kicks are offered: {[k['label'] for k in kit_list]}, and {len(kick_list)} kicks")
+
+        def hits(inst, keys):
+            song = Song()
+            song.tempo = 120
+            song.paste(loops.BY_ID["drums-basic"], 0, 0)
+            sounds.set_instrument(song, 0, inst)
+            tracks = song.engine_tracks(drums, patches)
+            for t in tracks:
+                for c in t.get("clips", []):
+                    c["notes"] = [{"pitch": k, "beat": 2 * i, "length": 0.5, "velocity": 110}
+                                  for i, k in enumerate(keys)]
+                    c["length"] = 2 * len(keys)        # (the loop is one bar long)
+            r = engine.call("song", timeout=240, bpm=120, master_db=0.0, effects=[], tracks=tracks)
+            path = os.path.join(base, "gk-" + "-".join(map(str, keys)) + ".wav")
+            engine.call("render", timeout=300, path=path, start=0, end=2 * len(keys), tail=0.5)
+            left, right, rate = read_stereo(path)
+            out = []
+            for i in range(len(keys)):
+                a, b = int(2 * i * 0.5 * rate), int((2 * i + 2) * 0.5 * rate)
+                out.append(round(decibels(rms_of(left[a:b] + right[a:b])), 1))
+            return r, out
+
+        for k in kit_list:
+            inst = k["instrument"]
+            rms, m = (lambda m_: (m_.get("rms_db", -100.0), m_))(engine.call(
+                "measure", timeout=240, sound=sounds.engine_sound(inst, "drums", drums, patches),
+                notes=sounds.phrase("drums")[0], length=sounds.phrase("drums")[1]))
+            check(m.get("ok") and -60 < rms < 0, f"  {inst['name']} plays a drum loop: {rms:.1f} dB")
+        time_kit = next(k["instrument"] for k in kit_list if k["instrument"]["name"] == "Time kit")
+        r, got = hits(time_kit, [36, 38, 42, 46, 60])
+        check(r.get("ok") and all(v > -70 for v in got[:4]) and got[4] < -90,
+              f"  Time kit's kick, snare, closed and open hi-hat are on their General MIDI keys, and a key "
+              f"with no drum is silent: {got}")
+        kick = kick_list[0]["instrument"]
+        r, got = hits(kick, [36, 35, 38, 42])
+        check(r.get("ok") and got[0] > -60 and got[1] > -60 and got[2] < -90 and got[3] < -90,
+              f"  {kick['name']} plays only on the kick keys: {got}")
+        song = Song()
+        song.tempo = 120
+        song.paste(loops.BY_ID["drums-basic"], 0, 0)
+        sounds.set_instrument(song, 0, time_kit)
+        r = engine.call("song", timeout=240, bpm=song.tempo, master_db=song.master_db(), effects=[],
+                        tracks=song.engine_tracks(drums, patches))
+        path = os.path.join(base, "geonkick-song.wav")
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=1)
+        w = read_signed(path) if r2.get("ok") and os.path.exists(path) else None
+        check(r.get("ok") and not r.get("problems") and w and level(w) > -60,
+              f"  a song with Time kit renders with sound: {level(w) if w else -100:.1f} dB")
+    finally:
+        if saved is None:
+            os.environ.pop("SONA_STUDIO_GEONKICK", None)
+        else:
+            os.environ["SONA_STUDIO_GEONKICK"] = saved
 
 
 # ----- MIDI keyboards, playing live, recording, parts -----
@@ -7958,6 +8136,7 @@ def main():
         from sonastudio import loops, song
         scratch = tempfile.mkdtemp(prefix="studio-instruments-")
         more_instruments_model_tests(loops, song, scratch)
+        geonkick_model_tests(loops, song, scratch)
         more_instruments_engine_tests(args[0], args[1], named.get("--instruments", ""), scratch)
         return finish()
     engine_tests(args[0], args[1], demo, named.get("--plugins", ""), named.get("--vst2", ""), named.get("--fst", ""),

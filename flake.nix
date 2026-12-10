@@ -838,7 +838,8 @@
           # plays and one that crashes when it is looked at, and the real
           # VST2 plugins of ZynAddSubFX and master_me.
           # Then Odin 2 (and its own sounds, made into presets), Vitalium,
-          # ZynAddSubFX's programs, and DrumGizmo with a made-up recorded kit.
+          # ZynAddSubFX's programs, DrumGizmo with a made-up recorded kit, and
+          # Geonkick with its kits and kicks.
           studio =
             let
               studio = self.packages.x86_64-linux.sona-studio;
@@ -848,6 +849,7 @@
               # The instruments added on December 10, 2026, as Sona Studio has them.
               newInstruments = lib.concatStringsSep ":" [
                 studio.passthru.odin2-vst3 studio.passthru.vitalium studio.passthru.zynaddsubfx-lv2 pkgs.drumgizmo
+                studio.passthru.geonkick-lv2
               ];
             in
             pkgs.runCommand "sona-studio-check"
