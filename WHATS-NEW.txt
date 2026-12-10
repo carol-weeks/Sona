@@ -450,6 +450,19 @@ December 8, 2026
   stays on. Helpers: Sona computers meet you on sonalinux.com, port
   6837, from now on.
 
+- Installing Sona from the install disc: when the computer isn't online
+  yet, "Install Sona" now first opens a window to join a Wi-Fi network,
+  "Connect to the internet to install Sona". Choose your network, type
+  its password, and the installer starts by itself once the internet
+  works. Before, the installer just said it needed the internet, and you
+  had to find another way to connect. The window says what it is waiting
+  for and for how long, tells a wrong password apart from a network with
+  no internet, and says why a Wi-Fi card can't be used. Networks that
+  don't show their name work too. The Wi-Fi you join is kept for the
+  installed Sona. A computer that is already online goes straight to the
+  installer, as before. Nothing changes on a computer that already runs
+  Sona.
+
 - Google Drive can now be quick. Until now it signed in with a key that
   rclone shares with everybody, which Google slows down, so folders
   could look empty for up to a minute, and Google means to close that
