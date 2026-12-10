@@ -164,6 +164,8 @@ CATEGORIES = [
 
 # Told by zoomWatch.py rather than matched in what Zoom says.
 CATEGORIES.append(("panels", "Participants and Chat panels opened or closed", []))
+# Told by the add-on itself when Enter in the chat's message box has sent something.
+CATEGORIES.append(("chatSent", "Your own chat messages and files, when sent", []))
 
 #: The category for sentences from Zoom that match none of the above.
 OTHER = "other"

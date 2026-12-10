@@ -10,6 +10,15 @@ says.
 December 9, 2026
 ----------------
 
+- Zoom meetings: when you press Enter in the meeting chat's message box,
+  Linda now says what was sent: "Message sent to everyone:" and the
+  message, or the names of the files you picked with the chat's File
+  button. Before, nothing was said. To turn it off, open the Zoom
+  Enhancements settings (Linda+Control+Shift+Z), choose "Speak only the
+  Zoom alerts you chose" and uncheck "Your own chat messages and files,
+  when sent". Also fixed: picking a file to send in the chat no longer
+  makes Linda say "Participants panel open".
+
 - Zoom meetings: Linda now also says, even from another window, "Bob is
   the host now" and "You've been assigned as co-host", breakout rooms
   opening and closing, being given control of someone's screen, Team
