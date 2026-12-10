@@ -859,6 +859,12 @@ def desktop(on, key=None):
             return 1
         with open(flag, "w") as f:
             f.write(user)
+        # Which Linda Remote server this computer meets the helper on, for
+        # the helper's program (sona-assist-helper reads this line), so
+        # both ends meet on the same one even after the server moves.
+        server = re.search(r"\bconnect(?:ing)? to ([A-Za-z0-9.-]*[A-Za-z0-9])", got.stdout)
+        if server:
+            print(f"Linda Remote server: {server.group(1)}:6837")
         # Linda may not have been running at all (that may be the very
         # problem). Start it, so there is something to connect to.
         if as_person(user, env, ["linda", "-k"]).returncode != 0:
@@ -930,7 +936,8 @@ def screen_reader_running():
     if shutil.which("linda") and subprocess.run(
             ["linda", "-k"], capture_output=True).returncode == 0:
         return True
-    return False
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "(^|/)(orca|\\.orca-wrapped)( |$)"],
+                          capture_output=True).returncode == 0
 
 
 def system_name():

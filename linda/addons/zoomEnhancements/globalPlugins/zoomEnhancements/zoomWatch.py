@@ -46,6 +46,10 @@ ENTERED_RE = re.compile(r"^(.+?) entered the waiting room$")
 ROW_RE = re.compile(r"^(.+?)\(([^()]*)\)$")
 #: Zoom windows never looked in: the main window, file choosers and the invitation window are large.
 SKIPPED_FRAMES = re.compile(r"^(Zoom Workplace - |Save as|Open File|Choose a |Invite people)")
+#: The parts of a file chooser that tell one apart from other Zoom windows. The chat's File button opens
+#: one that is only called "Zoom Workplace", and its "Files of type" box, "All files (*)", reads like a
+#: participant row ("NAME(roles)"): the Participants panel was told open whenever it was.
+FILE_CHOOSER_PARTS = (("list", "File list"), ("label", "Files of type:"))
 #: Milliseconds between readings of the participant list.
 POLL_MS = 1000
 #: Milliseconds after the panel's rows show or hide that it is looked at, twice, to tell it opened or closed.
@@ -99,6 +103,25 @@ def children(node, limit=200):
 		child = safe(node.get_child_at_index, i)
 		if child is not None:
 			yield child
+
+
+def isFileChooser(frame):
+	"""Whether a Zoom window is a file chooser, whatever it is called."""
+	for child in children(frame, 60):
+		if (role(child), name(child)) in FILE_CHOOSER_PARTS:
+			return True
+	return False
+
+
+def skipped(frame):
+	"""Whether a Zoom window is one never looked in for the meeting: see SKIPPED_FRAMES."""
+	return bool(SKIPPED_FRAMES.match(name(frame))) or isFileChooser(frame)
+
+
+def hasButton(row):
+	"""Whether a label has buttons in it, as a participant row does (shown or not): other text of Zoom's,
+	such as "All files (*)" in a file chooser, can end in brackets too."""
+	return any(role(child) == "button" for child in children(row))
 
 
 def personOfRow(text):
@@ -286,7 +309,7 @@ class Watcher:
 					snapshot.count = int(m.group(1))
 					return
 				person = personOfRow(n)
-				if person:
+				if person and hasButton(node):
 					if showing(node):
 						snapshot.panelOpen = True
 						if snapshot.participantList is None:
@@ -309,7 +332,7 @@ class Watcher:
 			m = COUNT_RE.match(n)
 			if m:
 				snapshot.count = int(m.group(1))
-			if SKIPPED_FRAMES.match(n):
+			if skipped(frame):
 				continue
 			section[0] = "joined"
 			walk(frame, 0)
@@ -632,7 +655,7 @@ class Watcher:
 
 		# Zoom's popup windows are not marked showing themselves, only what is in them.
 		for frame in children(app, 60):
-			if not SKIPPED_FRAMES.match(name(frame)):
+			if not skipped(frame):
 				walk(frame, 0, False)
 		found.sort(key=lambda f: f[0])
 		return found[0][1] if found else None

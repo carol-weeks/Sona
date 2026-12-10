@@ -128,6 +128,19 @@ writeShellApplication {
           file="$soft/$file.oga" ;;
         *) file="$sounds/$1.wav" ;;
       esac
+      # April 1st: a cow's moo instead (sound-packs/april/SOURCES.txt).
+      # SONA_MOO_DATE (month-day) pretends another date, for tests.
+      if [ "''${SONA_MOO_DATE:-$(date +%m-%d)}" = 04-01 ]; then
+        local d moos dirs
+        IFS=: read -ra dirs <<< "''${XDG_DATA_HOME:-$HOME/.local/share}:''${XDG_DATA_DIRS:-/run/current-system/sw/share}"
+        for d in "''${dirs[@]}"; do
+          moos=("$d"/sounds/sona-april/moos/*.oga)
+          if [ -e "''${moos[0]}" ]; then
+            file=''${moos[RANDOM % ''${#moos[@]}]}
+            break
+          fi
+        done
+      fi
       paplay --volume=$((65536 * loud / 100)) "$file" 2>/dev/null 9>&- &
     }
 

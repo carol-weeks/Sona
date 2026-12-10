@@ -12,11 +12,12 @@
 # (.github/workflows/ready-built.yml, ready-built.py). A Sona computer
 # looks there too, and downloads a part instead of building it.
 #
-# - It is safe over plain http, which is what that server offers. Every
-#   part is signed with Sona's key, below, and a computer takes nothing
-#   whose signature does not fit. So the server only has to hold files; it
-#   cannot change what a Sona computer installs, and neither can anyone
-#   on the way.
+# - The server is Sona's own, sonalinux.com (until December 2026 it was
+#   paralleledition.xyz, Kevin's server). It is asked over https, but the
+#   safety does not rest on that: every part is signed with Sona's key,
+#   below, and a computer takes nothing whose signature does not fit. So
+#   the server only has to hold files; it cannot change what a Sona
+#   computer installs, and neither can anyone on the way.
 # - If the server does not answer, the parts are built on the computer,
 #   as they always were. A server that is down costs about half a minute
 #   at an update (measured: five tries of five seconds each).
@@ -36,7 +37,7 @@ let
   # Where the store is, and the public half of the key its parts are
   # signed with. The secret half is kept in GitHub's secrets, and nowhere
   # in this repository.
-  store = "http://paralleledition.xyz/sona-cache";
+  store = "https://sonalinux.com/sona-cache";
   key = "sona-cache-1:WsRLh2UQXZ6KZ7vphtecs3kJhcG93ymTOcyFo9JTdq0=";
 in
 {

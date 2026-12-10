@@ -83,6 +83,26 @@ let
     mkdir -p $out/share/sounds
     cp -r ${./sound-packs}/sona-* $out/share/sounds/
   '';
+  # April 1st: on that day only, every desktop sound effect is a cow's moo
+  # (sound-packs/april/SOURCES.txt). This is a hidden sound theme,
+  # sona-april: the moos, and under every sound name any pack here uses a
+  # link to one of them, so programs that play sounds by name through the
+  # desktop (libcanberra) moo too while sona-settings points them at it.
+  # Sona Manager does not offer it as a pack (Hidden=true).
+  aprilSounds = pkgs.runCommand "sona-april-sounds" { } ''
+    theme=$out/share/sounds/sona-april
+    mkdir -p $theme/moos $theme/stereo
+    cp ${./sound-packs/april}/moo-*.oga $theme/moos/
+    cp ${./sound-packs/april}/index.theme ${./sound-packs/april}/SOURCES.txt $theme/
+    moos=($theme/moos/moo-*.oga)
+    i=0
+    for f in ${lib.concatMapStringsSep " " (p: "${p}/share/sounds/*/stereo/*") soundPacks}; do
+      name=$(basename "$f"); name=''${name%%.*}
+      [ -e "$theme/stereo/$name.oga" ] && continue
+      ln -s "../moos/$(basename "''${moos[i % ''${#moos[@]}]}")" "$theme/stereo/$name.oga"
+      i=$((i + 1))
+    done
+  '';
   soundPacks = [
     sonaSoundPacks                       # Sona's own five
     xp                                   # Windows XP
@@ -95,7 +115,7 @@ in
 {
   # Install the XP theme and icons, the sound packs and sona-sounds into
   # your account.
-  home.packages = [ sona-sounds ] ++ soundPacks;
+  home.packages = [ sona-sounds aprilSounds ] ++ soundPacks;
 
   dconf.settings = {
     # ===== Screen readers =====

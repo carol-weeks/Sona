@@ -347,6 +347,32 @@ def do_action(action, why=""):
         start(["sona-session", "quit", "shutdown"])
 
 
+# ---------- April 1st ----------
+# On April 1st every desktop sound effect is a cow's moo (see
+# sound-packs/april/SOURCES.txt). Programs that play sounds by name through
+# the desktop are pointed at the hidden sound theme sona-april for that
+# day; the chosen sound pack stays saved as it is, and Event sounds off
+# still silences everything. SONA_MOO_DATE (month-day) pretends another
+# date, for tests.
+APRIL_THEME = "sona-april"
+
+
+def april_today():
+    return (os.environ.get("SONA_MOO_DATE") or time.strftime("%m-%d")) == "04-01"
+
+
+def sound_theme_now(chosen):
+    """The sound theme to hand to programs: the chosen one, except on April 1st."""
+    if not april_today():
+        return chosen
+    dirs = [os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")]
+    dirs += (os.environ.get("XDG_DATA_DIRS") or "/run/current-system/sw/share").split(":")
+    for d in dirs:
+        if os.path.isfile(os.path.join(d, "sounds", APRIL_THEME, "index.theme")):
+            return APRIL_THEME
+    return chosen
+
+
 # ---------- the daemon ----------
 
 class Daemon:
@@ -361,6 +387,7 @@ class Daemon:
             "interface", "sound", "keyboard", "typing-help", "mouse", "touchpad",
             "power", "lock")}
         self.xsettingsd = None
+        self.april = april_today()  # so the sounds change back at midnight
         self.pending = set()
         self.holds = {}             # cookie -> sender: programs keeping the screen on
         self.next_cookie = 1
@@ -413,7 +440,7 @@ class Daemon:
             f'Net/IconThemeName "{g("interface", "icon-theme")}"',
             f'Gtk/FontName "{g("interface", "font-name")}"',
             f'Gtk/MonospaceFontName "{g("interface", "monospace-font-name")}"',
-            f'Net/SoundThemeName "{g("sound", "theme-name")}"',
+            f'Net/SoundThemeName "{sound_theme_now(g("sound", "theme-name"))}"',
             f'Net/EnableEventSounds {int(bool(g("sound", "event-sounds")))}',
             f'Net/EnableInputFeedbackSounds {int(bool(g("sound", "input-feedback-sounds")))}',
             f'Net/CursorBlink {int(bool(g("interface", "cursor-blink")))}',
@@ -809,6 +836,9 @@ class Daemon:
             self.idle_check()
             self.battery_check()
             if self.xsettingsd is not None and self.xsettingsd.poll() is not None:
+                self.look()
+            elif april_today() != self.april:
+                self.april = april_today()
                 self.look()
         except Exception as e:  # noqa: BLE001
             log(f"tick: {e}")

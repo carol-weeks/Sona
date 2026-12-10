@@ -9,11 +9,14 @@
 #   sona-hardware.json        fixes from the Hardware category, like
 #                             { "nvidia": { "package": "stable", "open": true,
 #                               "prime": { "nvidia": "PCI:1:0:0", "intel": ... } } }
+#                             and "maker-pins": { "patch": "[codec]..." }, the pin
+#                             settings of the sound chip from the maker's
+#                             own driver (Maker Tuning, sona-tune)
 #
 # flake.nix uses it like this:
 #   (import ./sona-extra.nix { dir = ./.; })
 
-{ dir }: { lib, config, ... }:
+{ dir }: { lib, config, pkgs, ... }:
 let
   read = name: default:
     if builtins.pathExists (dir + "/${name}")
@@ -93,6 +96,18 @@ in
         enable = true;
         device = hardware.face.video;
       };
+    }
+    # The sound chip's pins set the way the maker's Windows driver sets
+    # them (Maker Tuning, sona-tune): an "early patch" that Linux's sound
+    # driver reads at startup. It names the chip it is for, so the driver
+    # uses it only on that chip: it is given for every sound card number,
+    # because those can change from one start to the next.
+    ++ lib.optional (hardware ? maker-pins) {
+      hardware.firmware = [
+        (pkgs.writeTextDir "lib/firmware/sona-maker-pins.fw" hardware.maker-pins.patch)
+      ];
+      boot.extraModprobeConfig = "options snd-hda-intel patch="
+        + lib.concatStringsSep "," (lib.genList (_: "sona-maker-pins.fw") 8);
     }
     ++ lib.optional (hardware.all-firmware or false) {
       hardware.enableAllFirmware = true;

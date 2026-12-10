@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -374,6 +375,27 @@ def chime_file(minute, hour):
     return path
 
 
+# April 1st: on that day the chimes are a cow's moo instead (see
+# sound-packs/april/SOURCES.txt). The date is read at every sound, so it
+# ends by itself at midnight. SONA_MOO_DATE (month-day) pretends another
+# date, for tests.
+def april_moo():
+    """On April 1st, one of the moos at random; any other day None."""
+    if (os.environ.get("SONA_MOO_DATE") or time.strftime("%m-%d")) != "04-01":
+        return None
+    dirs = [os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")]
+    dirs += (os.environ.get("XDG_DATA_DIRS") or "/run/current-system/sw/share").split(":")
+    for d in dirs:
+        folder = os.path.join(d, "sounds", "sona-april", "moos")
+        try:
+            moos = sorted(f for f in os.listdir(folder) if f.endswith(".oga"))
+        except OSError:
+            continue
+        if moos:
+            return os.path.join(folder, random.choice(moos))
+    return None
+
+
 def play(path, wait=True):
     if not path:
         return
@@ -405,7 +427,9 @@ def do_chime(data, now, minute=None):
         try:
             sound = data["chime_sound"]
             path = struck_file(sound, minute, now.hour) if sound != "westminster" else None
-            play(path or chime_file(minute, now.hour))
+            # (Alarms and timers are left alone on April 1st: they are
+            # meant to wake or remind, and must sound as chosen.)
+            play(april_moo() or path or chime_file(minute, now.hour))
         except (OSError, subprocess.CalledProcessError, wave.Error, EOFError):
             play(find_sound(["complete", "bell"]))
     if style in ("speak", "both"):

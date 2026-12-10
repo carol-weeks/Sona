@@ -31,7 +31,10 @@ import time
 import api
 import config
 import controlTypes
+import core
 import globalPluginHandler
+import inputCore
+import keyboardHandler
 import queueHandler
 import scriptHandler
 import speech
@@ -67,6 +70,15 @@ WATCHER_RESTART_LIMIT = 5
 WATCHER_RESTART_SECONDS = 5
 #: Longest sentence taken, so a huge text change cannot hold Linda.
 TEXT_LIMIT = 2000
+#: The chat's message box is named "Message everyone", or "Message NAME" in a direct chat.
+CHAT_FIELD_PREFIX = "Message "
+#: Beside the message box, the files picked to send go in this, each with a "delete NAME" button.
+CHAT_FILES_AREA_PREFIX = "Message file input area"
+CHAT_FILE_BUTTON_PREFIX = "delete "
+#: After Enter in the message box: how often and for how long it is looked at, in milliseconds, for
+#: Zoom to have emptied it (sent). When it has not by then, nothing is said.
+SEND_LOOK_MS = 200
+SEND_WAIT_MS = 4000
 
 config.conf.spec["zoomEnhancements"] = {
 	"mode": 'option("all", "custom", "beep", "off", default="all")',
@@ -165,6 +177,79 @@ def _clean(text) -> str:
 	return " ".join(text.split())[:TEXT_LIMIT]
 
 
+def isChatField(obj) -> bool:
+	"""Whether obj is the box a chat message is typed in, in a meeting's chat."""
+	try:
+		return (
+			obj.role == controlTypes.Role.EDITABLETEXT
+			and (obj.name or "").startswith(CHAT_FIELD_PREFIX)
+			and _isZoomObject(obj)
+		)
+	except Exception:
+		return False
+
+
+def chatRecipient(field) -> str:
+	"""Who the message box sends to: "everyone", or a person's name."""
+	return (field.name or "")[len(CHAT_FIELD_PREFIX) :].strip()
+
+
+def chatFilesArea(field):
+	"""The place beside the message box that holds the files picked to send, or None. It comes a few
+	places after the box, among the chat panel's parts."""
+	obj = field
+	for _i in range(6):
+		obj = obj.next
+		if obj is None:
+			return None
+		if (obj.name or "").startswith(CHAT_FILES_AREA_PREFIX):
+			return obj
+	return None
+
+
+def chatFiles(area, limit=200) -> list:
+	"""The names of the files in the files area, from their "delete NAME" buttons, in order."""
+	names = []
+	seen = [0]
+
+	def walk(obj, depth):
+		for child in obj.children:
+			seen[0] += 1
+			if seen[0] > limit:
+				return
+			label = child.name or ""
+			if child.role == controlTypes.Role.BUTTON and label.startswith(CHAT_FILE_BUTTON_PREFIX):
+				if "showing" in getattr(child, "atspiStates", ("showing",)):
+					name = label[len(CHAT_FILE_BUTTON_PREFIX) :].strip()
+					if name and name not in names:
+						names.append(name)
+			elif depth < 6:
+				walk(child, depth + 1)
+
+	if area is not None:
+		walk(area, 0)
+	return names
+
+
+def fieldText(obj) -> str:
+	try:
+		return obj.makeTextInfo(textInfos.POSITION_ALL).text
+	except Exception:
+		return ""
+
+
+def sentWords(recipient, text, files) -> str:
+	"""What is said when the chat has sent a message, files, or both."""
+	to = f" to {recipient}" if recipient else ""
+	text = _clean(text)
+	listed = ", ".join(files)
+	if text and files:
+		return f"Message and {'file' if len(files) == 1 else 'files'} sent{to}: {text}. {'File' if len(files) == 1 else 'Files'}: {listed}"
+	if files:
+		return f"{'File' if len(files) == 1 else f'{len(files)} files'} sent{to}: {listed}"
+	return f"Message sent{to}: {text}"
+
+
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	scriptCategory = CATEGORY
 
@@ -181,13 +266,28 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self.lastPanelClosed = 0.0
 		self.lastDetails = None
 		self.lastDetailsTime = 0.0
+		# The chat's message box while it has the focus, and what is in it and picked to send with it: kept
+		# up to date as it changes, because Enter can reach Zoom, and empty the box, before the add-on can
+		# look (see enterPressed).
+		self.chatField = None
+		self.chatArea = None
+		self.chatDraft = ("", [])
+		self.sendCheck = None
 		self.hookLinda()
 		self.startWatcher()
+		inputCore.decide_executeGesture.register(self.enterPressed)
 		from gui import settingsDialogs
 
 		settingsDialogs.NVDASettingsDialog.categoryClasses.append(ZoomSettingsPanel)
 
 	def terminate(self):
+		try:
+			inputCore.decide_executeGesture.unregister(self.enterPressed)
+		except Exception:
+			pass
+		if self.sendCheck is not None:
+			self.sendCheck.Stop()
+			self.sendCheck = None
 		watcher, self.watcher = self.watcher, None
 		if watcher is not None:
 			try:
@@ -351,9 +451,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self.fromObject(obj, nextHandler, "descriptionChange", lambda: obj.description)
 
 	def event_textChange(self, obj, nextHandler):
+		if self.chatField is not None and obj == self.chatField:
+			try:
+				self.readChatDraft()
+			except Exception:
+				log.debugWarning("zoomEnhancements: could not read the chat's message box", exc_info=True)
 		self.fromObject(obj, nextHandler, "textChange", lambda: self.objectText(obj))
 
 	def event_gainFocus(self, obj, nextHandler):
+		try:
+			self.noteChatFocus(obj)
+		except Exception:
+			log.debugWarning("zoomEnhancements: could not read the chat's message box", exc_info=True)
 		if not _isZoomObject(obj):
 			nextHandler()
 			return
@@ -380,6 +489,80 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		nextHandler()
 		self.lastDetails, self.lastDetailsTime = rowName, now
 		ui.message(details)
+
+	def event_caret(self, obj, nextHandler):
+		if self.chatField is not None and obj == self.chatField:
+			try:
+				self.readChatDraft()
+			except Exception:
+				log.debugWarning("zoomEnhancements: could not read the chat's message box", exc_info=True)
+		nextHandler()
+
+	# --- Saying what the chat sent ---
+	# Enter in the chat's message box sends what is in it, and the files picked to send with it, and Zoom
+	# says nothing. Enter is not taken from Zoom here: Linda does not always hold a key back from the
+	# program, so by the time the add-on could look, the box may already be empty. What is in the box is
+	# kept instead, as it changes; Enter takes a copy of that, and once Zoom has emptied the box, the copy
+	# is what is said to have been sent.
+
+	def noteChatFocus(self, obj):
+		if isChatField(obj):
+			if obj != self.chatField:
+				self.chatField = obj
+				self.chatArea = chatFilesArea(obj)
+			self.readChatDraft()
+		else:
+			self.chatField = None
+			self.chatArea = None
+			self.chatDraft = ("", [])
+
+	def readChatDraft(self):
+		field = self.chatField
+		if field is None:
+			return
+		self.chatDraft = (fieldText(field), chatFiles(self.chatArea))
+
+	def enterPressed(self, gesture=None, **kwargs):
+		"""inputCore's decide_executeGesture: called for every key, perhaps outside Linda's main thread, so
+		it only takes a copy and hands the rest on. It never stops a key."""
+		try:
+			if (
+				self.chatField is not None
+				and isinstance(gesture, keyboardHandler.KeyboardInputGesture)
+				and not gesture.modifiers
+				and gesture.mainKeyName in ("enter", "numpadEnter")
+			):
+				field, draft = self.chatField, self.chatDraft
+				queueHandler.queueFunction(queueHandler.eventQueue, self.watchSend, field, draft)
+		except Exception:
+			pass
+		return True
+
+	def watchSend(self, field, draft):
+		text, files = draft
+		if not text.strip() and not files:
+			return  # nothing to send: Zoom sends nothing
+		if self.sendCheck is not None:
+			self.sendCheck.Stop()
+		self.sendCheck = core.callLater(SEND_LOOK_MS, self.lookForSent, field, draft, SEND_WAIT_MS)
+
+	def lookForSent(self, field, draft, left):
+		self.sendCheck = None
+		text, files = draft
+		try:
+			nowText = fieldText(field)
+			nowFiles = chatFiles(self.chatArea) if field == self.chatField else []
+		except Exception:
+			return
+		textGone = not text.strip() or not nowText.strip()
+		filesGone = not any(name in nowFiles for name in files)
+		if textGone and filesGone:
+			self.handle(sentWords(chatRecipient(field), text, files), "chatSent", None, sure=True, category="chatSent")
+			if field == self.chatField:
+				self.chatDraft = (nowText, nowFiles)
+			return
+		if left > SEND_LOOK_MS:
+			self.sendCheck = core.callLater(SEND_LOOK_MS, self.lookForSent, field, draft, left - SEND_LOOK_MS)
 
 	def isLeftBehind(self, obj) -> bool:
 		try:

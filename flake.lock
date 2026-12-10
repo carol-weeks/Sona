@@ -23,11 +23,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796531802,
-        "narHash": "sha256-+nReW9+RcOIYXKHUa+m5IqMbUGK+EZjpd1BUzhmW5b4=",
+        "lastModified": 1796789813,
+        "narHash": "sha256-xM7h7yqLkcKaEeRxS8BCQp1h+CJFV/e7UpSgYVuA8jc=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "5c6bfac978daf0f4a5654229381c03e61343229e",
+        "rev": "2020811f261f0a8257e5da64fcff740fb11e6b2e",
         "type": "github"
       },
       "original": {
@@ -46,11 +46,11 @@
         "openevv": "openevv"
       },
       "locked": {
-        "lastModified": 1796597412,
-        "narHash": "sha256-/lJeLKG+J6SRwL2G7JWKgS84nZHN5pw79rDBl/W2pbA=",
+        "lastModified": 1796849421,
+        "narHash": "sha256-GUmGCu8EDmU+IBgINlKVB2iDoY2hce6hH7xYg6zGxsU=",
         "owner": "getlinda",
         "repo": "linda",
-        "rev": "e7506d24b8aa12f77d072545fb5f7b1b69e02d57",
+        "rev": "e00bd5b6d9d3683625bfd5d3b0cc90a684021c44",
         "type": "github"
       },
       "original": {
@@ -125,11 +125,11 @@
     },
     "nixpkgs_2": {
       "locked": {
-        "lastModified": 1796288735,
-        "narHash": "sha256-T8KUB70oTLD9fjeCP0yS2gNVD4FiVTParnFUtZy42oI=",
+        "lastModified": 1796759870,
+        "narHash": "sha256-VOpY2+ZkjM73wWLzA8h/wH6K6oCNd0xkPz/pTEQ4uPE=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "dd3cfcafd3168dacca0c76edcb40f60247041ade",
+        "rev": "4d32be5ef474bfdd57d7074c70e61e1f029b62af",
         "type": "github"
       },
       "original": {
@@ -139,19 +139,19 @@
         "type": "github"
       }
     },
-    "open-road-trucker": {
+    "open-world": {
       "flake": false,
       "locked": {
-        "lastModified": 1796585646,
-        "narHash": "sha256-mELp8QVftEZ1ukdgO/C0nRDZsCSutrwB+Ri0J7Rhkas=",
-        "owner": "jhdrummer3",
-        "repo": "open-road-trucker",
-        "rev": "f9daef68e0e7cc163f6d4befef4d342f1fa753de",
+        "lastModified": 1796856696,
+        "narHash": "sha256-m0Fxp2fpgM9N+yjAP3GbAsLCn0anttAJnHU1vC9x6BU=",
+        "owner": "sona-groop",
+        "repo": "open-world",
+        "rev": "6dc43d8ad772dc891a48353f2da474e43be7744b",
         "type": "github"
       },
       "original": {
-        "owner": "jhdrummer3",
-        "repo": "open-road-trucker",
+        "owner": "sona-groop",
+        "repo": "open-world",
         "type": "github"
       }
     },
@@ -175,11 +175,11 @@
     "postroom": {
       "flake": false,
       "locked": {
-        "lastModified": 1796420125,
-        "narHash": "sha256-hDziMEBy9F0lGUPC9QxqZkze6lIrJ8mq8jTXJroBuuo=",
+        "lastModified": 1796847265,
+        "narHash": "sha256-Ic0JOvVG5dwq3SOFpJ3ug/wIJPIciwBS+fPCTAab87w=",
         "owner": "chasecichorz",
         "repo": "postroom",
-        "rev": "672b8cb192be45ff15b931186f887348c52151ba",
+        "rev": "a73e61ca4029a41c44897f23c912160f7f53dbdc",
         "type": "github"
       },
       "original": {
@@ -191,11 +191,11 @@
     "road-ready": {
       "flake": false,
       "locked": {
-        "lastModified": 1796546147,
-        "narHash": "sha256-0Ajo88UMUx+WiXsSUDQ0T0trpGR9e8lJXlc3xhcPYpE=",
+        "lastModified": 1796709902,
+        "narHash": "sha256-c8rXDO8Fv+VZ7XOyPN7zoYCOR75PacGdYeBuO9LqoiQ=",
         "owner": "jhdrummer3",
         "repo": "road-ready",
-        "rev": "0d3477301e11df378fecf328187c8f920c895fee",
+        "rev": "d9818e75e4d3754074b0dae835cdd147af182fce",
         "type": "github"
       },
       "original": {
@@ -210,7 +210,7 @@
         "home-manager": "home-manager",
         "linda": "linda",
         "nixpkgs": "nixpkgs_2",
-        "open-road-trucker": "open-road-trucker",
+        "open-world": "open-world",
         "postroom": "postroom",
         "road-ready": "road-ready",
         "sona-linux-installer": "sona-linux-installer",
@@ -225,11 +225,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796728350,
-        "narHash": "sha256-a7glBVQfCGKbhy5XdelX/e1CguOLB4Z/joe+2SD+jH4=",
+        "lastModified": 1796940902,
+        "narHash": "sha256-dNhW9tFozG5Try9m4RqXd5R/mlCo0gmuci1DDFaXp/o=",
         "owner": "chasecichorz",
         "repo": "sona-linux-installer",
-        "rev": "cadf517c0d20b345ed5f11cc3a7eeff27ba1391d",
+        "rev": "faa7aceed3e6e85efece220c8a9e49cee1a434ea",
         "type": "github"
       },
       "original": {
@@ -257,11 +257,11 @@
     "station": {
       "flake": false,
       "locked": {
-        "lastModified": 1796325847,
-        "narHash": "sha256-TJmE/Qt/t4rlaGdOMV1Kmq318+Q5hQp5lJ8FperZmbM=",
+        "lastModified": 1796798781,
+        "narHash": "sha256-VKlSGqEZwdFV4WmQ/lfvwHGh/VyHNhU56sBoFdNfw00=",
         "owner": "chasecichorz",
         "repo": "station",
-        "rev": "61e06a8cbf815aab2c8f767a625ed61ffcdd5f7d",
+        "rev": "71d55daaad3e93e022c2dbfd0a301b0ee277ee2e",
         "type": "github"
       },
       "original": {

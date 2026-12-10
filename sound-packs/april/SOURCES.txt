@@ -1,0 +1,31 @@
+April 1st sounds
+================
+
+On April 1st (and only then, by the computer's own clock) every desktop
+sound effect plays one of these cow moos instead, picked at random. The
+next day everything sounds as before by itself. Nothing anyone chose is
+changed: their sound pack and their switches stay as they are, and
+"Event sounds" off still means silence. Speech, the screen reader's own
+sounds, music, media, games, Sona Studio and recordings are not touched.
+
+home.nix makes them into a hidden sound theme, sona-april, which Sona
+Manager does not offer as a pack. sona-sounds.py, sona-settings,
+sona-clock, sona-sound and dictation pick them on the day.
+
+All four are cut from recordings on freesound.org that their makers
+released under Creative Commons 0 (public domain dedication):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+moo-1.oga  "z-moo01.wav" by Zozzy, a single cow moo.
+           https://freesound.org/people/Zozzy/sounds/59245/
+moo-2.oga  "Moo.wav" by Bird_man, a low moo.
+           https://freesound.org/people/Bird_man/sounds/275154/
+moo-3.oga  "Cow moos" by JosephSardin (BigSoundBank.com), the moo at
+moo-4.oga  3.7 s and the moo at 10.05 s. Chastel, Haute-Loire, France.
+           https://freesound.org/people/JosephSardin/sounds/177253/
+
+How they were made (from freesound's high quality previews, 2026-12-10):
+cut to at most 1.5 seconds, a 60 Hz high-pass, a short fade in and a
+0.2 second fade out, stereo 44.1 kHz, then one plain volume change each
+to about -20 LUFS, the loudness of Sona's own packs (no compressor or
+limiter). Ogg Vorbis, quality 5.

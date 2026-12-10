@@ -1,9 +1,9 @@
 """What kind of meeting event a sentence from Zoom is.
 
-The wording is Zoom's on Windows, which the Zoom Accessibility Enhancements add-on for NVDA matches.
-Zoom for Linux has not yet been heard in a meeting, so some sentences may differ there: with "Log
-Zoom events for tuning" on, every sentence Zoom sends is written to
-~/.local/state/linda/zoom-events.log, and a sentence that lands in "other" there belongs in this table.
+The wording is Zoom's on Windows, as the Zoom Enhancements add-on for NVDA (josephsl/zoom-enhancements,
+its regexs.py) matches it, and Zoom 7.2's for Linux as heard in real meetings. With "Log Zoom events for
+tuning" on, every sentence Zoom sends is written to ~/.local/state/linda/zoom-events.log, and a sentence
+that lands in "other" there belongs in this table.
 
 The first category in MATCH_ORDER whose pattern matches wins.
 """
@@ -29,6 +29,8 @@ CATEGORIES = [
 			r"\b(co-?host|host)\b.*\b(privileges?|role)\b.*\b(given|granted|assigned|removed|revoked|taken)\b",
 			r"\b(host|co-?host) (role|privileges?) (has been |was )?(transferred|reclaimed|removed|revoked)\b",
 			r"\breclaimed host\b",
+			r"\b(is|are) (the|a|now (the|a)) (co-?)?host( now)?\b",
+			r"\b(been )?assigned (you )?as (the |a )?(co-?)?host\b",
 		],
 	),
 	(
@@ -63,6 +65,7 @@ CATEGORIES = [
 			r"\b(started|stopped|paused|resumed) (the )?(cloud )?recording\b",
 			r"\b(permission|allow(ed)?|able|request(ed)?)\b.{0,30}\bto (locally )?record\b",
 			r"\brecording permission\b",
+			r"\b(dis)?allows? you to (locally )?record\b",
 		],
 	),
 	(
@@ -73,6 +76,7 @@ CATEGORIES = [
 			r"\bshar(ed|ing) (their|his|her|a|the) screen\b",
 			r"\bscreen shar(e|ing) (has )?(started|stopped|ended)\b",
 			r"\bcan(not|'t)? share (your )?screen\b",
+			r"\b(started|stopped|ended) (the )?screen share\b",
 		],
 	),
 	(
@@ -91,6 +95,7 @@ CATEGORIES = [
 		[
 			r"\b(sent|shared|uploaded) (a |the )?file\b",
 			r"\bfile (sent|shared|uploaded)\b",
+			r"^\s*file \(.*\) sent successfully",
 		],
 	),
 	(
@@ -122,6 +127,32 @@ CATEGORIES = [
 		],
 	),
 	(
+		"remoteControl",
+		"Remote control of a screen given or taken back",
+		[
+			r"^\s*you can (now )?control .+'s screen",
+			r"\b(gave|given|giving|stopped|took back|revoked|requested|requests|is requesting)\b.{0,40}\b(remote )?control\b",
+			r"\bremote control\b",
+		],
+	),
+	(
+		"imChat",
+		"Team Chat messages (unread)",
+		[
+			r"^.+, \d+ unread messages?\s*$",
+		],
+	),
+	(
+		"breakoutRooms",
+		"Breakout rooms opened, closed or assigned",
+		[
+			r"\b(opened|closed|closing|will close|assigned you to|invited you to( join)?|moved you to)\b.{0,40}\bbreakout rooms?\b",
+			r"\bbreakout rooms? (is |are |will |will be |have been |has been )?(open(ed)?|clos(ed|ing)|clos(e|es) in)\b",
+			# Not Zoom's long note that the host "will not be able to ... unless they join the breakout room".
+			r"^(?!.*\bunless\b).*\bjoin(ed)? (the )?breakout room\b",
+		],
+	),
+	(
 		"meetingLock",
 		"Meeting locked or unlocked",
 		[
@@ -133,6 +164,8 @@ CATEGORIES = [
 
 # Told by zoomWatch.py rather than matched in what Zoom says.
 CATEGORIES.append(("panels", "Participants and Chat panels opened or closed", []))
+# Told by the add-on itself when Enter in the chat's message box has sent something.
+CATEGORIES.append(("chatSent", "Your own chat messages and files, when sent", []))
 
 #: The category for sentences from Zoom that match none of the above.
 OTHER = "other"
@@ -148,6 +181,7 @@ MATCH_ORDER = [
 	"chatFile",
 	"privateChat",
 	"publicChat",
+	"imChat",
 	"waitingRoom",
 	"audio",
 	"video",
@@ -155,6 +189,8 @@ MATCH_ORDER = [
 	"hostChange",
 	"screenShare",
 	"hand",
+	"remoteControl",
+	"breakoutRooms",
 	"meetingLock",
 	"joinLeave",
 ]
