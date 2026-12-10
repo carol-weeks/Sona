@@ -833,18 +833,24 @@
           # here with FST (programs, a setting), one that crashes while it
           # plays and one that crashes when it is looked at, and the real
           # VST2 plugins of ZynAddSubFX and master_me.
+          # Then Odin 2 (and its own sounds, made into presets), Vitalium,
+          # ZynAddSubFX's programs, and DrumGizmo with a made-up recorded kit.
           studio =
             let
               studio = self.packages.x86_64-linux.sona-studio;
               morePlugins = lib.concatStringsSep ":" [ pkgs.x42-gmsynth pkgs.x42-avldrums pkgs.mda_lv2 pkgs.dexed pkgs.sfizz-ui ];
               # Real VST2 plugins (lib/vst), also there as LV2 or VST3.
               vst2Plugins = lib.concatStringsSep ":" [ pkgs.zynaddsubfx pkgs.master_me ];
+              # The instruments added on December 10, 2026, as Sona Studio has them.
+              newInstruments = lib.concatStringsSep ":" [
+                studio.passthru.odin2-vst3 studio.passthru.vitalium studio.passthru.zynaddsubfx-lv2 pkgs.drumgizmo
+              ];
             in
             pkgs.runCommand "sona-studio-check"
               { nativeBuildInputs = [ pkgs.python3 studio.passthru.ffmpeg-headless pkgs.stdenv.cc pkgs._7zz ]; } ''
               export HOME=$TMPDIR
               python3 ${./checks/studio-test.py} ${studio} ${studio.passthru.surge-xt} --plugins ${morePlugins} \
-                --vst2 ${vst2Plugins} --fst ${studio.passthru.fst}
+                --vst2 ${vst2Plugins} --fst ${studio.passthru.fst} --instruments ${newInstruments}
               touch $out
             '';
           # Sona's TeamTalk bot (the teamtalk-bot folder: StreamerBot, run by

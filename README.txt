@@ -958,8 +958,13 @@ and delete):
   guitars, basses, strings, brass, reeds, flutes and more); then
   everything in Surge XT, the synthesizer that comes with Sona Studio
   (about 3,000 sounds, by kind: basses, keys, leads, pads and so on);
-  then every other instrument plugin on the computer, such as Dexed,
-  the DX7 synthesizer of the 1980s, which comes with Sona Studio too.
+  then every other instrument plugin on the computer. Four more
+  synthesizers come with Sona Studio, each under its own name: Dexed,
+  the DX7 synthesizer of the 1980s; Odin2, with about 260 sounds of its
+  own ("NAME, preset in GROUP", such as Bass, Pads, Leads, Keys);
+  ZynAddSubFX, with 1,150 sounds ("NAME, BANK"); and Vitalium, the free
+  version of Vital, which has no sounds of its own: you start from its
+  plain sound and shape it with P.
   Tab goes to Search, and again to the sounds of the kind. Up and Down
   play each
   sound with the track's own notes, so you hear what your song would
@@ -1002,9 +1007,18 @@ and delete):
   Versilian Community Sample Library: strings, brass, woodwinds, harp,
   orchestral percussion, pipe organ). Their instruments are then in
   Sounds as "Sampled instruments: Pianos" and so on; drum kits are
-  offered on drum tracks. The Salamander piano and MuldjordKit ask for
-  credit when you share a song (CC BY): Sona Studio writes the credits
-  file when you export. A song whose sampled instrument is not on this
+  offered on drum tracks. DrumGizmo kits are there too, one line each:
+  big drum kits recorded with a microphone on every drum, played by
+  DrumGizmo, which comes with Sona Studio. The DRS kit (a rock and pop
+  kit, 2.8 GB to download, about 410 MB stays), MuldjordKit 3 (metal and
+  rock, 2.5 GB, about 480 MB stays), Aasimonster (death metal, 2.4 GB,
+  about 400 MB stays), the Shitty kit (a raw garage kit, 370 MB) and the
+  Sommerhack kit (things that are not drums, 12 MB). When one has downloaded, Sona Studio mixes its microphones into
+  left and right and removes what it does not need, which takes a minute
+  or so and is said; it is then offered on drum tracks. The Salamander
+  piano, MuldjordKit and the DrumGizmo kits ask for credit when you
+  share a song (CC BY): Sona Studio writes the credits file when you
+  export. A song whose sampled instrument is not on this
   computer says so when it is opened; that track plays its own sound
   meanwhile. They are kept in .local/share/sona-studio/samples in your
   home folder.
