@@ -49,7 +49,8 @@ args = sys.argv[1:]
 port = int(args[args.index("--remote-debugging-port") + 1])
 log = open(os.environ["FAKE_FIREFOX_LOG"], "a", buffering=1)
 log.write("ARGS " + json.dumps(args) + "\n")
-st = {"auth": False, "state": 0, "position": 0.0, "duration": 30.0, "ids": [], "index": 0, "volume": 0.5}
+st = {"auth": False, "state": 0, "position": 0.0, "duration": 30.0, "ids": [], "index": 0, "volume": 0.5,
+      "mix": -1, "autoplay": True}
 NAMES = {"11": "Eleven", "12": "Twelve", "13": "Thirteen"}
 
 def status():
@@ -59,12 +60,27 @@ def status():
                        "position": st["position"], "duration": st["duration"] if ids else 0,
                        "volume": st["volume"], "id": song, "name": NAMES.get(song, ""),
                        "artist": "The Testers" if song else "", "album": "Tests" if song else "",
-                       "index": i, "count": len(ids)})
+                       "index": i, "count": len(ids), "mix": st["mix"],
+                       "autoplay": st["autoplay"]})
 
 def evaluate(expr):
     log.write("JS " + expr.replace("\n", " ") + "\n")
+    if "__sonaMix = " in expr:
+        # The smooth-endings watcher: only its fade is kept here (its
+        # workings are tried in a real JavaScript engine, in
+        # checks/apple-mix-test.js).
+        st["mix"] = float(re.search(r"\((-?[\d.]+)\)$", expr).group(1))
+        return "ok"
     if "nowPlayingItemIndex" in expr:
         return status()
+    if "autoplayEnabled = " in expr:
+        st["autoplay"] = "= true" in expr
+        return "ok"
+    if "playNext" in expr or "playLater" in expr:
+        new = json.loads(re.search(r"songs: (\[.*?\])", expr).group(1))
+        at = st["index"] + 1 if "playNext" in expr else len(st["ids"])
+        st["ids"][at:at] = new
+        return "ok"
     if "setQueue" in expr:
         st["ids"] = json.loads(re.search(r"songs: (\[.*?\])", expr).group(1))
         m = re.search(r"changeToMediaAtIndex\((\d+)\)", expr)
@@ -83,7 +99,7 @@ def evaluate(expr):
     elif "seekToTime(0)" in expr:
         st["position"] = 0.0
     elif "m.volume" in expr:
-        st["volume"] = min(1, max(0, st["volume"] + float(re.search(r"m\.volume \+ (-?[\d.]+)", expr).group(1))))
+        st["volume"] = min(1, max(0, st["volume"] + float(re.search(r", (-?[\d.]+)\)$", expr).group(1))))
     elif "unauthorize" in expr:
         st["auth"] = False
     elif "authorize" in expr:
@@ -241,7 +257,28 @@ lib.volume(5)
 lib.sign_in()
 signed, ok = wait_for("signed_in")
 check("signing in is noticed", ok and signed is True)
-check("louder turns Apple's volume up", "m.volume + 0.05" in js_log())
+check("louder turns Apple's volume up", "MusicKit.getInstance(), 0.05)" in js_log())
+lib.add(["21", "22"], "next")
+lib.add(["23"], "later")
+time.sleep(1.5)
+check("Play next and Add to queue reach Apple's queue",
+      "m.playNext({songs: [\"21\", \"22\"]})" in js_log()
+      and "m.playLater({songs: [\"23\"]})" in js_log() and lib.count == 6)
+check("adding songs doesn't stop the song playing", lib.active and lib.song == "12")
+check("Crossfade off: the watcher is put in, idle", "})(0.0)" in js_log())
+check("Apple's Autoplay is turned off at first", "m.autoplayEnabled = false" in js_log())
+lib.set_autoplay(True)
+time.sleep(1.5)
+check("the switch turns Autoplay on", "m.autoplayEnabled = true" in js_log())
+lib.set_autoplay(False)
+lib.set_mix(6)
+time.sleep(1.5)
+check("Crossfade on reaches Apple's page", "})(6.0)" in js_log())
+lib.next_song()
+song, ok = wait_for("song")
+check("Play next's song comes right after", ok and song["id"] == "21")
+lib.play(["11", "12", "13"], 1)
+_, ok = wait_for("song", lambda d: d["id"] == "12")
 lib.seek(1000)
 song, ok = wait_for("song")
 check("the end of a song goes on to the next", ok and song["id"] == "13")
@@ -278,6 +315,160 @@ finally:
     mc.shutil.which = which
 check("without Firefox, it says so", missing)
 
+# ----- the window: Play next, Add to queue, Crossfade -----
+# The window's own code, without GTK, a display or a screen reader (as in
+# checks/free-sources-test.py): idle callbacks run when dispatch() says.
+import types
+from unittest.mock import Mock, patch
+
+callbacks = queue.Queue()
+
+
+class BaseWindow:
+    pass
+
+
+class StopBeforeWindow(Exception):
+    pass
+
+
+masks = types.SimpleNamespace(CONTROL_MASK=4, SHIFT_MASK=1, MOD1_MASK=8)
+gdk = types.SimpleNamespace(ModifierType=masks, keyval_name=lambda v: v)
+gi = types.ModuleType("gi")
+gi.require_version = lambda *a: None
+repository = types.ModuleType("gi.repository")
+repository.Gtk = types.SimpleNamespace(Window=BaseWindow)
+repository.Gdk, repository.Gio = gdk, None
+repository.GLib = types.SimpleNamespace(idle_add=lambda f, *a: callbacks.put((f, a)))
+try:
+    with patch.dict(sys.modules, {"gi": gi, "gi.repository": repository}), \
+            patch.object(mc, "tidy_temp", side_effect=StopBeforeWindow):
+        mc.run_gui()
+except StopBeforeWindow:
+    pass
+window_class, = BaseWindow.__subclasses__()
+
+
+def dispatch():
+    f, args = callbacks.get(timeout=5)
+    return f(*args)
+
+
+class FakeApple:
+    def __init__(self, active):
+        self.active, self.gone, self.ready = active, False, True
+        self.added, self.played, self.mix = [], [], None
+
+    def add(self, ids, where):
+        self.added.append((ids, where))
+
+    def play(self, ids, index):
+        self.played.append((ids, index))
+
+    def set_mix(self, secs):
+        self.mix = secs
+
+
+said = []
+win = window_class.__new__(window_class)
+win.say = lambda text, **kw: said.append(text)
+win.status, win.stop, win.am_list, win.tabs = Mock(), Mock(), Mock(), Mock()
+SONG = {"kind": "song", "id": "11", "title": "Eleven, by The Testers", "name": "Eleven"}
+ALBUM = {"kind": "album", "id": "99", "title": "Tests"}
+
+
+def select(item):
+    win.am_list.get_selected_row.return_value = types.SimpleNamespace(item=item) if item else None
+
+
+select(None)
+win.apple = win.player = None
+win.apple_add("next")
+check("Play next with nothing selected says what to do",
+      said[-1] == "Select a song or an album first.")
+
+playing = FakeApple(active=True)
+win.apple = win.player = playing
+select(SONG)
+win.apple_add("next")
+check("Play next adds the song after the one playing",
+      playing.added[-1] == (["11"], "next") and said[-1] == "Eleven, by The Testers plays next.")
+win.apple_add("later")
+check("Add to queue adds it at the end",
+      playing.added[-1] == (["11"], "later")
+      and said[-1] == "Eleven, by The Testers added to the end of the queue.")
+
+select(ALBUM)
+with patch.object(mc, "apple_album", return_value=[{"id": "31", "name": "A"}, {"id": "32", "name": "B"}]):
+    win.apple_add("next")
+    dispatch()
+check("Play next on an album adds all its songs",
+      playing.added[-1] == (["31", "32"], "next") and said[-1] == "Tests (2 songs) plays next.")
+
+with patch.object(mc, "apple_album", side_effect=OSError("no network")):
+    win.apple_add("later")
+    dispatch()
+check("an album that can't be fetched is said", said[-1].startswith("Apple Music couldn't be reached"))
+
+idle = FakeApple(active=False)
+win.apple, win.player = idle, None
+win.apple_start = lambda: idle
+select(SONG)
+win.apple_add("later")
+check("with nothing from Apple Music playing, the song plays now",
+      idle.played == [(["11"], 0)] and not idle.added and win.player is idle
+      and "plays now" in said[-1])
+
+win.apple, win.player = playing, playing
+win.tabs.get_visible_child_name.return_value = "applemusic"
+n = len(playing.added)
+win.show_next()
+check("Control+Shift+N on the Apple Music page is Play next",
+      len(playing.added) == n + 1 and playing.added[-1][1] == "next")
+win.apple_copy = Mock()
+win.on_free_key = Mock(return_value=False)
+win.on_apple_key(types.SimpleNamespace(keyval="E", state=masks.CONTROL_MASK | masks.SHIFT_MASK))
+check("Control+Shift+E in the list is Add to queue", playing.added[-1][1] == "later")
+win.on_apple_key(types.SimpleNamespace(keyval="c", state=masks.CONTROL_MASK))
+check("Control+C still copies the link", win.apple_copy.called)
+
+win.prefs, win.crossfade_items, win.crossfade_syncing = {}, [], False
+with patch.object(mc, "save_json"):
+    win.crossfade_set(6)
+check("Crossfade reaches the Apple Music player, and says so",
+      playing.mix == 6 and "Apple Music" in said[-1])
+with patch.object(mc, "save_json"):
+    win.crossfade_set(0)
+check("Crossfade off reaches it too", playing.mix == 0)
+
+playing.set_autoplay = Mock()
+with patch.object(mc, "save_json") as saved:
+    win.apple_autoplay_toggled(Mock(get_active=Mock(return_value=True)))
+check("the Autoplay switch on: kept, sent to Apple's player, and said",
+      win.prefs["apple_autoplay"] is True and saved.called
+      and playing.set_autoplay.call_args.args == (True,) and said[-1].startswith("Autoplay on"))
+with patch.object(mc, "save_json"):
+    win.apple_autoplay_toggled(Mock(get_active=Mock(return_value=False)))
+check("the Autoplay switch off: the music stops when the queue ends",
+      playing.set_autoplay.call_args.args == (False,)
+      and said[-1] == "Autoplay off: the music stops after the last song in the queue.")
+
+# The smooth-endings watcher itself, in a real JavaScript engine.
+node = shutil.which("node")
+if node:
+    for name, text in (("mix.js", mc.apple_mix_js(4)),
+                       ("vol.js", mc.APPLE_VOLUME_JS.replace("%STEP%", "0.1")),
+                       ("status.js", mc.APPLE_STATUS_JS)):
+        with open(os.path.join(scratch, name), "w") as f:
+            f.write(text)
+    import subprocess
+    run = subprocess.run([node, os.path.join(top, "checks", "apple-mix-test.js"), scratch],
+                         capture_output=True, text=True)
+    print(run.stdout + run.stderr, end="")
+    check("Apple Music's smooth endings work (checks/apple-mix-test.js)",
+          run.returncode == 0)
+else:
+    print("skip  smooth endings: node isn't here")
 if failed:
     print(f"\n{len(failed)} failed.")
     sys.exit(1)

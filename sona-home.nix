@@ -11,7 +11,7 @@
   home.file."Desktop/What's new in Sona.txt".source = ./WHATS-NEW.txt;
 
   # Linda's starting settings: the openevv voice, and Linda Remote set up
-  # for support: server paralleledition.xyz, a key Sona Manager makes new each time you ask for help, as the one being
+  # for support: server sonalinux.com, a key Sona Manager makes new each time you ask for help, as the one being
   # helped (follower). It only connects when the user asks for help (Sona
   # Manager, Get Help, which switches on "connect when Linda starts" and
   # restarts Linda). The server's certificate is trusted in advance, so

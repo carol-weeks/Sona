@@ -58,6 +58,9 @@
   pre { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem 1rem; overflow-x: auto; }
   ul, ol { padding-left: 1.4rem; }
   li { margin: 0.3rem 0; }
+  figure.shot { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem; margin: 1rem 0 1.4rem; }
+  figure.shot img { display: block; max-width: 100%; height: auto; margin: 0 auto; border: 1px solid var(--border); border-radius: 4px; }
+  figure.shot figcaption { font-size: 1rem; margin-top: 0.5rem; }
   footer { margin-top: 3rem; border-top: 2px solid var(--border); padding-top: 1rem; font-size: 1rem; }
 </style>
 </head>
@@ -73,30 +76,32 @@
 <section aria-labelledby="what">
   <h2 id="what">What Sona is</h2>
   <p>Sona is a free Linux system made by and for blind and low-vision people. When you start a computer from Sona, the Linda screen reader is already talking, so you are never left in silence. Linda is NVDA brought to Linux, so most NVDA commands work the way you expect.</p>
-  <p>Everything you need is set up for you: a desktop made for the keyboard and a screen reader, email, a web browser, music, TeamTalk, RS Games, and dictation. A program called Sona Manager lets you install software, change settings, manage your sound, Wi-Fi, printers and accounts, check the computer's health, and get help from the developer or a sighted helper, all in plain windows that a screen reader reads. You never have to type a command.</p>
+  <p>Everything you need is set up for you: a desktop made for the keyboard and a screen reader, email, a web browser, music, TeamTalk, RS Games, and dictation. A program called Sona Manager lets you install software, change settings, manage your sound, Wi-Fi, printers and accounts, check the computer's health, and get help from a trusted Sona helper or a sighted helper, all in plain windows that a screen reader reads. You never have to type a command.</p>
 </section>
 
 <section aria-labelledby="download">
   <h2 id="download">Download</h2>
   <p>
-    <a class="button" href="https://sourceforge.net/projects/sona-linux/files/sona-26.11.20261203.dd3cfca-x86_64-linux.iso/download">Download Sona (about 7.5 GB)</a>
+    <a class="button" href="https://sonalinux.com/sona.iso">Download Sona (about 8.7 GB)</a>
   </p>
-  <p>This is a disk image (an ISO file) for a 64-bit PC or an Intel Mac. You can try Sona from it before you install, and it installs without the internet. After it downloads, write it to a USB stick that is 8 GB or larger (see the next section).</p>
+  <p id="disc-made" hidden></p>
+  <p>See <a href="whats-new.html">what's new in Sona</a>, newest first.</p>
+  <p>This is a disk image (an ISO file) for a 64-bit PC or an Intel Mac. You can try Sona from it before you install. Installing needs an internet connection, by network cable or Wi-Fi. After it downloads, write it to a USB stick that is 16 GB or larger (see the next section).</p>
   <h3>Other places to download from</h3>
   <ul>
-    <li><a href="http://paralleledition.xyz/sona.iso">paralleledition.xyz/sona.iso</a></li>
-    <li>Every file, with older versions: the <a href="https://sourceforge.net/projects/sona-linux/files/">download page on SourceForge</a></li>
+    <li>SourceForge, a second copy: <a href="https://sourceforge.net/projects/sona-linux/files/sona.iso/download">sona.iso on SourceForge</a></li>
+    <li>Every file: the <a href="https://sourceforge.net/projects/sona-linux/files/">download page on SourceForge</a></li>
   </ul>
   <div class="panel">
     <h3>Check the download (optional)</h3>
-    <p>If you want to be sure the file arrived whole, compare it with the <code>.sha256</code> file next to the ISO on the <a href="https://sourceforge.net/projects/sona-linux/files/">download page</a>.</p>
+    <p>If you want to be sure the file arrived whole, compare it with the checksum file, <a href="https://sonalinux.com/sona.iso.sha256">sona.iso.sha256</a>.</p>
     <p>On Linux or Mac, run <code>sha256sum</code> (or <code>shasum -a 256</code>) on the file and compare.</p>
   </div>
 </section>
 
 <section aria-labelledby="usb">
   <h2 id="usb">Put Sona on a USB stick</h2>
-  <p>You need a USB stick of 8 GB or more. Writing Sona to it erases everything already on the stick.</p>
+  <p>You need a USB stick of 16 GB or more. Writing Sona to it erases everything already on the stick.</p>
   <h3>Windows</h3>
   <ol>
     <li>Download and open <a href="https://etcher.balena.io/">balenaEtcher</a>, a simple and accessible tool.</li>
@@ -128,17 +133,63 @@
   <h2 id="included">What is included</h2>
   <ul>
     <li><strong>Linda</strong>, the screen reader, talking from the start, with the OpenEVV voice. Control+Alt+N brings Linda back if it ever stops.</li>
-    <li><strong>The Sona desktop</strong>, Sona's own, made for the keyboard and a screen reader. There is no panel and no field of icons to hunt through: the menu is on the Windows key, the Desktop is one plain list, notifications are spoken and kept in a list you can go back to, and the time is one key away.</li>
-    <li><strong>Sona Manager</strong>, a single accessible window with tabs for: finding and installing software, a list of popular programs, the programs already installed, services, user accounts, sound, speech, Wi-Fi, printers and scanners, system information, disk space, a health check, settings, and the changes you have made.</li>
-    <li><strong>Getting help:</strong> Sona's developer can connect with Linda Remote (like NVDA Remote) and work alongside you, or a sighted helper such as Aira can connect with TeamViewer, all set up for you with one button.</li>
+    <li><strong>The Sona desktop</strong>, Sona's own, made for the keyboard and a screen reader. There is no panel and no field of icons to hunt through: the menu is on the Windows key, the Desktop is one plain list, notifications are spoken and kept in a list you can go back to, and the time is one key away.
+      <figure class="shot">
+        <img src="images/desktop-main-menu.png" width="960" height="600" loading="lazy"
+             alt="The Sona desktop. At the top, the Desktop is one plain list: Home folder, Trash, Banana bread recipe.txt, Book club notes.txt, Shopping list.txt and What&#x27;s new in Sona.txt. In the bottom left corner the Main Menu is open, laid out like the Windows 2000 Start menu: Programs, Settings, Files, Search, Help, Run, Log Out, and Shut Down or Restart. Programs shows its groups, and Sound and Video is open on AudioVault, Sona Jukebox, Sona Media Center, Sona Studio, Spotify and VLC media player.">
+        <figcaption>No panel and no icons to hunt for: the Desktop is a list, and a tap of the Windows key opens the menu.</figcaption>
+      </figure>
+    </li>
+    <li><strong>Sona Manager</strong>, a single accessible window with a list of categories for: finding and installing software, a list of popular programs, the programs already installed, services, user accounts, sound, speech, Wi-Fi, printers and scanners, system information, disk space, a health check, settings, the changes you have made, and getting help.
+      <figure class="shot">
+        <img src="images/sona-manager-popular.png" width="910" height="672" loading="lazy"
+             alt="Sona Manager. On the left are its categories: Software (with Find New Software, Popular Software, Installed Programs, Default Programs, Audio Games and TeamTalk), then Sound and Speech, Devices, Network and Accounts, System, and Updates and Help. Popular Software is selected. On the right, each program says whether it is installed and what it is for, such as “Signal, not installed: private messages and calls”. Below are the buttons Pick or unpick the selected one, Uninstall, Try it, and Install picked programs.">
+        <figcaption>Installing software is picking from a list and pressing one button, with no commands to type.</figcaption>
+      </figure>
+    </li>
+    <li><strong>Getting help:</strong> press Control+Alt+H anywhere and Sona Manager opens on Get Support. With Sona Assist, a trusted Sona helper connects and fixes the computer, even when the screen reader is not talking (press Control+Alt+H twice and Sona Assist speaks by itself). A sighted helper such as Aira can connect with TeamViewer, set up for you with one button.
+      <figure class="shot">
+        <img src="images/sona-manager-get-support.png" width="910" height="672" loading="lazy"
+             alt="Sona Manager on Get Support, in the Updates and Help category. It has four buttons: Ask a Sona helper to connect and fix this computer (Sona Assist), Get help from a sighted helper, such as Aira (TeamViewer), Done with sighted help, and Read how to use Sona Manager.">
+        <figcaption>Every way of getting help from a person is in one place.</figcaption>
+      </figure>
+    </li>
     <li><strong>Dictation:</strong> press Alt+Shift+D, talk, and press it again, and your words are typed for you. It runs on your own computer, so nothing you say is sent anywhere.</li>
-    <li><strong>Programs made for Sona:</strong> Sona Media Center (radio, podcasts, YouTube, music, audiobooks and CDs), Talking Maps (weather, places nearby, directions and weather alerts), the Talking Clock (chimes, alarms and timers), Postroom (email made for screen readers), and Sona Jukebox, a listening room where the computers in your home play the same music at the same moment.</li>
-    <li><strong>AI helpers that talk:</strong> the Claude Code Window puts the AI helper Claude Code in a window made for screen readers, with each reply read aloud; Claude Code and Codex in the terminal read their replies aloud too.</li>
+    <li><strong>Programs made for Sona:</strong> Sona Media Center (radio, podcasts, YouTube, music, audiobooks and CDs), Talking Maps (weather, places nearby, directions and weather alerts), the Talking Clock (chimes, alarms and timers), Postroom (email made for screen readers), and Sona Jukebox, a listening room where the computers in your home play the same music at the same moment.
+      <figure class="shot">
+        <img src="images/media-center-favorites.png" width="981" height="632" loading="lazy"
+             alt="Sona Media Center. On the left are its categories, among them Favorites, Continue Listening, iHeartRadio, TuneIn Search, World Radio, Pandora, SiriusXM, Spotify, Bandcamp, Apple Music, Podcasts, YouTube, Music Library, Show Queue and Audiobooks. Favorites is selected and lists six saved radio stations, such as BBC World Service, KEXP 90.3 FM and WQXR 105.9 FM, with the buttons Play, Remove, Move up and Move down. The bottom line says: Nothing is playing.">
+        <figcaption>Radio, podcasts, streaming services, your own music and audiobooks in one window.</figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="images/talking-maps-weather.png" width="914" height="716" loading="lazy"
+             alt="Talking Maps showing the weather at the Washington Monument in Washington, DC. On the left are its sections: Weather, Alerts, Map, Nearby, Directions, Places, Settings and Help. The weather is written as plain sentences: the weather now, a line for each of the next 12 hours, and a line for each of the next 7 days, such as “Thursday, December 10: light drizzle. High 47°F, low 45°F.” Below are the buttons Speak Weather and Where Am I.">
+        <figcaption>Weather, places and directions come as sentences, not as a map you have to see.</figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="images/talking-clock.png" width="570" height="552" loading="lazy"
+             alt="The Talking Clock. Clock settings: chimes every hour, chime then say the time, the Westminster chime, and quiet hours from 10 PM to 7 AM. Alarms and timers: Time for work at 6:45 AM on weekdays, Saturday breakfast at 9:30 AM on weekends, Piano lesson at 2 PM every Tuesday (switched off), and a timer, Pizza in the oven, with 24 minutes left. The buttons are Add an alarm, Start a timer, Say the time, and Close.">
+        <figcaption>Chimes, alarms and timers in two plain lists; Control+Alt+K says the time from anywhere.</figcaption>
+      </figure>
+    </li>
+    <li><strong>AI helpers that talk:</strong> the Claude Code Window puts the AI helper Claude Code in a window made for screen readers, with each reply read aloud; Claude Code and Codex in the terminal read their replies aloud too.
+      <figure class="shot">
+        <img src="images/claude-code-window.png" width="910" height="752" loading="lazy"
+             alt="The Claude Code Window with a made-up example. The person asked for a small script that renames holiday photos by the date they were taken. Claude&#x27;s reply says it wrote rename_photos.py, shows how to run it, and says it asks before it changes anything. Below are the message box, three suggested follow-ups, and buttons such as Send, Stop, New conversation, Model, Permission mode: Ask first, Copy last reply, Read aloud: Replies, and Help.">
+        <figcaption>Each reply is read aloud, and every action has its own button.</figcaption>
+      </figure>
+    </li>
     <li><strong>Talking and games:</strong> TeamTalk 5 for voice chat, and RS Games, the accessible online games.</li>
     <li><strong>Everyday programs:</strong> Brave (web browser), Postroom, Evolution and Thunderbird (email), Spotify, VLC, Steam, and Wine, so Windows programs talk with Linda. Many more are a click away in Sona Manager.</li>
-    <li><strong>Sound packs:</strong> choose Oxygen, Windows XP, Ocean, Yaru or freedesktop for your desktop sounds, including log in, log out and USB plug-in sounds.</li>
+    <li><strong>Sound packs:</strong> choose Oxygen, Windows XP, Ocean, Yaru or freedesktop for your desktop sounds, including log in, log out and USB plug-in sounds.
+      <figure class="shot">
+        <img src="images/sona-manager-sound.png" width="910" height="672" loading="lazy"
+             alt="Sona Manager on its Sound page. Speakers and headphones: Built-in Audio Analog Stereo at volume 65%, USB Headset Analog Stereo, in use, at 80%, and an HDMI monitor, muted, with buttons to use one, make it louder or quieter, mute it, or play a test sound. Microphones: the built-in one and the USB headset one, in use. Sounds: Sound pack: oxygen, event sounds on, click sounds for buttons off, and a button to choose a sound card by listening.">
+        <figcaption>Speakers, microphones and the sound pack, each in a plain list with its own buttons.</figcaption>
+      </figure>
+    </li>
     <li><strong>Hardware set up for you:</strong> the installer sets up NVIDIA's driver by itself for GTX 16, RTX and newer cards (with PRIME on laptops that also have built-in graphics), Sona Manager sets it up afterwards for GTX 900 and 1000 cards, and the installer adds the guest tools for VMware, VirtualBox and QEMU virtual machines. On Intel Macs that need it, Broadcom's Wi-Fi driver is set up for you. An iPhone's Personal Hotspot works over a USB cable, even from the USB stick.</li>
-    <li><strong>Updates:</strong> Sona keeps itself up to date, and new features reach your computer through Check for updates in Sona Manager, which also runs each time you log in. A "What's new in Sona" file on your desktop lists each change and how to turn it off.</li>
+    <li><strong>Updates:</strong> Sona keeps itself up to date, and new features reach your computer through Check for updates in Sona Manager, which also runs each time you log in. A "What's new in Sona" file on your desktop lists each change and how to turn it off; the same list is on the <a href="whats-new.html">What's new page</a>.</li>
   </ul>
 </section>
 
@@ -160,5 +211,16 @@
   <p>The Windows XP look and the Windows XP sound pack are offered for familiarity; Microsoft owns those and they are not part of the Sona code.</p>
 </footer>
 
+<script>
+fetch("disc.json", {cache: "no-store"}).then(r => r.ok ? r.json() : null).then(d => {
+  if (!d || !d.made) return;
+  const when = new Date(d.made).toLocaleString("en-US", {dateStyle: "long", timeStyle: "short", timeZoneName: "short"});
+  for (const p of document.querySelectorAll("#disc-made")) {
+    p.textContent = "The Sona download was made on " + when + ". Changes after that day reach a Sona "
+      + "computer through Update everything in Sona Manager.";
+    p.hidden = false;
+  }
+}).catch(() => {});
+</script>
 </body>
 </html>

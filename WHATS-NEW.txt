@@ -7,6 +7,352 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 9, 2026
+----------------
+
+- Sona Studio uses VST2 plugins now, as well as VST3 and LV2. Put a Linux
+  VST2 plugin (a file ending in .so) in the folder .vst in your home
+  folder, and press F5 in the Sounds or Effects window. Its own presets
+  are sounds in the Sounds window, like any plugin's. A plugin that is
+  there in more than one format is offered only once. Windows plugins in
+  the VST2 format (.dll files) work too, through the extra program
+  "Windows plugins for Sona Studio": add the .dll, a zip file, a folder
+  or the installer in the Windows plugins window. CLAP plugins can't be
+  used yet; most of them come as VST3 or LV2 too.
+
+- Orca is back as a second screen reader. Linda stays the one everyone
+  starts with, and nothing changes unless you choose Orca.
+  Control+Alt+Shift+S switches at once: from Linda to Orca, or from Orca
+  back to Linda. To go back, press it again. Sona says which one it is
+  switching to, and the one you switch to is the one that starts when
+  you log in. Control+Alt+N starts
+  the one you chose. You can also choose in Sona Manager's Speech
+  category, under Screen reader. If Orca ever fails to start, Linda
+  starts in its place and says so. (If you had chosen Orca before it was
+  taken out on December 6, that choice counts again from your next log
+  in.)
+
+- Sona now keeps an eye on the accessibility bus, the hidden part every
+  screen reader listens through. If it stops or can no longer be reached,
+  the computer went quiet with nothing said. Now it is started again
+  within about ten seconds, your screen reader is started again with it,
+  and Sona says aloud that this happened. Programs that were already
+  open may need to be opened again to be read.
+
+- Google Chrome now works with Linda. It always starts with its
+  accessibility turned on (--force-renderer-accessibility), so Linda
+  reads web pages in it, not just the window's title and buttons. This
+  is for Chrome added in Sona Manager (Popular Software, Web browsers);
+  nothing changes if you don't have it.
+
+- Sona Studio: recorded loops and your own loops now sound as they were
+  recorded while you look through them in Loops, at their own speed and
+  key. Before, they were stretched to the song's tempo and moved to its
+  key while you only listened, which could make them sound strange. They
+  still fit the song once you paste them.
+
+- Sona Studio: hear an instrument before you choose it. In the Sounds
+  window (O), a sound is now played as a short demo made for its kind of
+  instrument (chords for a piano, a bass line for a bass, a tune for a
+  violin or a flute, a groove for a drum kit) when the track has only a
+  few notes; D switches between hearing it with your track's notes and
+  always hearing the demo, and Sona Studio remembers which. And
+  "Instruments" in Loop kinds lets you browse every sound like loops:
+  Up and Down play each demo, Control+C copies one, and in Song
+  Control+V gives the track that sound while Control+T makes a new track
+  with it.
+
+- Sona Studio: real recorded instruments. In the Sounds window (O on a
+  track), the new kind "Get sampled instruments" offers four free
+  collections, each downloaded once when you ask: Pianos (the Salamander
+  concert grand and four more, about 850 MB), Guitars, basses, organs and
+  drums (about 590 MB), Percussion, world instruments and synthesizers
+  (about 210 MB), and a whole Orchestra (about 2.2 GB). Enter on one asks
+  first, then gets it while you go on working, and says the progress
+  every 5 percent; Enter again stops it. They then appear in Sounds as
+  "Sampled instruments", by family, and drum kits on drum tracks. All of
+  them may be used in music you share or sell; the two that ask for
+  credit are named in the credits file written when you export. Nothing
+  is downloaded unless you choose it. Also: VST3 preset files of your
+  plugins are listed under the plugin in Sounds, and the guide (F1) says
+  which plugins you can buy that work, and why Kontakt does not.
+
+- Sona Studio learned some of what blind REAPER users rely on (from the
+  REAPER Accessibility Wiki and OSARA):
+  - Page Down and Page Up in Song go from clip to clip on a track.
+  - Shift+Left and Shift+Right move a clip a beat; with Control, a bar.
+  - Control+K splits a clip in two at the playhead; with Delete that
+    trims a recording.
+  - Shift+Enter opens the clip's menu. A recording or a recorded loop
+    gets its own volume, Normalize, Fade in and Fade out there.
+  - Shift+Space stops the song and leaves the playhead where it stopped.
+  - Control+L says how loud the whole song is (its loudest moment and its
+    loudness in LUFS); Control+Shift+L the same of one track.
+  - In the Song menu (F10): export the marked bars, export each track as
+    a sound file of its own, save the song as a template, and start a new
+    song from a template.
+  Nothing changes in your songs until you use these. Page Down and Page
+  Up used to move between tracks a page at a time; Up and Down still go
+  through the tracks.
+
+- Sona Studio has a proper guide. F1 now opens it in your web browser:
+  one page in 18 sections with headings, from "Your first song in five
+  minutes" to every key and the words musicians use. With your screen
+  reader, H goes from heading to heading. The short list of keys is
+  still there, on Shift+F1.
+
+- Games: Open Road Trucker has been removed, and Open World is updated to
+  version 2.7.0 with seamless constant soundscapes for every building,
+  home room, weather, and town natural scape, Biometric Fingerprint Smart
+  Locks on all home doors, a Mall and Grocery Market, a Full-Size Kitchen
+  (Coffee Pot and Fridge) in every home, $50,000 minimum starting cash, an
+  owned SkyRunner Prop Plane from day 1, Fighting & Combat Arena and Gym
+  (Alt+C), and 160 modern CC0/Public Domain stereo sounds.
+
+- Sona Studio: a plugin that crashes no longer takes your work down with
+  it, and Windows plugins.
+  - When a plugin crashes while your song plays, or while it is loaded,
+    Sona Studio starts its sound engine again by itself, switches that
+    plugin off in your song and says so in one sentence, for example
+    "The plugin Fuzz crashed. Sona Studio started its sound engine again
+    and switched Fuzz off on Electric piano. Your song is safe." Before,
+    you had to save, close Sona Studio and open it again. The song stops;
+    Space plays it again without that plugin. An effect that crashed
+    stays in the Effects window as "switched off after it crashed", and
+    B switches it on again. An instrument that crashed is set aside with
+    its settings, its track plays Sona Studio's own sound meanwhile, and
+    the track's menu (Enter) has "Switch NAME on again". This is kept
+    with the song and can be undone. A plugin that stops answering
+    while the song plays, so that the sound would stop for good, is
+    dealt with the same way after fifteen seconds. If the engine keeps
+    stopping, Sona Studio stops trying and asks you to save and open it
+    again.
+  - Windows plugins: instruments and effects made for Windows (VST3) can
+    be used in Sona Studio, through yabridge and Wine. This needs an
+    extra program that is not installed by itself, because it takes
+    about 1.9 GB: in Sona Manager, Popular Software, Making audio and
+    video, "Windows plugins for Sona Studio". In Sona Studio, the last
+    line of the kinds in the Sounds window (O), and of the effects to
+    add (E, then A), is "Windows plugins...". It opens a small window
+    that says how to get the extra program when it is missing, and
+    otherwise lists your Windows plugins: A adds one, from its installer
+    (.exe or .msi), from a zip file, or from a folder; Delete removes
+    one. Sona Studio keeps them in a Wine folder of its own, apart from
+    your games and other Windows programs. Not every Windows plugin
+    works this way, and plugins with strong copy protection often do
+    not. Nothing changes if you do not install it.
+  - A plugin that never answers while Sona Studio looks at it no longer
+    leaves a hidden program running for ever each time.
+  - In a new account, the Sounds window and the Effects window offer
+    what comes with Sona Studio from the first time: the real
+    instruments, the five kits of real drums, the reverbs. Before, a
+    new song with only a drum track was told that Sona Studio's drum
+    kit was the only one, until F5 was pressed. Sona Studio now looks
+    for plugins by itself when nothing has looked yet, and says
+    "Looking for plugins." if that takes more than a moment.
+
+- Sona Studio: record your voice or an instrument from a microphone, or
+  from any sound input (a headset, a USB microphone, a sound interface).
+  - Control+Shift+R checks the microphone. It lists the sound inputs by
+    name; Enter on one uses it and listens for three seconds while you
+    speak or play, then says "Good level", "Too quiet: move closer, or
+    turn the input up", or "Too loud: it distorts". H there turns "Hear
+    yourself while recording" on and off; it is off unless you turn it
+    on, because with speakers instead of headphones it howls.
+  - Control+R in Song records from the bar of the playhead: four clicks,
+    then it records while the song plays along, until Space. Sona Studio
+    then says, for example, "Recorded 12 seconds on Microphone, bars 5
+    to 9". What you play on the click lands on the beat.
+  - The recording sits in the song like a loop: copy, paste, delete and
+    undo work on it, and an exported song has it. It is a sound file in
+    Music, Sona Studio, Recordings, in a folder with the song's name.
+  Nothing is ever recorded unless you press Control+R, and the
+  microphone is only open while you check it or record from it. If the
+  microphone you chose is not plugged in, Sona Studio says so; it never
+  records from another one instead. Both keys are also in the track's
+  menu (Enter on a track). Use headphones while you record, or the
+  microphone hears the song too. If a plugin crashes while you record,
+  what you recorded until then is kept in the song, and Sona Studio
+  says so.
+
+- Sona Studio: pan, any loop on the track you are on, and room for a
+  chorus in the middle of a song, as Chase asked:
+  - Pan. In Song, Alt+Left and Alt+Right move the track you are on to
+    the left or to the right: a little left, left, hard left. Alt+Down
+    puts it back in the centre; with Shift too the steps are finer. A
+    sound moved to one side stays as loud as it was. It is heard at
+    once, saved with the song, and in the sound file you export.
+  - Auto pan, a new effect (E on a track, then A): the sound moves left
+    and right by itself, in time with the song. It has two settings:
+    how fast (from once every 4 bars to twice a beat) and how wide.
+  - Control+V on the track you are on now takes any loop that track can
+    play. A bass line pasted on the piano track goes on that track and
+    is played by the piano; before, it made a track of its own. What a
+    track can't play (a drum loop on a piano track) still goes on a
+    track with its own sound, and Sona Studio now says why and where it
+    went. Control+T pastes the loop on a new track with its own sound
+    (that was only in the track's menu before).
+  - Control+I inserts empty bars at the playhead: from there on the
+    whole song moves later, on every track, so a chorus can go in the
+    middle, and after it the song carries on as it did. Control+D
+    deletes bars and closes the gap. Control+B copies bars of the whole
+    song; Control+Shift+B pastes them at the playhead and makes room
+    for them first.
+  - Sections. Control+H names the bar at the playhead (Verse, Chorus).
+    The name is said when the playhead comes into the section, also
+    while the song plays. H and Shift+H go to the next section and the
+    one before; Control+Shift+H lists them.
+  - F10 opens a Song menu with all of this. It is also the last line of
+    a track's menu, and the track's menu has the three pan lines.
+  Songs you already made open and sound exactly as before. One thing is
+  different from now on: a loop of notes pasted on a track with another
+  sound lands on that track. Press Control+T when you want a new track.
+
+- Sona Studio: MIDI files, knobs and buttons of a MIDI controller, and
+  an octave higher or lower for a track.
+  - MIDI files (.mid): Control+Shift+O imports one into your song, from
+    the bar the playhead is in. Each of its tracks becomes a track with
+    its notes as a part, played by the instrument the file asks for
+    (one of the 128 real instruments), its drums by the drum kit. Sona
+    Studio says, for example, "Imported Yesterday.mid: 5 tracks, 812
+    notes, bars 1 to 64". An empty song takes the file's tempo; a song
+    with music in it asks first. Control+O opens a MIDI file as a new
+    song. Control+Shift+E exports your song's notes as NAME.mid in
+    Music, Sona Studio, for other music programs and keyboards.
+  - Knobs and sliders: in the settings of a sound (P) or of an effect,
+    go to a setting and press L, then move a knob or slider on your
+    MIDI controller. Sona Studio says, for example, "Knob 74 on
+    Launchkey now turns Filter Cutoff". From then on the knob turns that
+    setting whichever track you are on, and the new value is said once
+    when you stop turning. L again, or Shift+Delete, takes the knob
+    away. Knobs are kept with the song.
+  - Buttons: Control+Shift+M opens MIDI controls. Enter on Play and
+    stop, Record, Click on and off or Go to the start, then press a
+    button, pad or key on your controller: it does that from now on, in
+    every song. Delete takes it away. The same window lists the knobs
+    set in this song. Play, Stop and Record buttons that send the
+    standard messages work without learning.
+  - Nothing changes until you set a knob or a button: a controller's
+    knobs do what they did before.
+  - In Song, Shift+Up and Shift+Down move the track you are on an
+    octave higher or lower: its loops, its parts, and what you play on
+    it with a MIDI keyboard or the computer's keys. Sona Studio says,
+    for example, "Electric piano: an octave lower", and the track's
+    line in Song says it too. Three octaves each way. A bass line you
+    gave to bells stays low until you move it up. The Drum kit and
+    tracks of recorded loops have no octave. It is kept with the song,
+    Control+Z undoes it, and it is in the track's menu.
+  Songs you already made sound as before.
+
+- Sona Studio, pasting and looping, as Chase asked after trying it:
+  - Control+V on a track that already has a loop at the playhead no
+    longer makes a new track: the loop goes on right after what is
+    there, so pasting again and again carries the track on. To lay a
+    loop on top of another, use "Paste on a new track" in the track's
+    menu (Enter on the track).
+  - L with no bars marked now loops the whole song. Before, it looped
+    only the loop under the playhead, and kept that place even after
+    you moved on. [ and ] still mark bars to loop; Shift+L forgets them.
+  - Letter keys in Sona Studio's lists (L, M, S, C, T and the others)
+    now reach Sona Studio while Linda runs. Linda's "first letter
+    navigation" took every letter typed in a list for itself, to jump
+    to an item, so these keys did nothing.
+  - Two Sona Studio windows no longer get the loop library at the same
+    time: the second one says the first is getting it. Two at once
+    wrote into the same file, which then failed its check at the end
+    and was downloaded again.
+
+- Sona Studio: other sounds for a track, every setting of a sound as a
+  list, and effects. In Song, on a track:
+  - O opens Sounds: Sona Studio's own sounds, 128 real instruments
+    (pianos, organs, guitars, strings, brass and more), everything in
+    Surge XT (about 3,000 sounds, by kind), and every other instrument
+    plugin on the computer. On a drum track it offers drum kits, five
+    of them of real recorded drums. Up and Down play each sound with
+    the track's own notes; Enter takes it, Escape leaves the track as
+    it was. Search finds sounds by name. The sound you take is made
+    about as loud as the one before it.
+  - P opens the settings of the track's sound, each as a line such as
+    "A Filter 1 Cutoff: 454.53 Hz". Left and Right change it and say
+    the new value; Enter lets you type one; Backspace puts it back.
+  - E opens the track's effects, Shift+E those of the whole song: Reverb,
+    Echo, Tone, Compressor, Chorus, Phaser, a Low-pass filter, and any
+    effect plugin on the computer. A adds one, Enter opens its settings,
+    B switches it off and on, Alt+Up and Alt+Down move it, Delete takes
+    it away.
+  - Enter or the Menu key on a track opens a menu with all of this.
+  Everything can be undone and is kept with the song. Songs you already
+  made sound as before. Sona Studio now uses VST3 and LV2 plugins,
+  instruments and effects: those installed with Sona Manager and those
+  in the folders .vst3 and .lv2 in your home folder. A plugin that
+  crashes or hangs while Sona Studio looks at it is left out and named,
+  and cannot stop the music. F1 in each new window says its keys.
+  More sounds come with Sona Studio for this, about 255 MB in all: the
+  real instruments and drum kits, Dexed (the DX7 synthesizer of the
+  1980s), the Dragonfly reverbs, and Automatic mastering, an effect for
+  the whole song that makes it even and loud enough by itself. Songs
+  made with any of them are yours to share or sell.
+
+- Sona Studio: play notes yourself, and record them.
+  - A MIDI keyboard works as soon as it is plugged in: Sona Studio says
+    it is connected, and its keys play the track you are on in Song.
+    Control+M says which keyboards are connected.
+  - No MIDI keyboard? N, in Song, makes the computer's keys a piano for
+    that track: the middle row of letters is the white keys, the row
+    above it the black keys, Z and X move an octave, comma and period
+    play softer and louder. N or Escape turns it off again.
+  - R, in Song, records what you play, after four clicks, while the
+    song plays along. Space or R ends it. What you recorded is a part:
+    it sits on the track like a loop and can be copied (Control+C in
+    Song), pasted, deleted and undone like one.
+  - Q tidies the timing of a part to sixteenth notes.
+  - F2 opens the notes of a part or loop as a list, one line for each
+    note ("C 4, bar 1 beat 2, a quarter note, loud"), to read, hear and
+    change.
+  - F4 has each note or chord said as you play it. It is off unless
+    you turn it on.
+  Nothing changes for songs you already made, and nothing plays or is
+  said unless you press these keys or play a keyboard. This is new and
+  little tried with real MIDI keyboards: tell us what works and what
+  does not.
+
+- Sona Studio: volume, a click, and a warning when the song is too
+  loud.
+  - In Song, Control+Up and Control+Down make the track you are on
+    louder or quieter, one decibel a press, and say where it is, for
+    example "Drum kit: 3 decibels quieter". Control+Shift+Up and
+    Control+Shift+Down do the same for the whole song. Volumes are
+    saved with the song and can be undone. Songs you already made open
+    at the same volume as before.
+  - C turns a click on each beat on and off, with a higher click at the
+    start of each bar. It is heard while the song plays and is never in
+    the sound file you export. It is off unless you turn it on.
+  - When the song gets so loud that the sound distorts, Sona Studio
+    says so once while it plays, with the bar and by about how much,
+    for example "Too loud at bar 9, by about 3 decibels". It speaks
+    again only when you changed a volume and it is still too loud.
+    Exporting says so too, if the sound file came out too loud.
+  F1 in Sona Studio lists these keys with the others.
+
+- Sona Studio, two faults put right:
+  - Exporting a song a second time under the same name now really
+    makes the sound file anew. Before, the old sound file stayed as it
+    was, though Sona Studio said the song was exported.
+  - Changing the song while it plays (pasting a loop, muting a track)
+    no longer strikes the notes that are sounding a second time.
+
+- Letter keys in lists work again while Linda runs. Linda searches a
+  list by its first letters (type a letter, go to the item it begins),
+  and so took every letter typed in a list for itself. These did
+  nothing:
+  - Virtual Cables: L, H, S and M on a cable, and M in the Apps and
+    Devices lists.
+  - Sona Manager: T, to try a program, in Search results, Popular
+    software and Installed programs.
+  Those lists now leave their letters to the program. Other lists keep
+  Linda's search by first letter.
+
+
 December 8, 2026
 ----------------
 
@@ -25,6 +371,101 @@ December 8, 2026
   charge limit Linux supports, without changing any of it. Works with
   ASUS and Lenovo computers so far; HP and Dell will come later. Nothing
   changes unless you choose Apply.
+
+- The Antigravity Window has the Permissions list too (Control+Shift+U,
+  or the Permissions button), like the Claude Code Window's. Its rules
+  are kept in Antigravity's own settings
+  (~/.gemini/antigravity-cli/settings.json), so they count in the
+  terminal too, and its folders are the window's Workspace folders.
+
+- The Codex Window has the Permissions list too (Control+Shift+U, or
+  the Permissions button), like the Claude Code Window's. Its rules for
+  commands are kept where Codex keeps them (~/.codex/rules), so they
+  count in the terminal too. The folders added there are ones Codex may
+  change besides the folder, in the Ask before commands and Auto
+  permission modes.
+
+- The Claude Code Window has a Permissions list: Control+Shift+U, or the
+  Permissions button. It shows the folders Claude may work in besides
+  the folder, and the rules for what it may do without asking, must
+  always ask about, or may never do. Enter on a folder or a rule
+  removes it, after asking. At the end of the list you can add a
+  folder, a command Claude may run without asking, a command it may
+  never run, a file or folder it may change without asking, or a rule
+  you type yourself. They are kept in Claude Code's own settings
+  (~/.claude/settings.json), so they count in the terminal too. A
+  change counts at once, or when Claude has finished what it is doing;
+  the conversation carries on.
+
+- Virtual Cables' Stream Settings take a mount point of just a slash
+  (/). That is what a DJ port needs, such as AzuraCast's 8005, where a
+  live DJ takes over from the automation. Before, it said the mount
+  point was missing. A pasted address that ends in a slash keeps it too.
+
+- Apple Music in Sona Media Center has an Autoplay switch on its page.
+  It is off at first: the music stops when the last song in the queue
+  ends. Turn it on to have Apple Music keep playing similar songs after
+  that, as it does in Apple's own apps.
+
+- Apple Music in Sona Media Center has Play next and Add to queue.
+  Select a song or an album and press Play next (Control+Shift+N) to
+  hear it right after the song playing, or Add to queue
+  (Control+Shift+E) to hear it after the last one. With nothing from
+  Apple Music playing, it plays straight away.
+
+- With Crossfade on (in the Media menu), Apple Music songs no longer
+  leave a silent gap between them, which helps when you broadcast
+  through virtual cables. Apple's web player can only play one song at
+  a time, so the songs can't overlap as files do: each one fades out
+  over the Crossfade time and the next starts at once, a second before
+  the end. This is not Apple's own AutoMix, which only Apple's apps
+  have. With Crossfade off, nothing changes.
+
+- Sona Manager's Sound page now says the new level when you change it:
+  Speaker louder, Speaker quieter, Microphone louder and Microphone
+  quieter say, for example, "Speaker volume 45%", and Mute or unmute
+  says "Speaker muted" when it mutes. The Plus, Minus and M keys in the
+  lists say it too. Nothing to do.
+
+- New game, Open World, and updated Road Ready, both under Games in the
+  Sona Main Menu. Open World (version 2.2.0, by Josh, starting from
+  Open Road Trucker) adds apartment leases, career jobs, a Municipal Bank
+  Account, in-game phones with calls and texts, two houses you can
+  furnish, friends and marriage, street vehicle break-ins and hotwiring,
+  police chases, jail, the courthouse, and 58 spatial stereo sounds; any
+  existing Open Road Trucker save is copied in automatically on first run.
+  Open Road Trucker stays in Games as before. Road Ready (version 1.1.0)
+  adds the Corvette Stingray, Ford Mustang GT and Chevy Impala, stop light
+  audio cues, apartment rent, jobs, bank account, in-game phones, and
+  spatial stereo sounds. Both are ordinary desktop programs you can open
+  or leave alone; nothing starts by itself.
+
+- Sona has its own server now, sonalinux.com. Getting help (Sona Assist
+  and Linda Remote), the ready-built parts that make updates quicker,
+  and the install disc all come from there. Until now they came from
+  paralleledition.xyz, a server Kevin lent to Sona; thank you, Kevin.
+  Nothing to do: the next time you ask for help, Sona sets Linda up for
+  the new server by itself, and Linda doesn't ask about its certificate.
+  A computer that has not updated yet keeps using the old server, which
+  stays on. Helpers: Sona computers meet you on sonalinux.com, port
+  6837, from now on.
+
+- Google Drive can now be quick. Until now it signed in with a key that
+  rclone shares with everybody, which Google slows down, so folders
+  could look empty for up to a minute, and Google means to close that
+  key one day. Now you can use a Google key of your own: it is free and
+  made once, in about ten minutes, in your web browser. Sona Manager,
+  Cloud Storage: when you add Google Drive, choose "With my own Google
+  key"; for an account you already have, select it and press "Use my
+  own Google key". The window has the steps, and so does README.txt
+  ("Faster Google Drive with your own Google key"). Each Google Drive
+  line in the list says which key it uses. Nothing changes for your
+  accounts unless you choose it, and you can go back to the shared key
+  with the same button.
+
+- "How Sona works underneath" (the file how-sona-works.txt) now says
+  correctly which Main Menu entries are Sona's own, and where your own
+  changes to the menu are kept. Nothing on your computer changes.
 
 - The install disc carries more drivers and picks the right one by
   itself when it starts. Nothing to choose, and the USB stick's boot

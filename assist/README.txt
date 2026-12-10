@@ -88,8 +88,7 @@ help server), and gets the helper's program from the developer. In the
 helper's ~/.ssh/config, the help desk is:
 
     Host sona-help-desk
-        HostName paralleledition.xyz
-        Port 4141
+        HostName sonalinux.com
         User sona-assist
         IdentityFile ~/.ssh/sona-help
         IdentitiesOnly yes

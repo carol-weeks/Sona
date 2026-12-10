@@ -84,6 +84,7 @@ from sonaagent.common import (  # noqa: E402
     reap, save_json, short_path, started, suggest_request, suggestions_in, when_words,
     wanted, Plain)
 from sonaagent import window as agent_window  # noqa: E402
+from sonaagent.permissions import ClaudeRules  # noqa: E402
 
 # What other programs (and the checks) use of this one, some of it from
 # the common part.
@@ -947,6 +948,7 @@ class ClaudeAgent(Agent):
 
     title = TITLE
     prgname = "sona-claude"
+    permissions = ClaudeRules()
     name = "Claude"
     program = "Claude Code"
     command = "claude"

@@ -956,7 +956,7 @@ print("== Claude Code Window: unchanged by the move to sonaagent")
 # The help as it was before the move (its SHA-256). When the help is
 # changed on purpose, put the new one's here.
 check("its help is word for word as before", hashlib.sha256(cl.HELP.encode()).hexdigest() ==
-      "914369c97bd764203d6ba1390991faae2ff676dd7a267d6eb12688062fa00181",
+      "7bfbec946da939ddf96b8c05331459cded1504031ecbe1040e74c4e6afd96e07",
       hashlib.sha256(cl.HELP.encode()).hexdigest())
 check("the files it keeps are where they were", [os.path.basename(p) for p in (
     cl.SETTINGS, cl.HISTORY, cl.SESSIONS)] == ["claude.json", "claude-history.json",
@@ -998,6 +998,113 @@ check("lines from a claude program that was ended are left alone",
       len(w.called("turn_done")) == 2)
 check("Commands: its own, and not the ones for a terminal", [k for k, _ in b.command_rows()]
       == ["compact"], str(b.command_rows()))
+
+# ---------- Permissions (Control+Shift+U), in every window ----------
+print("== Permissions: rules and folders, in each agent's own files")
+from sonaagent import permissions as perms  # noqa: E402  (loaded with the windows above)
+check("each window has its rules", isinstance(cl.CLAUDE.permissions, perms.ClaudeRules)
+      and isinstance(cx.CODEX.permissions, perms.CodexRules)
+      and isinstance(ag.ANTIGRAVITY.permissions, perms.AntigravityRules))
+check("in the agents' own files, in this home folder", [r.path for r in (
+    cl.CLAUDE.permissions, cx.CODEX.permissions, ag.ANTIGRAVITY.permissions)] == [
+    os.path.join(HOME, ".claude", "settings.json"),
+    os.path.join(HOME, ".codex", "rules", "default.rules"),
+    os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json")])
+
+c = perms.ClaudeRules(os.path.join(SCRATCH, "claude-settings.json"))
+with open(c.path, "w") as f:
+    json.dump({"theme": "dark", "permissions": {"defaultMode": "plan"}}, f)
+os.chmod(c.path, 0o640)
+c.add("allow", c.command_rule("npm   test"))
+c.add("allow", c.change_rule(os.path.join(HOME, "notes"), True))
+c.add("deny", c.change_rule("/etc/hosts", False))
+with open(c.path) as f:
+    data = json.load(f)
+check("Claude Code: Bash(...:*), Edit(~/...) and Edit(//...), the rest left as it was",
+      data == {"theme": "dark", "permissions": {
+          "defaultMode": "plan", "allow": ["Bash(npm test:*)", "Edit(~/notes/**)"],
+          "deny": ["Edit(//etc/hosts)"]}}, str(data))
+check("the file keeps who may read it", stat.S_IMODE(os.stat(c.path).st_mode) == 0o640)
+c.add("ask", "Bash(npm test:*)")
+check("a rule is in one list only: the newest choice",
+      ("ask", "Bash(npm test:*)") in c.rules() and ("allow", "Bash(npm test:*)") not in c.rules())
+c.remove("ask", "Bash(npm test:*)")
+check("and it can be removed", all(r != "Bash(npm test:*)" for _k, r in c.rules()))
+w = fresh(cl.CLAUDE)
+c.set_folders(w, [os.path.join(HOME, "more")])
+check("Claude Code's more folders are its additionalDirectories",
+      c.folders(w) == [os.path.join(HOME, "more")])
+c.set_folders(w, [])
+with open(c.path) as f:
+    check("none left: the setting goes", "additionalDirectories" not in json.load(f)["permissions"])
+with open(c.path, "w") as f:
+    f.write("{not json")
+try:
+    c.add("allow", "Bash(ls:*)")
+    refused = False
+except perms.RulesError as e:
+    refused = "can't be read" in str(e)
+with open(c.path) as f:
+    check("a settings file that can't be read is refused, and left as it was",
+          refused and f.read() == "{not json")
+check("words that are no command make no rule",
+      c.command_rule("  ") is None and c.command_rule("echo (hi)") is None)
+
+x = perms.CodexRules(os.path.join(SCRATCH, "codex-rules", "default.rules"))
+os.makedirs(os.path.dirname(x.path))
+with open(x.path, "w") as f:
+    f.write('# mine\nprefix_rule(pattern=["git", "push"], decision="allow")\nother()\n')
+check("Codex: the rules it wrote itself are listed", x.rules() == [("allow", "git push")])
+x.add("forbidden", x.command_rule("rm -rf 'my dir'"))
+with open(x.path) as f:
+    check("a new one is written as Codex writes them",
+          'prefix_rule(pattern=["rm", "-rf", "my dir"], decision="forbidden")' in f.read())
+x.add("prompt", "git push")
+check("one rule a command", x.rules().count(("prompt", "git push")) == 1
+      and ("allow", "git push") not in x.rules())
+x.remove("prompt", "git push")
+with open(x.path) as f:
+    text = f.read()
+check("removing one keeps every other line", "# mine" in text and "other()" in text
+      and "git push" not in text)
+check("Codex has no rules for files: its more folders do that",
+      x.change_rule("/srv", True) is None)
+
+a = perms.AntigravityRules(os.path.join(SCRATCH, "agy", "settings.json"))
+a.add("allow", a.command_rule("npm test"))
+a.add("deny", a.change_rule("/srv", True))
+with open(a.path) as f:
+    check("Antigravity: command(...) and write_file(...) in its settings.json",
+          json.load(f) == {"permissions": {"allow": ["command(npm test)"],
+                                           "deny": ["write_file(/srv)"]}})
+
+print("== Permissions: more folders reach Codex, and changes start the agent again")
+extra = os.path.join(HOME, "extra")
+os.makedirs(extra)
+check("Codex keeps its more folders", cx.CODEX.load_settings({"dirs": [extra, 5]})["dirs"]
+      == [extra])
+w = fresh(cx.CODEX)
+w.settings["dirs"] = [extra, os.path.join(HOME, "gone")]
+check("it starts with no error", w.backend.start(w.folder) is None)
+w.pump(lambda: w.session is not None)
+params = sent("thread/start")[-1]["params"]
+check("the folders that are there are Codex's writable roots",
+      params.get("config", {}).get("sandbox_workspace_write.writable_roots") == [extra],
+      str(params))
+w.backend.change("mode", "untrusted")
+check("and stay so when the permission mode is changed",
+      w.backend.pending["sandboxPolicy"]["writableRoots"] == [extra]
+      and cx.SANDBOX["workspace-write"]["writableRoots"] == [], str(w.backend.pending))
+w.backend.permissions_changed()
+check("a change in Permissions starts Codex again, carrying on",
+      w.backend.restart and w.called("reload_agent") == [()])
+w.backend.end()
+w = fresh(ag.ANTIGRAVITY)
+w.backend.permissions_changed()
+check("and Antigravity", w.backend.restart and w.called("reload_agent") == [()])
+w = fresh(cl.CLAUDE)
+w.backend.permissions_changed()
+check("and Claude Code", w.called("reload_agent") == [()])
 
 print()
 print(f"{passed[0]} checks passed, {len(failures)} failed.")

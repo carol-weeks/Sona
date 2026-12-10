@@ -154,7 +154,8 @@ def search(words):
 # by: the command it runs}. They are not in NixOS's package list; sona.nix
 # adds them to this computer's (its overlay), so adding one works like
 # adding any other program.
-SONA_PROGRAMS = {"sona-station": "station", "sona-sonobus": "sona-sonobus"}
+SONA_PROGRAMS = {"sona-station": "station", "sona-sonobus": "sona-sonobus",
+                 "sona-studio-windows-plugins": "sona-studio-windows-plugins"}
 
 
 def exists(name):
@@ -1721,19 +1722,141 @@ GOOGLE_MAY_STOP = ("Google Drive in the Cloud folder may also stop working one d
                    "rely on, think about another cloud account as well.")
 GOOGLE_NOTE = os.path.join(CLOUD_DIR, "Read me - Google Drive is slow at first.txt")
 
+# Your own Google key. All of that slowness comes from the key rclone
+# shares with everybody who uses it: Google allows that one key only so
+# many questions a second, for all of them together. A key of your own
+# (a "client ID" and its "client secret", made for free in Google's Cloud
+# console) has that allowance to itself, and doesn't go away when Google
+# closes rclone's. Nothing changes for an account until its owner puts a
+# key in: Cloud Storage, "Use my own Google key".
+GOOGLE_KEY_FASTER = ("With a Google key of your own, Google Drive answers quickly, "
+                     "and it keeps working when Google closes the shared way in. "
+                     "Making the key takes about ten minutes in your web browser, "
+                     "once, and costs nothing.")
+GOOGLE_KEY_STEPS = """How to make your own Google key
 
-def google_note_sync(accounts):
-    """Keep a note about the wait next to the Google Drive folders, in the
-    Cloud folder, for as long as there is a Google Drive account."""
+You do this once, in your web browser, signed in to the Google account
+whose Drive you want. It is free. Google's Cloud console is a big web
+page; your screen reader's headings and buttons lists help to find
+things on it. The names in quotes are the names Google shows.
+
+1. Go to console.cloud.google.com/projectcreate
+   If Google asks you to agree to its terms first, agree.
+   In "Project name", type a name, for example My Sona Drive.
+   Press "Create". Wait until Google says the project is made, and
+   make sure it is the project selected at the top of the page.
+
+2. Turn on Google Drive for the project.
+   Go to console.cloud.google.com/apis/library/drive.googleapis.com
+   Press "Enable".
+
+3. Say who the key is for.
+   Go to console.cloud.google.com/auth/overview
+   Press "Get started".
+   "App name": type a name, for example Sona Drive.
+   "User support email": choose your own address. Press "Next".
+   "Audience": choose "External". Press "Next".
+   "Contact information": type your own address. Press "Next".
+   Check the box to agree to Google's user data policy.
+   Press "Continue", then "Create".
+
+4. Add yourself as a test user.
+   In the list of pages on the left, go to "Audience".
+   Under "Test users", press "Add users", type your own Google
+   address, and press "Save".
+
+5. Publish it. Don't skip this: without it, Google signs Sona out
+   of your Drive every 7 days.
+   Still on "Audience", under "Publishing status", press
+   "Publish app", then "Confirm".
+   Google does not need to check your app. It is used by you alone.
+
+6. Make the key.
+   In the list of pages on the left, go to "Clients".
+   Press "Create client".
+   "Application type": choose "Desktop app".
+   "Name": type a name, for example Sona.
+   Press "Create".
+   Google now shows "Client ID" and "Client secret". Copy both, or
+   press "Download JSON" to keep them in a file: Google may show the
+   secret only this once.
+
+7. Put the key into Sona.
+   In Sona Manager, Cloud Storage: when you add a Google Drive
+   account, choose "With my own Google key". For an account you
+   already have, select it and press "Use my own Google key".
+   Paste the Client ID (it ends in .apps.googleusercontent.com) and
+   the Client secret, and press "Sign in".
+
+8. Sign in. Your web browser opens Google's sign in page.
+   Google says "Google hasn't verified this app". That is expected:
+   the app is your own. Press "Advanced", then "Go to" and your app's
+   name ("unsafe" is part of that link's name).
+   If Google asks which parts of your Google account the app may use,
+   check the box for your Google Drive files, then press "Continue".
+   When the browser says "Success", come back to Sona Manager.
+
+Your key is kept on this computer only, in rclone's settings file in
+your home folder, which only you can read. To stop using it, select
+the account in Cloud Storage, press "Use my own Google key", and
+choose to go back to rclone's shared key.
+"""
+GOOGLE_ID_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.apps\.googleusercontent\.com")
+
+
+def google_key_problem(client_id, secret):
+    """What is wrong with a pasted Google key, if anything, said so that
+    the person knows which box to fix."""
+    client_id, secret = client_id.strip(), secret.strip()
+    if not client_id:
+        return "Paste the Client ID. It ends in .apps.googleusercontent.com."
+    if not GOOGLE_ID_SHAPE.fullmatch(client_id):
+        if client_id.startswith("GOCSPX-"):
+            return ("What is in the Client ID box looks like the Client secret. "
+                    "The Client ID ends in .apps.googleusercontent.com.")
+        return ("That is not a Google Client ID: it must end in "
+                ".apps.googleusercontent.com, with no spaces. Copy it again from "
+                "Google's Cloud console, Clients.")
+    if not secret:
+        return "Paste the Client secret too."
+    if any(c.isspace() for c in secret) or secret == client_id:
+        return ("That is not a Client secret: it has no spaces, and it is not the "
+                "Client ID. Copy it again from Google's Cloud console, Clients.")
+    return None
+
+
+def cloud_settings():
+    """Every account's settings, as rclone keeps them: {name: {key: value}}."""
     try:
-        if any(kind == GOOGLE_DRIVE for _, kind, _ in accounts):
+        r = subprocess.run(["rclone", "config", "dump"], capture_output=True, text=True,
+                           timeout=30)
+        found = json.loads(r.stdout) if r.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        found = {}
+    return found if isinstance(found, dict) else {}
+
+
+def cloud_own_keys():
+    """The Google Drive accounts that sign in with a key of their own."""
+    return {name for name, s in cloud_settings().items()
+            if isinstance(s, dict) and s.get("type") == "drive" and s.get("client_id")}
+
+
+def google_note_sync(accounts, own=frozenset()):
+    """Keep a note about the wait next to the Google Drive folders, in the
+    Cloud folder, for as long as there is a Google Drive account on
+    rclone's shared key (own: those with a key of their own)."""
+    try:
+        if any(kind == GOOGLE_DRIVE and name not in own for name, kind, _ in accounts):
             # Written again if what Sona has to say has changed.
-            if GOOGLE_MAY_STOP not in read(GOOGLE_NOTE):
+            if GOOGLE_KEY_FASTER not in read(GOOGLE_NOTE):
                 os.makedirs(CLOUD_DIR, exist_ok=True)
                 with open(GOOGLE_NOTE, "w") as f:
                     f.write("About Google Drive in this folder\n\n" + GOOGLE_SLOW + "\n\n"
                             "Changes you make on another device show up here within "
-                            "about a minute.\n\n" + GOOGLE_MAY_STOP + "\n\nThis note "
+                            "about a minute.\n\n" + GOOGLE_MAY_STOP + "\n\n"
+                            + GOOGLE_KEY_FASTER + " Sona Manager, Cloud Storage, "
+                            "Use my own Google key, explains how.\n\nThis note "
                             "is kept by Sona Manager and goes away if you remove your "
                             "Google Drive accounts.\n")
         elif os.path.exists(GOOGLE_NOTE):
@@ -1774,7 +1897,8 @@ def cloud_accounts():
         kind = kind.strip()
         found.append((name.strip(), kinds.get(kind, kind),
                       os.path.ismount(os.path.join(CLOUD_DIR, name.strip()))))
-    google_note_sync(found)
+    google_note_sync(found, cloud_own_keys() if any(k == GOOGLE_DRIVE for _, k, _ in found)
+                     else frozenset())
     return found
 
 
@@ -1825,8 +1949,9 @@ CLOUD_SECRETS = {"pass", "password", "key_file_pass"}
 
 
 def cloud_set_hidden(name, values, path=None):
-    """Put already scrambled passwords into an account in rclone's settings
-    file, which only its owner can read."""
+    """Put already scrambled passwords, or a Google key, into an account in
+    rclone's settings file, which only its owner can read. They never go
+    on a command line, where everyone on the computer could read them."""
     import configparser
     if path is None:
         out = subprocess.run(["rclone", "config", "file"], capture_output=True,
@@ -1848,9 +1973,74 @@ def cloud_set_hidden(name, values, path=None):
     os.replace(tmp, path)
 
 
-def cloud_add(name, kind, settings, log=print):
+def cloud_sign_in(name):
+    """Sign an account in again with the key in its settings: rclone opens
+    the web browser and waits for you there. Returns what went wrong, or
+    None."""
+    try:
+        r = subprocess.run(["rclone", "config", "update", name, "config_refresh_token=true"],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           timeout=900)
+    except subprocess.TimeoutExpired:
+        return "signing in took more than 15 minutes, so it was stopped"
+    if r.returncode != 0:
+        return next((l.strip() for l in r.stderr.splitlines() if "rror" in l),
+                    "signing in didn't finish")
+    return None
+
+
+def cloud_use_google_key(name, client_id, secret, log=print):
+    """Change the Google key a Google Drive account signs in with, and sign
+    it in again. Empty client_id and secret go back to rclone's shared key.
+    If signing in fails, the account is left exactly as it was."""
+    client_id, secret = client_id.strip(), secret.strip()
+    if client_id or secret:
+        problem = google_key_problem(client_id, secret)
+        if problem:
+            raise RuntimeError(problem)
+    now = cloud_settings().get(name)
+    if not isinstance(now, dict) or now.get("type") != "drive":
+        raise RuntimeError(f"{name} is not a Google Drive account. Only Google Drive "
+                           "uses a Google key.")
+    before = {"client_id": now.get("client_id", ""),
+              "client_secret": now.get("client_secret", "")}
+    unit = cloud_unit(name)
+    # Its folder is closed while it signs in again: the program behind the
+    # folder writes the account's sign in back into the same settings
+    # file when it renews it, and would put the old one back.
+    subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
+    try:
+        cloud_set_hidden(name, {"client_id": client_id, "client_secret": secret})
+    except (OSError, ValueError, KeyError) as e:
+        cloud_show(name, log)
+        raise RuntimeError(f"Nothing was changed: the key couldn't be saved ({e}).") \
+            from None
+    problem = cloud_sign_in(name)
+    if problem:
+        try:
+            cloud_set_hidden(name, before)
+        except (OSError, ValueError, KeyError):
+            pass
+        try:
+            cloud_show(name, log)
+        except RuntimeError:
+            pass
+        raise RuntimeError(f"Nothing was changed: {problem}. {name} still signs in "
+                           "the way it did before.")
+    cloud_show(name, log)
+    cloud_accounts()  # the note in the Cloud folder follows
+    if client_id:
+        return (f"{name} now uses your own Google key, and is in the Cloud folder "
+                "again. It should be quick from now on.")
+    return f"{name} uses rclone's shared key again, and is in the Cloud folder again."
+
+
+def cloud_add(name, kind, settings, log=print, google_key=None):
     """Set up an rclone account. With "browser" sign-in, rclone opens the
-    web browser and waits for you to sign in there."""
+    web browser and waits for you to sign in there. google_key: (client
+    ID, client secret) of the person's own, for Google Drive."""
+    if kind == "drive" and google_key:
+        return cloud_add_with_google_key(name, *google_key, log=log)
     cmd = ["rclone", "config", "create", name, kind]
     # Passwords never go on a command line, where everyone on the computer
     # could read them while rclone runs. They are scrambled the way rclone
@@ -1892,6 +2082,34 @@ def cloud_add(name, kind, settings, log=print):
         cloud_accounts()  # writes the note into the Cloud folder
         done += " " + GOOGLE_SLOW
     return done
+
+
+def cloud_add_with_google_key(name, client_id, secret, log=print):
+    """A Google Drive account that signs in with the person's own key. The
+    account is made without signing in first, so that the key goes into
+    rclone's settings file and not onto a command line; then it signs in."""
+    client_id, secret = client_id.strip(), secret.strip()
+    problem = google_key_problem(client_id, secret)
+    if problem:
+        raise RuntimeError(problem)
+    r = subprocess.run(["rclone", "config", "create", name, "drive", "--non-interactive"],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                       timeout=60)
+    if r.returncode != 0:
+        subprocess.run(["rclone", "config", "delete", name], capture_output=True)
+        raise RuntimeError("Couldn't add it: rclone couldn't make the account.")
+    try:
+        cloud_set_hidden(name, {"client_id": client_id, "client_secret": secret})
+    except (OSError, ValueError, KeyError) as e:
+        subprocess.run(["rclone", "config", "delete", name], capture_output=True)
+        raise RuntimeError(f"Couldn't add it: the key couldn't be saved ({e}).") from None
+    problem = cloud_sign_in(name)
+    if problem:
+        subprocess.run(["rclone", "config", "delete", name], capture_output=True)
+        raise RuntimeError(f"Couldn't add it: {problem}. Nothing was added.")
+    done = cloud_show(name, log)
+    cloud_accounts()
+    return done + " It uses your own Google key, so it should be quick."
 
 
 def cloud_remove(name):
@@ -4189,12 +4407,16 @@ def health_check():
         ok(f"Sound is on: {default[2] if default else outs[0][2]}"
            f"{f', volume {default[3]}%' if default else ''}.")
 
-    # The screen reader: Linda.
+    # The screen reader this person chose (sona-reader keeps the choice, and
+    # looks for Orca the same way).
+    orca = read_word(READER_FILE, READERS, "linda") == "orca"
     try:
-        running = linda_running()
+        running = (subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "orca"],
+                                  capture_output=True, timeout=10).returncode == 0
+                   if orca else linda_running())
     except (OSError, subprocess.TimeoutExpired):
         running = False
-    reader = "Linda"
+    reader = "Orca" if orca else "Linda"
     if running:
         ok(f"{reader} is running.")
     else:
@@ -4413,7 +4635,8 @@ DICTATE_VOLUMES = {"100": "Full (the usual)", "50": "Half", "25": "Quiet"}
 # The screen reader each person starts with (sona-reader keeps the choice).
 READER_FILE = os.path.expanduser("~/.config/sona/reader")
 READERS = {
-    "linda": "Linda: NVDA for Linux",
+    "linda": "Linda: NVDA for Linux (the usual)",
+    "orca": "Orca: the GNOME desktop's screen reader",
 }
 
 
@@ -5037,15 +5260,17 @@ def flatpak_remove(app_id, log):
 # ---------- getting help with Linda Remote ----------
 
 LINDA_INI = os.path.expanduser("~/.config/linda/nvda.ini")
-HELP_SERVER = "paralleledition.xyz"
+HELP_SERVER = "sonalinux.com"
 # The help server's certificate (its SHA-256), trusted in advance, so that
 # Linda asks no question about it at the moment someone needs help.
-HELP_CERT = "cadcf428488da20bad30e86f0aac46a94a3733b9cf8677b301e94e2e58cab5ae"
-# Where Sona's help relay used to be. Computers set up before the move
-# still have it in Linda's settings; it counts as Sona's own, so that a
+HELP_CERT = "c15db20d4f88d6e741d166c5aefab2931036b1738a900937dc4f3560df766369"
+# Where Sona's help relay used to be (95alive.net until December 8, 2026,
+# then paralleledition.xyz, Kevin's server, until Sona moved to its own
+# server). Computers set up before a move still have one of them in
+# Linda's settings; it counts as Sona's own, so that a
 # help connection left on there is still switched off, and Get Help moves
 # it to HELP_SERVER without calling it "a server of your own".
-FORMER_HELP_SERVERS = ("95alive.net",)
+FORMER_HELP_SERVERS = ("paralleledition.xyz", "95alive.net")
 HELP_HOSTS = r"(?:" + "|".join(re.escape(h) for h in (HELP_SERVER, *FORMER_HELP_SERVERS)) + r")"
 
 
@@ -5068,6 +5293,17 @@ def linda_running():
     try:
         return subprocess.run(["linda", "-k"], capture_output=True,
                               timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def orca_running():
+    """Whether Orca, the screen reader a person can choose instead of
+    Linda, is running for them. False when that can't be found out."""
+    try:
+        return subprocess.run(
+            ["pgrep", "-u", str(os.getuid()), "-f", r"(^|/)(orca|\.orca-wrapped)( |$)"],
+            capture_output=True, timeout=10).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -5126,8 +5362,8 @@ ANNOUNCE = None
 
 
 def say_aloud(text):
-    """Say a progress message while Linda is running and "Speak progress"
-    is on. From Sona
+    """Say a progress message while a screen reader is running (Linda, or
+    Orca for someone who chose it) and "Speak progress" is on. From Sona
     Manager's window the screen reader says it itself; otherwise, or if
     that can't be done, Speech Dispatcher says it. Without a screen reader
     it stays quiet."""
@@ -5136,7 +5372,7 @@ def say_aloud(text):
     # the work this is called from: then progress is simply said.)
     if isinstance(prefs, dict) and not prefs.get("speak_progress", True):
         return
-    if not linda_running():
+    if not (linda_running() or orca_running()):
         return
     if ANNOUNCE is not None:
         try:
@@ -5309,6 +5545,11 @@ def get_help(on, log, key=None):
     import re
     if key is not None and not re.fullmatch(r"sona-[0-9]{8}", key):
         raise RuntimeError("That is not a Sona help key.")
+    # Help through Linda Remote needs Linda to be the screen reader.
+    if on and read_word(READER_FILE, READERS, "linda") != "linda":
+        raise RuntimeError("Getting help this way works through Linda. Change the "
+                           "screen reader to Linda first, in Sona Manager's Speech "
+                           "category, then ask again.")
     if not os.path.exists(LINDA_INI):
         raise RuntimeError("Linda's settings weren't found. Start Linda once first.")
     # Read before Linda is quit, so that an error with the file is read out.
@@ -7214,7 +7455,7 @@ def support_key():
     except OSError:
         again = False
     assist = shutil.which("sona-assist")
-    if assist and (again or not linda_running()):
+    if assist and (again or not linda_running() and not orca_running()):
         try:
             os.unlink(stamp)
         except OSError:
@@ -8105,7 +8346,7 @@ def run_gui(update=False, tab=None):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.find = self.search_box(page, "_Search for:", "Search for new software",
                                         lambda w: self.do_search())
-            self.results = self.make_list("Search results", self.on_results_key,
+            self.results = self.make_list("Search results", self.on_results_key, letter_keys=True, placeholder=
                                           "Type in the search box and press Enter.")
             page.pack_start(self.titled("Search results", self.results), True, True, 0)
             # Programs are picked first (Space or Enter) and installed together
@@ -8143,7 +8384,7 @@ def run_gui(update=False, tab=None):
             cbox.pack_start(clabel, False, False, 6)
             cbox.pack_start(self.pop_category, True, True, 0)
             page.pack_start(cbox, False, False, 0)
-            self.popular = self.make_list("Popular software", self.on_popular_key,
+            self.popular = self.make_list("Popular software", self.on_popular_key, letter_keys=True, placeholder=
                                           "Nothing here.")
             page.pack_start(self.titled("Popular software", self.popular), True, True, 0)
             pop_btns = self.buttons(page, [
@@ -8171,7 +8412,7 @@ def run_gui(update=False, tab=None):
             page.pack_start(self.inst_mine_only, False, False, 0)
             self.inst_count = Gtk.Label(xalign=0)
             page.pack_start(self.inst_count, False, False, 2)
-            self.mine = self.make_list("Installed programs", self.on_mine_key,
+            self.mine = self.make_list("Installed programs", self.on_mine_key, letter_keys=True, placeholder=
                                        "No programs match.")
             page.pack_start(self.titled("Installed programs", self.mine), True, True, 0)
             inst_btns = self.buttons(page, [("Uninstall", self.remove_selected),
@@ -8472,8 +8713,18 @@ def run_gui(update=False, tab=None):
             combo.connect("realize", apply)
             combo.connect("changed", apply)
 
-        def make_list(self, name, on_key, placeholder):
+        def make_list(self, name, on_key, placeholder, letter_keys=False):
             lb = Gtk.ListBox()
+            if letter_keys:
+                # Linda searches a GTK 3 list box by first letter itself and
+                # takes every letter typed on its items, so a list's own
+                # letter keys (T: try a program) never arrived while Linda
+                # ran. With the plain role "list" Linda reads it the same
+                # and leaves the letters to this window. Lists without
+                # letter keys keep Linda's search by first letter.
+                gi.require_version("Atk", "1.0")
+                from gi.repository import Atk
+                lb.get_accessible().set_role(Atk.Role.LIST)
             lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
             if on_key:
                 lb.connect("key-press-event", on_key)
@@ -8733,7 +8984,8 @@ def run_gui(update=False, tab=None):
         def speak(self, text):
             """Hand a line to the screen reader as an announcement, which
             it says in its own voice. Where this computer's ATK can't do
-            that, Speech Dispatcher says it, while Linda is running."""
+            that, Speech Dispatcher says it, while a screen reader (Linda,
+            or Orca for someone who chose it) is running."""
             if ANNOUNCE is not None:
                 try:
                     self.get_accessible().emit("announcement", text)
@@ -8741,7 +8993,7 @@ def run_gui(update=False, tab=None):
                 except Exception:  # noqa: BLE001
                     pass
             try:
-                if linda_running():
+                if linda_running() or orca_running():
                     subprocess.Popen(["spd-say", "-P", "message", "--", text],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
@@ -10912,7 +11164,9 @@ def run_gui(update=False, tab=None):
             else:
                 self.say("This line has no sound to play.")
 
-        def refresh_sound(self):
+        def refresh_sound(self, then=None):
+            """Read the speakers and microphones again. then(devices) is
+            called once the lists are filled."""
             def done(devices, error):
                 if error:
                     self.say("Couldn't read the sound devices: " + devices)
@@ -10935,6 +11189,8 @@ def run_gui(update=False, tab=None):
                                 lb.select_row(row)
                     if focus and lb.get_selected_row():
                         lb.get_selected_row().grab_focus()
+                if then:
+                    then(devices)
             self.background(sound_devices, done)
 
         def sound_use(self, kind, lb):
@@ -10948,9 +11204,21 @@ def run_gui(update=False, tab=None):
         def sound_vol(self, kind, lb, change):
             name = self.need(lb, "No speakers or headphones found." if kind == "output"
                              else "No microphones found.")
-            if name:
-                sound_volume(kind, name, change)
-                self.refresh_sound()
+            if not name:
+                return
+            sound_volume(kind, name, change)
+
+            # Say the new level. Focus stays on the button (or the line),
+            # so the volume written in the list was not read out, and
+            # nobody knew how loud it was now.
+            def tell_level(devices):
+                what = "Speaker" if kind == "output" else "Microphone"
+                for k, n, _desc, vol, muted, _default in devices:
+                    if k == kind and n == name:
+                        self.say(f"{what} muted, volume {vol}%" if muted
+                                 else f"{what} volume {vol}%")
+                        return
+            self.refresh_sound(tell_level)
 
         def sound_test_selected(self, kind, lb):
             name = self.need(lb, "Pick one in the list first.")
@@ -12567,7 +12835,8 @@ def run_gui(update=False, tab=None):
                       "it from this computer (Delete); the files in the account itself "
                       "stay. Google Drive is slow at first: a folder can look empty "
                       "for up to a minute the first time you open it. Wait, then "
-                      "press F5.")
+                      "press F5. Use my own Google key makes a Google Drive account "
+                      "quick, and says how to make the key.")
             self.cloud_list = self.make_list("Cloud accounts", None,
                                              "No accounts yet. Use Add a cloud account.")
             page.pack_start(self.titled("Cloud accounts", self.cloud_list), True, True, 0)
@@ -12578,27 +12847,41 @@ def run_gui(update=False, tab=None):
             btns = self.buttons(page, [
                 ("Open the selected account", self.cloud_open),
                 ("Remove the selected account", self.cloud_delete),
-                ("Add a cloud account", self.cloud_new)])
+                ("Add a cloud account", self.cloud_new),
+                ("Use my own Google key", self.cloud_key)])
             page.on_show = self.refresh_cloud
             self.add_tab(page, "Cloud Storage", [self.cloud_list] + btns, "cloud")
 
         def refresh_cloud(self):
-            def done(found, error):
+            def read():
+                found = cloud_accounts()
+                return found, (cloud_own_keys() if any(k == GOOGLE_DRIVE
+                                                       for _, k, _ in found) else set())
+
+            def done(result, error):
                 if error:
-                    self.say("Couldn't read the cloud accounts: " + str(found))
+                    self.say("Couldn't read the cloud accounts: " + str(result))
                     return
+                found, self.cloud_own = result
                 keep = self.selected(self.cloud_list)
                 self.cloud_kinds = {n: kind for n, kind, _ in found}
+
+                def google(n):
+                    # Which key it signs in with, on its line, so nobody
+                    # has to open anything to find out.
+                    if n in self.cloud_own:
+                        return ", uses your own Google key"
+                    return (", uses rclone's shared Google key: slow to show its "
+                            "files at first, and may stop working one day")
                 self.fill(self.cloud_list, [
                     (n, f"{n}, {kind}, " + ("in the Cloud folder" if shown
                                             else "not showing as a folder yet")
-                        + (", slow to show its files at first, and may stop "
-                           "working one day" if kind == GOOGLE_DRIVE else ""))
+                        + (google(n) if kind == GOOGLE_DRIVE else ""))
                     for n, kind, shown in found]
                     or [("", "No accounts yet. Use Add a cloud account.")])
                 if keep:
                     self.reselect(self.cloud_list, keep)
-            self.background(cloud_accounts, done)
+            self.background(read, done)
 
         def cloud_open(self):
             name = self.need(self.cloud_list, "No accounts yet. Use Add a cloud account.")
@@ -12609,7 +12892,8 @@ def run_gui(update=False, tab=None):
                 self.work(f"Connecting {name}.", lambda log: cloud_show(name, log),
                           lambda r, e: (self.tell(r, e), self.refresh_cloud()))
                 return
-            if getattr(self, "cloud_kinds", {}).get(name) == GOOGLE_DRIVE:
+            if (getattr(self, "cloud_kinds", {}).get(name) == GOOGLE_DRIVE
+                    and name not in getattr(self, "cloud_own", set())):
                 slow = (f"Opening {name}. Google Drive is slow to answer: the folder "
                         "may look empty for up to a minute. It is not broken. Wait, "
                         "then press F5.")
@@ -12629,15 +12913,28 @@ def run_gui(update=False, tab=None):
                 return
             kinds = [k for k, _, _ in CLOUD_KINDS]
             kind = self.choose_from("Add a cloud account", kinds,
-                                    {k: label + (" (slow, and may stop working one day)"
+                                    {k: label + (" (quick only with your own Google key)"
                                                  if k == "drive" else "")
                                      for k, label, _ in CLOUD_KINDS})
             if not kind:
                 return
             label, how = next((l, h) for k, l, h in CLOUD_KINDS if k == kind)
-            if kind == "drive" and not self.ask(GOOGLE_SLOW + "\n\n" + GOOGLE_MAY_STOP
-                                                + "\n\nAdd Google Drive?"):
-                return
+            google_key = None
+            if kind == "drive":
+                way = self.choose_from("How should Google Drive sign in?", ["own", "shared"], {
+                    "own": "With my own Google key: quick, and keeps working. You make "
+                           "the key once, in about ten minutes; the next window says how",
+                    "shared": "With rclone's shared key, as before: nothing to make, "
+                              "but slow, and may stop working one day"})
+                if not way:
+                    return
+                if way == "own":
+                    google_key = self.google_key_dialog("Add Google Drive with your own key")
+                    if not google_key:
+                        return
+                elif not self.ask(GOOGLE_SLOW + "\n\n" + GOOGLE_MAY_STOP
+                                  + "\n\nAdd Google Drive?"):
+                    return
             # The names in use, read once: the form checks the name against
             # them, and a second account of the same kind is offered a name
             # of its own (Google-Drive-2) instead of the one already taken.
@@ -12709,7 +13006,131 @@ def run_gui(update=False, tab=None):
             start = (f"Adding {label}. Your web browser opens to sign in; when it says "
                      "success, come back here." if how == "browser"
                      else f"Adding {label}.")
-            self.work(start, lambda log: cloud_add(name, kind, settings, log),
+            if google_key:
+                start = (f"Adding {label}. " + self.GOOGLE_SIGN_IN)
+            self.work(start, lambda log: cloud_add(name, kind, settings, log, google_key),
+                      lambda r, e: (self.tell(r, e), self.refresh_cloud()))
+
+        GOOGLE_SIGN_IN = ("Your web browser opens to sign in. Google says it hasn't "
+                          "verified the app: that is expected, it is your own. Press "
+                          "Advanced, then Go to and your app's name. When the browser "
+                          "says success, come back here.")
+
+        def google_key_dialog(self, title):
+            """Ask for a Google key (client ID and client secret), with the
+            steps to make one in the same window. Returns (ID, secret), or
+            None. The secret box is a password box: it shows dots, and a
+            screen reader doesn't read what is in it."""
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.set_default_size(680, 560)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button("_Sign in", Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            box = d.get_content_area()
+            box.set_border_width(8)
+            box.set_spacing(6)
+            intro = Gtk.Label(xalign=0, label=(
+                GOOGLE_KEY_FASTER + " The steps are in the text below. Tab goes on to "
+                "the buttons, then to the boxes for the Client ID and the Client "
+                "secret."))
+            intro.set_line_wrap(True)
+            box.pack_start(intro, False, False, 0)
+            tv = Gtk.TextView()
+            tv.set_editable(False)
+            tv.set_cursor_visible(True)
+            tv.set_accepts_tab(False)
+            tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+            tv.get_buffer().set_text(GOOGLE_KEY_STEPS)
+            tv.get_accessible().set_name("How to make your own Google key")
+            sc = Gtk.ScrolledWindow()
+            sc.set_vexpand(True)
+            sc.add(tv)
+            box.pack_start(sc, True, True, 0)
+            row = Gtk.Box(spacing=6)
+            copy = Gtk.Button.new_with_mnemonic("C_opy the steps")
+            copy.connect("clicked", lambda *_: (
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(GOOGLE_KEY_STEPS, -1),
+                self.say("Copied the steps.")))
+            web = Gtk.Button.new_with_mnemonic("Open Google's Cloud c_onsole")
+            web.connect("clicked", lambda *_: (
+                subprocess.Popen(["xdg-open", "https://console.cloud.google.com/projectcreate"],
+                                 start_new_session=True, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL),
+                self.say("Opening Google's Cloud console in the web browser.")))
+            row.pack_start(copy, False, False, 0)
+            row.pack_start(web, False, False, 0)
+            box.pack_start(row, False, False, 0)
+            grid = Gtk.Grid(row_spacing=6, column_spacing=6)
+            entries = []
+            for i, (label, name, secret) in enumerate([
+                    ("Client _ID (ends in .apps.googleusercontent.com):", "Client ID", False),
+                    ("Client s_ecret:", "Client secret", True)]):
+                lab = Gtk.Label.new_with_mnemonic(label)
+                lab.set_xalign(0)
+                w = Gtk.Entry()
+                w.set_hexpand(True)
+                w.set_activates_default(True)
+                if secret:
+                    w.set_visibility(False)
+                    w.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+                lab.set_mnemonic_widget(w)
+                w.get_accessible().set_name(name)
+                grid.attach(lab, 0, i, 1, 1)
+                grid.attach(w, 1, i, 1, 1)
+                entries.append(w)
+            box.pack_start(grid, False, False, 0)
+            d.show_all()
+            tv.grab_focus()
+            while True:
+                if d.run() != Gtk.ResponseType.OK:
+                    d.destroy()
+                    return None
+                client_id, secret = (w.get_text().strip() for w in entries)
+                problem = google_key_problem(client_id, secret)
+                if not problem:
+                    d.destroy()
+                    return client_id, secret
+                self.tell(problem, True)
+                entries[1 if problem.startswith(("Paste the Client secret",
+                                                 "That is not a Client secret"))
+                        else 0].grab_focus()
+
+        def cloud_key(self):
+            """Use my own Google key, for the selected account: put a key in,
+            put another one in, or go back to rclone's shared key."""
+            name = self.need(self.cloud_list, "No accounts yet. Use Add a cloud account.")
+            if not name or not self.free():
+                return
+            if getattr(self, "cloud_kinds", {}).get(name) != GOOGLE_DRIVE:
+                self.tell(f"{name} is not a Google Drive account. Only Google Drive "
+                          "accounts use a Google key.")
+                return
+            if name in getattr(self, "cloud_own", set()):
+                got = self.choose_from(f"Google key for {name}", ["new", "shared"], {
+                    "new": "Put in another key of my own",
+                    "shared": "Go back to rclone's shared key: slow, and may stop "
+                              "working one day"})
+                if not got:
+                    return
+                if got == "shared":
+                    if not self.ask(f"Go back to rclone's shared key for {name}? You "
+                                    "sign in to Google again in the web browser. Your "
+                                    "files are not touched."):
+                        return
+                    key = ("", "")
+                    start = (f"Signing {name} in again with rclone's shared key. Your "
+                             "web browser opens to sign in; when it says success, come "
+                             "back here.")
+                else:
+                    key = None
+            else:
+                key = None
+            if key is None:
+                key = self.google_key_dialog(f"Use my own Google key for {name}")
+                if not key:
+                    return
+                start = f"Signing {name} in again with your own key. " + self.GOOGLE_SIGN_IN
+            self.work(start, lambda log: cloud_use_google_key(name, *key, log),
                       lambda r, e: (self.tell(r, e), self.refresh_cloud()))
 
         # ----- Hardware category -----
@@ -13064,7 +13485,8 @@ def run_gui(update=False, tab=None):
             self.note(page, "Change the selected setting, or Enter, changes the selected "
                       "one, or switches it on or off. "
                       "Changing Linda's voice restarts Linda, so it is quiet for a few "
-                      "seconds.")
+                      "seconds. Control+Alt+Shift+S switches between Linda and Orca "
+                      "at once, anywhere.")
             self.speech = self.make_list("Speech", None, "Nothing here.")
             page.pack_start(self.titled("Speech", self.speech), True, True, 0)
             self.keyed(self.speech, {"Return": self.edit_speech, "KP_Enter": self.edit_speech})
@@ -13083,6 +13505,8 @@ def run_gui(update=False, tab=None):
             punct = dict(PUNCTUATION).get(linda["punctuation"], str(linda["punctuation"]))
             keep = self.selected(self.speech)
             self.fill(self.speech, [
+                ("screen-reader", "Screen reader: " + READERS[
+                    read_word(READER_FILE, READERS, "linda")].split(":")[0]),
                 ("synth", f"Linda's voice: {synth}"),
                 ("rate", f"Linda's speed: {linda['rate']}"),
                 ("pitch", f"Linda's pitch: {linda['pitch']}"),
@@ -13121,6 +13545,24 @@ def run_gui(update=False, tab=None):
                 for row in self.speech.get_children():
                     if row.app_name == key:
                         self.say(row.plain_text)
+                return
+            if key == "screen-reader":
+                got = self.choose_from("Screen reader", list(READERS), READERS,
+                                       current=read_word(READER_FILE, READERS, "linda"))
+                if not got:
+                    return
+
+                def change(log):
+                    # sona-reader starts the new one, and goes back to Linda
+                    # by itself if it doesn't come up.
+                    r = subprocess.run(["sona-reader", "use", got], capture_output=True,
+                                       text=True, timeout=120)
+                    if r.returncode != 0:
+                        raise RuntimeError(r.stdout.strip() or "The screen reader "
+                                           "couldn't be changed.")
+                    return r.stdout.strip()
+                self.work("Changing the screen reader. Speech stops for a few seconds.",
+                          change, lambda r, e: (self.refresh_speech(), self.tell(r, e)))
                 return
             if key in ("dictate-sounds", "dictate-volume"):
                 path, labels, title, usual = (

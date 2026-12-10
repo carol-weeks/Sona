@@ -14,6 +14,7 @@ import threading
 import time
 import warnings
 
+from .permissions import RulesError
 from .common import (TEST_UPDATE, clip, end_all, for_speech, full_link, links_in, names,
                      lines_of, load_json, one_line, plain, reap, save_json, short_path,
                      spd_say, to_reader, when_words, Plain)
@@ -57,7 +58,7 @@ Escape stops {n} while it is working.
 F2 says what {n} is doing now.
 F1 opens this help.
 Alt+1, Alt+2 and Alt+3 send one of the suggested follow-ups. They are the buttons right after the message box.
-Alt+M goes to the message box, Alt+C to the conversation.{agent.help_keys}
+Alt+M goes to the message box, Alt+C to the conversation.{permissions_help(agent)}{agent.help_keys}
 
 What {n} does:
 {agent.help_does}When {n} runs tests, or waits on GitHub's checks, that is always said (unless Read aloud is on Nothing), and every minute until they finish the window says they are still running and for how long. When they finish it says whether they finished with no error, or with a failure or an error. F2 says it too. Tests {n} starts in the background are not followed: {n} reads them itself and says how they went.
@@ -70,6 +71,25 @@ The buttons:
 
 Linda+Alt+A repeats the last reply. {p} in the terminal (type {agent.command}) is still there, and conversations can be carried on in either.
 """
+
+
+def permissions_help(agent):
+    """F1's lines for the Permissions dialog, when the agent has one."""
+    rules = agent.permissions
+    if rules is None:
+        return ""
+    n = agent.name
+    return (f"\nControl+Shift+U, or the Permissions button, opens the Permissions list: the "
+            f"folders {n} may work in besides the folder, and the rules for what {n} may do "
+            f"without asking, must always ask about, or may never do. Enter on a folder or "
+            f"a rule removes it, after asking. The lines at the end add one: a folder, a "
+            f"command {n} may run without asking, a command it may never run"
+            + (f", a file or folder {n} may change without asking" if rules.change_rule(
+                os.path.expanduser("~"), True) else "")
+            + (", or a rule you type yourself" if rules.own_example else "")
+            + f". The rules are kept in {rules.where}, so they count when {agent.program} "
+            f"runs in a terminal too. A change takes effect at once, or when {n} has finished "
+            "what it is doing.")
 
 
 def load_settings(agent):
@@ -143,6 +163,7 @@ def run(agent, folder):
             self.only_control = False
             self.status_text = ""
             self.session = None        # the conversation's number, for Resume
+            self.reload_waiting = False    # permissions changed while it worked
             self.busy = False          # the agent is working on a message
             self.queued = []           # messages sent while it works, sent after
             self.tests = {}            # tests it is running: tool id -> what, when, timer
@@ -278,7 +299,14 @@ def run(agent, folder):
                 self.button("_Resume...", self.resume),
                 self.button("My messa_ges...", self.pick_history),
                 self.sign_in_button)
-            row(self.model_button, *agent.model_row(self), self.mode_button, self.folder_button)
+            extra = []
+            if agent.permissions is not None:
+                # No Alt letter is free for it: Control+Shift+U.
+                self.permissions_button = self.button("Permissions...", self.permissions_dialog)
+                self.permissions_button.get_accessible().set_description("Control+Shift+U")
+                extra.append(self.permissions_button)
+            row(self.model_button, *agent.model_row(self), self.mode_button, self.folder_button,
+                *extra)
             row(self.button("Comman_ds...", self.pick_command),
                 self.button("Cop_y last reply", self.copy_reply),
                 self.button("Sa_ve conversation...", self.save_conversation),
@@ -884,6 +912,9 @@ def run(agent, folder):
             wrong, in the agent's words."""
             was_stopping = self.stopping
             self.busy = self.stopping = False
+            if self.reload_waiting and not self.queued:
+                # Changed permissions wait for the work to be over.
+                GLib.idle_add(lambda: self.reload_agent() and False)
             self.forget_tests()
             if self.stream is not None:     # cut off in the middle
                 self.finish_reply(self.stream[1], True)
@@ -1341,6 +1372,130 @@ def run(agent, folder):
             self.save()
             self.relabel()
 
+        # ----- Permissions (Control+Shift+U) -----
+        def reload_agent(self):
+            """The agent started again, carrying on the conversation, so
+            changed rules and folders count. While it works, that waits
+            for it to finish (turn_done)."""
+            if self.busy or self.queued:
+                self.reload_waiting = True
+                return False
+            self.reload_waiting = False
+            if self.backend.running():
+                self.begin(self.session)
+            return False
+
+        def permissions_dialog(self):
+            rules = agent.permissions
+            while True:
+                try:
+                    folders, found = rules.folders(self), rules.rules()
+                except RulesError as e:
+                    self.note(str(e))
+                    return
+                words = dict(rules.kinds)
+                rows = [(("folder", d), f"Folder {N} may also work in: {short_path(d)}")
+                        for d in folders]
+                rows += [(("rule", kind, rule), f"{words.get(kind, kind)}: {rules.show(rule)}")
+                         for kind, rule in found]
+                rows.append((("add-folder",), f"Add a folder {N} may work in..."))
+                if rules.change_rule(os.path.expanduser("~"), True):
+                    rows.append((("add-change",),
+                                 f"Let {N} change a file or folder without asking..."))
+                rows.append((("add-command", rules.allow_kind),
+                             f"Let {N} run a command without asking..."))
+                rows.append((("add-command", rules.deny_kind), f"Never let {N} run a command..."))
+                if rules.own_example:
+                    rows.append((("add-own",), "Type a rule yourself..."))
+                got = self.choose("Permissions. Enter on a folder or a rule removes it", rows,
+                                  ok="_Choose")
+                if not got:
+                    return
+                try:
+                    done = self.permission_step(rules, got, folders)
+                except (RulesError, OSError) as e:
+                    self.note(str(e) if isinstance(e, RulesError)
+                              else f"The change could not be saved: {e.strerror or e}.")
+                    continue
+                if done:
+                    self.note(done + (f" It counts once {N} has finished." if self.busy
+                                      else ""))
+                    self.backend.permissions_changed()
+
+        def permission_step(self, rules, got, folders):
+            """One line of the Permissions list chosen. Returns what was
+            done, in words, or None when nothing was."""
+            if got[0] == "folder":
+                if not self.confirm(f"Remove {short_path(got[1])} from the folders {N} may "
+                                    "work in?"):
+                    return None
+                rules.set_folders(self, [d for d in folders if d != got[1]])
+                return f"Removed the folder {short_path(got[1])}."
+            if got[0] == "rule":
+                text = f"{dict(rules.kinds).get(got[1], got[1])}: {rules.show(got[2])}"
+                if not self.confirm(f"Remove this rule? {text}"):
+                    return None
+                rules.remove(got[1], got[2])
+                return f"Removed the rule. {text}."
+            if got[0] == "add-folder":
+                path = self.pick_path(f"A folder {N} may work in too", True, "_Add this folder")
+                if not path or path in folders or path == self.folder:
+                    return None
+                rules.set_folders(self, folders + [path])
+                return f"{N} may work in {short_path(path)} too."
+            if got[0] == "add-change":
+                which = self.choose(f"What may {N} change without asking?",
+                                    [("folder", "A folder, and everything in it"),
+                                     ("file", "One file")])
+                if not which:
+                    return None
+                path = self.pick_path(f"What {N} may change without asking",
+                                      which == "folder", "_Choose")
+                if not path:
+                    return None
+                rule = rules.change_rule(path, which == "folder")
+                rules.add(rules.allow_kind, rule)
+                return f"Added: {dict(rules.kinds)[rules.allow_kind]}: {rules.show(rule)}."
+            if got[0] == "add-command":
+                kind = got[1]
+                allow = kind == rules.allow_kind
+                command = self.ask_text(
+                    "A command " + (f"{N} may run without asking" if allow
+                                    else f"{N} may never run"),
+                    "_Command:", note="The start of the command, for example npm test. "
+                    "Every command that starts with it counts.")
+                if command is None:
+                    return None
+                rule = rules.command_rule(command)
+                if not rule:
+                    self.note("That is not a command that can be made a rule.")
+                    return None
+                rules.add(kind, rule)
+                return f"Added: {dict(rules.kinds)[kind]}: {rules.show(rule)}."
+            if got[0] == "add-own":
+                rule = self.ask_text("Type a rule yourself", "_Rule:", note=rules.own_example)
+                rule = (rule or "").strip()
+                if not rule:
+                    return None
+                kind = self.choose(f"The rule {rule}", [(k, w) for k, w in rules.kinds])
+                if not kind:
+                    return None
+                rules.add(kind, rule)
+                return f"Added: {dict(rules.kinds)[kind]}: {rules.show(rule)}."
+            return None
+
+        def pick_path(self, title, folder, ok):
+            d = Gtk.FileChooserDialog(
+                title=title, transient_for=self,
+                action=Gtk.FileChooserAction.SELECT_FOLDER if folder
+                else Gtk.FileChooserAction.OPEN)
+            d.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button(ok, Gtk.ResponseType.OK)
+            d.set_current_folder(os.path.expanduser("~"))
+            path = d.get_filename() if d.run() == Gtk.ResponseType.OK else None
+            d.destroy()
+            return path
+
         def choose_folder(self):
             d = Gtk.FileChooserDialog(title=f"The folder {N} works in", transient_for=self,
                                       action=Gtk.FileChooserAction.SELECT_FOLDER)
@@ -1579,6 +1734,10 @@ def run(agent, folder):
         def on_key(self, widget, event):
             name = Gdk.keyval_name(event.keyval) or ""
             self.only_control = name in ("Control_L", "Control_R")
+            if (agent.permissions is not None and name in ("u", "U")
+                    and mods(event) == Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
+                self.permissions_dialog()
+                return True
             if mods(event):
                 return bool(agent.window_key(self, name, mods(event)))
             if name == "F6":

@@ -75,6 +75,7 @@ from sonaagent.common import (  # noqa: E402
     SUGGEST, clip, command_words, file_words, one_line, reap, short_path, started,
     suggest_request, suggestions_in, wanted)
 from sonaagent import window as agent_window  # noqa: E402
+from sonaagent.permissions import AntigravityRules  # noqa: E402
 
 __all__ = ["main", "window", "load_settings", "AntigravityBackend", "AntigravityAgent",
            "AcpServer", "tool_words", "permission_words", "mcp_servers", "plugins",
@@ -996,6 +997,11 @@ class AntigravityBackend(Backend):
         server.request(method, params, answered)
         return "asked"
 
+    def permissions_changed(self):
+        """Rules are read when agy starts: it is started again."""
+        self.restart = True
+        self.ui.reload_agent()
+
     def restart_soon(self, process=True):
         """agy is started again with the flags chosen (or, without process,
         only the conversation opened again), carrying on the conversation,
@@ -1899,6 +1905,7 @@ class AntigravityAgent(Agent):
     (sonaagent.agent.Agent)."""
 
     title = TITLE
+    permissions = AntigravityRules()
     prgname = "sona-antigravity"
     name = "Antigravity"
     program = "Antigravity"
