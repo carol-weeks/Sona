@@ -41,6 +41,17 @@ that looks finished but is not read aloud is not finished.
   download servers belong to other people). Never run assist/server-setup
   anywhere real. Never upload install discs unless asked.
 - Never commit secrets, keys or personal details.
+- Before you take away a server, an address, a store of ready-built
+  parts or a download that Sona computers use, find out what still
+  uses it. Computers that have not updated yet still use the old one.
+  Put a redirect in place first, or keep the old one working for some
+  weeks. On December 8, 2026 the old store of ready-built parts was
+  removed the night everything moved to sonalinux.com. Computers that
+  had not updated then had to build everything themselves, and the
+  updates failed on the weaker ones until a redirect was added.
+- When you report a change, say how far it has got: merged, on the
+  install disc, or really on the person's computer. A fix that is
+  merged does nothing on a computer until it updates.
 
 ## Before you call something done
 
