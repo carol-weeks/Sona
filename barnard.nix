@@ -19,6 +19,10 @@
   opusfile,
   rnnoise,
   libogg,
+  makeWrapper,
+  sox,
+  coreutils,
+  runtimeShell,
 }:
 
 buildGoModule {
@@ -35,8 +39,33 @@ buildGoModule {
   # barnard itself and barnard-ui, as Barnard's own build-barnard.sh builds.
   subPackages = [ "." "cmd/barnard-ui" ];
 
-  nativeBuildInputs = [ pkg-config ];
+  # Sona's changes (barnard-notify.patch): the event sounds work, and a
+  # chat message can never run as a command. Barnard's default notify
+  # command put quotes around %what, so "$(...)" in someone's message ran
+  # on the listener's computer; and barnard-sound.sh passed the message
+  # through eval. The default command and the old saved one
+  # (/usr/share/barnard/barnard-sound.sh, which NixOS does not have) now
+  # point at the copy installed here.
+  patches = [ ./barnard-notify.patch ];
+  postPatch = ''
+    substituteInPlace main.go config/notification_unix.go \
+      --replace-fail "@soundScript@" "$out/share/barnard/barnard-sound.sh"
+  '';
+
+  nativeBuildInputs = [ pkg-config makeWrapper ];
   buildInputs = [ openal libopus opusfile libogg rnnoise ];
+
+  # The sounds (sox's play); spoken notices are left off, because the
+  # screen reader already reads Barnard's window (the script's notify=0
+  # meant "on").
+  postInstall = ''
+    install -Dm755 extras/barnard-sound.sh $out/share/barnard/barnard-sound.sh
+    substituteInPlace $out/share/barnard/barnard-sound.sh \
+      --replace-fail "notify=0" "notify=" \
+      --replace-fail "#!/bin/bash" "#!${runtimeShell}"
+    wrapProgram $out/share/barnard/barnard-sound.sh \
+      --prefix PATH : ${lib.makeBinPath [ sox coreutils ]}
+  '';
 
   # Its tests need a sound card and a Mumble server.
   doCheck = false;
