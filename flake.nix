@@ -790,6 +790,11 @@
               # loading a running order (M3U8), the day's play log, and when
               # and how two songs overlap (checks/show-queue-test.py).
               python3 ${./checks/show-queue-test.py} ${self}
+              # Maker Tuning (sona-tune): made-up computers, made-up maker
+              # lists and driver files written for the test; pins, Dolby's
+              # speaker curve, the equalizer made from it, safe downloading
+              # and unpacking (checks/maker-tuning-test.py).
+              python3 ${./checks/maker-tuning-test.py} ${self}
               # Apple Music search against a stand-in for Apple's search,
               # and Convert Music (checks/apple-convert-test.py; the part
               # that converts real files needs ffmpeg and skips itself here).

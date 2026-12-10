@@ -1,0 +1,1603 @@
+#!/usr/bin/env python3
+"""Maker Tuning: tune this computer for Linux from what its maker ships in
+the Windows drivers for this exact model.
+
+Computer makers tune each model in its Windows drivers: how the sound
+chip's sockets and speakers are wired (the "pins"), and an equalizer that
+makes small laptop speakers sound full instead of tinny (Dolby, Realtek,
+Waves, Bang and Olufsen). On Windows the maker's updater (ASUS DriverHub,
+MyASUS, Armoury Crate, Lenovo Vantage, HP Support Assistant, Dell
+SupportAssist) puts them in place. Linux knows none of it. This program
+looks up this computer in its maker's own public driver catalog, downloads
+the sound driver made for it, reads what Linux can use out of it, and
+offers it. Nothing from the driver is run, and nothing is changed until you
+say so.
+
+    sona-tune check [--json] [--no-download]
+                          find this computer, its maker's sound driver, and
+                          what in it Linux can use; says it in plain words
+    sona-tune apply       use the speaker tuning that was found (only on
+                          the built-in speakers; headphones and USB or
+                          Bluetooth headsets are never changed)
+    sona-tune apply --pins
+                          also set the sound chip's pins the way the maker's
+                          driver does (asks for an administrator's password
+                          and takes a few minutes; works after a restart)
+    sona-tune undo        stop using the speaker tuning
+    sona-tune undo --pins also put the pins back as they were
+    sona-tune listen before|after
+                          play a short sample on the built-in speakers,
+                          without and with the tuning
+    sona-tune status      say what is in use now
+
+What it keeps:
+    ~/.cache/sona-tune/findings.json        what the last check found
+    ~/.cache/sona-tune/downloads            the maker's driver while it is
+                                            read; removed afterwards
+    ~/.config/sona/maker-tuning/            the speaker tuning in use
+    ~/.config/systemd/user/sona-speaker-eq.service
+
+The maker's driver files stay on this computer and are deleted after they
+were read; only the numbers Sona needs are kept.
+"""
+
+import hashlib
+import json
+import math
+import os
+import re
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import wave
+import xml.etree.ElementTree as ET
+
+# Every file this reads from the computer is read below this folder, so
+# that the checks can give it a made-up computer.
+SYSROOT = os.environ.get("SONA_TUNE_SYSROOT", "/")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                     "sona-tune")
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                      "sona", "maker-tuning")
+UNIT_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                        "systemd", "user")
+UNIT = "sona-speaker-eq.service"
+FINDINGS = os.path.join(CACHE, "findings.json")
+EQ_SINK = "effect_input.sona_speaker_eq"
+EQ_OUT = "effect_output.sona_speaker_eq"
+PREVIEW_SINK = "effect_input.sona_speaker_eq_preview"
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) Sona-Maker-Tuning/1"
+# The biggest download it accepts. Sound drivers are 100 to 500 MB.
+LARGEST = 1500 * 1024 * 1024
+# What unpacking may write at most, so that a strange archive can't fill
+# the disk.
+UNPACKED_LARGEST = 4 * 1024 * 1024 * 1024
+
+ASUS_API = "https://www.asus.com/support/api/product.asmx"
+LENOVO_CATALOG = "https://download.lenovo.com/catalog/{mt}_{os}.xml"
+
+
+class NotYet(Exception):
+    """This maker or this kind of file isn't supported yet."""
+
+
+# ---------- reading this computer ----------
+
+def sys_path(*parts):
+    return os.path.join(SYSROOT, *[p.lstrip("/") for p in parts])
+
+
+def read(*parts):
+    try:
+        with open(sys_path(*parts), errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def maker_of(vendor):
+    """asus, lenovo, hp, dell ... or "" for a maker's name in DMI."""
+    v = vendor.lower().strip()
+    for key, starts in (("asus", ("asus",)), ("lenovo", ("lenovo",)),
+                        ("hp", ("hewlett", "hp ", "hp")), ("dell", ("dell",)),
+                        ("acer", ("acer",)), ("msi", ("micro-star", "msi")),
+                        ("microsoft", ("microsoft",)), ("samsung", ("samsung",))):
+        for start in starts:
+            if v == start or v.startswith(start) and (start != "hp" or v == "hp"):
+                return key
+    return ""
+
+
+def codecs():
+    """The sound chips (HDA codecs): card, name, vendor and subsystem IDs,
+    the PCI subsystem of their sound controller, and the pins as the BIOS
+    set them."""
+    out = []
+    base = sys_path("sys/class/sound")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        names = []
+    for name in names:
+        m = re.fullmatch(r"hwC(\d+)D(\d+)", name)
+        if not m:
+            continue
+        card, addr = int(m.group(1)), int(m.group(2))
+        here = f"sys/class/sound/{name}"
+        try:
+            vendor = int(read(here, "vendor_id"), 16)
+            subsystem = int(read(here, "subsystem_id"), 16)
+        except ValueError:
+            continue
+        pins = {}
+        for line in read(here, "init_pin_configs").splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                try:
+                    pins[int(parts[0], 16)] = int(parts[1], 16)
+                except ValueError:
+                    pass
+        dev = f"sys/class/sound/card{card}/device"
+        try:
+            pci_sub = (int(read(dev, "subsystem_vendor"), 16),
+                       int(read(dev, "subsystem_device"), 16))
+        except ValueError:
+            pci_sub = None
+        out.append({"card": card, "address": addr, "name": read(here, "chip_name"),
+                    "vendor_id": vendor, "subsystem_id": subsystem,
+                    "pci_subsystem": pci_sub, "pins": pins})
+    return out
+
+
+def is_hdmi(codec):
+    # NVIDIA, AMD/ATI and Intel's HDMI parts carry no speakers.
+    return (codec["vendor_id"] >> 16) in (0x10de, 0x1002, 0x8086) or \
+        "HDMI" in codec["name"].upper()
+
+
+def speaker_pins(codec):
+    """The pins wired to built-in speakers: fixed (not a socket), and of
+    the kind Speaker."""
+    return [nid for nid, cfg in sorted(codec["pins"].items())
+            if (cfg >> 30) in (2, 3) and ((cfg >> 20) & 0xf) == 1]
+
+
+def pci_devices():
+    """Sound, network, Wi-Fi and Bluetooth devices: (kind, ids, driver)."""
+    kinds = {0x0403: "Sound", 0x0401: "Sound", 0x0280: "Wi-Fi", 0x0200: "Wired network",
+             0x0d11: "Bluetooth"}
+    out = []
+    base = sys_path("sys/bus/pci/devices")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        names = []
+    for name in names:
+        here = f"sys/bus/pci/devices/{name}"
+        try:
+            cls = int(read(here, "class"), 16) >> 8
+        except ValueError:
+            continue
+        if cls not in kinds:
+            continue
+        driver = os.path.basename(os.path.realpath(sys_path(here, "driver"))) \
+            if os.path.exists(sys_path(here, "driver")) else ""
+        ids = f"{read(here, 'vendor')[2:]}:{read(here, 'device')[2:]}"
+        out.append({"kind": kinds[cls], "slot": name, "ids": ids, "driver": driver})
+    # Bluetooth is usually on USB.
+    base = sys_path("sys/bus/usb/devices")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        names = []
+    for name in names:
+        if ":" not in name:
+            continue
+        here = f"sys/bus/usb/devices/{name}"
+        if read(here, "bInterfaceClass") == "e0" and read(here, "bInterfaceSubClass") == "01" \
+                and name.endswith(":1.0"):
+            parent = name.split(":")[0]
+            driver = os.path.basename(os.path.realpath(sys_path(here, "driver"))) \
+                if os.path.exists(sys_path(here, "driver")) else ""
+            ids = f"{read('sys/bus/usb/devices', parent, 'idVendor')}:" \
+                  f"{read('sys/bus/usb/devices', parent, 'idProduct')}"
+            out.append({"kind": "Bluetooth", "slot": parent, "ids": ids, "driver": driver})
+    return out
+
+
+def identify():
+    """Everything this program needs to know about the computer."""
+    dmi = {k: read("sys/class/dmi/id", k) for k in (
+        "sys_vendor", "product_name", "product_version", "product_sku", "product_family",
+        "board_vendor", "board_name", "board_version", "bios_version", "bios_date",
+        "chassis_type")}
+    maker = maker_of(dmi["sys_vendor"])
+    kind = "computer"
+    if not maker:
+        # A computer put together by a shop (iBUYPOWER, CyberPowerPC ...):
+        # its motherboard's maker has the drivers.
+        board = maker_of(dmi["board_vendor"])
+        if board:
+            maker, kind = board, "motherboard"
+    try:
+        chassis = int(dmi["chassis_type"])
+    except ValueError:
+        chassis = 0
+    # SMBIOS chassis types: 8 to 14, 30 to 32 are portable.
+    laptop = chassis in (8, 9, 10, 11, 14, 30, 31, 32)
+    return {"dmi": dmi, "maker": maker, "kind": kind, "laptop": laptop,
+            "codecs": codecs(), "devices": pci_devices()}
+
+
+def describe_machine(m):
+    d = m["dmi"]
+    if m["kind"] == "motherboard":
+        return (f"a computer by {d['sys_vendor'] or 'an unknown maker'} with "
+                f"{d['board_vendor']}'s {d['board_name']} motherboard")
+    name = d["product_family"] if m["maker"] == "lenovo" and d["product_family"] \
+        else d["product_name"]
+    return f"{d['sys_vendor']} {name}".strip()
+
+
+# ---------- the makers' catalogs ----------
+
+def web_get(url, binary=False, timeout=60):
+    """A page from the web. SONA_TUNE_WEB_DIR=FOLDER answers from files in
+    FOLDER instead (named by web_name), for the checks."""
+    fake = os.environ.get("SONA_TUNE_WEB_DIR")
+    if fake:
+        path = os.path.join(fake, web_name(url))
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            raise RuntimeError(f"couldn't reach {urllib.parse.urlsplit(url).netloc}") \
+                from None
+        return data if binary else data.decode("utf-8-sig", "replace")
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = r.read(20 * 1024 * 1024)
+    except (urllib.error.URLError, OSError) as e:
+        raise RuntimeError(f"couldn't reach {urllib.parse.urlsplit(url).netloc} "
+                           f"({getattr(e, 'reason', e)})") from None
+    return data if binary else data.decode("utf-8-sig", "replace")
+
+
+def web_name(url):
+    """The file name SONA_TUNE_WEB_DIR uses for an address."""
+    return urllib.parse.quote(url, safe="")
+
+
+def asus_models(m):
+    d = m["dmi"]
+    names = []
+    if m["kind"] == "motherboard":
+        names.append(d["board_name"])
+    else:
+        # "ASUS Zenbook 14 UX3405MA_UX3405MA": the model is the short code.
+        for token in re.split(r"[ _]", d["product_name"]):
+            if re.fullmatch(r"[A-Z]{1,4}\d{3,4}[A-Z0-9]{0,6}", token) and token not in names:
+                names.append(token)
+        names.append(d["board_name"])
+    return [n for n in names if n]
+
+
+def asus_find(m, log=print):
+    """ASUS: the support site's own lists, which MyASUS, Armoury Crate and
+    DriverHub show too."""
+    found = None
+    for model in asus_models(m):
+        for osid in ("52", "45"):     # Windows 11, then Windows 10, 64-bit
+            q = urllib.parse.urlencode({"website": "global", "model": model, "osid": osid})
+            data = json.loads(web_get(f"{ASUS_API}/GetPDDrivers?{q}"))
+            if data.get("Status") != "SUCCESS":
+                break
+            for cat in (data.get("Result") or {}).get("Obj") or []:
+                if cat.get("Name", "").lower() != "audio":
+                    continue
+                for f in cat.get("Files") or []:
+                    title = f.get("Title", "")
+                    if re.search(r"audio driver", title, re.I):
+                        found = {"maker": "ASUS", "model": model, "title": title.strip(),
+                                 "version": f.get("Version", ""),
+                                 "url": (f.get("DownloadUrl") or {}).get("Global", ""),
+                                 "sha256": (f.get("sha256") or "").lower(),
+                                 "size": f.get("FileSize", ""),
+                                 "date": f.get("ReleaseDate", "")}
+                        break
+                if found:
+                    break
+            if found:
+                break
+        if found:
+            break
+    if not found:
+        raise RuntimeError("ASUS's support site has no sound driver for "
+                           + (" or ".join(asus_models(m)) or "this model") + ".")
+    found["bios"] = asus_bios(found["model"])
+    return found
+
+
+def asus_bios(model):
+    q = urllib.parse.urlencode({"website": "global", "model": model})
+    try:
+        data = json.loads(web_get(f"{ASUS_API}/GetPDBIOS?{q}"))
+    except (RuntimeError, ValueError):
+        return None
+    for cat in (data.get("Result") or {}).get("Obj") or []:
+        if cat.get("Name") == "BIOS" and cat.get("Files"):
+            f = cat["Files"][0]
+            return {"version": f.get("Version", ""), "date": f.get("ReleaseDate", "")}
+    return None
+
+
+def lenovo_machine_type(m):
+    name = m["dmi"]["product_name"].strip().upper()
+    return name[:4] if re.match(r"^[0-9A-Z]{4}", name) else ""
+
+
+def lenovo_find(m, log=print):
+    """Lenovo: the catalog for each machine type (the first four letters of
+    the model number), which Lenovo Vantage and System Update read."""
+    mt = lenovo_machine_type(m)
+    if not mt:
+        raise RuntimeError("This Lenovo's machine type couldn't be read.")
+    catalog = None
+    for os_name in ("Win11", "Win10"):
+        try:
+            catalog = ET.fromstring(web_get(LENOVO_CATALOG.format(mt=mt, os=os_name)))
+            break
+        except (RuntimeError, ET.ParseError):
+            continue
+    if catalog is None:
+        raise RuntimeError(f"Lenovo has no driver list for machine type {mt}.")
+    wanted = {f"VEN_{c['vendor_id'] >> 16:04X}&DEV_{c['vendor_id'] & 0xffff:04X}"
+              for c in m["codecs"] if not is_hdmi(c)}
+    best, bios = None, None
+    for pkg in catalog.findall("package"):
+        cat = (pkg.findtext("category") or "").strip()
+        loc = (pkg.findtext("location") or "").strip()
+        if not loc.startswith("https://download.lenovo.com/"):
+            continue
+        if not (cat.startswith("Audio") or cat.startswith("BIOS")):
+            continue
+        try:
+            desc = ET.fromstring(web_get(loc))
+        except (RuntimeError, ET.ParseError):
+            continue
+        name = desc.findtext("Files/Installer/File/Name") or ""
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+\.exe", name):
+            continue
+        info = {"maker": "Lenovo", "model": mt, "title": (desc.findtext("Title/Desc") or "").strip(),
+                "version": desc.get("version", ""), "date": desc.findtext("ReleaseDate") or "",
+                "url": loc.rsplit("/", 1)[0] + "/" + name,
+                "sha256": (desc.findtext("Files/Installer/File/CRC") or "").lower(),
+                "size": desc.findtext("Files/Installer/File/Size") or ""}
+        if cat.startswith("BIOS"):
+            if bios is None or info["date"] > bios["date"]:
+                bios = {"version": info["version"], "date": info["date"]}
+            continue
+        ids = {(e.text or "").strip().upper() for e in desc.iter("_PnPID")} | \
+              {(e.text or "").strip().upper() for e in desc.iter("HardwareID")}
+        if not (wanted & ids) or not re.search(r"audio driver", info["title"], re.I):
+            continue
+        try:
+            info["size"] = f"{int(info['size']) / 1048576:.0f} MB"
+        except ValueError:
+            pass
+        # The sound driver itself ("Audio Driver", "Realtek Audio Driver")
+        # before add-ons for the microphone and such ("Elevoc Audio Driver").
+        info["rank"] = (1 if re.match(r"(realtek |conexant |cirrus )?(hd )?audio driver",
+                                      info["title"], re.I) else 0, info["date"])
+        if best is None or info["rank"] > best["rank"]:
+            best = info
+    if not best:
+        raise RuntimeError(f"Lenovo's list for machine type {mt} has no sound driver for "
+                           "this computer's sound chip.")
+    best.pop("rank")
+    best["bios"] = bios
+    return best
+
+
+def not_yet(name, where):
+    def find(m, log=print):
+        raise NotYet(f"{name} computers are not supported yet. {where}")
+    return find
+
+
+FINDERS = {
+    "asus": asus_find,
+    "lenovo": lenovo_find,
+    "hp": not_yet("HP", "HP's driver lists (the ones HP Image Assistant uses) "
+                  "will come in a later version."),
+    "dell": not_yet("Dell", "Dell's driver catalog will come in a later version."),
+}
+
+
+# ---------- downloading and unpacking ----------
+
+def free_bytes(path):
+    try:
+        s = os.statvfs(path)
+        return s.f_bavail * s.f_frsize
+    except OSError:
+        return 0
+
+
+def download(pkg, folder, log=print):
+    """The maker's driver into folder; its checksum must be the one the
+    maker's list gives."""
+    url = pkg["url"]
+    host = urllib.parse.urlsplit(url).netloc.lower()
+    if urllib.parse.urlsplit(url).scheme != "https" or not (
+            host.endswith(".asus.com") or host == "download.lenovo.com"):
+        raise RuntimeError(f"The driver's address is not on the maker's own site ({host}).")
+    os.makedirs(folder, exist_ok=True)
+    if free_bytes(folder) < 3 * LARGEST:
+        raise RuntimeError("There isn't enough free disk space to read the driver "
+                           "(about 4 GB is needed for a moment).")
+    path = os.path.join(folder, "driver" + (".zip" if url.lower().split("?")[0].endswith(".zip")
+                                            else ".exe"))
+    fake = os.environ.get("SONA_TUNE_WEB_DIR")
+    digest = hashlib.sha256()
+    if fake:
+        data = web_get(url, binary=True)
+        digest.update(data)
+        with open(path, "wb") as f:
+            f.write(data)
+    else:
+        req = urllib.request.Request(url.replace(" ", "%20"),
+                                     headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as f:
+                total = int(r.headers.get("Content-Length") or 0)
+                if total > LARGEST:
+                    raise RuntimeError("The driver is bigger than expected, so it wasn't "
+                                       "downloaded.")
+                got, said = 0, -1
+                while True:
+                    block = r.read(1 << 20)
+                    if not block:
+                        break
+                    got += len(block)
+                    if got > LARGEST:
+                        raise RuntimeError("The driver is bigger than expected, so the "
+                                           "download was stopped.")
+                    digest.update(block)
+                    f.write(block)
+                    if total:
+                        percent = got * 100 // total
+                        if percent != said:
+                            said = percent
+                            log(f"Percent: {percent}")
+        except (urllib.error.URLError, OSError) as e:
+            raise RuntimeError(f"The download didn't work ({getattr(e, 'reason', e)}).") \
+                from None
+    if pkg.get("sha256") and digest.hexdigest() != pkg["sha256"]:
+        os.remove(path)
+        raise RuntimeError("The downloaded driver isn't what the maker's list says it "
+                           "should be (its checksum differs), so it wasn't used.")
+    return path
+
+
+def kind_of(path):
+    with open(path, "rb") as f:
+        head = f.read(8)
+    if head.startswith(b"PK\x03\x04"):
+        return "zip"
+    if head.startswith(b"MSCF"):
+        return "cab"
+    if head.startswith(b"MZ"):
+        return "exe"
+    if head.startswith(b"7z\xbc\xaf"):
+        return "7z"
+    return ""
+
+
+# What is worth taking out of a driver: the setup files (.inf) and tuning
+# files (.xml). Everything else (the Windows programs themselves) is left in
+# the archive.
+KEEP = re.compile(r"\.(inf|xml)$", re.I)
+
+
+def unpack(path, dest, log=print, depth=0):
+    """Take the .inf and .xml files out of a driver, into dest (an empty
+    folder). Nothing in it is run: the archive tools only read it."""
+    kind = kind_of(path)
+    os.makedirs(dest, exist_ok=True)
+    if kind == "zip":
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            total = 0
+            for info in z.infolist():
+                name = info.filename
+                inner = name.lower().endswith((".zip", ".cab", ".exe")) and depth == 0
+                if info.is_dir() or not (KEEP.search(name) or inner):
+                    continue
+                total += info.file_size
+                if total > UNPACKED_LARGEST:
+                    raise RuntimeError("The driver unpacks to more than expected.")
+                # zipfile keeps everything inside dest (it drops "..").
+                z.extract(info, dest)
+    elif kind == "cab":
+        run_tool(["cabextract", "-q", "-F", "*.inf", "-F", "*.xml", "-F", "*.INF",
+                  "-F", "*.XML", "-d", dest, path], dest)
+    elif kind == "exe":
+        # Most makers wrap their drivers in an Inno Setup program (Lenovo);
+        # others in a self-extracting 7-Zip or cabinet.
+        try:
+            run_tool(["innoextract", "-s", "-q", "-d", dest, path], dest)
+        except RuntimeError:
+            run_tool([seven(), "x", "-y", "-bd", f"-o{dest}", path, "*.inf", "*.xml",
+                      "-r"], dest)
+    elif kind == "7z":
+        run_tool([seven(), "x", "-y", "-bd", f"-o{dest}", path, "*.inf", "*.xml", "-r"], dest)
+    else:
+        raise RuntimeError("The driver is in a kind of file Sona can't open yet.")
+    tidy(dest)
+    # One level of archives inside the archive (some makers put the driver
+    # inside a zip inside the download).
+    if depth == 0:
+        for root, _dirs, files in os.walk(dest):
+            for name in files:
+                inner = os.path.join(root, name)
+                if name.lower().endswith((".zip", ".cab")) or (
+                        name.lower().endswith(".exe") and kind == "zip"):
+                    if kind_of(inner):
+                        try:
+                            unpack(inner, inner + ".d", log, depth=1)
+                        except RuntimeError:
+                            pass
+                    os.remove(inner)
+    return dest
+
+
+def seven():
+    return "7zz" if shutil.which("7zz") else "7z"
+
+
+def run_tool(cmd, dest):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=900, cwd=dest,
+                           stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        raise RuntimeError(f"The program {cmd[0]}, which opens the driver, is missing.") \
+            from None
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Opening the driver took too long.") from None
+    if r.returncode != 0:
+        raise RuntimeError(f"{cmd[0]} couldn't open the driver.")
+
+
+def tidy(dest):
+    """Keep only plain .inf and .xml files (and archives to look inside),
+    and nothing that points outside dest."""
+    top = os.path.realpath(dest)
+    for root, dirs, files in os.walk(dest):
+        for name in files + dirs:
+            p = os.path.join(root, name)
+            if os.path.islink(p) or not os.path.realpath(p).startswith(top + os.sep):
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p)
+                else:
+                    os.remove(p)
+                continue
+            if name in files and not (KEEP.search(name) or
+                                      name.lower().endswith((".zip", ".cab", ".exe"))):
+                os.remove(p)
+
+
+# ---------- reading the driver: pins ----------
+
+def text_of(path):
+    with open(path, "rb") as f:
+        data = f.read(8 * 1024 * 1024)
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    if len(data) > 1 and data[1:2] == b"\x00":
+        return data.decode("utf-16-le", "replace")
+    return data.decode("utf-8-sig", "replace")
+
+
+def inf_sections(text):
+    """{section name in lower case: [lines]} of a Windows setup (.inf) file,
+    without comments."""
+    sections, current = {}, None
+    for raw in text.splitlines():
+        line = strip_comment(raw).strip()
+        if not line:
+            continue
+        m = re.fullmatch(r"\[([^\]]+)\]", line)
+        if m:
+            current = sections.setdefault(m.group(1).strip().lower(), [])
+            continue
+        if current is not None:
+            current.append(line)
+    return sections
+
+
+def strip_comment(line):
+    out, quoted = [], False
+    for ch in line:
+        if ch == '"':
+            quoted = not quoted
+        elif ch == ";" and not quoted:
+            break
+        out.append(ch)
+    return "".join(out)
+
+
+def hardware_id(codec):
+    return (f"HDAUDIO\\FUNC_01&VEN_{codec['vendor_id'] >> 16:04X}"
+            f"&DEV_{codec['vendor_id'] & 0xffff:04X}&SUBSYS_{codec['subsystem_id']:08X}")
+
+
+def inf_pin_verbs(text, codec):
+    """The pin settings a setup file gives this exact sound chip, as
+    {pin: 32-bit setting}. Windows' HD Audio drivers read them from
+    "PinConfigOverrideVerbs": each a 4-byte command (little-endian) of the
+    kind 0x71C to 0x71F, which sets one byte of a pin's setting."""
+    secs = inf_sections(text)
+    hwid = hardware_id(codec).upper()
+    installs = []
+    for lines in secs.values():
+        for line in lines:
+            if "=" not in line:
+                continue
+            _left, right = line.split("=", 1)
+            parts = [p.strip() for p in right.split(",")]
+            if len(parts) >= 2 and any(p.upper() == hwid for p in parts[1:]):
+                installs.append(parts[0].lower())
+    if not installs:
+        return None     # this file is not for this chip
+    verbs = []
+    seen = set()
+
+    def visit(name):
+        for sec in (name, name + ".ntamd64", name + ".nt", name + ".hw",
+                    name + ".ntamd64.hw"):
+            if sec in seen or sec not in secs:
+                continue
+            seen.add(sec)
+            for line in secs[sec]:
+                key, _, value = line.partition("=")
+                if key.strip().lower() in ("addreg", "include", "needs"):
+                    for other in value.split(","):
+                        visit(other.strip().lower())
+                elif "pinconfigoverrideverbs" in line.lower():
+                    verbs.extend(verb_words(line))
+    for name in installs:
+        visit(name)
+    pins = {}
+    for word in verbs:
+        nid, verb, byte = (word >> 20) & 0x7f, (word >> 8) & 0xfff, word & 0xff
+        if 0x71c <= verb <= 0x71f:
+            shift = 8 * (verb - 0x71c)
+            pins[nid] = (pins.get(nid, 0) & ~(0xff << shift)) | (byte << shift)
+    return pins
+
+
+def verb_words(line):
+    """The 4-byte commands in a registry line such as
+    HKR,PinConfigOverrideVerbs,0000,0x1,f0,1c,87,00 or
+    HKR,,PinConfigOverrideVerbs,1,f0,1c,87,00,...: the bytes after the
+    flags, four at a time."""
+    parts = [p.strip() for p in line.split(",")]
+    at = next(i for i, p in enumerate(parts) if p.lower() == "pinconfigoverrideverbs")
+    rest = parts[at + 1:]
+    # Skip a value name (0000) and the flags (1, 0x1, 0x00000001).
+    while rest and not re.fullmatch(r"[0-9a-fA-F]{2}", rest[0]):
+        rest = rest[1:]
+    data = []
+    for p in rest:
+        if not re.fullmatch(r"[0-9a-fA-F]{1,2}", p):
+            break
+        data.append(int(p, 16))
+    return [struct.unpack("<I", bytes(data[i:i + 4]))[0] for i in range(0, len(data) - 3, 4)]
+
+
+def pin_patch(codec, pins):
+    """The text of a Linux "early patch" for the sound driver
+    (snd-hda-intel patch=), which sets these pins at startup. Linux only
+    uses it for a chip with this vendor and subsystem."""
+    lines = ["[codec]", f"0x{codec['vendor_id']:08x} 0x{codec['subsystem_id']:08x} "
+             f"{codec['address']}", "", "[pincfg]"]
+    lines += [f"0x{nid:02x} 0x{cfg:08x}" for nid, cfg in sorted(pins.items())]
+    return "\n".join(lines) + "\n"
+
+
+def parse_patch(text):
+    """Check an early patch before it goes into the system: a [codec] line
+    and [pincfg] lines, nothing else. Returns it written out cleanly."""
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    if len(lines) < 3 or lines[0] != "[codec]" or lines[2] != "[pincfg]":
+        raise ValueError("not a pin setting file")
+    codec = lines[1].split()
+    if len(codec) != 3 or not all(re.fullmatch(r"0x[0-9a-f]{8}", c) for c in codec[:2]) \
+            or not re.fullmatch(r"[0-9]", codec[2]):
+        raise ValueError("the [codec] line is wrong")
+    pins = {}
+    for line in lines[3:]:
+        m = re.fullmatch(r"0x([0-9a-f]{2}) 0x([0-9a-f]{8})", line)
+        if not m:
+            raise ValueError(f"a [pincfg] line is wrong: {line}")
+        pins[int(m.group(1), 16)] = int(m.group(2), 16)
+    if not pins or len(pins) > 64:
+        raise ValueError("no pins")
+    return pin_patch({"vendor_id": int(codec[0], 16), "subsystem_id": int(codec[1], 16),
+                      "address": int(codec[2])}, pins)
+
+
+DEVICES = ["Line out", "Speaker", "Headphones", "CD", "S/PDIF out", "Digital out",
+           "Modem line", "Modem handset", "Line in", "AUX", "Microphone", "Telephony",
+           "S/PDIF in", "Digital in", "Reserved", "Other"]
+
+
+def pin_words(cfg):
+    if (cfg >> 30) == 1:
+        return "not connected"
+    where = "built in" if (cfg >> 30) == 2 else "a socket" if (cfg >> 30) == 0 else "both"
+    return f"{DEVICES[(cfg >> 20) & 0xf]}, {where}"
+
+
+# ---------- reading the driver: speaker tuning ----------
+
+def dolby_files(folder, codec):
+    """Dolby's tuning files for this chip, best match first. They are named
+    DEV_<chip>_SUBSYS_<chip subsystem>_PCI_SUBSYS_<PCI subsystem>.xml."""
+    dev = f"DEV_{codec['vendor_id'] & 0xffff:04X}_SUBSYS_{codec['subsystem_id']:08X}"
+    exact = None
+    if codec.get("pci_subsystem"):
+        ven, sub = codec["pci_subsystem"]
+        exact = f"{dev}_PCI_SUBSYS_{sub:04X}{ven:04X}.XML"
+    best, other = [], []
+    for root, _dirs, files in os.walk(folder):
+        for name in files:
+            up = name.upper()
+            if up == exact:
+                best.append(os.path.join(root, name))
+            elif up.startswith(dev + "_") and up.endswith(".XML"):
+                other.append(os.path.join(root, name))
+    return sorted(best) + sorted(other)
+
+
+def dolby_curve(path, profile="dynamic", modes=("laptop", "normal")):
+    """The speaker equalizer Dolby tuned for this model: the curves of its
+    "audio optimizer" for the built-in speakers, one per side, in dB at 20
+    frequencies. Dolby writes them in 1/16 dB."""
+    root = ET.parse(path).getroot()
+    if root.tag != "device_data":
+        raise ValueError("not a Dolby tuning file")
+    consts = root.find("constant")
+    freqs_el = consts.find("band_20_freq") if consts is not None else None
+    if freqs_el is None or not freqs_el.get("fs_48000"):
+        raise ValueError("the tuning file has no frequencies")
+    freqs = [float(x) for x in freqs_el.get("fs_48000").split(",")]
+
+    def values(el):
+        if el is None:
+            return None
+        if el.get("preset"):
+            p = consts.find(el.get("preset"))
+            text = p.get("target") if p is not None else None
+        else:
+            text = el.get("value")
+        if not text:
+            return None
+        nums = [float(x) for x in text.split(",") if x.strip()]
+        return [n / 16.0 for n in nums] if len(nums) == len(freqs) else None
+
+    endpoints = [e for e in root.findall("endpoint") if e.get("type") == "internal_speaker"]
+    for mode in modes:
+        for ep in endpoints:
+            if ep.get("operating_mode", "normal") != mode:
+                continue
+            for prof in ep.findall("profile"):
+                if prof.get("type") != profile:
+                    continue
+                v = prof.find("tuning-vlldp")
+                on = v.find("audio-optimizer-enable") if v is not None else None
+                if on is None or on.get("value") != "1":
+                    continue
+                bands = v.find("audio-optimizer-bands")
+                left = values(bands.find("ch_00")) if bands is not None else None
+                right = values(bands.find("ch_01")) if bands is not None else None
+                if left is None:
+                    continue
+                if right is None:
+                    right = left
+                if not any(left) and not any(right):
+                    continue
+                return {"source": "Dolby", "file": os.path.basename(path), "mode": mode,
+                        "profile": profile, "freqs": freqs, "left": left, "right": right,
+                        "tuning_version": (root.find("tuning_version").get("value")
+                                           if root.find("tuning_version") is not None else "")}
+    return None
+
+
+def other_tuning(folder, codec):
+    """Kinds of speaker tuning that are there but can't be read yet."""
+    sub = f"{codec['subsystem_id']:08X}"
+    seen = set()
+    for root, _dirs, files in os.walk(folder):
+        low = root.lower()
+        for name in files:
+            if not name.lower().endswith(".inf"):
+                continue
+            try:
+                text = text_of(os.path.join(root, name)).upper()
+            except OSError:
+                continue
+            if sub not in text:
+                continue
+            for word, label in (("WAVES", "Waves MaxxAudio"), ("B&O", "Bang and Olufsen"),
+                                ("BANG", "Bang and Olufsen"), ("APOTUNINGS", "Realtek's"),
+                                ("NAHIMIC", "Nahimic"), ("DTS", "DTS")):
+                if word in text or word.lower() in low:
+                    if label == "Realtek's" and "SUBSYS_" + sub not in text:
+                        continue
+                    seen.add(label)
+    return sorted(seen)
+
+
+# ---------- the equalizer ----------
+
+def peaking_db(f, f0, q, gain, fs=48000.0):
+    """How much a peaking filter (as PipeWire's bq_peaking makes it, from
+    the Audio EQ Cookbook) changes frequency f, in dB."""
+    if abs(gain) < 1e-9:
+        return 0.0
+    a = 10 ** (gain / 40.0)
+    w0 = 2 * math.pi * f0 / fs
+    alpha = math.sin(w0) / (2 * q)
+    b0, b1, b2 = 1 + alpha * a, -2 * math.cos(w0), 1 - alpha * a
+    a0, a1, a2 = 1 + alpha / a, -2 * math.cos(w0), 1 - alpha / a
+    w = 2 * math.pi * f / fs
+    z1, z2 = complex(math.cos(-w), math.sin(-w)), complex(math.cos(-2 * w), math.sin(-2 * w))
+    h = (b0 + b1 * z1 + b2 * z2) / (a0 + a1 * z1 + a2 * z2)
+    return 20 * math.log10(max(abs(h), 1e-12))
+
+
+def band_qs(freqs):
+    """A Q for each band, so that each reaches about to its neighbours."""
+    qs = []
+    for i, f in enumerate(freqs):
+        lo = math.sqrt(freqs[i - 1] * f) if i > 0 else f / math.sqrt(freqs[1] / f)
+        hi = math.sqrt(f * freqs[i + 1]) if i + 1 < len(freqs) else \
+            f * math.sqrt(f / freqs[i - 1])
+        n = max(math.log2(hi / lo), 0.1)
+        qs.append(round(math.sqrt(2 ** n) / (2 ** n - 1), 3))
+    return qs
+
+
+def response(bands, f):
+    return sum(peaking_db(f, b[0], b[1], b[2]) for b in bands)
+
+
+def fit(freqs, target, rounds=200):
+    """Peaking filters, one at each frequency, whose sound together is the
+    target curve at those frequencies (the filters overlap, so each gain is
+    found by trying again until they agree)."""
+    usable = [i for i, f in enumerate(freqs) if f < 20000]
+    qs = band_qs(freqs)
+    gains = [target[i] for i in range(len(freqs))]
+    for _ in range(rounds):
+        bands = [(freqs[i], qs[i], gains[i]) for i in usable]
+        worst = 0.0
+        for i in usable:
+            miss = target[i] - response(bands, freqs[i])
+            worst = max(worst, abs(miss))
+            gains[i] = max(-18.0, min(18.0, gains[i] + 0.7 * miss))
+        if worst < 0.05:
+            break
+    return [(freqs[i], qs[i], round(gains[i], 2)) for i in usable]
+
+
+def grid():
+    return [20 * (1000 ** (k / 120.0)) for k in range(121)]    # 20 Hz to 20 kHz
+
+
+def preamp_for(*chains):
+    """Turned down by the highest boost, so that nothing can clip."""
+    top = max(max(response(b, f) for f in grid()) for b in chains)
+    return -math.ceil(max(top, 0.0) * 2 + 1) / 2.0
+
+
+def make_eq(curve):
+    left, right = fit(curve["freqs"], curve["left"]), fit(curve["freqs"], curve["right"])
+    return {"left": left, "right": right, "preamp": preamp_for(left, right),
+            "highpass": 50.0}
+
+
+def eq_conf(eq, speaker_sink, node=EQ_SINK, out=EQ_OUT, description=None):
+    """A PipeWire configuration that runs the equalizer as its own sound
+    output, which plays into the built-in speakers only."""
+    nodes, links = [], []
+    for side, bands in (("L", eq["left"]), ("R", eq["right"])):
+        chain = [f"pre_{side}", f"hp_{side}"] + [f"eq_{side}_{i + 1}" for i in range(len(bands))]
+        nodes.append(f'{{ type = builtin name = pre_{side} label = mixer '
+                     f'control = {{ "Gain 1" = {10 ** (eq["preamp"] / 20):.6f} }} }}')
+        nodes.append(f'{{ type = builtin name = hp_{side} label = bq_highpass '
+                     f'control = {{ "Freq" = {eq["highpass"]:.1f} "Q" = 0.707 }} }}')
+        for i, (f0, q, g) in enumerate(bands):
+            nodes.append(f'{{ type = builtin name = eq_{side}_{i + 1} label = bq_peaking '
+                         f'control = {{ "Freq" = {f0:.1f} "Q" = {q:.3f} "Gain" = {g:.2f} }} }}')
+        links += [f'{{ output = "{a}:Out" input = "{b}:In" }}'
+                  for a, b in zip(chain, chain[1:])]
+    last_l, last_r = f"eq_L_{len(eq['left'])}", f"eq_R_{len(eq['right'])}"
+    desc = description or "Built-in speakers, tuned by the maker's settings"
+    ind = "\n" + " " * 20
+    return f"""# Made by Sona's Maker Tuning (sona-tune). Undo it with: sona-tune undo
+context.properties = {{
+    log.level = 0
+}}
+context.spa-libs = {{
+    audio.convert.* = audioconvert/libspa-audioconvert
+    support.*       = support/libspa-support
+}}
+context.modules = [
+    {{ name = libpipewire-module-rt args = {{ }} flags = [ ifexists nofail ] }}
+    {{ name = libpipewire-module-protocol-native }}
+    {{ name = libpipewire-module-client-node }}
+    {{ name = libpipewire-module-adapter }}
+    {{ name = libpipewire-module-filter-chain
+        args = {{
+            node.description = "{desc}"
+            media.name       = "{desc}"
+            filter.graph = {{
+                nodes = [{ind}{ind.join(nodes)}
+                ]
+                links = [{ind}{ind.join(links)}
+                ]
+                inputs  = [ "pre_L:In 1" "pre_R:In 1" ]
+                outputs = [ "{last_l}:Out" "{last_r}:Out" ]
+            }}
+            audio.channels = 2
+            audio.position = [ FL FR ]
+            capture.props = {{
+                node.name   = "{node}"
+                media.class = Audio/Sink
+            }}
+            playback.props = {{
+                node.name   = "{out}"
+                node.passive = true
+                node.dont-reconnect = true
+                target.object = "{speaker_sink}"
+                stream.dont-remix = true
+            }}
+        }}
+    }}
+]
+"""
+
+
+# ---------- the sound system ----------
+
+def pactl(*args, timeout=10):
+    try:
+        r = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout if r.returncode == 0 else ""
+
+
+def sinks():
+    try:
+        return json.loads(pactl("-f", "json", "list", "sinks") or "[]")
+    except ValueError:
+        return []
+
+
+def speaker_sink(codec):
+    """The sound output (sink) of this chip that has the built-in speakers:
+    its name, and the name of its speaker port."""
+    # For the checks, which have no sound card: a sound output that stands
+    # in for the speakers.
+    test = os.environ.get("SONA_TUNE_SPEAKER_SINK")
+    if test:
+        return test, "speaker"
+    for s in sinks():
+        props = s.get("properties", {})
+        card = props.get("alsa.card", props.get("api.alsa.card"))
+        if str(card) != str(codec["card"]):
+            continue
+        for port in s.get("ports", []):
+            if is_speaker_port(port):
+                return s["name"], port["name"]
+    return None, None
+
+
+def is_speaker_port(port):
+    words = f"{port.get('name', '')} {port.get('description', '')} {port.get('type', '')}"
+    return "speaker" in words.lower()
+
+
+def default_sink():
+    return pactl("get-default-sink").strip()
+
+
+def move_all(to):
+    for line in pactl("list", "short", "sink-inputs").splitlines():
+        parts = line.split()
+        if parts:
+            pactl("move-sink-input", parts[0], to)
+
+
+def wait_for_sink(name, seconds=8):
+    end = time.time() + seconds
+    while time.time() < end:
+        if any(s.get("name") == name for s in sinks()):
+            return True
+        time.sleep(0.2)
+    return False
+
+
+# ---------- the check ----------
+
+def check(download_driver=True, log=print):
+    """Find this computer, its maker's sound driver, and what Linux can use
+    from it. Saves and returns the findings."""
+    m = identify()
+    found = {"machine": m, "about": describe_machine(m), "package": None,
+             "pins": [], "tuning": None, "other_tuning": [], "notes": [],
+             "suggestions": [], "checked": time.strftime("%Y-%m-%d %H:%M")}
+    chips = [c for c in m["codecs"] if not is_hdmi(c)]
+    found["chips"] = [f"{c['name'] or 'Sound chip'} (ID {c['vendor_id']:08x}, "
+                      f"subsystem {c['subsystem_id']:08x}, card {c['card']})" for c in chips]
+    found["speakers"] = any(speaker_pins(c) for c in chips)
+    finder = FINDERS.get(m["maker"])
+    if not finder:
+        found["notes"].append(
+            f"Sona can't look up drivers for {m['dmi']['sys_vendor'] or 'this maker'} yet. "
+            "It knows ASUS and Lenovo so far.")
+        return save(found)
+    if not chips:
+        found["notes"].append("This computer has no sound chip of the kind makers tune "
+                              "(an HD Audio chip), so there is nothing to look up.")
+        return save(found)
+    log("Progress: Looking this computer up in its maker's driver list.")
+    try:
+        pkg = finder(m, log)
+    except NotYet as e:
+        found["notes"].append(str(e))
+        return save(found)
+    found["package"] = {k: v for k, v in pkg.items() if k != "bios"}
+    bios(m, pkg.get("bios"), found)
+    if not download_driver:
+        found["notes"].append("The driver was not downloaded (you asked not to).")
+        return save(found)
+    folder = tempfile.mkdtemp(prefix="driver-", dir=ensure(os.path.join(CACHE, "downloads")))
+    try:
+        log(f"Progress: Downloading {pkg['title'] or 'the sound driver'} "
+            f"({pkg.get('size') or 'size unknown'}) from {pkg['maker']}.")
+        path = download(pkg, os.path.join(folder, "file"), log)
+        log("Progress: Reading the driver.")
+        unpacked = unpack(path, os.path.join(folder, "unpacked"), log)
+        os.remove(path)
+        read_driver(unpacked, chips, found)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    found["notes"].append("The driver was read and then deleted from this computer; only "
+                          "what Sona needs from it is kept.")
+    return save(found)
+
+
+def read_driver(folder, chips, found):
+    infs = []
+    for root, _dirs, files in os.walk(folder):
+        infs += [os.path.join(root, n) for n in files if n.lower().endswith(".inf")]
+    for c in chips:
+        hwid = hardware_id(c)
+        listed = False
+        pins = {}
+        for path in sorted(infs):
+            try:
+                text = text_of(path)
+            except OSError:
+                continue
+            if hwid.upper() not in text.upper():
+                continue
+            listed = True
+            got = inf_pin_verbs(text, c)
+            if got:
+                pins.update(got)
+        changed = {nid: cfg for nid, cfg in pins.items() if c["pins"].get(nid) != cfg}
+        if not listed:
+            found["notes"].append(f"The maker's driver doesn't name this exact sound chip "
+                                  f"({hwid}), so nothing in it is certain to fit.")
+            continue
+        if changed:
+            found["pins"].append({"codec": {k: c[k] for k in ("card", "address", "name",
+                                                               "vendor_id", "subsystem_id")},
+                                  "pins": {f"0x{n:02x}": f"0x{v:08x}" for n, v in changed.items()},
+                                  "said": [f"Pin 0x{n:02x}: now {pin_words(c['pins'].get(n, 0x40000000))}, "
+                                           f"the maker's driver makes it {pin_words(v)}"
+                                           for n, v in sorted(changed.items())],
+                                  "patch": pin_patch(c, changed)})
+        elif pins:
+            found["notes"].append("The maker's driver sets the sound chip's pins the same "
+                                  "way this computer's BIOS already does. Nothing to change.")
+        else:
+            found["notes"].append("The maker's driver lists this exact sound chip but sets "
+                                  "no pins of its own: the BIOS sets them, and Linux already "
+                                  "uses what the BIOS set.")
+        for path in dolby_files(folder, c):
+            try:
+                curve = dolby_curve(path)
+            except (ET.ParseError, ValueError, OSError):
+                curve = None
+            if curve:
+                curve["codec"] = {k: c[k] for k in ("card", "address", "name", "vendor_id",
+                                                    "subsystem_id")}
+                curve["eq"] = make_eq(curve)
+                found["tuning"] = curve
+                break
+        if not found["tuning"]:
+            others = other_tuning(folder, c)
+            found["other_tuning"] = others
+    if not found["tuning"] and found["speakers"]:
+        if found["other_tuning"]:
+            found["notes"].append("The driver has speaker tuning by "
+                                  + " and ".join(found["other_tuning"])
+                                  + ", which Sona can't read yet.")
+        else:
+            found["notes"].append("The driver has no speaker tuning for this model that "
+                                  "Sona can read.")
+
+
+def bios(m, offered, found):
+    if not offered or not offered.get("version"):
+        return
+    have = m["dmi"]["bios_version"]
+    newer = False
+    a, b = re.findall(r"\d+", have), re.findall(r"\d+", offered["version"])
+    if m["maker"] == "lenovo":
+        # QXCN26WW: the letters name the model, the number is the version.
+        if have[:4] == offered["version"][:4] and a and b:
+            newer = int(b[0]) > int(a[0])
+    elif a and b:
+        newer = int(b[0]) > int(a[0])
+    if newer:
+        found["suggestions"].append(
+            f"A newer BIOS is offered by the maker: version {offered['version']} "
+            f"({offered.get('date', '')}); this computer has {have}. Sona does not install "
+            "BIOS updates. "
+            + ("ASUS motherboards update from a USB stick in the BIOS itself (EZ Flash)."
+               if m["kind"] == "motherboard" and m["maker"] == "asus" else
+               "Many laptops get them through Linux's firmware updates (fwupd); check "
+               "the maker's page for this model first."))
+
+
+def suggestions(m, found):
+    """Things the maker's Windows programs set that Linux can already do
+    (offered, never set)."""
+    for bat in sorted(os.listdir(sys_path("sys/class/power_supply"))
+                      if os.path.isdir(sys_path("sys/class/power_supply")) else []):
+        if read("sys/class/power_supply", bat, "type") != "Battery":
+            continue
+        if os.path.exists(sys_path("sys/class/power_supply", bat,
+                                   "charge_control_end_threshold")):
+            found["suggestions"].append(
+                "The battery can stop charging at a limit, such as 80 percent, which "
+                "makes it last more years (the maker's Windows program calls it battery "
+                "care or conservation). Linux supports it on this computer.")
+            break
+    ideapad = sys_path("sys/bus/platform/drivers/ideapad_acpi")
+    if os.path.isdir(ideapad):
+        for dev in os.listdir(ideapad):
+            if os.path.exists(os.path.join(ideapad, dev, "conservation_mode")):
+                found["suggestions"].append(
+                    "Lenovo's Conservation Mode (stop charging at about 80 percent) is "
+                    "available through Linux on this computer.")
+                break
+    choices = read("sys/firmware/acpi/platform_profile_choices")
+    if choices:
+        found["suggestions"].append(
+            "The maker's power modes (" + ", ".join(choices.split()) + ") are "
+            "available in Linux: Sona Manager, Power, Power mode.")
+    for d in m["devices"]:
+        if d["kind"] == "Sound":
+            continue
+        if d["driver"]:
+            found["notes"].append(f"{d['kind']} ({d['ids']}): Linux has its own driver for it "
+                                  f"({d['driver']}), and it is working. Windows drivers are "
+                                  "not needed.")
+        else:
+            found["notes"].append(f"{d['kind']} ({d['ids']}): no Linux driver is working for "
+                                  "it. Sona Manager's Hardware page may have a fix.")
+
+
+def ensure(path):
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def save(found):
+    if not found.get("suggested"):
+        suggestions(found["machine"], found)
+        found["suggested"] = True
+    ensure(CACHE)
+    tmp = FINDINGS + ".new"
+    with open(tmp, "w") as f:
+        json.dump(found, f, indent=1)
+    os.replace(tmp, FINDINGS)
+    return found
+
+
+def load():
+    try:
+        with open(FINDINGS) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def summary(found):
+    """The findings, as plain sentences."""
+    out = [f"This is {found['about']}."]
+    out += [f"Sound chip: {c}." for c in found.get("chips", [])]
+    pkg = found.get("package")
+    if pkg:
+        out.append(f"The maker's sound driver for it: {pkg['title'].rstrip('.')}, version "
+                   f"{pkg['version']} ({pkg['date']}), from {pkg['maker']}'s own list "
+                   f"for {pkg['model']}.")
+    if found.get("tuning"):
+        t = found["tuning"]
+        out.append(f"Speaker tuning found: {t['source']}'s equalizer for this model's "
+                   f"built-in speakers ({t['mode']} position, {t['profile']} setting), "
+                   f"{len(t['eq']['left'])} bands on each side. Apply uses it on the "
+                   "built-in speakers only.")
+    elif found.get("speakers") is False:
+        out.append("This computer has no built-in speakers, so there is no speaker tuning "
+                   "to use.")
+    for p in found.get("pins", []):
+        out.append(f"The maker's driver sets {len(p['pins'])} of the sound chip's pins "
+                   "differently from this computer's BIOS:")
+        out += [f"  {s}." for s in p["said"]]
+    out += found.get("notes", [])
+    if found.get("suggestions"):
+        out.append("Suggestions (nothing of these is changed):")
+        out += [f"  {s}" for s in found["suggestions"]]
+    out.append("Headphones, USB headsets and Bluetooth are never changed by this.")
+    return out
+
+
+# ---------- apply, undo, listen ----------
+
+def tuning_or_fail(found):
+    if not found:
+        raise RuntimeError("Check this computer first (sona-tune check).")
+    t = found.get("tuning")
+    if not t:
+        raise RuntimeError("No speaker tuning was found for this computer, so there is "
+                           "nothing to apply.")
+    return t
+
+
+def codec_of(found, t):
+    for c in identify()["codecs"]:
+        if c["vendor_id"] == t["codec"]["vendor_id"] and \
+                c["subsystem_id"] == t["codec"]["subsystem_id"]:
+            return c
+    raise RuntimeError("The sound chip the tuning was made for isn't here any more.")
+
+
+def unit_text(conf):
+    # The system's own link, which stays the same through updates (a path
+    # into the Nix store would be gone after an update and a cleaning).
+    me = "/run/current-system/sw/bin/sona-tune"
+    if not os.path.exists(me):
+        me = os.path.realpath(sys.argv[0]) \
+            if os.path.basename(sys.argv[0]).startswith("sona-tune") \
+            else shutil.which("sona-tune") or "sona-tune"
+    return f"""[Unit]
+Description=Sona Maker Tuning: equalizer for the built-in speakers
+After=pipewire.service wireplumber.service
+Requires=pipewire.service
+
+[Service]
+ExecStart={me} run {conf}
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def apply(found=None, log=print):
+    found = found or load()
+    t = tuning_or_fail(found)
+    codec = codec_of(found, t)
+    speaker, _port = speaker_sink(codec)
+    if not speaker:
+        raise RuntimeError("The built-in speakers' sound output wasn't found in the sound "
+                           "system.")
+    ensure(CONFIG)
+    conf = os.path.join(CONFIG, "speaker-eq.conf")
+    with open(conf, "w") as f:
+        f.write(eq_conf(t["eq"], speaker))
+    with open(os.path.join(CONFIG, "tuning.json"), "w") as f:
+        json.dump({"tuning": t, "speaker_sink": speaker,
+                   "applied": time.strftime("%Y-%m-%d %H:%M")}, f, indent=1)
+    ensure(UNIT_DIR)
+    with open(os.path.join(UNIT_DIR, UNIT), "w") as f:
+        f.write(unit_text(conf))
+    systemctl("daemon-reload")
+    systemctl("enable", "--now", UNIT)
+    if not wait_for_sink(EQ_SINK):
+        undo(log=lambda *_: None)
+        raise RuntimeError("The tuned speaker output didn't start, so nothing was changed.")
+    # Only when the speakers were in use: someone listening on a headset
+    # keeps hearing it exactly as before.
+    if default_sink() == speaker:
+        pactl("set-default-sink", EQ_SINK)
+        move_all(EQ_SINK)
+        return ("The speaker tuning is on. The built-in speakers now play through it. "
+                "Headphones and USB headsets are not changed. Undo turns it off.")
+    return ("The speaker tuning is on. It is used when the built-in speakers are the "
+            "sound output (the output named \"Built-in speakers, tuned by the maker's "
+            "settings\"). Undo turns it off.")
+
+
+def undo(log=print):
+    info = {}
+    try:
+        with open(os.path.join(CONFIG, "tuning.json")) as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        pass
+    speaker = info.get("speaker_sink")
+    if speaker and default_sink() == EQ_SINK:
+        pactl("set-default-sink", speaker)
+        move_all(speaker)
+    was_on = os.path.exists(os.path.join(UNIT_DIR, UNIT))
+    systemctl("disable", "--now", UNIT)
+    for path in (os.path.join(UNIT_DIR, UNIT), os.path.join(CONFIG, "speaker-eq.conf"),
+                 os.path.join(CONFIG, "tuning.json")):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    try:
+        os.rmdir(CONFIG)
+    except OSError:
+        pass
+    systemctl("daemon-reload")
+    return ("The speaker tuning is off. The speakers sound as they did before."
+            if was_on else "The speaker tuning wasn't on. Nothing changed.")
+
+
+def systemctl(*args):
+    try:
+        subprocess.run(["systemctl", "--user", *args], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def is_on():
+    return os.path.exists(os.path.join(UNIT_DIR, UNIT))
+
+
+def node_id(name):
+    try:
+        out = subprocess.run(["pw-dump"], capture_output=True, text=True, timeout=10).stdout
+        for obj in json.loads(out or "[]"):
+            props = (obj.get("info") or {}).get("props") or {}
+            if obj.get("type", "").endswith(":Node") and props.get("node.name") == name:
+                return obj["id"]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def set_flat(node, eq, flat):
+    """Flat (nothing changed) while the speaker output plays into
+    headphones; the tuning when it plays into the speakers."""
+    params = []
+    for side, bands in (("L", eq["left"]), ("R", eq["right"])):
+        params += [f'"pre_{side}:Gain 1"', "1.0" if flat else f"{10 ** (eq['preamp'] / 20):.6f}",
+                   f'"hp_{side}:Freq"', "5.0" if flat else f"{eq['highpass']:.1f}"]
+        for i, (_f, _q, g) in enumerate(bands):
+            params += [f'"eq_{side}_{i + 1}:Gain"', "0.0" if flat else f"{g:.2f}"]
+    subprocess.run(["pw-cli", "set-param", str(node), "Props",
+                    "{ params = [ " + " ".join(params) + " ] }"],
+                   capture_output=True, timeout=10)
+
+
+def run(conf):
+    """The service: runs the equalizer, and keeps it flat whenever the
+    speaker output's active port isn't the speakers (headphones plugged into
+    the same socket)."""
+    with open(os.path.join(os.path.dirname(conf), "tuning.json")) as f:
+        info = json.load(f)
+    eq, speaker = info["tuning"]["eq"], info["speaker_sink"]
+    child = subprocess.Popen(["pipewire", "-c", conf])
+    stop = lambda *_: (child.terminate(), sys.exit(0))  # noqa: E731
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    flat = None
+    events = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, bufsize=0)
+    while child.poll() is None:
+        port = None
+        for s in sinks():
+            if s.get("name") == speaker:
+                active = s.get("active_port")
+                port = next((p for p in s.get("ports", []) if p.get("name") == active), None)
+        if os.environ.get("SONA_TUNE_SPEAKER_SINK") == speaker:
+            # The checks' stand-in for the speakers has no ports: a file
+            # says which one is in use.
+            try:
+                with open(os.environ.get("SONA_TUNE_TEST_PORT", "")) as f:
+                    port = {"name": f.read().strip()}
+            except OSError:
+                port = {"name": "speaker"}
+        want_flat = not (port and is_speaker_port(port))
+        node = node_id(EQ_SINK)
+        if node is not None and want_flat != flat:
+            set_flat(node, eq, want_flat)
+            flat = want_flat
+        # Wait for the next change of a sound output (or a few seconds).
+        # Wait for a change of a sound output, or a few seconds (so that
+        # the equalizer stopping is noticed too).
+        while child.poll() is None:
+            if events.poll() is not None:
+                time.sleep(2)     # pactl stopped: look every two seconds
+                break
+            ready, _w, _x = select.select([events.stdout], [], [], 5)
+            if not ready:
+                continue
+            said = os.read(events.stdout.fileno(), 65536).decode("utf-8", "replace")
+            if re.search(r"\b(sink|card|server)\b", said):
+                break
+    events.terminate()
+    return child.returncode or 0
+
+
+def sample(path):
+    """A short piece made up here, for listening: a deep beat, a chord and
+    a hi-hat, so low, middle and high sounds are all heard."""
+    rate, seconds = 48000, 4.0
+    n = int(rate * seconds)
+    out = bytearray()
+    seed = 12345
+    for i in range(n):
+        t = i / rate
+        beat = t % 0.5
+        kick = math.sin(2 * math.pi * (55 + 90 * math.exp(-beat * 30)) * beat) * \
+            math.exp(-beat * 9) * 0.55
+        chord = sum(math.sin(2 * math.pi * f * t) for f in (220.0, 277.18, 329.63, 440.0)) \
+            * 0.06 * (0.6 + 0.4 * math.sin(2 * math.pi * 0.5 * t))
+        hat_t = (t + 0.25) % 0.5
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+        hat = ((seed / 0x7fffffff) * 2 - 1) * math.exp(-hat_t * 60) * 0.12
+        fade = min(1.0, t * 20, (seconds - t) * 20)
+        v = max(-1.0, min(1.0, (kick + chord + hat) * fade * 0.7))
+        s = int(v * 32767)
+        out += struct.pack("<hh", s, s)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(out))
+    return path
+
+
+def listen(which, found=None):
+    found = found or load()
+    t = tuning_or_fail(found)
+    codec = codec_of(found, t)
+    speaker, _port = speaker_sink(codec)
+    if not speaker:
+        raise RuntimeError("The built-in speakers' sound output wasn't found.")
+    wav = sample(os.path.join(ensure(CACHE), "sample.wav"))
+    if which == "before":
+        play(wav, speaker)
+        return "That was the built-in speakers without the tuning."
+    if is_on() and any(s.get("name") == EQ_SINK for s in sinks()):
+        play(wav, EQ_SINK)
+        return "That was the built-in speakers with the tuning."
+    # Not on yet: a preview of it, only for this sample.
+    folder = tempfile.mkdtemp(prefix="preview-", dir=ensure(CACHE))
+    conf = os.path.join(folder, "preview.conf")
+    with open(conf, "w") as f:
+        f.write(eq_conf(t["eq"], speaker, node=PREVIEW_SINK,
+                        out=PREVIEW_SINK.replace("input", "output"),
+                        description="Preview of the speaker tuning"))
+    child = subprocess.Popen(["pipewire", "-c", conf], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+    try:
+        if not wait_for_sink(PREVIEW_SINK):
+            raise RuntimeError("The preview of the tuning didn't start.")
+        play(wav, PREVIEW_SINK)
+    finally:
+        child.terminate()
+        try:
+            child.wait(5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+        shutil.rmtree(folder, ignore_errors=True)
+    return "That was the built-in speakers with the tuning."
+
+
+def play(wav, target):
+    try:
+        subprocess.run(["pw-play", "--target", target, wav], timeout=30,
+                       capture_output=True)
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError("The sample couldn't be played.") from None
+
+
+def status():
+    found = load()
+    lines = []
+    lines.append("The speaker tuning is on." if is_on() else "The speaker tuning is off.")
+    if found:
+        lines.append(f"Last check: {found.get('checked', '')}, of {found.get('about', '')}.")
+        lines.append("Speaker tuning found then: " + ("yes" if found.get("tuning") else "no") + ".")
+    else:
+        lines.append("This computer hasn't been checked yet: sona-tune check.")
+    return lines
+
+
+def pins_cmd(apply_it):
+    """Hands the pin settings to Sona Manager's system part (as an
+    administrator), which puts them into the system and rebuilds it."""
+    if not apply_it:
+        r = subprocess.run(["sudo", "sona", "maker-pins", "undo"])
+        return r.returncode
+    found = load()
+    if not found or not found.get("pins"):
+        print("No pin settings were found to apply.")
+        return 1
+    r = subprocess.run(["sudo", "sona", "maker-pins", "apply"],
+                       input=found["pins"][0]["patch"], text=True)
+    return r.returncode
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    cmd, args = argv[0], argv[1:]
+    try:
+        if cmd == "check":
+            found = check(download_driver="--no-download" not in args)
+            if "--json" in args:
+                print(json.dumps(found, indent=1))
+            else:
+                print("\n".join(summary(found)))
+        elif cmd == "apply":
+            print(apply())
+            if "--pins" in args:
+                return pins_cmd(True)
+        elif cmd == "undo":
+            print(undo())
+            if "--pins" in args:
+                return pins_cmd(False)
+        elif cmd == "listen" and args[:1] in (["before"], ["after"]):
+            print(listen(args[0]))
+        elif cmd == "status":
+            print("\n".join(status()))
+        elif cmd == "run" and len(args) == 1:
+            return run(args[0])
+        else:
+            print(__doc__.strip())
+            return 2
+    except RuntimeError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

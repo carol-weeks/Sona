@@ -1892,6 +1892,45 @@ When sudo asks for your finger and you would rather type your password,
 press Control+C once and it asks for the password instead.
 
 
+Maker Tuning: your computer's own sound settings from its maker
+---------------------------------------------------------------
+
+Makers tune every model in its Windows sound driver: an equalizer that
+makes small laptop speakers sound full (Dolby on many Lenovo laptops),
+and how the sound chip's sockets and speakers are wired. Maker Tuning
+gets the same for Linux, without Windows.
+
+Sona Manager, Devices, Maker Tuning:
+
+- Check this computer: finds your computer's maker and model, looks it up
+  in the maker's own driver list (the one the maker's Windows updater
+  reads), downloads the sound driver made for it (usually 100 to 500 MB),
+  reads what Linux can use, and deletes the download. Nothing is changed
+  and nothing from the driver is run. The list then says what was found.
+- Listen without the tuning, Listen with the tuning: a short sample
+  (a beat, a chord and a hi-hat) on the built-in speakers.
+- Apply the speaker tuning, Undo the speaker tuning: the tuning becomes
+  a sound output of its own, "Built-in speakers, tuned by the maker's
+  settings", which plays into the built-in speakers only. Headphones,
+  USB headsets and Bluetooth are never changed, and when headphones are
+  plugged into the laptop's own socket the tuning steps aside by itself.
+- Apply the pin settings, Undo the pin settings: only when the maker's
+  driver wires the sound chip differently from your BIOS. It asks for an
+  administrator's password, takes a few minutes and works after a
+  restart; it can also be undone in Updates.
+
+It also mentions what else it noticed (a newer BIOS, a battery charge
+limit or power modes Linux supports) without changing anything.
+
+In a terminal: sona-tune check, sona-tune listen before (or after),
+sona-tune apply, sona-tune undo, sona-tune status.
+
+So far ASUS (motherboards and laptops) and Lenovo computers are looked
+up, and Dolby's tuning is read. Other makers, and Realtek's, Waves' and
+Bang and Olufsen's tunings, are listed as "not yet". Most desktops have
+no built-in speakers, so there they find nothing to tune.
+
+
 How Sona is put together
 ------------------------
 
