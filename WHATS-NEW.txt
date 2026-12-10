@@ -393,6 +393,10 @@ December 8, 2026
   accounts unless you choose it, and you can go back to the shared key
   with the same button.
 
+- "How Sona works underneath" (the file how-sona-works.txt) now says
+  correctly which Main Menu entries are Sona's own, and where your own
+  changes to the menu are kept. Nothing on your computer changes.
+
 - The install disc carries more drivers and picks the right one by
   itself when it starts. Nothing to choose, and the USB stick's boot
   menu is the same as before. New: NVIDIA's 580 driver, for GTX 750, GTX
