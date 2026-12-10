@@ -264,7 +264,8 @@ in
       RestartSec = 15;
     };
     # No [Install] here: Home Manager would try to start the template itself.
-    # Sona Manager adds each account with "systemctl --user add-wants".
+    # Sona Manager starts each account at login with a link of its own in
+    # default.target.wants (cloud_link in sona-tools/sona).
   };
 
   # ===== Scheduled cleaning of the trash and the cache =====
@@ -329,6 +330,19 @@ in
         */default.target.wants/*) run ln -s "$d/sona-cloud@.service" "$f" ;;
       esac
     done
+    # Sona versions before December 2, 2026 ran "systemctl --user add-wants
+    # default.target", which also left a link named default.target here,
+    # pointing at the copy of systemd of that day. Once an update cleaned that
+    # copy away, the link pointed nowhere and the person's whole session
+    # manager failed at login: no sound, so no speech. The link only ever
+    # repeated systemd's own default.target, so taking it away changes nothing
+    # else. A default.target the person made themselves is left alone.
+    f="$d/default.target"
+    if [ -L "$f" ]; then
+      case "$(readlink "$f")" in
+        /nix/store/*-systemd-*/example/systemd/user/default.target) run rm -f "$f" ;;
+      esac
+    fi
   '';
 
   # Your speech-dispatcher choices from Sona Manager's Speech category sit

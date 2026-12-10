@@ -10,6 +10,14 @@ says.
 December 10, 2026
 -----------------
 
+- Fixed: on some computers, sound and speech stopped working after an
+  update, with Linda silent from login. It could happen to anyone who
+  added a Cloud Storage account before December 2: Sona Manager then left
+  behind a link that pointed at an old part of the system, and once an
+  update cleaned that part away, the sound system could no longer start
+  at login. The next update removes that link by itself. Nothing you
+  chose is changed.
+
 - Sona can be installed from Windows, with no USB stick. The Sona Linux
   Installer is a Windows program: get it from the download page on
   sonalinux.com. It downloads Sona's install disc, puts it on a partition
