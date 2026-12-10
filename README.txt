@@ -16,9 +16,10 @@ Website: https://sona-linux.sourceforge.io
 Download the ISO: https://sourceforge.net/projects/sona-linux/files
 Contact: chasecichorz@gmail.com
 
-Write the ISO to a USB stick of 16 GB or more (balenaEtcher works well on
-Windows, Mac and Linux), start the computer from it, and Sona talks
-straight away. See "Installing Sona" below.
+Write the ISO to a USB stick of 16 GB or more (on Windows with Rufus, in
+"DD Image mode", not "ISO Image mode"; balenaEtcher does not work at the
+moment; on Mac or Linux with dd), start the computer from it, and Sona
+talks straight away. See "Installing Sona" below.
 
 
 What you get

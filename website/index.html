@@ -104,16 +104,24 @@
   <p>You need a USB stick of 16 GB or more. Writing Sona to it erases everything already on the stick.</p>
   <h3>Windows</h3>
   <ol>
-    <li>Download and open <a href="https://etcher.balena.io/">balenaEtcher</a>, a simple and accessible tool.</li>
-    <li>Choose the Sona ISO file, choose your USB stick, and select Flash.</li>
+    <li>Download and open <a href="https://rufus.ie/">Rufus</a>. It needs no installing.</li>
+    <li>Under Device, choose your USB stick.</li>
+    <li>Select the SELECT button and choose the Sona ISO file.</li>
+    <li>Select START.</li>
+    <li>Rufus asks how to write the image. Choose <strong>Write in DD Image mode</strong>, then OK. Do not choose ISO Image mode: a stick written that way does not start.</li>
+    <li>Rufus warns that everything on the stick will be erased. Select OK, and wait until it says READY.</li>
   </ol>
+  <p>balenaEtcher does not make a working Sona stick at the moment. Please use Rufus.</p>
   <h3>Mac</h3>
   <ol>
-    <li>Use balenaEtcher the same way as on Windows.</li>
+    <li>Open Terminal and run <code>diskutil list</code> to find your stick, for example <code>/dev/disk4</code>. Be sure it is the stick: the next steps erase it.</li>
+    <li>Run <code>diskutil unmountDisk /dev/disk4</code> (with your number).</li>
+    <li>Run this, with your number after <code>rdisk</code>, and type your password when asked:</li>
   </ol>
+  <pre>sudo dd if=sona.iso of=/dev/rdisk4 bs=4m</pre>
   <h3>Linux</h3>
   <ol>
-    <li>Use balenaEtcher, or the GNOME Disks tool, or this command (replace <code>sona.iso</code> with the name of the file you downloaded, and <code>sdX</code> with your stick):</li>
+    <li>Use the GNOME Disks tool (Restore Disk Image), or this command (replace <code>sona.iso</code> with the name of the file you downloaded, and <code>sdX</code> with your stick):</li>
   </ol>
   <pre>sudo dd if=sona.iso of=/dev/sdX bs=4M status=progress oflag=sync</pre>
 </section>
