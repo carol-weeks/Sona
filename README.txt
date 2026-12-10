@@ -894,6 +894,43 @@ line of a track's menu.
 - While Play notes is on, H is a note: use the Song menu then (F10), or
   turn Play notes off with N first.
 
+Clips, how loud, exports and templates (ideas from REAPER and OSARA)
+-----------------------------------------------------------------------
+
+A clip is one thing on a track: a loop, a part you played, or a
+recording.
+
+- Page Down and Page Up in Song go to the next and the previous clip on
+  the track you are on, and say its name, its bar and which of how many
+  it is, for example "Pop bass, bar 9, clip 3 of 5".
+- Shift+Left and Shift+Right move the clip at the playhead a beat earlier
+  or later; with Control as well, a bar. The playhead goes with it. A
+  clip does not go over another one or before the start of the song.
+- Control+K splits the clip at the playhead in two there. Delete then
+  takes the half at the playhead away: that is how a recording is
+  trimmed. Control+Z undoes either.
+- Shift+Enter opens the clip's menu (it is also in the track's menu).
+  For a recording, a recorded loop or one of My loops it also has: its
+  own volume louder and quieter, Normalize (its loudest moment a decibel
+  below the top), Fade in and Fade out (from a sixteenth note to 4 bars),
+  and As it came. These are kept with the song and go with the clip when
+  it is copied. I says them.
+- Shift+Space while the song plays stops it and leaves the playhead where
+  it stopped, so a place found by ear can be worked on. Space still stops
+  and goes back to where playing began.
+- Control+L says how loud the whole song is: the bar of its loudest
+  moment and how far below the top that is, and its loudness in LUFS,
+  with what streaming services would do with it (they play songs at about
+  minus 14). Control+Shift+L says the same of the track you are on,
+  alone. Nothing is played aloud: it is measured in a moment.
+- The Song menu (F10) also has: Export the marked bars (the bars marked
+  with [ and ], as a sound file of their own); Export each track as a
+  sound file of its own (in a folder "SONG tracks", each as long as the
+  song so they line up in another program); Save as a template (the
+  tracks with their sounds, effects, volume and pan, and the tempo and
+  key, with nothing on them); and New song from a template. Templates are
+  in Music, Sona Studio, Templates.
+
 Another sound for a track, its settings, and effects
 
 A track starts with the sound of the first loop you paste on it. In Song,
@@ -923,7 +960,40 @@ and delete):
   Sona Studio's own, and five kits of real recorded drums (Black Pearl,
   Red Zeppelin, Blonde Bop, Blonde Bop HotRod, and Buskman's Holiday
   percussion). A track of recorded loops has its own sound and none to
-  choose.
+  choose. A plugin's own sounds (programs and presets, and VST3 preset
+  files in .vst3/presets in your home folder or /usr/share/vst3/presets)
+  are listed under its name. When the track has only a few notes, Up
+  and Down play a demo made for that kind of instrument (chords, a bass
+  line, a tune or a groove, in the song's key); D switches between
+  "Hear it with your track's notes" and "Hear its demo", and the choice
+  is kept.
+- Instruments, the last lines of Loop kinds: every sound a track can
+  have, to browse like loops. Enter goes into a kind, Backspace goes
+  back, Up and Down play each instrument's demo, Search finds them.
+  Control+C copies one; in Song, Control+V gives the track you are on
+  that sound (a drum kit goes on a drum track), Control+T makes a new
+  track with it, and in an empty song Control+V makes that track.
+- Sampled instruments: real recorded instruments, free for any music.
+  They are downloaded once, when you ask: in Sounds (O), the kind "Get
+  sampled instruments" has a line for each collection, with what is in
+  it and how big it is; Enter asks, then gets it, and says the progress
+  every 5 percent while you go on working (Enter again stops it; what
+  came is kept, and it goes on after Sona Studio was closed). The
+  collections: Pianos (about 850 MB: the Salamander concert grand, an
+  upright, an old honky-tonk piano, two electric pianos); Guitars,
+  basses, organs and drums (about 590 MB: classical and electric guitars,
+  ukulele, two basses, four organs, accordion, tenor saxophone, clarinet,
+  and MuldjordKit, a real drum kit); Percussion, world instruments and
+  synthesizers (about 210 MB); and Orchestra (about 2.2 GB, the
+  Versilian Community Sample Library: strings, brass, woodwinds, harp,
+  orchestral percussion, pipe organ). Their instruments are then in
+  Sounds as "Sampled instruments: Pianos" and so on; drum kits are
+  offered on drum tracks. The Salamander piano and MuldjordKit ask for
+  credit when you share a song (CC BY): Sona Studio writes the credits
+  file when you export. A song whose sampled instrument is not on this
+  computer says so when it is opened; that track plays its own sound
+  meanwhile. They are kept in .local/share/sona-studio/samples in your
+  home folder.
 - P: the settings of the track's sound, every one of them as a line,
   for example "A Filters: A Filter 1 Cutoff: 454.53 Hz". Surge XT has
   several hundred, so there is a Search field above the list. Left and
@@ -958,9 +1028,15 @@ While Play notes is on, the letters play notes, E, O and P among them:
 open Sounds, Settings and Effects from the track's menu then (Enter or
 the Menu key), or turn Play notes off with N first.
 
-Plugins: Sona Studio uses instruments and effects in the VST3 and LV2
-formats. It finds those installed with Sona Manager, and those you put in
-the folders .vst3 and .lv2 in your home folder. The first time you open
+Plugins: Sona Studio uses instruments and effects in the VST3, LV2 and
+VST2 formats. It finds those installed with Sona Manager, and those you
+put in these folders in your home folder: .vst3 (VST3), .lv2 (LV2), and
+.vst or .lxvst (VST2 for Linux: files that end in .so). A plugin that is
+there in more than one format is offered once: VST3 first, then LV2,
+then VST2. A VST2 plugin's own programs (its presets) are sounds in the
+Sounds window, as any plugin's are. CLAP plugins can't be used yet: the
+sound engine Sona Studio is built on can't load them; many CLAP plugins
+come as VST3 or LV2 too (Surge XT does). The first time you open
 the Sounds window or the Effects window, Sona Studio looks for plugins
 by itself, and says "Looking for plugins." if that takes more than a
 moment. F5 in the Sounds window
@@ -969,10 +1045,15 @@ plugin that crashes, or never answers, while it is being looked at is
 left out and named; the song plays on meanwhile. Shift+F5 also tries
 those again. If a song uses a
 plugin that is not on this computer, Sona Studio says which one when
-the song is opened, and plays the rest.
+the song is opened, and plays the rest. Plugins you buy that are made for
+Linux, such as Pianoteq or the u-he synthesizers, work the same way: put
+them in .vst3 or .lv2 in your home folder and press F5. Kontakt does not
+work (it is made for Windows and Mac, and is used through its own
+window), but many Kontakt libraries also come as SFZ files, which sfizz
+plays: the sampled instruments above are SFZ too.
 
 Windows plugins: instruments and effects made for Windows, in the VST3
-format, can be used too. They run in Wine, through a program called
+or the VST2 format, can be used too. They run in Wine, through a program called
 yabridge. This needs an extra program that is not installed by itself,
 because it takes about 1.9 GB: in Sona Manager, go to Popular Software,
 and under Making audio and video choose "Windows plugins for Sona
@@ -984,16 +1065,20 @@ then A), is "Windows plugins...". Enter on it opens a small window:
   Software. Press Look again, or F5, when it is installed.
 - When it is, the window lists your Windows plugins. A adds one, and
   asks where it comes from: an installer (.exe or .msi) or a zip file;
-  an installer, going through its own window; or a folder. From a zip
-  file or a folder, Sona Studio takes whatever in it ends in .vst3. An
+  an installer, going through its own window; or a folder. A VST2
+  plugin's .dll file can also be chosen on its own. From a zip file or a
+  folder, Sona Studio takes whatever in it ends in .vst3, and each .dll
+  that is a VST2 plugin (not the other .dll files beside it). An
   installer is run without showing its window when it is of a kind that
   can be; Sona Studio then says whether a plugin appeared. If none did,
   add it again the second way: the installer's own window opens, which
-  is a Windows window that the screen reader reads; choose the VST3
-  version there if it asks, and leave the folder as it suggests. The
+  is a Windows window that the screen reader reads; choose the 64-bit
+  VST3 version there if it asks (VST2 works too), and leave the folder
+  as it suggests. The
   first time, Wine needs a minute to get ready.
 - Sona Studio then looks for the plugin and says whether it can be used,
-  for example "Glass Pad is ready: an instrument." It is then among the
+  for example "Glass Pad is ready: an instrument." In the list, a VST2
+  plugin has "(VST2)" after its name. It is then among the
   kinds of sound, or the effects to add, with "(Windows)" after its name
   in the Sounds window.
 - Delete removes the plugin that is chosen, after asking. Songs that
@@ -1001,8 +1086,9 @@ then A), is "Windows plugins...". Enter on it opens a small window:
   looks for them.
 Sona Studio keeps Windows plugins in a Wine folder of its own (in your
 home folder, .local/share/sona-studio/wine), apart from your games and
-other Windows programs. Only 64-bit plugins in the VST3 format can be
-used. Not every Windows plugin works this way, and plugins with strong
+other Windows programs. VST2 plugins go in its folder Program Files,
+VstPlugins, which installers are told about; Sona Studio also looks in
+the other usual VST2 folders there. Only 64-bit plugins can be used. Not every Windows plugin works this way, and plugins with strong
 copy protection often do not. If the Windows side of
 a plugin crashes, Sona Studio deals with it as with any plugin that
 crashes (below).

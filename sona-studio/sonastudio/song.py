@@ -11,7 +11,7 @@ import copy
 import json
 import os
 
-from . import bars, controls, guard, library, loops, octave, pan, recordings, sounds
+from . import bars, clips, controls, guard, library, loops, octave, pan, recordings, samples, sounds
 
 BEATS_PER_BAR = 4
 MAX_BARS = 999
@@ -425,8 +425,27 @@ class Song:
         """The recorded loops whose sound files are not there."""
         return [lp for lp in self.audio_loops() if resolve(lp) is None]
 
+    def sampled(self):
+        """The sampled instruments the song's tracks are given (samples.py)."""
+        return [t["instrument"] for t in self.tracks if samples.is_sampled(t.get("instrument"))]
+
+    def missing_samples(self):
+        """The tracks whose sampled instrument is not on this computer."""
+        return [t for t in self.tracks
+                if samples.is_sampled(t.get("instrument")) and samples.full_path(t["instrument"]["sfz"]) is None]
+
     def credits(self):
-        return library.credits_text(self.name, self.audio_loops())
+        """The credits file written on export: the recorded loops and the
+        sampled instruments that need or deserve credit; None if none."""
+        parts = [library.credits_text(self.name, self.audio_loops())]
+        sampled = samples.credits_text(self.sampled())
+        if sampled:
+            parts.append(sampled if parts[0] else f"{self.name}: " + sampled[0].lower() + sampled[1:])
+        parts = [p for p in parts if p]
+        return "\n".join(parts) if parts else None
+
+    def needs_credit(self):
+        return library.needs_credit(self.audio_loops()) or samples.needs_credit(self.sampled())
 
     def toggle(self, track_index, what):
         """Mute or solo (not undone: they are for listening, not the song)."""
@@ -452,7 +471,8 @@ class Song:
             recordings.engine_clip(clip, lp, self.tempo)     # a microphone recording begins a moment before its bar
         else:
             clip["notes"] = octave.notes(loops.realise(lp, self.root, self.mode), octave.semitones(track))
-        return bars.engine_clip(clip, item, self.tempo)     # a piece of a recorded loop that was cut (bars.py)
+        clip = bars.engine_clip(clip, item, self.tempo)     # a piece of a recorded loop that was cut (bars.py)
+        return clips.engine_clip(clip, item, self.tempo)    # its own volume and fades (clips.py)
 
     def engine_tracks(self, drums_dir, surge_patches, resolve=None):
         """resolve(loop) gives the full path of a recorded loop's sound."""

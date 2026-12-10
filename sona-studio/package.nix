@@ -2,8 +2,8 @@
 #
 # Two parts:
 #   sona-studio-engine  the sound: Tracktion Engine on JUCE, in C++, with
-#                       no window. It hosts VST3 and LV2 instruments and
-#                       is told what to do in JSON lines.
+#                       no window. It hosts VST3, VST2 and LV2 instruments
+#                       and effects, and is told what to do in JSON lines.
 #   sona-studio         the window: Python and GTK 3, made for the screen
 #                       reader, like Sona Media Center.
 #
@@ -13,7 +13,8 @@
 # the loop library ready (FLAC, loudness) once it is downloaded, and measures
 # the person's own loops (sonastudio/library.py). pactl (from pulseaudio,
 # which talks to PipeWire) names the computer's sound inputs for "Check the
-# microphone" (sonastudio/recordings.py).
+# microphone" (sonastudio/recordings.py). 7zz unpacks the sampled
+# instruments (sonastudio/samples.py), most of which come as 7z files.
 #
 # More instruments and effects come with it, so that nobody has to go
 # looking for sounds before making music (the list "plugins" below, with
@@ -24,12 +25,12 @@
 # Synth has organs) and the MDA set (seven more instruments and thirty
 # small effects with names that say little: too much to wade through; the
 # studio check still uses it, to try an LV2 effect).
-{ lib, stdenv, fetchFromGitHub, cmake, pkg-config, python3, gtk3
+{ lib, stdenv, fetchFromGitHub, fetchFromGitLab, cmake, pkg-config, python3, gtk3
 , gobject-introspection, wrapGAppsHook3, speechd
 , alsa-lib, libjack2, freetype, fontconfig, libx11, libxext, libxinerama
 , libxrandr, libxcursor, libxcomposite, libxi, libGL, ladspa-sdk, surge-xt, ffmpeg-headless
-, x42-gmsynth, x42-avldrums, dexed, dragonfly-reverb, master_me
-, pulseaudio }:
+, x42-gmsynth, x42-avldrums, dexed, dragonfly-reverb, master_me, sfizz-ui
+, pulseaudio, _7zz }:
 
 let
   # Tracktion Engine, the "develop" branch on December 5, 2026. Its own
@@ -48,6 +49,20 @@ let
     hash = "sha256-Dngi5SvvOv44GpbVEeTOkTW9NL0TgxX51Fi1s0U1CE8=";
   };
 
+  # VST2: JUCE hosts VST2 plugins only with the VST2 headers, which
+  # Steinberg no longer gives out and whose licence is not free. FST ("Free
+  # Studio Technology", IOhannes zmoelnig, GPL 3 or later) is a free header
+  # written without them, as Debian and others use; it has the same names.
+  # JUCE looks for <pluginterfaces/vst2.x/aeffect.h>, so FST's files are put
+  # there. GPL 3 and the AGPL 3 of JUCE and the engine go together.
+  fst = fetchFromGitLab {
+    domain = "git.iem.at";
+    owner = "zmoelnig";
+    repo = "FST";
+    rev = "647af068765b75867e3a28b4dd8991ab9ed47f7c";      # v0.177.0 and one fix, April 2025
+    hash = "sha256-rg/bPGxw3Hs6ZwdkIwCFJGRCJ1XAxlpliqvvEsE7qcg=";
+  };
+
   engine = stdenv.mkDerivation {
     pname = "sona-studio-engine";
     version = "0.1";
@@ -62,6 +77,7 @@ let
     cmakeFlags = [
       "-DJUCE_DIR=${juce}"
       "-DTRACKTION_DIR=${tracktion}"
+      "-DFST_DIR=${fst}"
       "-DCMAKE_BUILD_TYPE=Release"
     ];
 
@@ -97,6 +113,9 @@ let
     dexed             # the DX7 FM synthesizer (VST3, GPL 3)
     dragonfly-reverb  # hall, room and plate reverbs (GPL 3 or later)
     master_me         # makes a whole song even and loud enough, by itself (GPL 3 or later)
+    sfizz-ui          # sfizz, the SFZ sampler (VST3 and LV2; the library BSD 2, the
+                      # plugins GPL 3): plays the sampled instruments (sonastudio/
+                      # samples.py), which each person downloads on request
   ];
 in
 stdenv.mkDerivation {
@@ -135,10 +154,10 @@ stdenv.mkDerivation {
       --prefix SONA_STUDIO_PLUGIN_PATH : ${lib.concatStringsSep ":" plugins} \
       --set-default SONA_STUDIO_SURGE_PATCHES ${surge-xt}/share/surge-xt/patches_factory \
       --set-default SONA_STUDIO_DRUMS $out/share/sona-studio/drums \
-      --suffix PATH : ${lib.makeBinPath [ speechd ffmpeg-headless pulseaudio ]}
+      --suffix PATH : ${lib.makeBinPath [ speechd ffmpeg-headless pulseaudio _7zz ]}
   '';
 
-  passthru = { inherit engine tracktion juce surge-xt ffmpeg-headless plugins; };
+  passthru = { inherit engine tracktion juce fst surge-xt ffmpeg-headless plugins; };
 
   meta = {
     description = "Make songs from loops by ear and with the keyboard (an early first version)";

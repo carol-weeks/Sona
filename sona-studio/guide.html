@@ -220,6 +220,26 @@ A tempo in the file name, such as "Funk 95 bpm.wav" or "120BPM
 beat.flac", makes a loop follow the song's tempo. Without one, it plays
 once, as it is.</p>
 
+<h3 id="instruments">Instruments: browse every sound</h3>
+<p>The last lines of Loop kinds include "Instruments: every sound to give
+a track". Choose it, and Loops shows the same kinds of sound as the
+Sounds window (<kbd>O</kbd>): drum kits, Sona Studio's own sounds, real
+instruments, sampled instruments, Surge XT, and your other plugins.</p>
+<ul>
+  <li><kbd>Enter</kbd> goes into a kind. <kbd>Backspace</kbd>, or its
+  first line, goes back.</li>
+  <li><kbd>Up</kbd> and <kbd>Down</kbd> play each instrument's demo:
+  chords for pianos, organs and pads, a bass line for basses, a tune for
+  strings, brass, flutes, guitars and leads, a groove for drum kits. It
+  is in the song's key and at its tempo.</li>
+  <li>Search finds instruments in every kind.</li>
+  <li><kbd>Control+C</kbd> copies the instrument. In Song,
+  <kbd>Control+V</kbd> gives the track you are on that sound, and
+  <kbd>Control+T</kbd> makes a new track with it. In an empty song,
+  <kbd>Control+V</kbd> makes the new track. A drum kit goes on a drum
+  track. <kbd>Control+Z</kbd> undoes it.</li>
+</ul>
+
 <!-- ================================================================ -->
 <h2 id="song">4. Building the song: tracks, the playhead and pasting</h2>
 
@@ -297,7 +317,11 @@ the one the track started with:</p>
 <!-- ================================================================ -->
 <h2 id="listening">5. Playing and listening</h2>
 <ul>
-  <li><kbd>Space</kbd> plays from the playhead, and stops.</li>
+  <li><kbd>Space</kbd> plays from the playhead, and stops. The playhead
+  goes back to where playing began.</li>
+  <li><kbd>Shift+Space</kbd>, while the song plays, stops it and leaves
+  the playhead where it stopped, on that beat: "Stopped. The playhead is
+  at bar 9 beat 3". Use it to find a place by ear, and work there.</li>
   <li><kbd>M</kbd> mutes the track you are on. <kbd>S</kbd> plays it
   alone (solo). Press again to undo.</li>
   <li><kbd>C</kbd> turns a click on each beat on and off, with a higher
@@ -369,6 +393,26 @@ the whole song, every track at once, at the bar the playhead is in.
   deleted. All of it is undone with <kbd>Control+Z</kbd>.</li>
 </ul>
 
+<h3 id="clips">Clips: going from one to the next, moving and splitting</h3>
+<p>A clip is one thing on a track: a loop, a part you played, or a
+recording. These keys work on the track you are on in Song, at the
+playhead. <kbd>Shift+Enter</kbd> opens the clip's own menu, which has all
+of them; the track's menu has it too, as its line "The clip here".</p>
+<ul>
+  <li><kbd>Page Down</kbd> and <kbd>Page Up</kbd> go to the next and the
+  previous clip on the track, and say its name, its bar and which of how
+  many it is: "Pop bass, bar 9, clip 3 of 5".</li>
+  <li><kbd>Shift+Left</kbd> and <kbd>Shift+Right</kbd> move the clip a
+  beat earlier or later; <kbd>Control+Shift+Left</kbd> and
+  <kbd>Control+Shift+Right</kbd> a bar. The playhead goes with it. A clip
+  never goes over another one or before the start: Sona Studio says what
+  is in the way.</li>
+  <li><kbd>Control+K</kbd> splits the clip in two at the playhead. Both
+  halves are clips of their own. <kbd>Delete</kbd> then takes away the
+  half at the playhead: that is how you trim the start or the end of a
+  recording, or take a part out of a loop.</li>
+</ul>
+
 <!-- ================================================================ -->
 <h2 id="mixing">7. Mixing: volume, left and right, octave</h2>
 
@@ -390,6 +434,40 @@ so once while it plays, with the bar and by about how much, for example
 that much with <kbd>Control+Shift+Down</kbd>, or one track with
 <kbd>Control+Down</kbd>. It speaks again only if it is still too loud
 after you changed something. Exporting checks the sound file too.</p>
+
+<h3 id="how-loud">How loud is it?</h3>
+<p>Sighted people watch meters. In Sona Studio you ask:</p>
+<ul>
+  <li><kbd>Control+L</kbd> measures the whole song, as you hear it (muted
+  tracks are left out), in a moment and without playing it aloud. It says
+  where the loudest moment is and how far below the top that is (at the
+  top the sound distorts), and the song's loudness in LUFS, the measure
+  streaming services use: "The whole song: loudest at bar 17 beat 2, 1.5
+  decibels below the top. Loudness minus 11 LUFS: streaming services play
+  songs at about minus 14, so they would turn it down by 3 decibels."</li>
+  <li><kbd>Control+Shift+L</kbd> measures the track you are on, alone.
+  Use it to compare tracks, or to find which one is too loud.</li>
+</ul>
+<p>Both are in the Song menu (<kbd>F10</kbd>) too.</p>
+
+<h3 id="clip-volume">A recording's own volume, normalizing and fades</h3>
+<p>A clip of recorded sound (a microphone recording, a recorded loop, one
+of My loops) can have a volume of its own, apart from its track's, and
+can fade in and out. In Song, at the clip, press <kbd>Shift+Enter</kbd>
+for its menu:</p>
+<ul>
+  <li>Its own volume louder, quieter: a decibel each time.</li>
+  <li>Normalize: its loudest moment is made a decibel below the top. Good
+  for a recording that came out too quiet.</li>
+  <li>Fade in, Fade out: each opens a short list: none, over a sixteenth
+  note, 1 or 2 beats, 1, 2 or 4 bars. A fade out at the end of the last
+  recording is a gentle ending.</li>
+  <li>As it came: its own volume and fades are taken away.</li>
+</ul>
+<p>Each is undone with <kbd>Control+Z</kbd>, saved with the song, and
+goes with the clip when you copy and paste it. <kbd>I</kbd> on the clip
+says them. A loop of notes has none of these: its track's volume and its
+notes (<kbd>F2</kbd>) change how it sounds.</p>
 
 <h3 id="pan">Left and right (pan)</h3>
 <ul>
@@ -433,9 +511,19 @@ sounds. <kbd>Tab</kbd> moves between them.</p>
   and more); everything in Surge XT, about 3,000 sounds by kind; and
   every other instrument plugin on the computer, such as Dexed, the DX7
   synthesizer of the 1980s.</li>
+  <li>"Sampled instruments", once you have got them: real recorded
+  instruments, by family (see <a href="#sampled">Sampled instruments</a>
+  below).</li>
+  <li>A plugin's own sounds (its programs or presets) are listed under its
+  name, after "as it comes". VST3 preset files in the usual folders are
+  there too, as "NAME, preset".</li>
   <li><kbd>Up</kbd> and <kbd>Down</kbd> play each sound with the track's
-  own notes, so you hear what your song would sound like.
-  <kbd>Space</kbd> stops it or plays it again.</li>
+  own notes, so you hear what your song would sound like. When the track
+  has only a few notes, you hear a demo made for that kind of instrument
+  instead. <kbd>Space</kbd> stops it or plays it again.</li>
+  <li><kbd>D</kbd> switches between "Hear it with your track's notes" and
+  "Hear its demo" (always the demo). Sona Studio remembers your
+  choice.</li>
   <li><kbd>Enter</kbd> takes the sound. <kbd>Escape</kbd> leaves the
   track as it was.</li>
   <li>Words typed in Search find sounds in every kind.</li>
@@ -443,8 +531,54 @@ sounds. <kbd>Tab</kbd> moves between them.</p>
   song stays balanced. The track takes the sound's name.</li>
   <li>A drum track is offered drum kits: Sona Studio's own, and five kits
   of real recorded drums (Black Pearl, Red Zeppelin, Blonde Bop, Blonde
-  Bop HotRod, and Buskman's Holiday percussion).</li>
+  Bop HotRod, and Buskman's Holiday percussion). Sampled drum kits are
+  there too once you have got them.</li>
 </ul>
+
+<h3 id="sampled">Sampled instruments: real recorded instruments</h3>
+<p>Sampled instruments are recordings of real instruments, note by note
+and from soft to loud: a concert grand piano, guitars, a drum kit, a
+whole orchestra. They are free for any music, also music you share or
+sell. They are not on the computer at first: you get the ones you want,
+once.</p>
+<ol>
+  <li>Press <kbd>O</kbd> on a track. The last kind of sound before
+  "Windows plugins..." is "Get sampled instruments".</li>
+  <li>Each line there is a collection, with what is in it and how big
+  the download is. <kbd>Enter</kbd> on one asks, then gets it.</li>
+  <li>You can go on making music meanwhile. Progress is said every 5
+  percent. <kbd>Enter</kbd> on the same line again stops it; what came so
+  far is kept. If Sona Studio is closed, it goes on the next time.</li>
+  <li>When it is ready, its instruments are in Sounds as "Sampled
+  instruments: Pianos", "Sampled instruments: Guitars" and so on. Drum
+  kits are offered on drum tracks.</li>
+</ol>
+<p>The collections:</p>
+<ul>
+  <li>Pianos (about 850 MB): the Salamander concert grand piano (a Yamaha
+  C5, 16 layers from soft to loud), an upright piano, an old honky-tonk
+  piano, and two electric pianos.</li>
+  <li>Guitars, basses, organs and drums (about 590 MB): a Spanish
+  classical guitar, three electric guitars (clean, jazz, distorted), a
+  ukulele, two electric basses, four organs, an accordion, a tenor
+  saxophone, a clarinet, and MuldjordKit, a real drum kit.</li>
+  <li>Percussion, world instruments and synthesizers (about 210 MB):
+  bells, xylophone, timpani, glasses of water, hang, kalimba, bagpipe,
+  jaw harp, recorder, ocarina, a world percussion kit, a synthesizer drum
+  kit, and nineteen synthesizer sounds.</li>
+  <li>Orchestra (about 2.2 GB): the Versilian Community Sample Library.
+  Violins, violas, cellos and double basses (solo and section, held,
+  plucked, bounced and tremolo), French horn, trumpet, trombone, tuba,
+  flute, piccolo, oboe, clarinet, bassoon, harp, timpani, mallets, pipe
+  organ and piano. Each way of playing is an instrument of its own, for
+  example "Violin section, plucked".</li>
+</ul>
+<p>Most are given to everyone (CC0). The Salamander piano and MuldjordKit
+ask to be credited when you share a song made with them (CC BY); Sona
+Studio writes that for you when you export (see <a
+href="#credits">Credits</a>). They are kept in
+.local/share/sona-studio/samples in your home folder, and are played by
+sfizz, which comes with Sona Studio.</p>
 
 <h3 id="settings-window">P: the settings of the track's sound</h3>
 <p>Every setting of the sound is a line, for example "A Filters: A
@@ -501,10 +635,23 @@ off with <kbd>N</kbd> first.</p>
 <h2 id="plugins">9. Plugins, and Windows plugins</h2>
 
 <h3 id="plugins-linux">Plugins</h3>
-<p>Sona Studio uses instruments and effects in the VST3 and LV2 formats.
-It finds those installed with Sona Manager, and those you put in the
-folders .vst3 and .lv2 in your home folder.</p>
+<p>Sona Studio uses instruments and effects in the VST3, LV2 and VST2
+formats. It finds those installed with Sona Manager, and those you put in
+these folders in your home folder:</p>
 <ul>
+  <li>.vst3 for VST3 plugins,</li>
+  <li>.lv2 for LV2 plugins,</li>
+  <li>.vst or .lxvst for VST2 plugins made for Linux (files whose names
+  end in .so).</li>
+</ul>
+<ul>
+  <li>A plugin that is there in more than one format is offered once:
+  VST3 first, then LV2, then VST2.</li>
+  <li>A plugin's own programs (its presets) are sounds in Sounds, VST2
+  plugins' too.</li>
+  <li>CLAP plugins can't be used yet: the sound engine Sona Studio is
+  built on can't load them. Many come as VST3 or LV2 too; Surge XT
+  does.</li>
   <li>The first time you open Sounds or Effects, Sona Studio looks for
   plugins by itself, and says "Looking for plugins." if it takes a
   moment.</li>
@@ -513,11 +660,35 @@ folders .vst3 and .lv2 in your home folder.</p>
   is left out and named. <kbd>Shift+F5</kbd> tries those again.</li>
   <li>A song that uses a plugin this computer does not have says which
   one when it is opened, and plays the rest.</li>
+  <li>VST3 presets (.vstpreset files) are found in .vst3/presets in your
+  home folder, and in /usr/share/vst3/presets and
+  /usr/local/share/vst3/presets: in the folder of the plugin's maker, then
+  of the plugin. They are listed under the plugin in Sounds. LV2 presets
+  are a plugin's own sounds and are listed with them.</li>
+</ul>
+
+<h3 id="plugins-commercial">Plugins you buy</h3>
+<p>A plugin made for Linux, in the VST3 or LV2 format, usually works. Put
+it in .vst3 or .lv2 in your home folder, then press <kbd>F5</kbd> in
+Sounds. Sona Studio shows its settings as a list, so you never need its
+own window, which a screen reader often cannot read.</p>
+<ul>
+  <li>Pianoteq (Modartt) and the u-he synthesizers (Diva, Hive, Repro,
+  Zebra and others) have Linux versions. Their own sounds are listed under
+  their name in Sounds.</li>
+  <li>Some plugins need their own window to be set up or to unlock them
+  (to enter a licence). Do that once in a program that shows plugin
+  windows, with sighted help if needed; afterwards Sona Studio uses
+  them.</li>
+  <li>Kontakt (Native Instruments) does not work: it is made for Windows
+  and Mac only, and its sounds are chosen and loaded in its own window.
+  Many Kontakt libraries also come in SFZ: such a library can be played
+  by sfizz, the player of the sampled instruments.</li>
 </ul>
 
 <h3 id="plugins-windows">Windows plugins</h3>
-<p>Instruments and effects made for Windows, in the VST3 format, can be
-used too. They run in Wine, through a program called yabridge. It is an
+<p>Instruments and effects made for Windows, in the VST3 or the VST2
+format, can be used too. They run in Wine, through a program called yabridge. It is an
 extra program, about 1.9 GB:</p>
 <ol>
   <li>In Sona Manager, go to Popular Software, and under Making audio and
@@ -526,24 +697,30 @@ extra program, about 1.9 GB:</p>
   effects to add in Effects, is "Windows plugins...". <kbd>Enter</kbd>
   opens its window.</li>
   <li><kbd>A</kbd> adds a plugin. It asks where it comes from: an
-  installer (.exe or .msi) or a zip file; an installer, going through its
-  own window; or a folder.</li>
+  installer (.exe or .msi), a zip file, or a VST2 plugin's .dll file; an
+  installer, going through its own window; or a folder. From a zip file or
+  a folder it takes the .vst3 plugins and the .dll files that are VST2
+  plugins.</li>
   <li>Sona Studio then says whether the plugin can be used, for example
   "Glass Pad is ready: an instrument." It is then in Sounds or Effects,
-  with "(Windows)" after its name.</li>
+  with "(Windows)" after its name. In the Windows plugins window, a VST2
+  plugin has "(VST2)" after its name.</li>
 </ol>
 <ul>
   <li>If an installer added nothing, add it again the second way. The
   installer's own window then opens; the screen reader reads it. Choose
-  the VST3 version if it asks, and leave the folder as it suggests. The
+  the 64-bit VST3 version if it asks (VST2 works too), and leave the folder
+  as it suggests. The
   first time, Wine needs a minute to get ready.</li>
   <li><kbd>Delete</kbd> removes the chosen plugin, after asking.
   <kbd>F5</kbd> makes the plugins ready again.</li>
-  <li>Only 64-bit VST3 plugins work. Not every Windows plugin works, and
+  <li>Only 64-bit plugins work. Not every Windows plugin works, and
   plugins with strong copy protection often do not.</li>
   <li>They live in a Wine folder of Sona Studio's own,
   .local/share/sona-studio/wine in your home folder, apart from your
-  games and other Windows programs.</li>
+  games and other Windows programs. VST2 plugins go in its folder
+  Program Files, VstPlugins, which installers are told about; the other
+  usual VST2 folders there are looked in too.</li>
 </ul>
 
 <!-- ================================================================ -->
@@ -778,6 +955,14 @@ so are muted tracks. Sona Studio says which.</p>
   <li><kbd>Control+N</kbd> starts a new song.</li>
   <li><kbd>Control+E</kbd> exports the whole song as a sound file (WAV),
   to share or to play anywhere.</li>
+  <li>In the Song menu (<kbd>F10</kbd>): Export the marked bars, the bars
+  marked with <kbd>[</kbd> and <kbd>]</kbd>, as a sound file of their
+  own ("SONG, bars 9 to 16.wav").</li>
+  <li>In the Song menu: Export each track as a sound file of its own.
+  They go in a folder "SONG tracks", numbered, each as long as the song,
+  so that they line up when someone mixes them in another program. Muted
+  tracks are left out. Each has the song's own effects and volume on
+  it.</li>
   <li><kbd>Control+Q</kbd> quits. Sona Studio asks first if there are
   changes not saved.</li>
 </ul>
@@ -789,12 +974,23 @@ so are muted tracks. Sona Studio says which.</p>
   <li>Music, Sona Studio, My loops: your own loops.</li>
   <li>Music, Sona Studio, Recordings: microphone recordings, a folder for
   each song.</li>
+  <li>Music, Sona Studio, Templates: your templates.</li>
 </ul>
 
+<h3 id="templates">Templates: starting a song with your own tracks</h3>
+<p>If you start most songs with the same tracks (your drum kit, your
+bass sound, your effects), keep them as a template. In the Song menu
+(<kbd>F10</kbd>), Save as a template asks for a name, and keeps the
+tracks with their sounds, settings, effects, volume, pan and octave, and
+the tempo and key, with nothing on them. Then, in the Song menu, New song
+from a template lists your templates: Enter on one starts a new song
+from it. Templates are in Music, Sona Studio, Templates; they are song
+files, so Control+O can open one too.</p>
+
 <h3 id="credits">Credits</h3>
-<p>Some recorded loops ask to be credited (CC BY). When you export a song
-that uses them, Sona Studio also writes NAME credits.txt next to the
-sound file. If you share the song, put those credits with it, for example
+<p>Some recorded loops and sampled instruments ask to be credited (CC
+BY). When you export a song that uses them, Sona Studio also writes NAME
+credits.txt next to the sound file. If you share the song, put those credits with it, for example
 in its description. Sona Studio's own loops, sounds and drum kits need no
 credit.</p>
 
@@ -824,8 +1020,10 @@ safe." <kbd>Space</kbd> plays on without it.</p>
 </ul>
 
 <h3 id="missing">Something is missing from a song</h3>
-<p>A song from another computer may use recorded loops, plugins or
-recordings this computer does not have. Sona Studio says which when the
+<p>A song from another computer may use recorded loops, sampled
+instruments, plugins or recordings this computer does not have. A track
+whose sampled instrument is missing plays its own sound until you get
+that collection (<kbd>O</kbd>, Get sampled instruments). Sona Studio says which when the
 song is opened, plays the rest, and loses nothing when you save.</p>
 
 <h3 id="common">Common questions</h3>
@@ -851,6 +1049,8 @@ song is opened, plays the rest, and loses nothing when you save.</p>
   <li><kbd>Tab</kbd>, <kbd>Shift+Tab</kbd>: the next or the previous part
   of the window</li>
   <li><kbd>Space</kbd>: play from the playhead, or stop</li>
+  <li><kbd>Shift+Space</kbd>: while playing, stop and leave the playhead
+  there</li>
   <li><kbd>Escape</kbd>: stop what plays</li>
   <li><kbd>Control+V</kbd>: paste the copied loop at the playhead</li>
   <li><kbd>Control+Shift+V</kbd>: paste it a number of times</li>
@@ -866,6 +1066,9 @@ song is opened, plays the rest, and loses nothing when you save.</p>
   whole song louder or quieter</li>
   <li><kbd>F4</kbd>: say notes as they are played, on or off</li>
   <li><kbd>F10</kbd>: the Song menu</li>
+  <li><kbd>Control+L</kbd>: how loud the whole song is</li>
+  <li><kbd>Control+Shift+L</kbd>: how loud the track you are on is,
+  alone</li>
   <li><kbd>Control+M</kbd>: which MIDI keyboards are connected</li>
   <li><kbd>Control+Shift+M</kbd>: MIDI controls</li>
   <li><kbd>Control+Shift+R</kbd>: check the microphone</li>
@@ -892,6 +1095,9 @@ song is opened, plays the rest, and loses nothing when you save.</p>
   <li><kbd>Enter</kbd> on "Get the loop library": start or stop the
   download</li>
   <li><kbd>Enter</kbd> on "More loops": the next 200</li>
+  <li>With Instruments chosen: <kbd>Enter</kbd> goes into a kind,
+  <kbd>Backspace</kbd> goes back, <kbd>Up</kbd> and <kbd>Down</kbd> play
+  demos, <kbd>Control+C</kbd> copies the instrument</li>
 </ul>
 
 <h3 id="keys-song">In Song</h3>
@@ -904,7 +1110,19 @@ song is opened, plays the rest, and loses nothing when you save.</p>
   <li><kbd>Home</kbd>, <kbd>End</kbd>: the start, the end</li>
   <li><kbd>H</kbd>, <kbd>Shift+H</kbd>: the next section, the one
   before</li>
+  <li><kbd>Page Down</kbd>, <kbd>Page Up</kbd>: the next clip on this
+  track, the one before</li>
   <li><kbd>I</kbd>: about the loop at the playhead</li>
+</ul>
+<p>The clip at the playhead:</p>
+<ul>
+  <li><kbd>Shift+Enter</kbd>: the clip's menu (its own volume, normalize
+  and fades, for recordings and recorded loops)</li>
+  <li><kbd>Shift+Left</kbd>, <kbd>Shift+Right</kbd>: a beat earlier,
+  later</li>
+  <li><kbd>Control+Shift+Left</kbd>, <kbd>Control+Shift+Right</kbd>: a
+  bar earlier, later</li>
+  <li><kbd>Control+K</kbd>: split it in two here</li>
 </ul>
 <p>The track you are on:</p>
 <ul>
@@ -976,6 +1194,21 @@ In each of those windows, <kbd>F1</kbd> says its keys aloud.</p>
   drums, the bass, the piano.</li>
   <li><strong>Part</strong>: notes you recorded, imported or changed,
   sitting on a track like a loop.</li>
+  <li><strong>Clip</strong>: one thing on a track: a loop, a part or a
+  recording, from where it starts to where it ends.</li>
+  <li><strong>Split</strong>: cutting a clip in two where you are, so
+  that each half can be moved or taken away.</li>
+  <li><strong>Fade in, fade out</strong>: a sound that comes in from
+  silence, or goes out to silence, over a while.</li>
+  <li><strong>Normalize</strong>: making a recording as loud as it can
+  be without distorting: its loudest moment just below the top.</li>
+  <li><strong>LUFS</strong>: how loud a whole song sounds to the ear, as
+  streaming services measure it. Minus 14 is about what they play songs
+  at; minus 8 is very loud, minus 20 quiet.</li>
+  <li><strong>Template</strong>: a song with tracks and sounds but
+  nothing on them yet, to start new songs from.</li>
+  <li><strong>Stems</strong>: each track of a song as a sound file of its
+  own, for mixing elsewhere.</li>
   <li><strong>Playhead</strong>: the place in the song you are at.</li>
   <li><strong>Section</strong>: a named stretch of the song, such as
   intro, verse or chorus.</li>
@@ -995,7 +1228,8 @@ In each of those windows, <kbd>F1</kbd> says its keys aloud.</p>
   <li><strong>Mastering</strong>: the last touch on a finished song, to
   make it even and loud enough.</li>
   <li><strong>Plugin</strong>: an instrument or effect made as a separate
-  program, which music programs can load. VST3 and LV2 are two kinds.</li>
+  program, which music programs can load. VST3, LV2 and VST2 are three
+  kinds; CLAP is a newer one.</li>
   <li><strong>MIDI</strong>: the language keyboards and music programs
   use to pass notes, not sound, to one another.</li>
   <li><strong>Distortion</strong>: the harsh, broken sound when music is

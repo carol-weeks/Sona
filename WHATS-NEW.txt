@@ -10,6 +10,16 @@ says.
 December 9, 2026
 ----------------
 
+- Sona Studio uses VST2 plugins now, as well as VST3 and LV2. Put a Linux
+  VST2 plugin (a file ending in .so) in the folder .vst in your home
+  folder, and press F5 in the Sounds or Effects window. Its own presets
+  are sounds in the Sounds window, like any plugin's. A plugin that is
+  there in more than one format is offered only once. Windows plugins in
+  the VST2 format (.dll files) work too, through the extra program
+  "Windows plugins for Sona Studio": add the .dll, a zip file, a folder
+  or the installer in the Windows plugins window. CLAP plugins can't be
+  used yet; most of them come as VST3 or LV2 too.
+
 - Orca is back as a second screen reader. Linda stays the one everyone
   starts with, and nothing changes unless you choose Orca.
   Control+Alt+Shift+S switches at once: from Linda to Orca, or from Orca
@@ -40,6 +50,50 @@ December 9, 2026
   key. Before, they were stretched to the song's tempo and moved to its
   key while you only listened, which could make them sound strange. They
   still fit the song once you paste them.
+
+- Sona Studio: hear an instrument before you choose it. In the Sounds
+  window (O), a sound is now played as a short demo made for its kind of
+  instrument (chords for a piano, a bass line for a bass, a tune for a
+  violin or a flute, a groove for a drum kit) when the track has only a
+  few notes; D switches between hearing it with your track's notes and
+  always hearing the demo, and Sona Studio remembers which. And
+  "Instruments" in Loop kinds lets you browse every sound like loops:
+  Up and Down play each demo, Control+C copies one, and in Song
+  Control+V gives the track that sound while Control+T makes a new track
+  with it.
+
+- Sona Studio: real recorded instruments. In the Sounds window (O on a
+  track), the new kind "Get sampled instruments" offers four free
+  collections, each downloaded once when you ask: Pianos (the Salamander
+  concert grand and four more, about 850 MB), Guitars, basses, organs and
+  drums (about 590 MB), Percussion, world instruments and synthesizers
+  (about 210 MB), and a whole Orchestra (about 2.2 GB). Enter on one asks
+  first, then gets it while you go on working, and says the progress
+  every 5 percent; Enter again stops it. They then appear in Sounds as
+  "Sampled instruments", by family, and drum kits on drum tracks. All of
+  them may be used in music you share or sell; the two that ask for
+  credit are named in the credits file written when you export. Nothing
+  is downloaded unless you choose it. Also: VST3 preset files of your
+  plugins are listed under the plugin in Sounds, and the guide (F1) says
+  which plugins you can buy that work, and why Kontakt does not.
+
+- Sona Studio learned some of what blind REAPER users rely on (from the
+  REAPER Accessibility Wiki and OSARA):
+  - Page Down and Page Up in Song go from clip to clip on a track.
+  - Shift+Left and Shift+Right move a clip a beat; with Control, a bar.
+  - Control+K splits a clip in two at the playhead; with Delete that
+    trims a recording.
+  - Shift+Enter opens the clip's menu. A recording or a recorded loop
+    gets its own volume, Normalize, Fade in and Fade out there.
+  - Shift+Space stops the song and leaves the playhead where it stopped.
+  - Control+L says how loud the whole song is (its loudest moment and its
+    loudness in LUFS); Control+Shift+L the same of one track.
+  - In the Song menu (F10): export the marked bars, export each track as
+    a sound file of its own, save the song as a template, and start a new
+    song from a template.
+  Nothing changes in your songs until you use these. Page Down and Page
+  Up used to move between tracks a page at a time; Up and Down still go
+  through the tracks.
 
 - Sona Studio has a proper guide. F1 now opens it in your web browser:
   one page in 18 sections with headings, from "Your first song in five

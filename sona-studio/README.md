@@ -82,6 +82,17 @@ Build and try it with:
     level, where takes go, a take as an item of the song.
   - `ui_mic.py`: the window's side of it: Control+R, Control+Shift+R and
     the "Check the microphone" window.
+  - `clips.py`: the clip at the playhead: the next and previous one,
+    moving it, splitting it, and a clip of sound's own volume, normalizing
+    and fades (kept in its loop as "clip": {"db", "fade_in", "fade_out"},
+    fades in beats). No window.
+  - `levels.py`: how loud the song or a track is, in words. No window.
+  - `templates.py`: a song's tracks kept as a template, and a new song
+    from one. No window.
+  - `ui_edit.py`: the window's side of those three: Page Down and Up,
+    Shift and the arrows, Control+K, Shift+Enter (the clip's menu),
+    Shift+Space, Control+L, and the Song menu's lines for how loud,
+    exporting the marked bars or each track, and templates.
 - `windows-plugins.nix` is the optional program "Windows plugins for Sona
   Studio" (yabridge and the Wine it needs).
 - `engine/` is `sona-studio-engine`: Tracktion Engine (on JUCE) in C++,
@@ -95,7 +106,9 @@ Build and try it with:
   and the Auto pan effect; `controls.h` is the knobs and buttons of a
   MIDI controller that were given a job; `audioin.h` is recording from a
   microphone; `guard.h` is what makes a plugin that crashes say its
-  name.
+  name; `levels.h` measures a sound file: its loudest sample and where it
+  is, and its loudness in LUFS (ITU-R BS.1770), for "render" with
+  "measure" and for "file_peak".
 
 JUCE's own accessibility does not work on Linux, which is why the window
 is ours and the engine has none.
@@ -131,8 +144,10 @@ the Sounds window (O):
 with `gain_db` (the balance, below) and `state` (once its settings were
 changed). The track takes the sound's name. A plugin is named by a key
 that stays the same when its file moves, which on NixOS is at every
-update: `LV2:` and its URI, or `VST3:Name:` and the number JUCE makes from
-its class id. (JUCE's own identifier has the path in it.)
+update: `LV2:` and its URI, `VST3:Name:` and the number JUCE makes from
+its class id, or `VST:Name:` and a VST2 plugin's own four-letter id (JUCE
+calls VST2 "VST"; Name is the file's name there). (JUCE's own identifier
+has the path in it.)
 
 The Sounds window's kinds (`sounds.kinds`): Sona Studio's own sounds; the
 General MIDI Synth's 128 instruments in their 16 families, as "Real
@@ -224,15 +239,15 @@ E, O and P play notes and open nothing; Enter and the Menu key still open
 the track's menu, which leads to the three windows.
 
 **Looking for plugins.** LV2 plugins are described by text files and are
-read in the engine, all of them each time. VST3 plugins must be loaded to
-be asked what they are, which is done in a second process: the engine's
+read in the engine, all of them each time. VST3 and VST2 plugins must be
+loaded to be asked what they are, which is done in a second process: the engine's
 own program, started again by Tracktion's scanner
 (`PluginManager::startChildProcessPluginScan` in `main()`), from a thread
 of the engine, one plugin at a time. A plugin that crashes takes only that
 process with it; one that does not answer within 40 seconds
 (`SONA_STUDIO_SCAN_TIMEOUT`) has it stopped. Both are noted (JUCE's
 blacklist, kept with the list in `~/.config/SonaStudio`) and not tried
-again until `scan` is given `fresh` (Shift+F5). VST3 plugins whose files are gone
+again until `scan` is given `fresh` (Shift+F5). VST3 and VST2 plugins whose files are gone
 from every folder (after an update, on NixOS) leave the list. The window
 asks for a scan with F5 in the Sounds and Effects windows; the engine
 also looks once by itself when a song first needs a plugin and none is
@@ -264,9 +279,51 @@ over, and when it quits. And the scan process watches for the engine
 (`endWithEngine`): if the engine is gone without having ended it, it
 ends itself, even while its main thread is stuck.
 
+**VST2.** JUCE hosts VST2 plugins only when it is built with the VST2
+headers, which Steinberg no longer gives out and whose licence is not
+free. The engine is built with FST instead ("Free Studio Technology",
+IOhannes zmoelnig, GPL 3 or later, pinned by commit in `package.nix`), a
+header written without Steinberg's, with the same names; GPL 3 goes with
+the AGPL 3 of JUCE and the engine. `CMakeLists.txt` puts its files where
+JUCE looks (`pluginterfaces/vst2.x/aeffect.h`) and changes one line:
+FST leaves the size of a speaker arrangement's list of speakers open
+(`speakers[]`), JUCE counts on room for eight there, as hosts give it,
+and asked for less memory than it then wrote, so every VST2 plugin
+crashed the scan; with `speakers[8]` the sizes are as JUCE thinks. The
+build stops if that line ever changes. Plugins built with old JUCE (the
+DISTRHO ports, such as Dexed's and TAL's VST2 builds) need an X display
+to load: with no display (only ever in tests) they are named as failed.
+Linux VST2 plugins are `.so` files, looked for in `~/.vst`, `~/.lxvst`,
+`/usr/lib/vst`, `VST_PATH`, `LXVST_PATH`, and `lib/vst` and `lib/lxvst`
+under the same folders as the other formats. JUCE names a VST2 plugin on
+Linux after its file (`master_me-vst`); the lists use the plugin's own
+name (`plainName` in `plugins.h`, and `GuardedPlugin::getName`), and add
+`"file"`. A plugin there in several formats is offered once
+(`sounds.usable`): VST3, else LV2, else VST2. A VST2 plugin's programs
+are its own programs, like any plugin's (`programs`).
+
+**CLAP: not yet.** Neither JUCE (9.0.5, the pinned commit) nor Tracktion
+Engine (the pinned commit) can host CLAP plugins; JUCE has no CLAP
+format, and Tracktion Engine knows CLAP only as a name in its DAWproject
+import. No maintained, free CLAP hosting format for JUCE was found:
+free-audio's clap-juce-extensions makes CLAP plugins from JUCE ones and
+does not host them, and the one public attempt at a `CLAPPluginFormat`
+for JUCE (2022, MIT) has programs, MIDI out and parts of parameter
+timing left as TODO and has not been touched since. Doing it well means
+writing a `juce::AudioPluginFormat` and `AudioPluginInstance` for CLAP
+against the CLAP headers (MIT): scanning in the second process (CLAP
+factories can hold several plugins in one file), note and MIDI events
+both ways, parameters with their own events and flush, state through
+the state extension, presets through the preset-discovery factory,
+latency and tail, the thread-check and other host extensions, and the
+main-thread rules CLAP has; then teaching the engine's keys and the
+lists about the format. Weeks of careful work, and a crash in it would
+be a crash of the engine. Until then, CLAP plugins that also come as
+VST3 or LV2 (Surge XT, Dexed and most free ones) are used in that form.
+
 ## Windows plugins
 
-yabridge runs a VST3 plugin made for Windows in Wine, in a process of its
+yabridge runs a VST3 or VST2 plugin made for Windows in Wine, in a process of its
 own beside the engine, and gives the engine an ordinary Linux VST3 that
 talks to it. It is not part of Sona Studio's package: with its Wine
 (`wineWow64Packages.yabridge`, 9.21; Sona's own Wine is another version)
@@ -286,7 +343,14 @@ Wine: `windows.Tools` sets `WINEPREFIX` on everything it runs, and
 `WINEDLLOVERRIDES=mscoree,mshtml=`, so Wine never asks to install Mono or
 Gecko (a window nobody could answer). The plugins are in the usual place
 inside it, `drive_c/Program Files/Common Files/VST3`, where installers
-put them too.
+put them too. VST2 plugins (`.dll` files) have no one usual place:
+Sona Studio's is `drive_c/Program Files/VstPlugins`, which Wine's
+registry names to installers (`HKLM\Software\VST`, `VSTPluginsPath`,
+set once by `windows.tell_vst2_folder`), and `windows.VST2_FOLDERS` are
+the other usual ones, looked in when they are there. A `.dll` is a VST2
+plugin when it exports `VSTPluginMain` or `main` (`windows._pe_exports`
+reads the program file's export table), so the libraries that come
+beside a plugin are left alone.
 
 Adding (`ui_windows.WindowsDialog.add`, on a thread): the Wine folder is
 made the first time (`wineboot --init`, about 20 seconds); then either
@@ -298,14 +362,18 @@ installer
 is run (`run_installer`): `.msi` through `msiexec /qn`, Inno Setup and
 NSIS installers with their quiet arguments (told apart by what is in the
 file, `installer_kind`), anything else with its window, and what is new
-in the VST3 folder afterwards is the plugin. Then `yabridgectl add` for
-the VST3 folder and `yabridgectl sync` (`windows.sync`), which makes
-`~/.vst3/yabridge/NAME.vst3` (a small library that loads yabridge, and a
-link to the Windows plugin). The engine's ordinary scan finds it there.
+in the VST3 folder afterwards is the plugin. A VST2 `.dll` (chosen on its
+own, or in a zip file or a folder) is copied into the VST2 folder. Then
+`yabridgectl add` for the VST3 folder and the VST2 folders and
+`yabridgectl sync` (`windows.sync`), which makes
+`~/.vst3/yabridge/NAME.vst3` and `~/.vst/yabridge/NAME.so` (a small
+library that loads yabridge, and a link to the Windows plugin). The
+engine's ordinary scan finds them there.
 
-The engine (`plugins.h`): a VST3 whose path has `/.vst3/yabridge/` is a
-Windows plugin (`isWindowsPlugin`). Its key is `VST3 Windows:Name:id`,
-not `VST3:Name:id`, and it has `"windows": true` in the lists: the same
+The engine (`plugins.h`): a VST3 whose path has `/.vst3/yabridge/`, or a
+VST2 whose path has `/.vst/yabridge/`, is a Windows plugin
+(`isWindowsPlugin`). Its key is `VST3 Windows:Name:id` (or `VST
+Windows:Name:id`), not `VST3:Name:id`, and it has `"windows": true` in the lists: the same
 plugin may be there for Linux too, with the same name and class id (the
 real test uses Surge XT's Windows build next to the Linux one). When a
 song names a plugin only by name, the one for Linux wins. The window
@@ -1013,6 +1081,72 @@ song.
 annotations.zip` makes the library from a downloaded copy and counts what
 is in it.
 
+## Sampled instruments
+
+`sonastudio/samples.py` (no window) and `ui_samples.py`. Real recorded
+instruments in SFZ, played by sfizz (the VST3 one, `sfizz-ui` in
+nixpkgs, which comes with the package). Nothing is shipped: "Get sampled
+instruments" in the Sounds window downloads a collection on request,
+into `~/.local/share/sona-studio/samples/COLLECTION/PACK`, with a
+`COLLECTION/index.json` of its instruments (name, family, file,
+licence). `SONA_STUDIO_SAMPLES` moves the folder, and
+`SONA_STUDIO_SAMPLES_SOURCE` names a JSON list of collections instead of
+the real ones (the tests).
+
+- The collections (`COLLECTIONS`) are FreePats sets (CC0; the Salamander
+  Grand Piano CC BY 3.0 by Alexander Holm; MuldjordKit CC BY 4.0 by Lars
+  Muldjord), as `.7z` or `.tar.*` files pinned by size and sha256, and
+  VSCO 2 Community Edition (CC0), 2,109 files fetched one by one from
+  its git repository at a pinned commit, each checked the way git checks
+  it (`vsco2-ce.txt`: size, git's sha1, path; only files the SFZ files
+  use). Each pack names its licence, maker and the page where the
+  licence was read. The GPL and CC BY-NC sets on FreePats are left out.
+- The job: room check, download with resume (`library.download`, which
+  now takes `check="sha256"` or `"git"`), unpack (`7zz` for 7z, which is
+  on the wrapper's PATH; `tarfile` with the "data" filter), anything that
+  is not a plain file inside the folder is refused, then the index. Four
+  files at a time for VSCO. Progress said every 5 percent, a state file
+  to go on after closing, one window at a time (a lock), like the loop
+  library.
+- Drum kits on other keys than General MIDI's (FreePats puts the kick on
+  48): `gm_copy` writes "NAME (General MIDI).sfz" beside the original,
+  with every key moved (`"gm"` in the pack).
+- In a song: `{"kind": "plugin", "plugin": "sfizz", "sfz": RELATIVE,
+  "pack": ID, "name": ...}`; `sounds.engine_sound` gives the engine the
+  full path as `"sfz"`, or the track's own sound when the file is not on
+  this computer (`samples.missing_words` says so on open). The engine
+  (`applySfz` in `engine/plugins.h`) puts the file into sfizz's own VST3
+  state (version, then the file as a length and letters, then the rest
+  as it is), also after a whole state from the song, so a song opened
+  on another computer plays the instrument from where that computer has
+  it. CC BY packs go into the credits file on export
+  (`samples.credits_text`).
+- VST3 preset files: `sounds.vst3_presets` looks in `~/.vst3/presets`,
+  `/usr/local/share/vst3/presets` and `/usr/share/vst3/presets`, under
+  MAKER/PLUGIN NAME; they are sounds of the plugin's kind with
+  `"preset": PATH`, given to the engine as `"patch"`, which reads the
+  file's "Comp" and "Cont" chunks (`applyVstPreset`). LV2 presets need
+  nothing: JUCE gives them as the plugin's programs.
+
+## Demos and Instruments
+
+`sonastudio/demos.py` (no window): a two-bar demo for each kind of
+instrument, written as notes in the song's key (chords, a bass line, a
+tune, a General MIDI groove, or chords and a tune for what is not known).
+The kind comes from the label of the kind the sound is listed under and
+its name (`role_of`). The Sounds window plays the demo when the track has
+fewer than `ENOUGH_NOTES` notes, or always when D chose it
+(`~/.config/sona-studio/hearing.json`).
+
+`ui_instruments.py`: "Instruments" in Loop kinds shows `sounds.kinds`
+(drum kits first) in Loops, plays demos, and copies an instrument; the
+window's `paste()` hands such a copy to `ui_instruments.paste`, which
+sets the track's sound (`sounds.set_instrument`) or makes a new track,
+each as loud as a track's own sound (`with_gain`) and undone in one. The
+hearing, the programs of a plugin and the gain are the Sounds window's
+own functions in `ui_plugins.py` (`with_gain`, `audition`,
+`stop_hearing`, `ask_programs`, `demo_notes`).
+
 ## Song files
 
 `NAME.sona-song` in Music, Sona Studio: JSON with `"format":
@@ -1100,14 +1234,16 @@ Places are beats from the start (beat 0 is bar 1; four beats a bar).
 
 - `hello`: the versions, and the sound device in use.
 - `scan` (`fresh`: true also tries again those that failed before):
-  looks for VST3 and LV2 plugins; answers with `instruments` and `effects`
-  (each `{"key", "name", "maker", "format", "category", "instrument",
-  "id"}`, and `"windows": true` for a plugin made for Windows that
-  yabridge bridges), `failed` (names of those that crashed or did not answer) and
+  looks for VST3, VST2 (`"format": "VST"`) and LV2 plugins; answers with
+  `instruments` and `effects` (each `{"key", "name", "maker", "format",
+  "category", "instrument", "id"}`, `"windows": true` for a plugin made
+  for Windows that yabridge bridges, and `"file"` for a VST2 plugin: the
+  name of its file), `failed` (names of those that crashed or did not answer) and
   `new` (what was not known before). With `background`: true it answers at
   once (`scanning`: true) and sends `{"event": "scanned", ...}` with the
   same lists when it is done. Looks in the usual places, VST3_PATH,
-  LV2_PATH, and lib/vst3 and lib/lv2 under every folder in
+  LV2_PATH, VST_PATH, LXVST_PATH, and lib/vst3, lib/lv2, lib/vst and
+  lib/lxvst under every folder in
   SONA_STUDIO_PLUGIN_PATH, ~/.nix-profile, /etc/profiles/per-user/USER and
   /run/current-system/sw. `instruments`: what the last scan found.
   `plugins`: the same lists without looking again, and `builtin`
@@ -1350,6 +1486,23 @@ not when the engine quits or is killed while one is stuck in a plugin,
 and not at the end of the whole run (`scan_processes` only ever counts
 the run's own).
 
+VST2 (`vst2_tests`; `--only-vst2` runs only these): with `cc` and `--fst`
+(FST's source), a made-up VST2 instrument is built with FST (three
+programs: a sine, a square, a saw; one setting), one that crashes while
+it plays, and one in `~/.vst` that aborts when it is looked at. They must
+be found with their keys, the one that aborts named; the programs must be
+sounds (the square harsher than the sine), the setting a list that
+changes, the state kept; the one that crashes named, switched off, and
+the song playing on. `--vst2` gives packages with real VST2 plugins (the
+flake check: ZynAddSubFX and master_me, which are there as LV2 or VST3
+too): each is offered once, and ZynReverb's VST2 rings on after the
+notes. Tried by hand, not in the check (they need an X display or Wine):
+the DISTRHO ports of Dexed (32 programs) and TAL-NoiseMaker (256) on a
+private Xvfb, and a Windows VST2 plugin (Airwindows Galactic, MIT,
+64-bit) through yabridge in a private home: added from a zip file,
+bridged into `~/.vst/yabridge`, found as a Windows plugin, and its reverb
+heard in a rendered song.
+
 A new account (`first_look_tests`): with a new `XDG_CONFIG_HOME` the
 engine's lists are empty and it says `"unlooked": true`; asked to look in
 the background it then has the plugins (with `--plugins`, five kits of
@@ -1494,6 +1647,22 @@ nothing behind; and an input 37 ms late with the clock fed as a real
 sound card feeds it. No sound input of the computer is opened: the check
 runs where there is no sound hardware.
 
+Sampled instruments (`samples_model_tests`, in `--model`): the real
+catalogue (every pack pinned, a licence that allows any music, the VSCO
+list and its names); made-up collections from a local web server (a
+tar.gz, a drum kit moved to the General MIDI keys, a pack of single files
+checked the git way that is stopped and gone on with, and a 7z when
+`7zz` is there); a damaged download and a file that tries to leave its
+folder; one window at a time; the Sounds window's lists; a track given
+one, the song file, credits, and a song whose instrument has gone. VST3
+preset files are found where Steinberg's places say. With the engine
+(`sfizz_engine_tests`, when sfizz is among `--plugins`): two made-up SFZ
+files play their recordings at their pitch; a state that names another
+file, and one from a folder that moved, play the file the song names; a
+kit moved to the General MIDI keys plays a drum loop's kick, and as it
+came does not; Dexed's sixth program written as a .vstpreset sounds as
+that program, and a damaged preset file is named.
+
 The loop library is tried on a tiny made-up dataset the test makes (with a
 CC BY-NC and a Sampling+ loop that must be left out): choosing tempo, key,
 kind and style; downloading from a local web server (stopped and gone on
@@ -1527,7 +1696,8 @@ A new key in a list belongs in that test.
 ## Licences
 
 Tracktion Engine is GPL 3 or later (or commercial); JUCE is AGPL 3 (or
-commercial). Together the engine is under AGPL 3 terms, and so is the
+commercial). FST, the free VST2 header the engine is built with, is GPL 3
+or later. Together the engine is under AGPL 3 terms, and so is the
 package. Surge XT, which comes with it, is GPL 3. The loops and the drum
 kit are Sona's own.
 
@@ -1537,5 +1707,8 @@ any use in music, private or commercial. x42-avldrums is GPL 2 or later;
 the recordings in it are Glen MacArthur's AVL Drumkits, CC BY-SA 3.0, with
 his statement that music made with them may be shared or sold freely and
 without credit (share-alike is for changed or new sample sets). Dexed is
-GPL 3; the Dragonfly reverbs and master_me are GPL 3 or later. The recorded loops are not part of the package: each
+GPL 3; the Dragonfly reverbs and master_me are GPL 3 or later. sfizz is
+BSD 2 (the library) and GPL 3 (its plugins). The sampled instruments are
+not part of the package: each person downloads them, and each keeps its
+own licence (CC0, CC BY 3.0 or CC BY 4.0; see Sampled instruments). The recorded loops are not part of the package: each
 person downloads them, and each keeps its own licence (CC0 or CC BY 3.0).
