@@ -28,6 +28,14 @@ December 10, 2026
   downloaded, and nothing changes in your songs. Sona Studio's guide
   (F1) has a new part, "Geonkick".
 
+- Barnard (Mumble voice chat) plays its sounds again: someone joins or
+  leaves, a message, a private message, the microphone on and off.
+  Before, the sounds never played on Sona. It also fixes a security
+  fault: a chat message written in a special way could make a program
+  run on the computer of everyone who had Barnard open. Update soon if
+  you use Barnard on public Mumble servers. To turn the sounds off, set
+  NotifyCommand = '' in ~/.barnard.toml.
+
 - Surprise.
 
 - Sona Studio has more instruments. In Sounds (O on a track):
