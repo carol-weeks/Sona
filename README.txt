@@ -304,6 +304,20 @@ Installing Sona
 1. Start the computer from the Sona USB stick. Sona boots straight to the
    desktop and Linda starts talking. The installer opens by itself. It is
    also in the menu: System Tools, Install Sona.
+   Installing needs the internet. If the computer isn't online yet, a
+   window "Connect to the internet to install Sona" comes first, with the
+   Wi-Fi networks in range, strongest first. Arrow to yours and press
+   Enter, type its password (it is not shown or read out) and press Enter
+   again. The installer starts by itself once the internet works, and so
+   it does if you plug in a network cable instead. Keys: Alt+W the list,
+   Alt+P the password, Alt+C Connect, Alt+L look for networks again,
+   Escape stops installing, after asking once (the question's first
+   answer is Go back). A network that doesn't show its name: choose "Other
+   network" at the end of the list and type its name (Alt+N) and password.
+   It also works with a mouse or a touchscreen: double click or double tap
+   a network, or choose it and press Connect. The Wi-Fi network you join
+   here is kept for the installed Sona, so it is online from its first
+   start.
 2. Choose your location, keyboard and user name.
 3. Partitions: "Erase disk" removes everything on the chosen disk and
    installs Sona there. Check that it's the right disk: everything on it

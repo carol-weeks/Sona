@@ -111,6 +111,41 @@ new = '''    if gs.value("packagechooser_packagechooser") == "sona":
 '''
 assert s.count(old) == 1
 s = s.replace(old, new, 1)
+
+# 3b. The Wi-Fi networks joined on the live disc (with sona-start-installer
+#     or otherwise) go to the new computer too, so that it is online from
+#     its first start without typing the password again. NetworkManager
+#     keeps each one, password included, in a file only root can read; the
+#     copy is made the same way (mode 600, owned by root). A network that
+#     was joined only for the live disc's own user is made one for
+#     everyone, as the new computer has no such user. A fault here never
+#     stops the install.
+old = '''        nixosInstallCmd.extend(["--flake", root_mount_point + "/etc/nixos#sona"])
+'''
+assert s.count(old) == 1
+s = s.replace(old, old + '''        try:
+            sona_wifi_from = "/etc/NetworkManager/system-connections"
+            sona_wifi_to = root_mount_point + sona_wifi_from
+            for sona_name in sorted(os.listdir(sona_wifi_from)):
+                sona_path = os.path.join(sona_wifi_from, sona_name)
+                if not sona_name.endswith(".nmconnection") or not os.path.isfile(sona_path):
+                    continue
+                with open(sona_path) as sona_f:
+                    sona_text = sona_f.read()
+                if "\\ntype=wifi\\n" not in "\\n" + sona_text:
+                    continue
+                sona_text = "".join(sona_line for sona_line in sona_text.splitlines(True)
+                                    if not sona_line.startswith("permissions="))
+                os.makedirs(sona_wifi_to, mode=0o700, exist_ok=True)
+                sona_fd = os.open(os.path.join(sona_wifi_to, sona_name),
+                                  os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(sona_fd, "w") as sona_f:
+                    sona_f.write(sona_text)
+                libcalamares.utils.debug("Sona: Wi-Fi network {} carried over".format(sona_name))
+        except Exception as e:
+            libcalamares.utils.warning("Sona: the Wi-Fi networks of the live disc could not be carried over: {!r}".format(e))
+''', 1)
+
 # 4. Spoken progress while Sona installs. Each 10 percent, and the end,
 #    is written to the installer's log as a "SONA-SAY:" line, which
 #    sona-install-speech (installer.nix) reads and says.
