@@ -11,7 +11,8 @@
 # carry very different risks:
 #
 #   1. The programs that have a GitHub home of their own: Postroom,
-#      Station and GitHub Notifier. (Sona Media Center and Talking Maps
+#      Station, GitHub Notifier, Josh's two games, and the Sona Linux
+#      Installer's part of the install disc. (Sona Media Center and Talking Maps
 #      live in this repository, so they have no version to look up.) A
 #      fault in one of these is a fault in that program. They are built,
 #      and if they build, the new versions are merged.
@@ -81,7 +82,7 @@ jobs:
       - name: Look for newer programs
         id: update
         run: |
-          nix flake update postroom station github-notifier open-world road-ready 2>&1 | tee update.log
+          nix flake update postroom station github-notifier open-world road-ready sona-linux-installer 2>&1 | tee update.log
           if git diff --quiet flake.lock; then
             echo "changed=no" >> "$GITHUB_OUTPUT"
             echo "The programs are already the newest versions."
@@ -93,6 +94,9 @@ jobs:
         run: |
           nix build --no-link --print-build-logs .#postroom .#station .#github-notifier
           nix eval --raw .#sona-system.drvPath
+          # The Sona Linux Installer's part is only on the install disc.
+          nix eval --raw .#nixosConfigurations.sona-iso.config.system.build.toplevel.drvPath
+          nix eval --raw .#sona-from-windows-files.drvPath
       - name: Put the new versions into main
         if: steps.update.outputs.changed == 'yes' && github.ref_name == 'main'
         env:

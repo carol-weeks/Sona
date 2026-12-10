@@ -7,7 +7,7 @@
 #     nix build .#sona-iso
 # The ISO ends up in the "result/iso" folder, named sona-....iso.
 
-{ config, lib, pkgs, modulesPath, ... }:
+{ config, lib, pkgs, modulesPath, sona-linux-installer, ... }:
 
 {
   imports = [
@@ -21,7 +21,18 @@
     # The drivers only some computers may load (NVIDIA's), and how the
     # disc picks the right one at startup.
     ./mega-hardware.nix
+    # Starting this disc from Windows, with no USB stick: the Sona Linux
+    # Installer (github:chasecichorz/sona-linux-installer) puts the disc on
+    # a partition of its own and restarts into it, and the disc then
+    # installs Sona with the answers given in Windows.
+    sona-linux-installer.nixosModules.sona-from-windows
   ];
+
+  sona.fromWindows = {
+    enable = true;
+    # The same hardware finder the Calamares installer uses.
+    hardwareScript = ./installer/sona-hardware.py;
+  };
 
   networking.hostName = "sona-live";
 

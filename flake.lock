@@ -213,8 +213,29 @@
         "open-world": "open-world",
         "postroom": "postroom",
         "road-ready": "road-ready",
+        "sona-linux-installer": "sona-linux-installer",
         "sonobus": "sonobus",
         "station": "station"
+      }
+    },
+    "sona-linux-installer": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796940902,
+        "narHash": "sha256-dNhW9tFozG5Try9m4RqXd5R/mlCo0gmuci1DDFaXp/o=",
+        "owner": "chasecichorz",
+        "repo": "sona-linux-installer",
+        "rev": "faa7aceed3e6e85efece220c8a9e49cee1a434ea",
+        "type": "github"
+      },
+      "original": {
+        "owner": "chasecichorz",
+        "repo": "sona-linux-installer",
+        "type": "github"
       }
     },
     "sonobus": {

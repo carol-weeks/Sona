@@ -10,6 +10,16 @@ says.
 December 10, 2026
 -----------------
 
+- Sona can be installed from Windows, with no USB stick. The Sona Linux
+  Installer is a Windows program: get it from the download page on
+  sonalinux.com. It downloads Sona's install disc, puts it on a partition
+  of its own and restarts into it. The disc starts with the Sona desktop
+  and Linda talking, says what it will do, gives you 30 seconds to press
+  Escape, then installs Sona next to Windows or in place of it by itself.
+  The computer must be on the internet while it installs. README.txt,
+  "Installing from Windows, without a USB stick", says how. Nothing
+  changes on a computer that already runs Sona.
+
 - Sona Studio: one more DrumGizmo kit to get, CrocellKit, the kit of the
   Danish metal band Crocell, with a double kick pedal, four toms and
   lots of cymbals. It is the biggest: a 5.6 GB download, and about
