@@ -139,30 +139,14 @@
         "type": "github"
       }
     },
-    "open-road-trucker": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1796585646,
-        "narHash": "sha256-mELp8QVftEZ1ukdgO/C0nRDZsCSutrwB+Ri0J7Rhkas=",
-        "owner": "jhdrummer3",
-        "repo": "open-road-trucker",
-        "rev": "f9daef68e0e7cc163f6d4befef4d342f1fa753de",
-        "type": "github"
-      },
-      "original": {
-        "owner": "jhdrummer3",
-        "repo": "open-road-trucker",
-        "type": "github"
-      }
-    },
     "open-world": {
       "flake": false,
       "locked": {
-        "lastModified": 1796768104,
-        "narHash": "sha256-e35xPbCiWbJKMLHQEsYo519iyqSybIhD7rS7UZBjT60=",
+        "lastModified": 1796856696,
+        "narHash": "sha256-m0Fxp2fpgM9N+yjAP3GbAsLCn0anttAJnHU1vC9x6BU=",
         "owner": "sona-groop",
         "repo": "open-world",
-        "rev": "bf66b9e034a3d3ca8d868cbdee01ca7aded9e28d",
+        "rev": "6dc43d8ad772dc891a48353f2da474e43be7744b",
         "type": "github"
       },
       "original": {
@@ -226,7 +210,6 @@
         "home-manager": "home-manager",
         "linda": "linda",
         "nixpkgs": "nixpkgs_2",
-        "open-road-trucker": "open-road-trucker",
         "open-world": "open-world",
         "postroom": "postroom",
         "road-ready": "road-ready",

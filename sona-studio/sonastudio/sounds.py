@@ -1,0 +1,819 @@
+"""Sounds, plugins and effects: what the window and the tests share.
+
+A track starts with the sound of the first loop pasted on it (one of Sona
+Studio's own, loops.SOUNDS). Here a track can be given another one, its
+"instrument":
+
+    {"kind": "sona", "sound": "warm-pad", "name": "Warm pad"}
+        another of Sona Studio's own sounds
+    {"kind": "surge", "patch": "patches_factory/Pads/MKS-70 Warm Pad",
+     "name": "MKS-70 Warm Pad"}
+        one of Surge XT's patches (the path under Surge XT's folder,
+        without ".fxp"; a full path for one of the person's own)
+    {"kind": "plugin", "plugin": KEY, "name": "Dexed"}
+        any instrument plugin; with "program": 3 one of its own programs,
+        with "midi_program": 0 (and "midi_bank") a sound chosen the MIDI
+        way, as the General MIDI Synth wants it
+    {"kind": "plugin", "plugin": "sfizz", "sfz": "pianos/...sfz",
+     "pack": "salamander", "name": "Salamander grand piano"}
+        a sampled instrument (samples.py): sfizz playing an SFZ file of
+        a downloaded collection, named by where it is in the samples folder
+
+and each may have "gain_db" (what makes it about as loud as the sound it
+took the place of) and "state" (the plugin's whole state, from the engine,
+once its settings were changed). A track with no "instrument" plays its
+own sound, as before.
+
+Effects are lists on a track ("effects") and on the song:
+
+    {"uid": "e3", "kind": "builtin", "type": "reverb", "name": "Reverb",
+     "on": True}
+    {"uid": "e4", "kind": "plugin", "plugin": KEY, "name": "MDA Delay",
+     "on": True, "state": "..."}
+
+No window here: the functions that change a song take the song (song.Song)
+and return the words to say, and every change can be undone.
+"""
+
+import json
+import os
+
+from . import drums, library, loops, samples
+
+# The plugins Sona Studio knows by name.
+GM_SYNTH = "LV2:http://gareus.org/oss/lv2/gmsynth"
+AVL_KITS = "LV2:http://gareus.org/oss/lv2/avldrums#"
+SURGE = "Surge XT"
+
+GM_FAMILIES = ["Piano", "Chromatic percussion", "Organ", "Guitar", "Bass", "Strings", "Ensemble", "Brass",
+               "Reed", "Pipe", "Synth lead", "Synth pad", "Synth effects", "Ethnic", "Percussive",
+               "Sound effects"]
+
+GM_NAMES = [
+    "Acoustic grand piano", "Bright acoustic piano", "Electric grand piano", "Honky-tonk piano",
+    "Electric piano 1", "Electric piano 2", "Harpsichord", "Clavinet",
+    "Celesta", "Glockenspiel", "Music box", "Vibraphone", "Marimba", "Xylophone", "Tubular bells", "Dulcimer",
+    "Drawbar organ", "Percussive organ", "Rock organ", "Church organ", "Reed organ", "Accordion", "Harmonica",
+    "Tango accordion",
+    "Nylon string guitar", "Steel string guitar", "Jazz guitar", "Clean electric guitar", "Muted electric guitar",
+    "Overdriven guitar", "Distortion guitar", "Guitar harmonics",
+    "Acoustic bass", "Fingered electric bass", "Picked electric bass", "Fretless bass", "Slap bass 1",
+    "Slap bass 2", "Synth bass 1", "Synth bass 2",
+    "Violin", "Viola", "Cello", "Contrabass", "Tremolo strings", "Pizzicato strings", "Orchestral harp", "Timpani",
+    "String ensemble 1", "String ensemble 2", "Synth strings 1", "Synth strings 2", "Choir aahs", "Voice oohs",
+    "Synth voice", "Orchestra hit",
+    "Trumpet", "Trombone", "Tuba", "Muted trumpet", "French horn", "Brass section", "Synth brass 1",
+    "Synth brass 2",
+    "Soprano sax", "Alto sax", "Tenor sax", "Baritone sax", "Oboe", "English horn", "Bassoon", "Clarinet",
+    "Piccolo", "Flute", "Recorder", "Pan flute", "Blown bottle", "Shakuhachi", "Whistle", "Ocarina",
+    "Square lead", "Sawtooth lead", "Calliope lead", "Chiff lead", "Charang lead", "Voice lead", "Fifths lead",
+    "Bass and lead",
+    "New age pad", "Warm pad", "Polysynth pad", "Choir pad", "Bowed pad", "Metallic pad", "Halo pad",
+    "Sweep pad",
+    "Rain", "Soundtrack", "Crystal", "Atmosphere", "Brightness", "Goblins", "Echoes", "Sci-fi",
+    "Sitar", "Banjo", "Shamisen", "Koto", "Kalimba", "Bagpipe", "Fiddle", "Shanai",
+    "Tinkle bell", "Agogo", "Steel drums", "Woodblock", "Taiko drum", "Melodic tom", "Synth drum",
+    "Reverse cymbal",
+    "Guitar fret noise", "Breath noise", "Seashore", "Bird tweet", "Telephone ring", "Helicopter", "Applause",
+    "Gunshot",
+]
+
+# The effects that are always there (Tracktion's own, and Sona Studio's
+# Auto pan), by the names they are offered under.
+BUILTIN_EFFECTS = [
+    ("reverb", "Reverb (the sound of a room)"),
+    ("delay", "Echo"),
+    ("4bandEq", "Tone (bass, middle, treble)"),
+    ("compressor", "Compressor (evens out loud and quiet)"),
+    ("chorus", "Chorus"),
+    ("phaser", "Phaser"),
+    ("lowpass", "Low-pass filter"),
+    ("autopan", "Auto pan (moves the sound left and right by itself)"),     # Sona Studio's own (engine/pan.h)
+]
+BUILTIN_NAMES = dict(BUILTIN_EFFECTS)
+
+# Effect plugins that come with Sona Studio and whose own names say
+# little: the name they are offered and kept under, and what they do.
+PLAIN_EFFECTS = {
+    "master_me": ("Automatic mastering", "makes the whole song even and loud enough, by itself"),
+}
+
+# Surge XT folders that hold no sounds to play from loops.
+SURGE_SKIP = {"Templates", "Tutorials", "MPE", "Audio In"}
+SURGE_SKIP_AUTHORS = {"LinnStrument MPE"}
+SURGE_SAME = {"Bass": "Basses", "Vox": "Voices"}
+
+GAIN_LIMITS = (-30.0, 24.0)
+
+
+# ----- what kind of track -----
+
+def family(track_sound):
+    """'drums', 'audio' (recorded loops) or 'notes'."""
+    if track_sound == "drums":
+        return "drums"
+    if track_sound in library.AUDIO_SOUNDS:
+        return "audio"
+    return "notes"
+
+
+def instrument_name(instrument, track_sound):
+    if instrument and instrument.get("name"):
+        return str(instrument["name"])
+    return (loops.SOUNDS.get(track_sound) or library.AUDIO_SOUNDS.get(track_sound) or {}).get("name", "Track")
+
+
+def plugin_of(track):
+    """The words for what plays a track, for the Settings window's name:
+    'Warm pad (Surge XT)'."""
+    inst = track.get("instrument") or {}
+    name = instrument_name(inst, track["sound"])
+    kind = inst.get("kind")
+    if kind == "plugin":
+        maker = inst.get("plugin_name") or ""
+        return f"{name} ({maker})" if maker and maker != name else name
+    if track["sound"] == "drums" and kind in (None, "sona"):
+        return name
+    return f"{name} ({SURGE})"
+
+
+# ----- for the engine -----
+
+def engine_sound(instrument, track_sound, drums_dir, surge_patches):
+    """The sound the engine is to make for a track: its own (loops), or
+    the instrument it was given."""
+    if not instrument:
+        return loops.engine_sound(track_sound, drums_dir, surge_patches)
+    kind = instrument.get("kind")
+    state = instrument.get("state")
+    if instrument.get("crashed"):
+        # Set aside after it crashed (guard.py), and not loaded: the track
+        # plays its own sound, or, when that is Surge XT's and Surge XT is
+        # what crashed, the engine's plain synthesizer.
+        if kind == "plugin" or family(track_sound) == "drums":
+            return loops.engine_sound(track_sound, drums_dir, surge_patches)
+        return {"kind": "synth"}
+    if kind == "sona":
+        sound = loops.engine_sound(instrument.get("sound") or track_sound, drums_dir, surge_patches)
+    elif kind == "surge":
+        sound = {"kind": "plugin", "plugin": SURGE, "name": SURGE,
+                 "patch": surge_patch_path(instrument.get("patch", ""), surge_patches)}
+    elif kind == "plugin" and samples.is_sampled(instrument):
+        path = samples.full_path(instrument["sfz"])
+        if path is None:
+            # Not on this computer (the window says so): its own sound.
+            return loops.engine_sound(track_sound, drums_dir, surge_patches)
+        sound = {"kind": "plugin", "plugin": samples.SFIZZ, "name": samples.SFIZZ, "sfz": path}
+    elif kind == "plugin":
+        sound = {"kind": "plugin", "plugin": instrument.get("plugin", ""),
+                 "name": instrument.get("plugin_name") or instrument.get("name") or ""}
+        for key in ("program", "midi_program", "midi_bank"):
+            if isinstance(instrument.get(key), int):
+                sound[key] = instrument[key]
+        if isinstance(instrument.get("preset"), str):
+            sound["patch"] = instrument["preset"]       # a .vstpreset file (vst3_presets)
+    else:
+        return loops.engine_sound(track_sound, drums_dir, surge_patches)
+    if state and sound.get("kind") == "plugin":
+        sound = dict(sound, state=state)
+    return sound
+
+
+def gain_of(instrument, track_sound):
+    """How much louder or softer the track's sound is played, so it is
+    about as loud as the others (before the track's own volume)."""
+    if instrument and not instrument.get("crashed"):
+        if isinstance(instrument.get("gain_db"), (int, float)):
+            return float(instrument["gain_db"])
+        if instrument.get("kind") == "sona":
+            return loops.SOUNDS.get(instrument.get("sound"), {}).get("gain_db", 0.0)
+    return loops.SOUNDS.get(track_sound, {}).get("gain_db", 0.0)
+
+
+def engine_effects(effects):
+    out = []
+    for e in effects or []:
+        if e.get("crashed"):
+            continue        # switched off after it crashed (guard.py): not loaded at all
+        spec = {"uid": e["uid"], "kind": e["kind"], "on": bool(e.get("on", True)), "name": e.get("name", "")}
+        if e["kind"] == "plugin":
+            spec["plugin"] = e.get("plugin", "")
+        else:
+            spec["type"] = e.get("type", "")
+        if e.get("state"):
+            spec["state"] = e["state"]
+        out.append(spec)
+    return out
+
+
+# ----- Surge XT's library -----
+
+def surge_root(surge_patches):
+    return os.path.dirname(surge_patches.rstrip("/")) if surge_patches else ""
+
+
+def surge_patch_path(patch, surge_patches):
+    """The file of a patch: under Surge XT's folder, or one of the
+    person's own (a full path)."""
+    if os.path.isabs(patch):
+        return patch if patch.endswith(".fxp") else patch + ".fxp"
+    return os.path.join(surge_root(surge_patches), patch + ".fxp")
+
+
+def surge_user_folder():
+    return os.path.join(os.path.expanduser("~"), "Documents", "Surge XT", "Patches")
+
+
+def surge_library(surge_patches, user_folder=None):
+    """Every Surge XT patch there is: [{"name", "category", "author",
+    "patch"}], the factory's first, then other people's, then the person's
+    own. Folders of things that are not sounds to play are left out."""
+    root = surge_root(surge_patches)
+    out = []
+
+    def walk(base, depth):
+        top = os.path.join(root, base)
+        found = []
+        for folder, dirs, files in os.walk(top):
+            dirs.sort()
+            parts = os.path.relpath(folder, top).split(os.sep)
+            if parts == ["."] or len(parts) < depth:
+                continue
+            author = parts[0] if depth == 2 else ""
+            category = parts[depth - 1]
+            if category in SURGE_SKIP or author in SURGE_SKIP_AUTHORS:
+                continue
+            for name in sorted(files):
+                if name.endswith(".fxp"):
+                    rel = os.path.join(base, os.path.relpath(folder, top), name[:-4])
+                    found.append({"name": name[:-4], "category": SURGE_SAME.get(category, category),
+                                  "author": author, "patch": rel})
+        return found
+
+    if root and os.path.isdir(root):
+        out += walk("patches_factory", 1)
+        out += walk("patches_3rdparty", 2)
+    user = user_folder if user_folder is not None else surge_user_folder()
+    if user and os.path.isdir(user):
+        for folder, dirs, files in os.walk(user):
+            dirs.sort()
+            for name in sorted(files):
+                if name.endswith(".fxp"):
+                    out.append({"name": name[:-4], "category": "Your own patches", "author": "",
+                                "patch": os.path.join(folder, name[:-4])})
+    return out
+
+
+def surge_categories(patches):
+    """The categories in the order they are shown: the factory's own
+    order first, then the rest by name, the person's own last."""
+    seen = []
+    for p in patches:
+        if not p["author"] and p["category"] not in seen and p["category"] != "Your own patches":
+            seen.append(p["category"])
+    rest = sorted({p["category"] for p in patches} - set(seen) - {"Your own patches"})
+    last = ["Your own patches"] if any(p["category"] == "Your own patches" for p in patches) else []
+    return seen + rest + last
+
+
+# ----- the plugins that were found -----
+
+def usable(plugins):
+    """The plugins as they are offered: when a plugin is there in more than
+    one format, only one of them: VST3, else LV2, else VST2 (which JUCE
+    calls "VST"). (A plugin made for Windows, windows.py, is always
+    offered, and said to be one: it may be there for Linux too.)"""
+    linux = [p for p in plugins if not p.get("windows")]
+    vst3 = {p["name"] for p in linux if p.get("format") == "VST3"}
+    lv2 = {p["name"] for p in linux if p.get("format") == "LV2"}
+    return [p for p in plugins
+            if not (p.get("format") == "LV2" and p["name"] in vst3)
+            and not (p.get("format") == "VST" and not p.get("windows") and (p["name"] in vst3 or p["name"] in lv2))]
+
+
+def format_words(plugin):
+    """A plugin's format as it is said: "VST2" for what JUCE calls "VST"."""
+    fmt = plugin.get("format") or "plugin"
+    return "VST2" if fmt == "VST" else fmt
+
+
+def offered_name(plugin):
+    """A plugin's name as lists show it: "Surge XT (Windows)" for one made
+    for Windows."""
+    return plugin["name"] + (" (Windows)" if plugin.get("windows") else "")
+
+
+def effect_offer(plugin):
+    """An effect plugin as the list of effects to add has it: (the name it
+    is kept under in the song, its line in the list)."""
+    maker = plugin.get("maker") or "someone unknown"
+    plain = PLAIN_EFFECTS.get(plugin["name"])
+    if plain:
+        return plain[0], f"{plain[0]} ({plain[1]}; the plugin {plugin['name']}, by {maker})"
+    if plugin.get("windows"):
+        return plugin["name"], f"{plugin['name']} (a Windows plugin, by {maker})"
+    return plugin["name"], f"{plugin['name']} ({format_words(plugin)}, by {maker})"
+
+
+def has_plugin(plugins, key):
+    return any(p.get("key") == key for p in plugins)
+
+
+def drum_kits(plugins):
+    """The drum kits of real recorded drums (AVL), the plain ones."""
+    kits = [p for p in plugins if p.get("key", "").startswith(AVL_KITS) and not p["key"].endswith("Multi")]
+    return sorted(kits, key=lambda p: p["name"])
+
+
+def other_instruments(plugins, track_family):
+    """Instrument plugins that have no place of their own in the list."""
+    out = []
+    for p in usable(plugins):
+        key = p.get("key", "")
+        if (p["name"] == SURGE and not p.get("windows")) or key == GM_SYNTH:
+            continue
+        if p["name"].lower() in (samples.SFIZZ, samples.SFIZZ + "-multi") and not p.get("windows"):
+            continue    # under "Sampled instruments", each with its file
+        if key.startswith(AVL_KITS):
+            continue    # under "Drum kits" on drum tracks; not for notes
+        out.append(p)
+    # (By name; the one for Linux before the same one for Windows.)
+    return sorted(out, key=lambda p: (p["name"].lower(), bool(p.get("windows"))))
+
+
+# ----- VST3 presets -----
+
+def vst3_preset_folders():
+    """Where VST3 presets are kept on Linux (Steinberg's own places): the
+    person's own first."""
+    home = os.path.expanduser("~")
+    return [os.path.join(home, ".vst3", "presets"), "/usr/local/share/vst3/presets", "/usr/share/vst3/presets"]
+
+
+def vst3_presets(plugin_name, folders=None):
+    """The .vstpreset files of a plugin: in PLACE/MAKER/PLUGIN NAME/ and the
+    folders under it, [{"name", "path", "group"}], by group and name."""
+    out = []
+    want = plugin_name.lower()
+    for top in folders if folders is not None else vst3_preset_folders():
+        try:
+            makers = sorted(os.listdir(top))
+        except OSError:
+            continue
+        for maker in makers:
+            try:
+                names = os.listdir(os.path.join(top, maker))
+            except OSError:
+                continue
+            for name in names:
+                if name.lower() != want:
+                    continue
+                root = os.path.join(top, maker, name)
+                for where, dirs, files in os.walk(root):
+                    dirs.sort()
+                    group = os.path.relpath(where, root)
+                    for f in sorted(files):
+                        if f.lower().endswith(".vstpreset"):
+                            out.append({"name": f[:-10], "path": os.path.join(where, f),
+                                        "group": "" if group == "." else group.replace(os.sep, ", ")})
+    return out
+
+
+def preset_sounds(plugin, label, folders=None):
+    """A VST3 plugin's preset files as sounds of its kind."""
+    if plugin.get("format") != "VST3":
+        return []
+    return [{"label": (f"{pr['name']}, preset" + (f" in {pr['group']}" if pr["group"] else "")),
+             "kind_label": label,
+             "instrument": {"kind": "plugin", "plugin": plugin["key"], "name": pr["name"],
+                            "plugin_name": plugin["name"], "preset": pr["path"]}}
+            for pr in vst3_presets(plugin["name"], folders)]
+
+
+# ----- the list of sounds to choose from -----
+
+def kinds(track_sound, plugins, surge_patches, user_folder=None, sampled=None, getting=None, preset_folders=None):
+    """What the Sounds window shows for a track: [{"label", "sounds",
+    "plugin" (for a plugin whose programs are asked for when it is
+    chosen)}]; each sound is {"label", "instrument", "kind_label"}.
+    instrument None means the track's own sound. sampled: the sampled
+    instruments there are (samples.installed()); getting: the collection
+    being got now, if one is. The last kind gets the collections that are
+    not here yet: its lines have "action": "samples" and "collection"."""
+    if sampled is None:
+        sampled = samples.installed()
+    fam = family(track_sound)
+    out = []
+
+    def add(label, sounds, plugin=None):
+        for s in sounds:
+            s["kind_label"] = label
+        out.append({"label": label, "sounds": sounds, "plugin": plugin})
+
+    if fam == "audio":
+        return out
+    if fam == "drums":
+        kits = [{"label": "Sona Studio's drum kit", "instrument": None}]
+        for p in drum_kits(plugins):
+            name = p["name"].replace(" Drumkit", " drum kit")
+            kits.append({"label": name + ", real recorded drums",
+                         "instrument": {"kind": "plugin", "plugin": p["key"], "name": name,
+                                        "plugin_name": "AVL Drumkits"}})
+        for s in sampled:
+            if s.get("drums"):
+                kits.append({"label": s["name"] + ", sampled", "instrument": samples.instrument(s)})
+        add("Drum kits", kits)
+    else:
+        own = []
+        for sound_id, sound in loops.SOUNDS.items():
+            if sound_id == "drums":
+                continue
+            inst = None if sound_id == track_sound else {"kind": "sona", "sound": sound_id, "name": sound["name"]}
+            own.append({"label": sound["name"] + (", this track's own sound" if inst is None else ""),
+                        "instrument": inst})
+        add("Sona Studio's own sounds", own)
+        if has_plugin(plugins, GM_SYNTH):
+            for i, fam_name in enumerate(GM_FAMILIES):
+                add(f"Real instruments: {fam_name}",
+                    [{"label": GM_NAMES[n],
+                      "instrument": {"kind": "plugin", "plugin": GM_SYNTH, "name": GM_NAMES[n],
+                                     "plugin_name": "General MIDI Synth", "midi_program": n}}
+                     for n in range(i * 8, i * 8 + 8)])
+        for fam_name in samples.FAMILIES:
+            here = [s for s in sampled if s["family"] == fam_name and not s.get("drums")]
+            if here:
+                add(f"Sampled instruments: {fam_name}",
+                    [{"label": s["name"], "instrument": samples.instrument(s)} for s in here])
+        if any(p["name"] == SURGE and not p.get("windows") for p in plugins) or not plugins:
+            patches = surge_library(surge_patches, user_folder)
+            for category in surge_categories(patches):
+                add(f"{SURGE}: {category}",
+                    [{"label": p["name"] + (f", by {p['author']}" if p["author"] else ""),
+                      "instrument": {"kind": "surge", "patch": p["patch"], "name": p["name"]}}
+                     for p in patches if p["category"] == category])
+    for p in other_instruments(plugins, fam):
+        add(offered_name(p),
+            [{"label": f"{offered_name(p)}, as it comes",
+              "instrument": {"kind": "plugin", "plugin": p["key"], "name": p["name"], "plugin_name": p["name"]}}]
+            + preset_sounds(p, offered_name(p), preset_folders),
+            plugin=p)
+    if fam != "audio":
+        add(GET_SAMPLES, get_lines(sampled, getting))
+        out[-1]["action"] = "samples"
+    return [k for k in out if k["sounds"]]
+
+
+GET_SAMPLES = "Get sampled instruments"
+
+
+def get_lines(sampled, getting=None):
+    """The collections of sampled instruments that are not here, one line
+    each, with what it is and how big; Enter gets it (or stops it)."""
+    here = {s["collection"] for s in sampled if s.get("collection")}
+    lines = []
+    for c in samples.collections():
+        if c["id"] in here:
+            continue
+        if c["id"] == getting:
+            label = f"{c['name']}: being got now. Enter to stop."
+        else:
+            label = (f"{c['name']}: {c['about']}. A {samples.size_words(samples.download_bytes(c))} download; "
+                     f"about {samples.size_words(samples.kept_bytes(c))} stays. Enter to get it.")
+        lines.append({"label": label, "instrument": None, "action": "samples", "collection": c["id"]})
+    return lines
+
+
+def with_programs(kind, programs):
+    """Adds a plugin's own programs to its kind (once the engine has said
+    what they are)."""
+    p = kind["plugin"]
+    first = kind["sounds"][:1]
+    presets = [s for s in kind["sounds"] if s["instrument"] and s["instrument"].get("preset")]
+    # (Names end up in sentences: "Brassy is now Say Again.")
+    more = [{"label": str(pr["name"]).strip(), "kind_label": kind["label"],
+             "instrument": {"kind": "plugin", "plugin": p["key"], "name": str(pr["name"]).strip().rstrip("."),
+                            "plugin_name": p["name"], "program": int(pr["n"])}}
+            for pr in programs]
+    kind["sounds"] = first + more + presets
+    kind["loaded"] = True
+    return kind
+
+
+def kind_label(kind):
+    n = len(kind["sounds"])
+    if kind.get("action"):
+        return kind["label"]
+    if kind.get("plugin") and not kind.get("loaded"):
+        return kind["label"]
+    return f"{kind['label']}, {n:,}"
+
+
+def search(all_kinds, words):
+    """Sounds whose name or kind has every word, from all kinds."""
+    wanted = [w for w in words.lower().split() if w]
+    if not wanted:
+        return []
+    found = []
+    for kind in all_kinds:
+        for s in kind["sounds"]:
+            text = (s["label"] + " " + kind["label"]).lower()
+            if all(w in text for w in wanted):
+                found.append(s)
+    return found
+
+
+def same_instrument(a, b):
+    """Whether two instruments are the same sound (not looking at gain,
+    state or names)."""
+    def core(i):
+        if not i:
+            return None
+        return {k: i.get(k) for k in ("kind", "sound", "patch", "plugin", "program", "midi_program", "midi_bank",
+                                      "sfz", "preset")}
+    return core(a) == core(b)
+
+
+# ----- how loud -----
+
+def phrase(track_sound):
+    """A few notes to hear and measure a sound with, where the track's own
+    notes sit: (notes, beats)."""
+    if family(track_sound) == "drums":
+        loop = loops.BY_ID["drums-basic"]
+        notes = loops.realise(loop, 0, "major")
+        return notes + [dict(n, beat=n["beat"] + 4) for n in notes], 8
+    octave = loops.SOUNDS.get(track_sound, {}).get("octave", 4)
+    base = 12 * (octave + 1)
+    notes = [{"pitch": base + p, "beat": 0, "length": 1.9, "velocity": 92} for p in (0, 4, 7)]
+    for i, p in enumerate((0, 4, 7, 12, 7, 4)):
+        notes.append({"pitch": base + p, "beat": 2 + i * 0.5, "length": 0.45, "velocity": 96})
+    notes += [{"pitch": base + p, "beat": 5, "length": 2.9, "velocity": 88} for p in (0, 7)]
+    return notes, 8
+
+
+def balance(target_rms_db, rms_db, peak_db):
+    """The gain that makes a sound as loud as the one it takes the place
+    of, without its loudest moment going over full level."""
+    if rms_db <= -90:
+        return 0.0
+    gain = min(target_rms_db - rms_db, 0.0 - peak_db)
+    return round(max(GAIN_LIMITS[0], min(GAIN_LIMITS[1], gain)), 1)
+
+
+def measure_key(sound, track_sound):
+    """What a measurement is kept under: the sound, and the notes it was
+    measured with."""
+    core = {k: v for k, v in sound.items() if k != "state"}
+    if sound.get("kind") == "sampler":
+        core = {"kind": "sampler", "samples": len(sound.get("samples", []))}
+    return json.dumps([core, family(track_sound), loops.SOUNDS.get(track_sound, {}).get("octave", 4)], sort_keys=True)
+
+
+class Loudness:
+    """Measurements already made, kept between runs (a sound is measured
+    once: it takes a moment and stops what is playing)."""
+
+    def __init__(self, path=None):
+        self.path = path
+        self.known = {}
+        if path:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and data.get("version") == 1:
+                    self.known = dict(data.get("sounds", {}))
+            except (OSError, ValueError):
+                pass
+
+    def get(self, key):
+        got = self.known.get(key)
+        return tuple(got) if isinstance(got, list) and len(got) == 2 else None
+
+    def put(self, key, rms_db, peak_db):
+        self.known[key] = [round(rms_db, 2), round(peak_db, 2)]
+        if not self.path:
+            return
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            tmp = self.path + ".part"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "sounds": self.known}, f)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+
+# ----- changing a song -----
+
+def unique_name(song, name, track):
+    names = {t["name"] for t in song.tracks if t is not track}
+    if name not in names:
+        return name
+    n = 2
+    while f"{name} {n}" in names:
+        n += 1
+    return f"{name} {n}"
+
+
+def set_instrument(song, track_index, instrument):
+    """Gives a track another sound (None: its own again). The track takes
+    the sound's name."""
+    if not 0 <= track_index < len(song.tracks):
+        return "There is no track here."
+    track = song.tracks[track_index]
+    fam = family(track["sound"])
+    if fam == "audio":
+        return f"{track['name']} plays recorded loops, which have their own sound."
+    old = track["name"]
+    new = unique_name(song, instrument_name(instrument, track["sound"]), track)
+    song.change(f"sound of {old} to {new}")
+    track["instrument"] = dict(instrument) if instrument else None
+    track["name"] = new
+    if old == new:
+        return f"{new} has its sound."
+    return f"{old} is now {new}."
+
+
+def keep_state(song, where, state):
+    """After a visit to a plugin's settings: its whole state is kept with
+    the song, as one thing to undo. where: ("track", index) for a track's
+    instrument, ("effect", index or None, uid) for an effect."""
+    if where[0] == "track":
+        track = song.tracks[where[1]]
+        inst = dict(track.get("instrument") or {"kind": "sona", "sound": track["sound"],
+                                                "name": instrument_name(None, track["sound"])})
+        if inst.get("state") == state:
+            return None
+        song.change(f"settings of {track['name']}")
+        inst["state"] = state
+        track["instrument"] = inst
+        return f"The settings of {track['name']} are kept with the song."
+    effects = effects_of(song, where[1])
+    for e in effects:
+        if e["uid"] == where[2]:
+            if e.get("state") == state:
+                return None
+            song.change(f"settings of {e['name']} on {owner_words(song, where[1])}")
+            e["state"] = state
+            return f"The settings of {e['name']} are kept with the song."
+    return None
+
+
+def effects_of(song, track_index):
+    """The list of effects of a track, or of the whole song (None)."""
+    if track_index is None:
+        return song.effects
+    return song.tracks[track_index].setdefault("effects", [])
+
+
+def owner_words(song, track_index):
+    return "the whole song" if track_index is None else song.tracks[track_index]["name"]
+
+
+def effect_words(effect):
+    if effect.get("crashed"):
+        return effect["name"] + ", switched off after it crashed"
+    return effect["name"] + ("" if effect.get("on", True) else ", switched off")
+
+
+def short_name(name):
+    """'Reverb (the sound of a room)' is 'Reverb' once it is there."""
+    return name.split(" (")[0]
+
+
+def add_effect(song, track_index, effect):
+    """effect: {"kind": "builtin", "type": ...} or {"kind": "plugin",
+    "plugin": KEY}, with "name". It goes last. Returns (uid, words)."""
+    effects_of(song, track_index)       # so a track has its list before the song is kept for undo
+    name = short_name(effect["name"])
+    song.change(f"add {name} to {owner_words(song, track_index)}")
+    uid = f"e{song.next_effect}"
+    song.next_effect += 1
+    new = {"uid": uid, "kind": effect["kind"], "name": name, "on": True}
+    if effect["kind"] == "plugin":
+        new["plugin"] = effect["plugin"]
+    else:
+        new["type"] = effect["type"]
+    effects_of(song, track_index).append(new)
+    n = len(effects_of(song, track_index))
+    return uid, f"{name} added to {owner_words(song, track_index)}, effect {n} of {n}."
+
+
+def _find(effects, uid):
+    for i, e in enumerate(effects):
+        if e["uid"] == uid:
+            return i
+    return -1
+
+
+def remove_effect(song, track_index, uid):
+    i = _find(effects_of(song, track_index), uid)
+    if i < 0:
+        return "There is no effect here."
+    name = effects_of(song, track_index)[i]["name"]
+    song.change(f"remove {name} from {owner_words(song, track_index)}")
+    del effects_of(song, track_index)[i]
+    return f"{name} removed from {owner_words(song, track_index)}."
+
+
+def toggle_effect(song, track_index, uid):
+    i = _find(effects_of(song, track_index), uid)
+    if i < 0:
+        return "There is no effect here."
+    e = effects_of(song, track_index)[i]
+    on = not e.get("on", True)
+    song.change(f"switch {'on' if on else 'off'} {e['name']} on {owner_words(song, track_index)}")
+    effects_of(song, track_index)[i]["on"] = on
+    if effects_of(song, track_index)[i].pop("crashed", None) and on:
+        return f"{e['name']} switched on again."       # it had crashed (guard.py)
+    return f"{e['name']} switched {'on' if on else 'off'}."
+
+
+def move_effect(song, track_index, uid, step):
+    """Earlier (step -1) or later (1) in the row: effects work one after
+    another, on what the one before made of the sound."""
+    effects = effects_of(song, track_index)
+    i = _find(effects, uid)
+    if i < 0:
+        return "There is no effect here."
+    j = i + (1 if step > 0 else -1)
+    name = effects[i]["name"]
+    if not 0 <= j < len(effects):
+        return f"{name} is already the {'last' if step > 0 else 'first'}."
+    song.change(f"move {name} {'later' if step > 0 else 'earlier'} on {owner_words(song, track_index)}")
+    effects = effects_of(song, track_index)
+    effects[i], effects[j] = effects[j], effects[i]
+    return f"{name} moved {'later' if step > 0 else 'earlier'}: effect {j + 1} of {len(effects)}."
+
+
+# ----- song files -----
+
+INSTRUMENT_KINDS = ("sona", "surge", "plugin")
+
+
+def read_instrument(data):
+    """An instrument from a song file, or None if it is not one."""
+    if not isinstance(data, dict) or data.get("kind") not in INSTRUMENT_KINDS:
+        return None
+    inst = {"kind": data["kind"], "name": str(data.get("name") or "Sound")}
+    if data["kind"] == "sona":
+        if data.get("sound") not in loops.SOUNDS:
+            return None
+        inst["sound"] = data["sound"]
+    elif data["kind"] == "surge":
+        if not isinstance(data.get("patch"), str) or not data["patch"]:
+            return None
+        inst["patch"] = data["patch"]
+    else:
+        if not isinstance(data.get("plugin"), str) or not data["plugin"]:
+            return None
+        inst["plugin"] = data["plugin"]
+        if isinstance(data.get("plugin_name"), str):
+            inst["plugin_name"] = data["plugin_name"]
+        for key in ("program", "midi_program", "midi_bank"):
+            if isinstance(data.get(key), int) and not isinstance(data.get(key), bool):
+                inst[key] = data[key]
+        for key in ("sfz", "pack", "preset"):     # a sampled instrument (samples.py); a .vstpreset
+            if isinstance(data.get(key), str) and data[key]:
+                inst[key] = data[key]
+    if isinstance(data.get("gain_db"), (int, float)) and not isinstance(data.get("gain_db"), bool):
+        inst["gain_db"] = max(GAIN_LIMITS[0], min(GAIN_LIMITS[1], float(data["gain_db"])))
+    if isinstance(data.get("state"), str) and data["state"]:
+        inst["state"] = data["state"]
+    if data.get("crashed") is True:
+        inst["crashed"] = True      # set aside after it crashed (guard.py)
+    return inst
+
+
+def read_effects(data, song):
+    """Effects from a song file; each gets a number of its own."""
+    out = []
+    for e in data if isinstance(data, list) else []:
+        if not isinstance(e, dict) or e.get("kind") not in ("builtin", "plugin"):
+            continue
+        new = {"uid": f"e{song.next_effect}", "kind": e["kind"], "on": bool(e.get("on", True))}
+        if e["kind"] == "builtin":
+            if e.get("type") not in BUILTIN_NAMES:
+                continue
+            new["type"] = e["type"]
+            new["name"] = str(e.get("name") or short_name(BUILTIN_NAMES[e["type"]]))
+        else:
+            if not isinstance(e.get("plugin"), str) or not e["plugin"]:
+                continue
+            new["plugin"] = e["plugin"]
+            new["name"] = str(e.get("name") or "Effect")
+        if isinstance(e.get("state"), str) and e["state"]:
+            new["state"] = e["state"]
+        if e.get("crashed") is True:
+            new["crashed"], new["on"] = True, False     # switched off after it crashed (guard.py)
+        song.next_effect += 1
+        out.append(new)
+    return out
+
+
+def write_effects(effects):
+    return [{k: v for k, v in e.items() if k != "uid"} for e in effects or []]
+
+
+def drum_kit_sound(drums_dir):
+    return drums.sound(drums_dir)

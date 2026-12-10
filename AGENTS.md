@@ -58,8 +58,16 @@ Run these from inside your worktree:
   speak. Unset DISPLAY and WAYLAND_DISPLAY first.
   nix build -L --no-link .#sona-vm-test
   nix build -L --no-link .#sona-desktop-keys-test
+- For changes to the keys or the lists of a program's window, the keys
+  typed on the virtual machine's own keyboard with the screen reader
+  running (Sona Studio, Virtual Cables, Sona Manager):
+  nix build -L --no-link .#sona-studio-keys-test
 - Windows are tested on a private Xvfb display with stand-ins for every
   command that would change something, never on the real display.
+- Tools you build only for a test ("nix build --no-link") can vanish
+  while you still use them: Sona cleans the store once a day (the
+  sona-clean timer), and takes what nothing points to. Build them with
+  "-o" and a result link in your scratch folder, which keeps them.
 
 Say plainly in the pull request what was tested and what was not (real
 hardware, a real screen reader, a real account).
@@ -70,3 +78,16 @@ Before giving a key to anything, check that Linda, Orca and the Sona
 desktop do not already use it (Linda's own gestures, sona-desktop.nix,
 checks/desktop-keys-test.py). Control+Alt with the arrow keys belongs to
 the screen reader (tables).
+
+A window test that reads the window with no screen reader running cannot
+see a key the screen reader keeps for itself. Linda searches a GTK 3 list
+box by first letter (as Windows lists do) and takes every letter typed on
+its rows: L, M, S and the other letter keys of Sona Studio's lists never
+arrived, and every window test passed. A list whose rows have letter keys
+of their own gets the plain role "list" (own_letter_keys in
+sona-studio/sonastudio/a11y.py; the same in virtual-cables and in
+sona-tools/sona's make_list), which Linda reads the same and does not
+search. A key is only proven when it was typed with Linda running:
+checks/studio-keys-test.py does that, and also proves it can tell, by
+typing the same letters at the programs as they were before. Add new
+letter keys there.

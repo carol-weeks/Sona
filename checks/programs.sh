@@ -54,9 +54,10 @@ done < <(find . -type f \
   -not -name LICENSE -not -name '*.lock' -not -path './checks/vm-test.py' \
   -not -path './checks/touch-test.py' -not -path './checks/login-test.py' -not -path './checks/braille-test.py' \
   -not -path './checks/kids-test.py' -not -path './checks/desktop-keys-test.py' \
+  -not -path './checks/studio-keys-test.py' \
   -not -path './teamtalk-bot/*' -print0 | sort -z)
-# (checks/vm-test.py, checks/touch-test.py, checks/login-test.py, checks/braille-test.py, checks/kids-test.py
-# and checks/desktop-keys-test.py are left out: each is the
+# (checks/vm-test.py, checks/touch-test.py, checks/login-test.py, checks/braille-test.py, checks/kids-test.py,
+# checks/desktop-keys-test.py and checks/studio-keys-test.py are left out: each is the
 # script of a test in a virtual machine, and the names it uses without making them, "machine" and
 # "subtest", are handed to it by the test. The test's own tools read it
 # before they run it.

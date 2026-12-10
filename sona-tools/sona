@@ -154,7 +154,8 @@ def search(words):
 # by: the command it runs}. They are not in NixOS's package list; sona.nix
 # adds them to this computer's (its overlay), so adding one works like
 # adding any other program.
-SONA_PROGRAMS = {"sona-station": "station", "sona-sonobus": "sona-sonobus"}
+SONA_PROGRAMS = {"sona-station": "station", "sona-sonobus": "sona-sonobus",
+                 "sona-studio-windows-plugins": "sona-studio-windows-plugins"}
 
 
 def exists(name):
@@ -4350,12 +4351,16 @@ def health_check():
         ok(f"Sound is on: {default[2] if default else outs[0][2]}"
            f"{f', volume {default[3]}%' if default else ''}.")
 
-    # The screen reader: Linda.
+    # The screen reader this person chose (sona-reader keeps the choice, and
+    # looks for Orca the same way).
+    orca = read_word(READER_FILE, READERS, "linda") == "orca"
     try:
-        running = linda_running()
+        running = (subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "orca"],
+                                  capture_output=True, timeout=10).returncode == 0
+                   if orca else linda_running())
     except (OSError, subprocess.TimeoutExpired):
         running = False
-    reader = "Linda"
+    reader = "Orca" if orca else "Linda"
     if running:
         ok(f"{reader} is running.")
     else:
@@ -4574,7 +4579,8 @@ DICTATE_VOLUMES = {"100": "Full (the usual)", "50": "Half", "25": "Quiet"}
 # The screen reader each person starts with (sona-reader keeps the choice).
 READER_FILE = os.path.expanduser("~/.config/sona/reader")
 READERS = {
-    "linda": "Linda: NVDA for Linux",
+    "linda": "Linda: NVDA for Linux (the usual)",
+    "orca": "Orca: the GNOME desktop's screen reader",
 }
 
 
@@ -5235,6 +5241,17 @@ def linda_running():
         return False
 
 
+def orca_running():
+    """Whether Orca, the screen reader a person can choose instead of
+    Linda, is running for them. False when that can't be found out."""
+    try:
+        return subprocess.run(
+            ["pgrep", "-u", str(os.getuid()), "-f", r"(^|/)(orca|\.orca-wrapped)( |$)"],
+            capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 MANAGER_PREFS = os.path.expanduser("~/.config/sona/manager.json")
 
 # Headset settings Sona Manager can change, through headsetcontrol:
@@ -5289,8 +5306,8 @@ ANNOUNCE = None
 
 
 def say_aloud(text):
-    """Say a progress message while Linda is running and "Speak progress"
-    is on. From Sona
+    """Say a progress message while a screen reader is running (Linda, or
+    Orca for someone who chose it) and "Speak progress" is on. From Sona
     Manager's window the screen reader says it itself; otherwise, or if
     that can't be done, Speech Dispatcher says it. Without a screen reader
     it stays quiet."""
@@ -5299,7 +5316,7 @@ def say_aloud(text):
     # the work this is called from: then progress is simply said.)
     if isinstance(prefs, dict) and not prefs.get("speak_progress", True):
         return
-    if not linda_running():
+    if not (linda_running() or orca_running()):
         return
     if ANNOUNCE is not None:
         try:
@@ -5472,6 +5489,11 @@ def get_help(on, log, key=None):
     import re
     if key is not None and not re.fullmatch(r"sona-[0-9]{8}", key):
         raise RuntimeError("That is not a Sona help key.")
+    # Help through Linda Remote needs Linda to be the screen reader.
+    if on and read_word(READER_FILE, READERS, "linda") != "linda":
+        raise RuntimeError("Getting help this way works through Linda. Change the "
+                           "screen reader to Linda first, in Sona Manager's Speech "
+                           "category, then ask again.")
     if not os.path.exists(LINDA_INI):
         raise RuntimeError("Linda's settings weren't found. Start Linda once first.")
     # Read before Linda is quit, so that an error with the file is read out.
@@ -7377,7 +7399,7 @@ def support_key():
     except OSError:
         again = False
     assist = shutil.which("sona-assist")
-    if assist and (again or not linda_running()):
+    if assist and (again or not linda_running() and not orca_running()):
         try:
             os.unlink(stamp)
         except OSError:
@@ -8259,7 +8281,7 @@ def run_gui(update=False, tab=None):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             self.find = self.search_box(page, "_Search for:", "Search for new software",
                                         lambda w: self.do_search())
-            self.results = self.make_list("Search results", self.on_results_key,
+            self.results = self.make_list("Search results", self.on_results_key, letter_keys=True, placeholder=
                                           "Type in the search box and press Enter.")
             page.pack_start(self.titled("Search results", self.results), True, True, 0)
             # Programs are picked first (Space or Enter) and installed together
@@ -8297,7 +8319,7 @@ def run_gui(update=False, tab=None):
             cbox.pack_start(clabel, False, False, 6)
             cbox.pack_start(self.pop_category, True, True, 0)
             page.pack_start(cbox, False, False, 0)
-            self.popular = self.make_list("Popular software", self.on_popular_key,
+            self.popular = self.make_list("Popular software", self.on_popular_key, letter_keys=True, placeholder=
                                           "Nothing here.")
             page.pack_start(self.titled("Popular software", self.popular), True, True, 0)
             pop_btns = self.buttons(page, [
@@ -8325,7 +8347,7 @@ def run_gui(update=False, tab=None):
             page.pack_start(self.inst_mine_only, False, False, 0)
             self.inst_count = Gtk.Label(xalign=0)
             page.pack_start(self.inst_count, False, False, 2)
-            self.mine = self.make_list("Installed programs", self.on_mine_key,
+            self.mine = self.make_list("Installed programs", self.on_mine_key, letter_keys=True, placeholder=
                                        "No programs match.")
             page.pack_start(self.titled("Installed programs", self.mine), True, True, 0)
             inst_btns = self.buttons(page, [("Uninstall", self.remove_selected),
@@ -8625,8 +8647,18 @@ def run_gui(update=False, tab=None):
             combo.connect("realize", apply)
             combo.connect("changed", apply)
 
-        def make_list(self, name, on_key, placeholder):
+        def make_list(self, name, on_key, placeholder, letter_keys=False):
             lb = Gtk.ListBox()
+            if letter_keys:
+                # Linda searches a GTK 3 list box by first letter itself and
+                # takes every letter typed on its items, so a list's own
+                # letter keys (T: try a program) never arrived while Linda
+                # ran. With the plain role "list" Linda reads it the same
+                # and leaves the letters to this window. Lists without
+                # letter keys keep Linda's search by first letter.
+                gi.require_version("Atk", "1.0")
+                from gi.repository import Atk
+                lb.get_accessible().set_role(Atk.Role.LIST)
             lb.set_selection_mode(Gtk.SelectionMode.BROWSE)
             if on_key:
                 lb.connect("key-press-event", on_key)
@@ -8886,7 +8918,8 @@ def run_gui(update=False, tab=None):
         def speak(self, text):
             """Hand a line to the screen reader as an announcement, which
             it says in its own voice. Where this computer's ATK can't do
-            that, Speech Dispatcher says it, while Linda is running."""
+            that, Speech Dispatcher says it, while a screen reader (Linda,
+            or Orca for someone who chose it) is running."""
             if ANNOUNCE is not None:
                 try:
                     self.get_accessible().emit("announcement", text)
@@ -8894,7 +8927,7 @@ def run_gui(update=False, tab=None):
                 except Exception:  # noqa: BLE001
                     pass
             try:
-                if linda_running():
+                if linda_running() or orca_running():
                     subprocess.Popen(["spd-say", "-P", "message", "--", text],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
@@ -13266,7 +13299,8 @@ def run_gui(update=False, tab=None):
             self.note(page, "Change the selected setting, or Enter, changes the selected "
                       "one, or switches it on or off. "
                       "Changing Linda's voice restarts Linda, so it is quiet for a few "
-                      "seconds.")
+                      "seconds. Control+Alt+Shift+S switches between Linda and Orca "
+                      "at once, anywhere.")
             self.speech = self.make_list("Speech", None, "Nothing here.")
             page.pack_start(self.titled("Speech", self.speech), True, True, 0)
             self.keyed(self.speech, {"Return": self.edit_speech, "KP_Enter": self.edit_speech})
@@ -13285,6 +13319,8 @@ def run_gui(update=False, tab=None):
             punct = dict(PUNCTUATION).get(linda["punctuation"], str(linda["punctuation"]))
             keep = self.selected(self.speech)
             self.fill(self.speech, [
+                ("screen-reader", "Screen reader: " + READERS[
+                    read_word(READER_FILE, READERS, "linda")].split(":")[0]),
                 ("synth", f"Linda's voice: {synth}"),
                 ("rate", f"Linda's speed: {linda['rate']}"),
                 ("pitch", f"Linda's pitch: {linda['pitch']}"),
@@ -13323,6 +13359,24 @@ def run_gui(update=False, tab=None):
                 for row in self.speech.get_children():
                     if row.app_name == key:
                         self.say(row.plain_text)
+                return
+            if key == "screen-reader":
+                got = self.choose_from("Screen reader", list(READERS), READERS,
+                                       current=read_word(READER_FILE, READERS, "linda"))
+                if not got:
+                    return
+
+                def change(log):
+                    # sona-reader starts the new one, and goes back to Linda
+                    # by itself if it doesn't come up.
+                    r = subprocess.run(["sona-reader", "use", got], capture_output=True,
+                                       text=True, timeout=120)
+                    if r.returncode != 0:
+                        raise RuntimeError(r.stdout.strip() or "The screen reader "
+                                           "couldn't be changed.")
+                    return r.stdout.strip()
+                self.work("Changing the screen reader. Speech stops for a few seconds.",
+                          change, lambda r, e: (self.refresh_speech(), self.tell(r, e)))
                 return
             if key in ("dictate-sounds", "dictate-volume"):
                 path, labels, title, usual = (
