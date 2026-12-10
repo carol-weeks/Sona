@@ -10,6 +10,14 @@ says.
 December 9, 2026
 ----------------
 
+- Zoom meetings: Linda now also says, even from another window, "Bob is
+  the host now" and "You've been assigned as co-host", breakout rooms
+  opening and closing, being given control of someone's screen, Team
+  Chat messages, and the other messages the Zoom add-on for NVDA on
+  Windows knows. Each is a kind you can turn off in the Zoom
+  Enhancements settings (Linda+Control+Shift+Z), with "Speak only the
+  Zoom alerts you chose".
+
 - Sona Studio uses VST2 plugins now, as well as VST3 and LV2. Put a Linux
   VST2 plugin (a file ending in .so) in the folder .vst in your home
   folder, and press F5 in the Sounds or Effects window. Its own presets
