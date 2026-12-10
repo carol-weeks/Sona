@@ -1573,7 +1573,10 @@ sharing, raised hands and chat messages. You hear these even when you
 are in another window. It also says when the Participants panel
 (Alt+U) or the Chat panel (Alt+H) opens or closes, and puts you in the
 participant list when it opens. On a person in the list, Linda reads
-their state after their name, such as "phone, muted, video off". Zoom
+their state after their name, such as "phone, muted, video off". When
+you press Enter in the chat's message box, it says what was sent, such
+as "Message sent to everyone: hello", or "File sent to everyone:
+notes.pdf" for files you picked with the chat's File button. Zoom
 itself is in Sona Manager's Popular Software.
 
 Keep the Participants panel open for the most: Zoom for Linux only shows
