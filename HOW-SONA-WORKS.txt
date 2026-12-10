@@ -135,8 +135,13 @@ installs, the same ones any desktop uses (in
 /run/current-system/sw/share/applications and
 ~/.local/share/applications). Each file's categories decide the group
 (Internet, Office, Games ...). So a program added in Sona Manager, or by
-hand, shows up in the menu by itself, with no list kept anywhere. Only the
-Settings, Run, Help and Shut Down entries are Sona's own.
+hand, shows up in the menu by itself, with no list of programs kept
+anywhere. Only the entries around the programs (Settings, Files, Search,
+Help, Run, Log Out, and Shut Down or Restart) are Sona's own. Changes you
+make to the menu yourself are written the standard way too, as .desktop
+files in ~/.local/share/applications; only what such a file cannot hold
+(your own order, your own groups and what you hid) goes in
+~/.config/sona/menu-layout.json.
 
 To see what the menu sees:
   sona-menu --tree       the classic menu, printed

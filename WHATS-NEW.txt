@@ -20,6 +20,31 @@ December 9, 2026
   or the installer in the Windows plugins window. CLAP plugins can't be
   used yet; most of them come as VST3 or LV2 too.
 
+- Orca is back as a second screen reader. Linda stays the one everyone
+  starts with, and nothing changes unless you choose Orca.
+  Control+Alt+Shift+S switches at once: from Linda to Orca, or from Orca
+  back to Linda. To go back, press it again. Sona says which one it is
+  switching to, and the one you switch to is the one that starts when
+  you log in. Control+Alt+N starts
+  the one you chose. You can also choose in Sona Manager's Speech
+  category, under Screen reader. If Orca ever fails to start, Linda
+  starts in its place and says so. (If you had chosen Orca before it was
+  taken out on December 6, that choice counts again from your next log
+  in.)
+
+- Sona now keeps an eye on the accessibility bus, the hidden part every
+  screen reader listens through. If it stops or can no longer be reached,
+  the computer went quiet with nothing said. Now it is started again
+  within about ten seconds, your screen reader is started again with it,
+  and Sona says aloud that this happened. Programs that were already
+  open may need to be opened again to be read.
+
+- Google Chrome now works with Linda. It always starts with its
+  accessibility turned on (--force-renderer-accessibility), so Linda
+  reads web pages in it, not just the window's title and buttons. This
+  is for Chrome added in Sona Manager (Popular Software, Web browsers);
+  nothing changes if you don't have it.
+
 - Sona Studio: recorded loops and your own loops now sound as they were
   recorded while you look through them in Loops, at their own speed and
   key. Before, they were stretched to the song's tempo and moved to its
@@ -421,6 +446,10 @@ December 8, 2026
   line in the list says which key it uses. Nothing changes for your
   accounts unless you choose it, and you can go back to the shared key
   with the same button.
+
+- "How Sona works underneath" (the file how-sona-works.txt) now says
+  correctly which Main Menu entries are Sona's own, and where your own
+  changes to the menu are kept. Nothing on your computer changes.
 
 - The install disc carries more drivers and picks the right one by
   itself when it starts. Nothing to choose, and the USB stick's boot
