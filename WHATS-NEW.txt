@@ -7,6 +7,30 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 10, 2026
+-----------------
+
+- Sona Studio has more instruments. In Sounds (O on a track):
+  - Odin2, a synthesizer with about 260 sounds of its own, such as
+    "Funky-D6, preset in Keys".
+  - ZynAddSubFX, a synthesizer with 1,150 sounds, such as "Wah Bass,
+    Bass". Search finds them by their group too: type "rhodes" or
+    "choir".
+  - Vitalium, the free version of the synthesizer Vital. It has no
+    sounds of its own: start from its plain sound and shape it with P.
+  - DrumGizmo kits: big drum kits recorded with a microphone on every
+    drum. Get one under "Get sampled instruments": the DRS kit (a rock
+    and pop kit, a 2.8 GB download), MuldjordKit 3 (metal and rock,
+    2.5 GB), Aasimonster (death metal, 2.4 GB), the Shitty kit (a raw
+    garage kit, 370 MB) or the Sommerhack kit (a log, a clap, cups and a
+    glass as drums, 12 MB). Once a kit is made ready, Sona Studio
+    removes what it does not need, so much less than the download stays.
+    It is then a drum kit on drum tracks, and plays Sona Studio's drum
+    loops.
+  Nothing changes in your songs. Sona Studio's guide (F1) has a new
+  part, "More synthesizers", and one on DrumGizmo kits.
+
+
 December 9, 2026
 ----------------
 

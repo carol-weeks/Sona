@@ -49,6 +49,15 @@ that crashes when it is looked at and one that never answers: both must
 be skipped and named while a song goes on playing, and the second process
 that looked at them must never be left running.
 
+The instruments added on December 10, 2026 (--instruments names their
+packages: Odin 2, Vitalium, ZynAddSubFX, DrumGizmo): each is found and
+sounds with no display; Odin 2's own sounds (made into VST3 presets when
+Sona Studio is built, odin.py) and ZynAddSubFX's programs are sounds that
+differ, a program whose number moved is found by its name; a made-up
+recorded drum kit is got from a local web server, mixed into two channels
+(kits.py) and played on the General MIDI keys. --only-instruments runs
+only that part.
+
 VST2 plugins (the engine's header for them is FST, package.nix): with cc
 and --fst (FST's source), a made-up VST2 instrument with three programs
 and one setting is built, and one that crashes while it plays, and one
@@ -237,6 +246,7 @@ def model_tests(loops, song_mod, scratch):
     sounds_model_tests(loops, song_mod, scratch)
     samples_model_tests(loops, song_mod, scratch)
     demos_model_tests(loops, song_mod, scratch)
+    more_instruments_model_tests(loops, song_mod, scratch)
     midi_model_tests(loops, song_mod, scratch)
     guard_model_tests(loops, song_mod, scratch)
     windows_model_tests(loops, song_mod, scratch)
@@ -884,6 +894,164 @@ def demos_model_tests(loops, song_mod, scratch):
     del sounds
 
 
+def value_tree(kind, props, kids=()):
+    """JUCE's ValueTree written as binary (ValueTree::writeToStream), as an
+    Odin 2 sound file is: for the made-up .odin files."""
+    def cint(n):
+        b = n.to_bytes((n.bit_length() + 7) // 8, "little") if n else b""
+        return bytes([len(b)]) + b
+
+    def var(v):
+        if isinstance(v, bool):
+            return cint(1) + bytes([2 if v else 3])
+        if isinstance(v, int):
+            return cint(5) + b"\x01" + struct.pack("<i", v)
+        if isinstance(v, float):
+            return cint(9) + b"\x04" + struct.pack("<d", v)
+        data = v.encode("utf-8") + b"\0"
+        return cint(len(data) + 1) + b"\x05" + data
+    out = kind.encode() + b"\0" + cint(len(props))
+    for k, v in props:
+        out += k.encode() + b"\0" + var(v)
+    out += cint(len(kids))
+    for k in kids:
+        out += k
+    return out
+
+
+def more_instruments_model_tests(loops, song_mod, scratch):
+    """Odin 2's sounds as presets, ZynAddSubFX's program names, DrumGizmo's
+    kits (odin.py, sounds.py, kits.py, samples.py); no engine."""
+    import re as re_
+    from sonastudio import demos, kits, odin, samples, sounds
+    Song = song_mod.Song
+
+    # Odin 2: a made-up sound file becomes a VST3 preset whose state is the
+    # same tree, as XML ("VC2!"), which is what Odin 2 keeps.
+    src = os.path.join(scratch, "odin-src")
+    for cat, name, cutoff in (("Bass", "Deep One [RS]", 0.25), ("Pads", "Wide (MW) [Photonic]", 0.75),
+                              ("Pads", "Wide", 0.5), ("Pads", "Broken", None)):
+        os.makedirs(os.path.join(src, cat), exist_ok=True)
+        if cutoff is None:
+            data = b"not a tree"
+        else:
+            data = value_tree("Odin", [], [value_tree("PARAM", [("id", "fil1_freq"), ("value", cutoff)]),
+                                           value_tree("misc", [("legato", True), ("BPM", 120), ("name", "a&b")])])
+        open(os.path.join(src, cat, name + ".odin"), "wb").write(data)
+    dest = os.path.join(scratch, "odin-presets")
+    made, skipped = odin.convert(src, dest)
+    files = sorted(os.path.relpath(os.path.join(w, f), dest) for w, _d, fs in os.walk(dest) for f in fs)
+    check(made == 3 and skipped == [os.path.join("Pads", "Broken.odin")]
+          and files == ["TheWaveWarden/Odin2/Bass/Deep One.vstpreset", "TheWaveWarden/Odin2/Pads/Wide 2.vstpreset",
+                        "TheWaveWarden/Odin2/Pads/Wide.vstpreset"],
+          f"Odin 2's sounds are made into presets, the makers' marks taken from their names: {files}, left out {skipped}")
+    data = open(os.path.join(dest, "TheWaveWarden/Odin2/Bass/Deep One.vstpreset"), "rb").read()
+    at, = struct.unpack("<q", data[40:48])
+    comp_at, comp_size = struct.unpack("<qq", data[at + 12:at + 28])
+    comp = data[comp_at:comp_at + comp_size]
+    xml = comp[8:8 + struct.unpack("<I", comp[4:8])[0] - 1].decode()
+    check(data[:4] == b"VST3" and data[at:at + 4] == b"List" and data[at + 8:at + 12] == b"Comp"
+          and comp[:4] == b"VC2!" and xml == '<Odin><PARAM id="fil1_freq" value="0.25"/>'
+                                            '<misc legato="1" BPM="120" name="a&amp;b"/></Odin>',
+          f"  each preset holds the sound as Odin 2 keeps it: {xml}")
+    odin2 = {"key": "VST3:Odin2:1", "name": "Odin2", "format": "VST3"}
+    k = sounds.kinds("electric-piano", [odin2], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"),
+                     sampled=[], preset_folders=[dest])
+    ok = next(x for x in k if x["label"] == "Odin2")
+    labels = [s["label"] for s in ok["sounds"]]
+    deep = ok["sounds"][1]["instrument"]
+    check(labels == ["Odin2, as it comes", "Deep One, preset in Bass", "Wide 2, preset in Pads", "Wide, preset in Pads"]
+          and demos.role_of(ok["sounds"][1]["kind_label"], deep) == "bass"
+          and demos.role_of(ok["sounds"][2]["kind_label"], ok["sounds"][2]["instrument"]) == "chords",
+          f"  they are Odin 2's sounds in the Sounds window, each with the demo of its folder: {labels}")
+    saved = os.environ.get("SONA_STUDIO_VST3_PRESETS")
+    os.environ["SONA_STUDIO_VST3_PRESETS"] = dest
+    try:
+        check(dest in sounds.vst3_preset_folders()
+              and sounds.vst3_preset_folders()[0].endswith(os.path.join(".vst3", "presets")),
+              "  the presets that come with Sona Studio are found, after the person's own")
+    finally:
+        if saved is None:
+            os.environ.pop("SONA_STUDIO_VST3_PRESETS")
+        else:
+            os.environ["SONA_STUDIO_VST3_PRESETS"] = saved
+
+    # ZynAddSubFX names its programs from its banks' files.
+    names = [sounds.program_name(n) for n in ("Arpeggios: 0006-Aporggio6.xiz", "Cormi_Sound: 0021-Acquoso_6.xiz",
+                                              "E.PIANO 1", "Program 1", "Bass: Deep", "the_mysterious_bank: 0032-.xiz")]
+    check(names == [("Aporggio6", "Arpeggios"), ("Acquoso 6", "Cormi Sound"), ("E.PIANO 1", ""), ("Program 1", ""),
+                    ("Deep", "Bass"), ("Sound 32", "the mysterious bank")],
+          f"ZynAddSubFX's program names are said plainly, with their bank: {names}")
+    zyn = {"key": "LV2:http://zynaddsubfx.sourceforge.net", "name": "ZynAddSubFX", "format": "LV2"}
+    kind = sounds.with_programs({"label": "ZynAddSubFX", "plugin": zyn, "sounds": [
+        {"label": "ZynAddSubFX, as it comes", "instrument": {"kind": "plugin", "plugin": zyn["key"]}}]},
+        [{"n": 0, "name": "Program 1"}, {"n": 1, "name": "Bass: 0003-Fat Bass.xiz"}])
+    fat = kind["sounds"][2]
+    es = sounds.engine_sound(fat["instrument"], "electric-piano", "", "")
+    again = sounds.read_instrument(json.loads(json.dumps(fat["instrument"])))
+    check(fat["label"] == "Fat Bass, Bass" and fat["instrument"]["name"] == "Fat Bass"
+          and demos.role_of(fat["kind_label"], fat["instrument"]) == "bass"
+          and es.get("program") == 1 and es.get("program_name") == "Bass: 0003-Fat Bass.xiz" and again == fat["instrument"],
+          f"  each has its name and bank, and the engine is told its name too, in case the numbers move: {es}")
+
+    # DrumGizmo: its state, with the kit in it, as JUCE's LV2 host keeps it.
+    state = kits.drumgizmo_state("/k/My kit & co.xml", "/k/map.xml")
+    turtle = juce_b64(state.split(":", 2)[2]).rstrip(b"\0").decode()
+    config = __import__("base64").b64decode(re_.search(r'"""([^"]*)"""', turtle).group(1)).decode()
+    check(state.startswith("x1:-1:") and turtle.startswith("<http://drumgizmo.org/lv2/savedState>")
+          and "<http://drumgizmo.org/lv2/atom#config>" in turtle
+          and '<value name="drumkitfile">/k/My kit &amp; co.xml</value>' in config
+          and '<value name="midimapfile">/k/map.xml</value>' in config,
+          "DrumGizmo is given its kit in its own state")
+    check(all(juce_b64(kits.juce_b64(bytes(range(n)))) == bytes(range(n)) for n in (1, 2, 3, 4, 5, 200)),
+          "  (JUCE's base 64 is written the way JUCE reads it)")
+    dg = {"key": kits.DRUMGIZMO, "name": "DrumGizmo", "format": "LV2"}
+    check([p["name"] for p in sounds.other_instruments([dg, {"key": "VST3:Dexed:3", "name": "Dexed", "format": "VST3"}],
+                                                        "notes")] == ["Dexed"],
+          "  DrumGizmo itself is not offered (it is silent with no kit): its kits are, on drum tracks")
+    folder = os.path.join(scratch, "dg-samples")
+    kit_dir = os.path.join(folder, "dg-test", "testkit", "Kit")
+    os.makedirs(kit_dir, exist_ok=True)
+    open(os.path.join(kit_dir, "Kit (Sona stereo).xml"), "w").write("<drumkit/>")
+    open(os.path.join(kit_dir, "midimap.xml"), "w").write("<midimap/>")
+    entry = {"name": "Test drums", "family": "Drums and percussion", "drumgizmo": "dg-test/testkit/Kit/Kit (Sona stereo).xml",
+             "midimap": "dg-test/testkit/Kit/midimap.xml", "pack": "testkit", "license": "CC BY 4.0", "drums": True}
+    inst = samples.instrument(entry)
+    saved = os.environ.get("SONA_STUDIO_SAMPLES")
+    os.environ["SONA_STUDIO_SAMPLES"] = folder
+    try:
+        es = sounds.engine_sound(inst, "drums", "/drums", "")
+        turtle = juce_b64(es["state"].split(":", 2)[2]).rstrip(b"\0").decode()
+        config = __import__("base64").b64decode(re_.search(r'"""([^"]*)"""', turtle).group(1)).decode()
+        here = os.path.join(os.path.realpath(folder), "dg-test", "testkit", "Kit")
+        check(es["plugin"] == kits.DRUMGIZMO and samples.is_sampled(inst) and samples.is_here(inst)
+              and f'<value name="drumkitfile">{here}/Kit (Sona stereo).xml</value>' in config,
+              "  a track with a kit: DrumGizmo is given the kit where this computer keeps it")
+        mine = dict(inst, state="x1:-1:4.ABCD")
+        es2 = sounds.engine_sound(mine, "drums", "/drums", "")
+        check(es2["state"] == es["state"], "  always made anew from the kit (DrumGizmo has no settings to keep)")
+        song = Song()
+        song.paste(loops.BY_ID["drums-basic"], 0, 0)
+        sounds.set_instrument(song, 0, inst)
+        path = os.path.join(scratch, "dg-song" + song_mod.EXTENSION)
+        song.save(path)
+        back = Song.load(path)
+        check(back.tracks[0]["instrument"] == inst and back.missing_samples() == [],
+              f"  it is kept with the song and comes back: {back.tracks[0]['instrument']}")
+        os.remove(os.path.join(kit_dir, "midimap.xml"))
+        gone = Song.load(path)
+        es = sounds.engine_sound(gone.tracks[0]["instrument"], "drums", "/drums", "")
+        check(gone.missing_samples() == gone.tracks and es == loops.engine_sound("drums", "/drums", "")
+              and samples.missing_words(gone).startswith("1 sampled instrument is not on this computer"),
+              "  a kit that is not on this computer: the track plays Sona Studio's own kit, and it is said")
+    finally:
+        if saved is None:
+            os.environ.pop("SONA_STUDIO_SAMPLES")
+        else:
+            os.environ["SONA_STUDIO_SAMPLES"] = saved
+    del Song
+
+
 def samples_model_tests(loops, song_mod, scratch):
     """Getting sampled instruments, the lists, the song file and credits;
     no engine. The real catalogue is checked for what it promises."""
@@ -898,15 +1066,19 @@ def samples_model_tests(loops, song_mod, scratch):
     for c in samples.COLLECTIONS:
         for p in c["packs"]:
             ok = (p["license"] in samples.LICENSE_URLS and p["id"] not in ids and p["url"].startswith("https://")
-                  and p["size"] > 0 and p.get("bytes", 0) > 0 and p["files"] and p["family"] in samples.FAMILIES
+                  and p["size"] > 0 and p.get("bytes", 0) > 0 and (p.get("files") or p.get("drumgizmo"))
+                  and p["family"] in samples.FAMILIES
+                  and (not p.get("drumgizmo") or (p["drums"] and p.get("unpacked", 0) > p["bytes"]
+                                                  and p["drumgizmo"]["kit"] and p["drumgizmo"]["midimap"]))
                   and (p.get("manifest") or (re_.fullmatch(r"[0-9a-f]{64}", p["sha256"])
-                                             and p["ext"] in (".7z", ".tar.gz", ".tar.xz", ".tar.bz2")
+                                             and p["ext"] in (".7z", ".tar.gz", ".tar.xz", ".tar.bz2", ".zip")
                                              and p["url"].endswith(p["ext"].replace(".tar", "", 0)))))
             ids.add(p["id"])
             if not ok:
                 check(False, f"the pack {p['id']} has all it needs")
     big = {c["id"]: samples.size_words(samples.download_bytes(c)) for c in samples.COLLECTIONS}
-    check(len(ids) > 50 and len(samples.COLLECTIONS) == 4,
+    kit_colls = [c for c in samples.COLLECTIONS if c["id"].startswith("dg-")]
+    check(len(ids) > 50 and len(samples.COLLECTIONS) == 4 + len(kit_colls) and len(kit_colls) >= 3,
           f"the collections of sampled instruments: {len(ids)} packs, every one pinned and with a licence that "
           f"allows any music: {big}")
     vsco = samples.COLLECTIONS[3]["packs"][0]
@@ -1147,7 +1319,7 @@ def first_sound(w, threshold=0.02):
     return None
 
 
-def engine_tests(studio, surge, demo, extra="", vst2_extra="", fst=""):
+def engine_tests(studio, surge, demo, extra="", vst2_extra="", fst="", instruments=""):
     sys.path.insert(0, os.path.join(studio, "share", "sona-studio"))
     from sonastudio import library, loops, song as song_mod
     from sonastudio.engine import Engine
@@ -1313,12 +1485,263 @@ def engine_tests(studio, surge, demo, extra="", vst2_extra="", fst=""):
     crash_tests(studio, surge, loops, song_mod, drums, patches, scratch)
     mic_crash_engine_tests(studio, surge, loops, song_mod, drums, patches, scratch)
     vst2_tests(studio, surge, vst2_extra, fst, scratch)
+    more_instruments_engine_tests(studio, surge, instruments, scratch)
     left = none_left(scratch, 2.0)
     check(not left, f"no second process of a plugin scan is left from this whole run: {len(left)}")
     if failures:
         with open(os.path.join(scratch, "engine.log")) as f:
             print("engine's own messages:\n  " + "\n  ".join(f.read().splitlines()[-30:]))
     print(f"took {time.monotonic() - started:.1f} s")
+
+
+def write_multichannel_wav(path, channels, seconds=0.4, rate=44100):
+    """A made-up recording of one hit: channels is a list of (frequency,
+    level), one a microphone, each a tone that dies away."""
+    n = int(seconds * rate)
+    frames = bytearray()
+    for i in range(n):
+        fade = math.exp(-8.0 * i / n)
+        for freq, lev in channels:
+            frames += struct.pack("<h", int(32767 * lev * fade * math.sin(2 * math.pi * freq * i / rate)))
+    with wave.open(path, "wb") as w:
+        w.setnchannels(len(channels))
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(frames))
+
+
+def make_drumgizmo_kit(folder):
+    """A made-up DrumGizmo kit, zipped: a kick and a hi-hat, each hit
+    recorded as one 3-channel file (a microphone on the kick, and an
+    overhead pair, left and right), the kit's own key map on other keys
+    than General MIDI's. Returns the zip's path."""
+    top = os.path.join(folder, "TestKit")
+    for name, mics in (("kick", [(60, 0.8), (60, 0.2), (60, 0.2)]), ("hihat", [(0, 0.0), (5000, 0.5), (5000, 0.1)])):
+        os.makedirs(os.path.join(top, name, "samples"), exist_ok=True)
+        write_multichannel_wav(os.path.join(top, name, "samples", "1.wav"), mics)
+        with open(os.path.join(top, name, name + ".xml"), "w") as f:
+            f.write(f'<?xml version="1.0" encoding="UTF-8"?>\n<instrument version="2.0" name="{name}"><samples>'
+                    f'<sample name="{name}-1" power="0.5">'
+                    f'<audiofile channel="Close" file="samples/1.wav" filechannel="1"/>'
+                    f'<audiofile channel="OH-L" file="samples/1.wav" filechannel="2"/>'
+                    f'<audiofile channel="OH-R" file="samples/1.wav" filechannel="3"/>'
+                    f'</sample></samples></instrument>\n')
+    with open(os.path.join(top, "TestKit.xml"), "w") as f:
+        f.write('<?xml version="1.0" encoding="UTF-8"?>\n<drumkit name="Test" description="made up"><channels>'
+                '<channel name="Kick"/><channel name="Hat"/><channel name="OH-L"/><channel name="OH-R"/></channels>'
+                '<instruments>'
+                '<instrument name="kick" file="kick/kick.xml"><channelmap in="Close" out="Kick" main="true"/>'
+                '<channelmap in="OH-L" out="OH-L"/><channelmap in="OH-R" out="OH-R"/></instrument>'
+                '<instrument name="hihat" file="hihat/hihat.xml"><channelmap in="Close" out="Hat" main="true"/>'
+                '<channelmap in="OH-L" out="OH-L"/><channelmap in="OH-R" out="OH-R"/></instrument>'
+                '</instruments></drumkit>\n')
+    with open(os.path.join(top, "Midimap.xml"), "w") as f:
+        f.write('<?xml version="1.0" encoding="UTF-8"?>\n<midimap><map note="60" instr="kick"/>'
+                '<map note="61" instr="hihat"/></midimap>\n')
+    path = os.path.join(folder, "testkit.zip")
+    with zipfile.ZipFile(path, "w") as z:
+        for where, _dirs, files in os.walk(top):
+            for f in files:
+                full = os.path.join(where, f)
+                z.write(full, os.path.relpath(full, folder))
+    return path
+
+
+def more_instruments_engine_tests(studio, surge, instruments, scratch):
+    """Odin 2, Vitalium, ZynAddSubFX and DrumGizmo in the engine (their
+    packages: --instruments), with no display and no sound card: each is
+    found, loads and sounds; Odin 2's own sounds (made into presets when
+    Sona Studio is built) and ZynAddSubFX's programs are sounds that
+    differ; a recorded kit is got from a local web server, made into two
+    channels and played on the General MIDI keys, the overhead pair left
+    and right."""
+    import hashlib
+    if not instruments:
+        print("     (no --instruments: Odin 2, Vitalium, ZynAddSubFX and DrumGizmo are not tried)")
+        return
+    sys.path.insert(0, os.path.join(studio, "share", "sona-studio"))
+    from sonastudio import demos, loops, samples, sounds, song as song_mod
+    from sonastudio.engine import Engine
+    Song = song_mod.Song
+    drums = os.path.join(studio, "share", "sona-studio", "drums")
+    patches = os.path.join(surge, "share", "surge-xt", "patches_factory")
+    base = os.path.join(scratch, "instruments")
+    home = os.path.join(base, "home")
+    os.makedirs(home, exist_ok=True)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "TMPDIR": base, "XDG_RUNTIME_DIR": home,
+           "XDG_CONFIG_HOME": os.path.join(home, "config"), "XDG_DATA_HOME": os.path.join(home, "data"),
+           "SONA_STUDIO_PLUGIN_PATH": instruments, "SONA_STUDIO_AUDIO": "null"}
+    log = open(os.path.join(base, "engine.log"), "w")
+    engine = Engine(os.path.join(studio, "bin", "sona-studio-engine"), env=env, stderr=log)
+    check(engine.ready.wait(60) and not engine.gone, "the engine starts with the instruments that come with Sona Studio")
+    found = engine.call("scan", timeout=600)
+    plugins = found.get("instruments", [])
+    names = sorted((p["name"], p["format"]) for p in plugins)
+    check(("Odin2", "VST3") in names and ("Vitalium", "VST3") in names and ("ZynAddSubFX", "LV2") in names
+          and ("DrumGizmo", "LV2") in names and len(names) == 4,
+          f"Odin 2, Vitalium, ZynAddSubFX and DrumGizmo are found, with no display, each once: {names}")
+    by_name = {p["name"]: p for p in plugins}
+
+    def measure(sound, role="chords"):
+        notes, beats = demos.phrase(role)
+        m = engine.call("measure", timeout=240, sound=sound, notes=notes, length=beats)
+        return m.get("rms_db", -100.0), m
+
+    def render(inst, track_sound, name, role="chords"):
+        song = Song()
+        song.tempo = 120
+        song.paste(loops.BY_ID["drums-basic" if role == "drums" else "keys-pop-chords"], 0, 0)
+        sounds.set_instrument(song, 0, inst)
+        r = engine.call("song", timeout=240, bpm=song.tempo, master_db=song.master_db(), effects=[],
+                        tracks=song.engine_tracks(drums, patches))
+        path = os.path.join(base, name + ".wav")
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=song.end(), tail=1)
+        return r, (path if r2.get("ok") and os.path.exists(path) else None)
+
+    # Odin 2, and its own sounds.
+    presets = os.path.join(studio, "share", "sona-studio", "vst3-presets")
+    if "Odin2" in by_name:
+        odin2 = by_name["Odin2"]
+        k = sounds.kinds("electric-piano", [odin2], patches, os.path.join(base, "none"), sampled=[],
+                         preset_folders=[presets])
+        kind = next((x for x in k if x["label"] == "Odin2"), {"sounds": []})
+        groups = {s["instrument"].get("preset", "").split(os.sep)[-2] for s in kind["sounds"][1:]}
+        check(len(kind["sounds"]) > 250 and {"Bass", "Pads", "Leads", "Keys"} <= groups,
+              f"Odin 2's own sounds are in the Sounds window: {len(kind['sounds']) - 1} in {len(groups)} folders")
+        heard = {}
+        for label in ("Odin2, as it comes",) + tuple(s["label"] for s in kind["sounds"][1:] if s["label"].startswith(
+                ("Pad Sine, preset", "Funky-D6, preset", "Toms 1, preset"))):
+            s = next(x for x in kind["sounds"] if x["label"] == label)
+            rms, m = measure(sounds.engine_sound(s["instrument"], "electric-piano", drums, patches))
+            heard[label] = round(rms, 1)
+        check(len(heard) == 4 and all(v > -45 for v in heard.values()) and len(set(heard.values())) == 4,
+              f"  Odin 2 sounds as it comes and with its sounds, each another: {heard}")
+        inst = next(s["instrument"] for s in kind["sounds"] if s["label"].startswith("Funky-D6, preset"))
+        r, path = render(inst, "electric-piano", "odin-song")
+        w = read_signed(path) if path else None
+        check(r.get("ok") and not r.get("problems") and w and level(w) > -45,
+              f"  a song with it: {level(w) if w else 'no file':.1f} dB {r.get('problems', '')}")
+
+    # Vitalium.
+    if "Vitalium" in by_name:
+        vit = {"kind": "plugin", "plugin": by_name["Vitalium"]["key"], "name": "Vitalium", "plugin_name": "Vitalium"}
+        rms, m = measure(sounds.engine_sound(vit, "electric-piano", drums, patches))
+        r, path = render(vit, "electric-piano", "vitalium-song")
+        w = read_signed(path) if path else None
+        check(m.get("ok") and -45 < rms < 0 and r.get("ok") and not r.get("problems") and w and level(w) > -45,
+              f"Vitalium sounds: {rms:.1f} dB, and in a song {level(w) if w else -100:.1f} dB")
+
+    # ZynAddSubFX and its programs.
+    if "ZynAddSubFX" in by_name:
+        zyn = by_name["ZynAddSubFX"]
+        plain = {"kind": "plugin", "plugin": zyn["key"], "name": "ZynAddSubFX", "plugin_name": "ZynAddSubFX"}
+        pr = engine.call("programs", timeout=240, sound=sounds.engine_sound(plain, "electric-piano", drums, patches))
+        progs = pr.get("programs", [])
+        kind = sounds.with_programs({"label": "ZynAddSubFX", "plugin": zyn,
+                                     "sounds": [{"label": "ZynAddSubFX, as it comes", "instrument": plain}]}, progs)
+        banks = {s["instrument"].get("group") for s in kind["sounds"][1:]}
+        check(len(progs) > 1000 and len(banks) > 20 and not any(".xiz" in s["label"] for s in kind["sounds"]),
+              f"ZynAddSubFX's {len(progs)} programs are sounds, in {len(banks)} banks, named plainly: "
+              f"{[s['label'] for s in kind['sounds'][2:5]]}")
+        picks = [next(s for s in kind["sounds"][1:] if s["instrument"].get("group") == g) for g in ("Bass", "Pads")]
+        got = []
+        for s in picks:
+            rms, m = measure(sounds.engine_sound(s["instrument"], "electric-piano", drums, patches))
+            got.append(round(rms, 1))
+        check(all(v > -50 for v in got) and abs(got[0] - got[1]) > 0.3,
+              f"  {picks[0]['label']} and {picks[1]['label']} sound, and differ: {got}")
+        # A song that names a program by a number that now names another:
+        # its name counts.
+        moved = dict(picks[1]["instrument"], program=picks[0]["instrument"]["program"])
+        rms, m = measure(sounds.engine_sound(moved, "electric-piano", drums, patches))
+        check(abs(rms - got[1]) < 1.5 and abs(rms - got[1]) < abs(rms - got[0]),
+              f"  a program whose number moved is found by its name: {rms:.1f} dB, as {picks[1]['label']} "
+              f"({got[1]}), not {picks[0]['label']} ({got[0]})")
+
+    # DrumGizmo, with a made-up recorded kit got the way a person gets one.
+    if "DrumGizmo" in by_name and shutil.which("ffmpeg"):
+        data = os.path.join(base, "kit-server")
+        os.makedirs(data, exist_ok=True)
+        z = make_drumgizmo_kit(data)
+        server = RangeServer(data)
+        coll = [{"id": "dg-test", "name": "DrumGizmo: Test kit", "about": "a made-up kit", "packs": [
+            {"id": "testkit", "name": "Test kit", "family": "Drums and percussion", "drums": True,
+             "url": server.url + "testkit.zip", "ext": ".zip", "size": os.path.getsize(z),
+             "sha256": hashlib.sha256(open(z, "rb").read()).hexdigest(), "unpacked": 3_000_000, "bytes": 1_000_000,
+             "license": "CC BY 4.0", "by": "the check", "page": "https://example.org/kit",
+             "drumgizmo": {"kit": "TestKit/TestKit.xml", "midimap": "TestKit/Midimap.xml", "name": "Test drums",
+                           "gm": {"60": 36, "61": 42}}}]}]
+        source = os.path.join(base, "kit-source.json")
+        with open(source, "w") as f:
+            json.dump(coll, f)
+        folder = os.path.join(base, "samples")
+        saved = {k_: os.environ.get(k_) for k_ in ("SONA_STUDIO_SAMPLES", "SONA_STUDIO_SAMPLES_SOURCE")}
+        os.environ["SONA_STUDIO_SAMPLES"] = folder
+        os.environ["SONA_STUDIO_SAMPLES_SOURCE"] = source
+        try:
+            lines = sounds.get_lines([])
+            check(lines and lines[0]["label"].startswith("DrumGizmo: Test kit: a made-up kit. A ")
+                  and "Enter to get it." in lines[0]["label"], f"a recorded kit can be got: {lines[0]['label']!r}")
+            said = []
+            samples.Job("dg-test", said.append).run()
+            got = samples.installed()
+            entry = got[0] if got else {}
+            wavs = sorted(os.path.relpath(os.path.join(w, f), folder) for w, _d, fs in os.walk(folder)
+                          for f in fs if f.endswith(".wav"))
+            check(said and said[-1] == "DrumGizmo: Test kit is ready. It is a drum kit for drum tracks: in the Sounds "
+                                       "window, under Drum kits."
+                  and entry.get("drumgizmo", "").endswith("TestKit (Sona stereo).xml") and entry.get("drums")
+                  and entry.get("midimap", "").endswith("Midimap (General MIDI).xml")
+                  and all("sona-stereo" in w for w in wavs) and len(wavs) == 2,
+                  f"  it is downloaded, checked, unpacked and made into two channels; the {len(wavs)} recordings "
+                  f"left are the mixed ones: {said[-2:]}")
+            d = sounds.kinds("drums", [p for p in plugins], patches, os.path.join(base, "none"))
+            line = next((s for s in d[0]["sounds"] if "DrumGizmo" in s["label"]), None)
+            check(line and line["label"] == "Test drums, recorded drums, played by DrumGizmo",
+                  f"  it is one of the drum kits: {[s['label'] for s in d[0]['sounds']]}")
+            if line:
+                rms, m = measure(sounds.engine_sound(line["instrument"], "drums", drums, patches), "drums")
+                check(m.get("ok") and rms > -50, f"  DrumGizmo plays it: {rms:.1f} dB")
+                for key, what in ((36, "the kick"), (42, "the hi-hat")):
+                    song = Song()
+                    song.tempo = 120
+                    song.paste(loops.BY_ID["drums-basic"], 0, 0)
+                    sounds.set_instrument(song, 0, line["instrument"])
+                    tracks = song.engine_tracks(drums, patches)
+                    for t in tracks:
+                        for c in t.get("clips", []):
+                            c["notes"] = [{"pitch": key, "beat": 0, "length": 0.5, "velocity": 110}]
+                    engine.call("song", timeout=240, bpm=120, master_db=0.0, effects=[], tracks=tracks)
+                    path = os.path.join(base, f"dg-{key}.wav")
+                    engine.call("render", timeout=300, path=path, start=0, end=4, tail=0.5)
+                    left, right, _rate = read_stereo(path)
+                    lv, rv = decibels(rms_of(left)), decibels(rms_of(right))
+                    if key == 36:
+                        check(lv > -60 and abs(lv - rv) < 3,
+                              f"  {what} on its General MIDI key, in the middle: left {lv:.1f}, right {rv:.1f} dB")
+                    else:
+                        check(lv > -60 and lv - rv > 6,
+                              f"  {what} too; the overheads keep it to the left, as it was recorded: "
+                              f"left {lv:.1f}, right {rv:.1f} dB")
+            song = Song()
+            song.name = "Kit"
+            song.paste(loops.BY_ID["drums-basic"], 0, 0)
+            sounds.set_instrument(song, 0, samples.instrument(entry))
+            credits = song.credits() or ""
+            check("Test kit by the check, https://example.org/kit, licensed CC BY 4.0" in credits,
+                  "  the credits file names the kit when a song with it is exported")
+        finally:
+            server.close()
+            for k_, v in saved.items():
+                if v is None:
+                    os.environ.pop(k_, None)
+                else:
+                    os.environ[k_] = v
+    elif "DrumGizmo" in by_name:
+        print("     (no ffmpeg: a recorded kit is not made ready here)")
+    code = engine.close(timeout=30)
+    check(code == 0, f"  the engine quits cleanly (exit {code})")
+    log.close()
 
 
 # ----- MIDI keyboards, playing live, recording, parts -----
@@ -7512,7 +7935,7 @@ def main():
         demo = args[i + 1]
         del args[i:i + 2]
     named = {}
-    for option in ("--plugins", "--vst2", "--fst"):
+    for option in ("--plugins", "--vst2", "--fst", "--instruments"):
         if option in args:
             i = args.index(option)
             named[option] = args[i + 1]
@@ -7520,6 +7943,9 @@ def main():
     only_vst2 = "--only-vst2" in args
     if only_vst2:
         args.remove("--only-vst2")
+    only_instruments = "--only-instruments" in args
+    if only_instruments:
+        args.remove("--only-instruments")
     if len(args) != 2:
         print(__doc__)
         return 2
@@ -7527,7 +7953,15 @@ def main():
         vst2_tests(args[0], args[1], named.get("--vst2", ""), named.get("--fst", ""),
                    tempfile.mkdtemp(prefix="studio-vst2-"))
         return finish()
-    engine_tests(args[0], args[1], demo, named.get("--plugins", ""), named.get("--vst2", ""), named.get("--fst", ""))
+    if only_instruments:
+        sys.path.insert(0, os.path.join(args[0], "share", "sona-studio"))
+        from sonastudio import loops, song
+        scratch = tempfile.mkdtemp(prefix="studio-instruments-")
+        more_instruments_model_tests(loops, song, scratch)
+        more_instruments_engine_tests(args[0], args[1], named.get("--instruments", ""), scratch)
+        return finish()
+    engine_tests(args[0], args[1], demo, named.get("--plugins", ""), named.get("--vst2", ""), named.get("--fst", ""),
+                 named.get("--instruments", ""))
     return finish()
 
 
