@@ -156,6 +156,10 @@ def search(words):
 # adding any other program.
 SONA_PROGRAMS = {"sona-station": "station", "sona-sonobus": "sona-sonobus",
                  "sona-studio-windows-plugins": "sona-studio-windows-plugins"}
+# The packs of more effects for Sona Studio (sona-studio/effect-packs.nix):
+# no program of their own; they are used in Sona Studio.
+SONA_PROGRAMS.update({f"sona-studio-effects-{pack}": "sona-studio" for pack in
+                      ("lsp", "calf", "x42", "airwindows", "chow", "zam", "guitar")})
 
 
 def exists(name):

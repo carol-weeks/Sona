@@ -704,6 +704,14 @@
           sonobus = pkgs.sona-sonobus;
           # Windows plugins for Sona Studio (optional; sona-studio/windows-plugins.nix).
           sona-studio-windows-plugins = pkgs.sona-studio-windows-plugins;
+          # More effects for Sona Studio, as packs (optional; sona-studio/effect-packs.nix).
+          sona-studio-effects-lsp = pkgs.sona-studio-effects-lsp;
+          sona-studio-effects-calf = pkgs.sona-studio-effects-calf;
+          sona-studio-effects-x42 = pkgs.sona-studio-effects-x42;
+          sona-studio-effects-airwindows = pkgs.sona-studio-effects-airwindows;
+          sona-studio-effects-chow = pkgs.sona-studio-effects-chow;
+          sona-studio-effects-zam = pkgs.sona-studio-effects-zam;
+          sona-studio-effects-guitar = pkgs.sona-studio-effects-guitar;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
           audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
