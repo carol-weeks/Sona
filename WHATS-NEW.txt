@@ -10,6 +10,14 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio's guide (F1 in Sona Studio) is brought up to date with
+  everything added in the last days: genres, words, time signatures, the
+  new instruments and more. It now begins with "Start here", a first song
+  in five minutes, has a short "What's new" part with links, and ends with
+  a full list of keys for every window. Shift+F1, the short list of keys,
+  has the keys it was missing, such as the Notes list and the Alt keys
+  that go straight to a part of the window.
+
 - Sona Studio: time signatures. A song can now be in three-four, six-eight,
   seven-eight, twelve-eight, cut time or any other time, not only four
   beats a bar, and it can change time at any bar, for example four-four for
