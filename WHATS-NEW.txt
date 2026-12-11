@@ -11,7 +11,7 @@ December 11, 2026
 -----------------
 
 - Sona Studio: played grooves. In Grooves (in the Library), the last
-  line is now "Played grooves": about 7,900 drum grooves and fills played
+  line is now "Played grooves": about 8,000 drum grooves and fills played
   by ten real drummers and kept as notes, with every hit where the
   drummer played it. They come from Google's Groove MIDI Dataset; Enter
   gets them the first time, a 3 MB download, after asking. Then they are

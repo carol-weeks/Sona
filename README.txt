@@ -1164,7 +1164,7 @@ recording.
   is. Each style is in its own time signature: a new waltz song is in
   three-four, the soul ballad in six-eight, the slow blues and the gospel
   ballad in twelve-eight. The last line of Grooves is Played grooves:
-  about 7,900 drum grooves and fills played by ten real drummers, kept as
+  about 8,000 drum grooves and fills played by ten real drummers, kept as
   notes with every hit where it was played (Magenta's Groove MIDI
   Dataset, CC BY 4.0, credited when you export). Enter gets them the
   first time (3 MB), then shows them by style and tempo, said like "Funk,
