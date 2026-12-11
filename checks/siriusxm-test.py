@@ -40,6 +40,7 @@ atexit.register(shutil.rmtree, scratch, ignore_errors=True)
 os.environ["HOME"] = scratch
 os.environ["XDG_CONFIG_HOME"] = os.path.join(scratch, "config")
 os.environ["XDG_CACHE_HOME"] = os.path.join(scratch, "cache")
+os.environ["XDG_STATE_HOME"] = os.path.join(scratch, "state")
 
 EMAIL, PASSWORD = "listener@example.org", "correct horse"
 KEY_ID = "0f0e0d0c-0b0a-4909-8807-060504030201"
@@ -99,6 +100,14 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         if path == "/identity/v1/identities/authenticate/password":
             if self.bearer() != "anon-token":
                 return self.reply({"code": "unauthorized"}, 401)
+            special = {"locked@example.com": ({"code": "userServices.identity.accountLocked"}, 403),
+                       "busy@example.com": ({"code": "tooManyRequests"}, 429),
+                       "odd@example.com": ({"code": "userServices.identity.somethingNew",
+                                            "description": "Something new happened"}, 400),
+                       "otp@example.com": ({"challengeId": "c-1", "challengeType": "otp"}, 200)}
+            if body.get("handle") in special:
+                answer, status = special[body["handle"]]
+                return self.reply(answer, status)
             if body != {"handle": EMAIL, "password": PASSWORD}:
                 return self.reply({"code": "userServices.identity.badCredentials"}, 400)
             return self.reply({"identityId": "id-1", "grant": "identity-grant"})
@@ -232,6 +241,25 @@ said = raises(mc.SiriusXMSignIn, lambda: mc.SiriusXM().sign_in(EMAIL, "wrong"))
 check("a wrong password is said plainly", isinstance(said, str) and
       "did not accept that email address and password" in said)
 check("and nothing is kept", mc.sxm_account() is None)
+check("a wrong password also says what to do without a password",
+      isinstance(said, str) and "with Apple or Google" in said)
+said = raises(mc.SiriusXMSignIn, lambda: mc.SiriusXM().sign_in("locked@example.com", "x"))
+check("a locked account is said as locked", isinstance(said, str) and "locked" in said)
+said = raises(mc.SiriusXMError, lambda: mc.SiriusXM().sign_in("busy@example.com", "x"))
+check("too many tries says wait", isinstance(said, str) and "too many sign in tries" in said)
+said = raises(mc.SiriusXMSignIn, lambda: mc.SiriusXM().sign_in("odd@example.com", "x"))
+check("an unknown reason gives SiriusXM's own words and code", isinstance(said, str)
+      and "Something new happened" in said and "somethingNew" in said)
+said = raises(mc.SiriusXMSignIn, lambda: mc.SiriusXM().sign_in("otp@example.com", "x"))
+check("an extra check (a code) is said plainly", isinstance(said, str) and "extra check" in said)
+check("still nothing is kept", mc.sxm_account() is None)
+log = open(mc.SIRIUSXM_LOG).read() if os.path.exists(mc.SIRIUSXM_LOG) else ""
+check("the sign in steps are logged", "check the email address and password: 401" not in log
+      and "check the email address and password: 403 userServices.identity.accountLocked" in log)
+check("the log has no email address, password or session",
+      log and EMAIL not in log and PASSWORD not in log and "wrong" not in log
+      and "anon-token" not in log and "device-grant" not in log and "@" not in log)
+check("an extra check's log names what was asked", "fields: challengeId,challengeType" in log)
 mc.SiriusXM().sign_in(EMAIL, PASSWORD)
 check("the right password signs in", mc.sxm_account() == (EMAIL, PASSWORD))
 mode = stat.S_IMODE(os.stat(mc.SIRIUSXM_ACCOUNT).st_mode)
