@@ -894,6 +894,15 @@ Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
 - In Loops: Up and Down play each loop (a recorded loop as it was
   recorded; it follows the song's tempo and key once pasted);
   Space or Escape stops it. Control+C copies the loop.
+- While the song plays, Up and Down in Loops play each loop (and each
+  groove) along with the song, in time, as it would sound pasted in: from
+  the next bar line (a loop shorter than a bar: the next beat), at the
+  song's tempo, a little under the song's level. Another loop takes over
+  on its own next bar line. Escape stops the loop and the song plays on;
+  Space stops both. P in Loops switches this off and on (then a loop
+  stops the song and plays alone, as before); Control+Up and
+  Control+Down make previews louder and quieter. The Song menu (F10) has
+  these and "Previews follow the song's key".
 - In Song: Up and Down go through the tracks, each saying what it has at
   the playhead. Left and Right move the playhead a bar and say the bar
   number; Control+Left and Control+Right move it a beat. Home and End go
@@ -999,9 +1008,9 @@ Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
   when the song changes tempo); the Tempo and Key fields set them
   exactly.
 - Control+S saves the song, Control+O opens one, Control+N starts a new
-  one, and Control+E makes a sound file (WAV) of the whole song. Songs
-  and sound files go in Music, Sona Studio. (MIDI files: see "MIDI
-  files" below.)
+  one, and Control+E makes a sound file of the whole song (a WAV file,
+  until other choices are made with Control+Shift+F). Songs and sound
+  files go in Music, Sona Studio. (MIDI files: see "MIDI files" below.)
 
 Bars and sections: a chorus in the middle of a song
 
@@ -1042,6 +1051,46 @@ line of a track's menu.
 - While Play notes is on, H is a note: use the Song menu then (F10), or
   turn Play notes off with N first.
 
+Mixing: buses, sends, sidechain, automation, export choices, autosave
+---------------------------------------------------------------------
+
+- Shift+B makes a bus: a track of its own kind, said "bus", that plays
+  no loops and mixes what tracks send to it (one reverb for many tracks,
+  a drums bus). It has effects (E), volume, pan, mute and solo. Buses
+  stay on when another track is solo ("solo-safe").
+- B on a track opens its Sends: A or Insert adds a send to a bus, Left
+  and Right make it a decibel quieter or louder, Enter types a level, P
+  takes it before or after the track's volume, Delete takes it away. The
+  last line is where the track's sound goes: to the whole song, or into
+  a bus.
+- An effect that can listen to another track (Sona Studio's own
+  Compressor, the Calf Sidechain compressor, gate and limiter) has
+  "Listens to" as the first line of its settings: Enter there chooses
+  the track, for example a kick that ducks the bass.
+- A on a track opens its Automation (Shift+A: the whole song's): volume,
+  pan, mute, each send, and any setting of its sound or effects that
+  moves by itself as the song plays. Each is a list of points, "Bar 9:
+  3 decibels quieter, straight line to the next point". Insert or A adds
+  a point at the playhead, Left and Right change it, Enter types a value,
+  Shift+Left and Shift+Right move it, C chooses a straight line, a
+  smooth curve or a jump, Delete takes it away, Control+C and Control+V
+  copy and paste points. Control+Shift+A records automation while the
+  song plays: what you move (volume, pan, mute, a setting, a MIDI knob)
+  is written as points, in touch mode at first (latch and write are in
+  the Song menu).
+- Control+Shift+F: export choices, kept with the song: WAV, FLAC, MP3,
+  Ogg Vorbis or Opus; 44.1, 48 or 96 kHz; 16, 24 or 32-bit; dither; the
+  quality; a loudness target (minus 14 LUFS for streaming and others);
+  the whole song, the marked bars or between two markers; and each track
+  and each bus as a file of its own.
+- Shift+F2 renames a track or bus; Alt+Shift+Up and Alt+Shift+Down move
+  it up or down.
+- A song with unsaved changes is autosaved every 2 minutes to a file of
+  its own, never over your song; if Sona Studio stops without saving, it
+  offers the song back the next time. Saving over a song keeps the last
+  5 saves in Music, Sona Studio, Backups. Both are changed in the Song
+  menu (F10).
+
 Clips, how loud, exports and templates (ideas from REAPER and OSARA)
 -----------------------------------------------------------------------
 
@@ -1057,6 +1106,25 @@ recording.
 - Control+K splits the clip at the playhead in two there. Delete then
   takes the half at the playhead away: that is how a recording is
   trimmed. Control+Z undoes either.
+- Micro edits, by the nudge amount: one setting for every nudge key, from
+  a beat down to a tick (960 ticks to a quarter note). Alt+Comma and
+  Alt+Period make it coarser and finer (it starts at a sixteenth note and
+  is kept for every song). Comma and Period move the clip at the playhead
+  earlier and later; Shift+Comma and Shift+Period slip what is inside it,
+  the clip staying where it is; Control+Comma and Control+Period trim its
+  start, Control+Shift+Comma and Control+Shift+Period its end. Each says
+  exactly where, for example "bar 3, beat 2, plus 12 ticks". Slash says
+  where exactly the playhead and the clip are. In the Notes list (F2),
+  Shift+Left, Shift+Right, Shift+L and Shift+S go by the nudge amount,
+  and G puts the note at a place typed as bar.beat.tick, like 5.2.480.
+- Positions as bars, beats and ticks: Alt+Slash (or the Song menu) has
+  every place said as three numbers, "5, 2, 480", as Pro Tools, Logic and
+  Cakewalk show them. Off at first; Alt+Slash again turns it off.
+- The loop library's timing was checked: loops that came in late or
+  early, or whose tempo or length was a little off, now land on the click.
+  I on a loop says "Timing checked", what was put right, or "Timing
+  uncertain" (no clear beat: it plays as it came). The Timing filter can
+  show only the checked ones.
 - Shift+Enter opens the clip's menu (it is also in the track's menu).
   For a recording, a recorded loop or one of My loops it also has: its
   own volume louder and quieter, Normalize (its loudest moment a decibel

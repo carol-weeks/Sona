@@ -40,6 +40,79 @@ December 11, 2026
   after saying how big they are in all and how much room your computer
   has. Everything goes on where it stopped if Sona Studio is closed. In
   the Sounds window (O), under Get sampled instruments.
+- Sona Studio: loops play along with your song while you choose them.
+  Start the song, go to Loops and move through them with Up and Down:
+  each loop (and each groove) now plays with the song, in time, the way
+  it would sound pasted in, so you hear at once whether it fits. It
+  begins on the song's next bar line (a loop shorter than a bar on the
+  next beat), keeps the song's tempo, tempo changes too, and sits a
+  little under the song's level. Moving to another loop changes over on
+  its next bar line. Escape stops the loop and the song plays on; Space
+  stops both. Control+Up and Control+Down in Loops make these previews
+  louder or quieter. To have it as before (a loop stops the song and
+  plays alone), press P in Loops, or use the Song menu (F10), which also
+  has "Previews follow the song's key". With the song stopped nothing
+  changed.
+
+- Sona Studio: the loops of the loop library land on the click. Some
+  recorded loops came in a little late (a moment of silence before their
+  first beat), some drifted away from the click within each time round
+  (their tempo was a little off), and some went round after an odd
+  number of beats (a tail after their last bar). Every loop of the
+  library was checked by listening to it, and the ones Sona is sure of
+  are now put right by themselves: about 620 of about 8,000. About 3,400
+  were on the beat already. The rest have no clear beat (pads, sounds
+  that swell) or beats too loose to be sure of, and play as they always
+  did. I on a loop says what was found: "Timing checked", what was put
+  right, or "Timing uncertain". A new filter, Timing, after Sort, can
+  show only the checked loops; it shows all of them at first. Songs you
+  made before get the corrections too, as long as no loop changes its
+  length in the song. Nothing to turn on.
+
+- Sona Studio: micro edits, down to a tick. One setting, the nudge
+  amount, for every nudge key: a beat, half, a quarter, an eighth or a
+  sixteenth of a beat, 10 ticks or 1 tick (960 ticks to a quarter note).
+  It starts at a sixteenth note; Alt+Comma and Alt+Period make it coarser
+  and finer, and it is kept for every song. In Song, Comma and Period move
+  the clip at the playhead earlier and later; Shift+Comma and
+  Shift+Period slip what is inside the clip; Control+Comma and
+  Control+Period trim its start, and with Shift as well its end. Each
+  says exactly where, like "bar 3, beat 2, plus 12 ticks", and Control+Z
+  undoes it. Slash says where exactly the playhead and the clip are. In
+  the Notes list (F2), Shift with Left, Right, L and S go by the nudge
+  amount, and G puts a note at a place you type, like 5.2.480.
+
+- Sona Studio: positions as bars, beats and ticks. Alt+Slash, or the
+  Song menu (F10), has every place said as three numbers, "5, 2, 480"
+  for bar 5, beat 2, 480 ticks, the way Pro Tools, Logic and Cakewalk
+  show them: the playhead, T, the nudges, the Notes list and markers. It
+  is off at first; Alt+Slash again turns it off.
+
+- Fixed: after almost every update, Sona asked you to log out and back
+  in, although the desktop had not changed. It now asks only when the
+  desktop really changed.
+
+- Sona Studio: the middle of a real studio. Automation: A on a track
+  lists what can move by itself as the song plays (its volume, pan,
+  mute, its sends, and any setting of its sound or effects, such as a
+  filter opening over eight bars), each as a list of points you add,
+  change, move, copy and paste, with a straight line, a smooth curve or
+  a jump between them. Control+Shift+A records it: while the song plays,
+  what you move (volume, pan, mute, a setting, a MIDI knob) is written
+  as points. Buses and sends: Shift+B makes a bus (one reverb for many
+  tracks, or a drums bus), B on a track sends it there, before or after
+  its volume, or sends all of it into a bus. A compressor can listen to
+  another track (a kick that ducks the bass): "Listens to", the first
+  line of its settings. Export choices (Control+Shift+F): FLAC, MP3, Ogg
+  Vorbis and Opus besides WAV, 48 and 96 kHz, 24 and 32-bit, dither, a
+  loudness target such as minus 14 LUFS for streaming, between two
+  markers, and each bus as well as each track. Shift+F2 renames a track,
+  Alt+Shift+Up and Down move it. Your songs are autosaved every 2
+  minutes to a file of their own, and offered back if Sona Studio stops
+  without saving; saving keeps the last 5 saves as backups. Change or
+  turn off autosave and backups in the Song menu (F10). Control+E still
+  makes the same WAV file as before until you choose otherwise, and your
+  songs sound as they did.
 
 - Sona Studio: all its instruments are really offered now. On a
   computer where Sona Studio had already looked for its instruments

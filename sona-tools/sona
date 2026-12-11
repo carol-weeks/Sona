@@ -6499,16 +6499,45 @@ def note_session_system():
         pass
 
 
+# A store path's hash: "/nix/store/<32 letters>-name". Sona's own tools are
+# one package (sona-manager-...), so any change to any of them gives every
+# one of them a new hash, the desktop's too, though its file is the same.
+STORE_HASH = re.compile(rb"/nix/store/[0-9a-z]{32}-")
+
+
+def content_of(path):
+    """What a program in the system really is, for comparing two versions:
+    the file itself, and for a makeWrapper launcher also the program it
+    starts (.NAME-wrapped beside it), with every store hash left out (the
+    launcher names the versions of what it uses). So a new
+    hash alone is no change; a new word in the program, or a program it
+    uses by a new name or version, is. None if it isn't there."""
+    real = os.path.realpath(path)
+    wrapped = os.path.join(os.path.dirname(real), "." + os.path.basename(real) + "-wrapped")
+    try:
+        parts = []
+        for f in (real, wrapped) if os.path.exists(wrapped) else (real,):
+            with open(f, "rb") as fh:
+                data = fh.read()
+            parts.append(STORE_HASH.sub(b"/nix/store/-", data))
+        return b"".join(parts)
+    except OSError:
+        return None
+
+
 def changed_since_login(*paths):
-    """True if any of these paths inside the system differs between the
-    version the desktop started from and the one running now."""
+    """True if any of these files inside the system differs in what it is
+    between the version the desktop started from and the one running now
+    (not only in where it is stored: see content_of)."""
     old = read(SESSION_SYSTEM).strip()
     if not old or not os.path.isdir(old):
         return False
     new = os.path.realpath("/run/current-system")
     for path in paths:
         a, b = os.path.realpath(f"{old}/{path}"), os.path.realpath(f"{new}/{path}")
-        if a != b and (os.path.exists(a) or os.path.exists(b)):
+        if a == b or not (os.path.exists(a) or os.path.exists(b)):
+            continue
+        if content_of(f"{old}/{path}") != content_of(f"{new}/{path}"):
             return True
     return False
 

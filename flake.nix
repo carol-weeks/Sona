@@ -778,6 +778,10 @@
               # Cloud Storage, against a stand-in rclone
               # (checks/cloud-key-test.py).
               python3 ${./checks/cloud-key-test.py} ${self}
+              # After an update, "log out and back in" only when the desktop
+              # really changed, not when only its store path moved
+              # (checks/logout-advice-test.py).
+              python3 ${./checks/logout-advice-test.py} ${self}
               # Dictation: writing down while the person talks, cut only in
               # pauses, and the graphics card used only when it has shown
               # it works (checks/dictate-test.py).
@@ -840,6 +844,23 @@
               # written in every key, inside each instrument's range, in whole
               # bars of the genre's time (checks/studio-genres-test.py).
               python3 ${./checks/studio-genres-test.py} ${self}
+              # Sona Studio's timing check of the loop library and its micro
+              # edits: the shipped table, corrections applied, ticks and bars,
+              # beats and ticks, moving, slipping and trimming clips by the
+              # nudge amount (checks/studio-timing-test.py; the analysis and
+              # the engine are in the "studio" check).
+              python3 ${./checks/studio-timing-test.py} ${self}
+              # Sona Studio's mixing: automation (points, curves, words, recording
+              # in touch, latch and write), buses, sends, outputs and sidechains,
+              # export choices, autosave and backups, renaming and moving tracks,
+              # the song file and undo (checks/studio-mix-test.py; the part with
+              # the sound engine is in the "studio" check).
+              python3 ${./checks/studio-mix-test.py} ${self}
+              # Sona Studio's previews with the song: settings, what is said,
+              # a bar line or a beat to begin on, the level from the song, the
+              # key (checks/studio-preview-test.py; the part with the sound
+              # engine is in the "studio" check).
+              python3 ${./checks/studio-preview-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
               # Codex app server and a stand-in agy (ACP), turned into what is
@@ -922,6 +943,22 @@
               # genres rendered, not silent, not clipping, every track heard.
               python3 ${./checks/studio-genres-test.py} --engine ${studio} ${studio.passthru.surge-xt} \
                 --plugins ${morePlugins}
+              # The timing check: the analysis sorts made-up loops of known
+              # tempo and start as they are; corrected loops land on the click
+              # at three tempos, and a slipped clip begins at the sample
+              # expected (checks/studio-timing-test.py).
+              ${pkgs.python3.withPackages (ps: [ ps.numpy ])}/bin/python3 ${./checks/studio-timing-test.py} --analysis ${self}
+              python3 ${./checks/studio-timing-test.py} --engine ${self} ${studio}
+              # Mixing with the engine: automation heard changing over time, a
+              # send heard on its bus, a sidechain ducking a track, every kind of
+              # sound file read back, a loudness target reached.
+              python3 ${./checks/studio-mix-test.py} --engine ${studio} ${studio.passthru.surge-xt}
+              # Previews with the song, played in real time and captured: on the
+              # song's beat at two tempos, across tempo changes, round marked
+              # bars and when changing loops; the level next to the song; a loop
+              # heard with the song stopped as before; the key's pitch and noise
+              # (checks/studio-preview-test.py).
+              python3 ${./checks/studio-preview-test.py} --engine ${self} ${studio}
               touch $out
             '';
           # Sona Studio's packs of more effects (sona-studio/effect-packs.nix),
