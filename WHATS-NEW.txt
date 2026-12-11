@@ -10,6 +10,22 @@ says.
 December 10, 2026
 -----------------
 
+Sona Studio: time signatures. A song can now be in three-four, six-eight,
+seven-eight, twelve-eight, cut time or any other time, not only four
+beats a bar, and it can change time at any bar, for example four-four for
+eight bars and then three-four. The Time signature box, after Key, sets
+the whole song's time; Control+Shift+T sets it from the playhead's bar
+on (type it like 3/4 or 6/8), and Control+Z undoes it. Bars and beats
+are counted in the song's own time everywhere: what is said, going to a
+bar, the loop marks, inserting and copying bars, the count-in before
+recording (one bar of that time), the click (a higher click on each
+bar's first beat; in six-eight every eighth, the dotted beats louder),
+and MIDI files, which now keep their time signatures both ways. Waltzes
+and the other genres in three, six-eight and twelve-eight are now songs
+in their real time. Loops in four-four pasted into a song in another
+time are pasted all the same, and Sona Studio says so plainly. Your
+songs stay as they were: a song saved before is in four-four.
+
 - Sona Studio can now start a song in any style, not only electronic
   music. Press Control+Shift+N (or F10, New song from a genre), choose
   one of 31 genres, from pop, rock, blues, jazz, gospel, country,

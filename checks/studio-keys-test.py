@@ -441,6 +441,7 @@ MIDI_FILES = "Control+Shift+O" in KEYS_HELP
 MICROPHONE = "Control+Shift+R" in KEYS_HELP
 ARRANGE_KEYS = "Alt+Left" in KEYS_HELP and "Control+Shift+H" in KEYS_HELP
 GENRE_KEYS = "Control+Shift+N" in KEYS_HELP      # genre starter kits (sonastudio/ui_grooves.py)
+METER_KEYS = "Control+Shift+T" in KEYS_HELP      # time signatures (sonastudio/meter.py)
 
 # ----- how long a key takes, with Linda as Sona starts it, and without -----
 
@@ -876,6 +877,14 @@ if part("studio"):
                   ctrl=True)
         key_check("Control+Z takes the name Verse away again", "ctrl-z", "z", ["Undid: name bar 1 Verse"],
                   ctrl=True)
+        if METER_KEYS:
+            check("Control+Shift+T asks for the time signature from this bar (Escape: as it was)",
+                  answered("ctrl-shift-t", "T", "^Time signature$", "Time signature from bar", shift=True))
+            check("Control+Shift+T, Enter on the time offered: it is that time already",
+                  answered("ctrl-shift-t", "T", "^Time signature$", "Time signature from bar",
+                           "in four-four time already", shift=True))
+        else:
+            NOTES.append("Control+Shift+T (time signatures) is not in this Sona Studio, so it was not tried.")
     else:
         NOTES.append("Pan, sections and bars (Alt+arrows, H, Control+H, I, D, B, T, F10) are not in this "
                      "Sona Studio, so they were not tried.")
