@@ -9387,11 +9387,18 @@ def run_gui(update=False, tab=None):
                 return False
             threading.Thread(target=run, daemon=True).start()
 
+        def no_password_needed(self):
+            """True when this account can make system changes without a
+            password (Sona's "Password for system changes" is off, or sudo
+            was set up without a password some other way)."""
+            return subprocess.run(["sudo", "-n", "true"],
+                                  capture_output=True).returncode == 0
+
         def as_root(self, args, stdin=None, keep_all=False):
             """Run sona as root for a change, asking for the password with
             the desktop's password window when needed."""
             me = os.path.realpath(sys.argv[0])
-            if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0:
+            if self.no_password_needed():
                 prefix = ["sudo", "-n"]
             else:
                 prefix = ["pkexec"]
@@ -9586,9 +9593,13 @@ def run_gui(update=False, tab=None):
             self.start_update()
 
         def start_update(self):
-            self.work("Updating everything. This can take a while. You may be "
-                      "asked for your password.", self.as_root(["update"]),
-                      self.after_update)
+            if self.no_password_needed():
+                start = ("Passwordless mode is on for your account, so starting "
+                         "the updates now. This can take a while.")
+            else:
+                start = ("Updating everything. This can take a while. You may be "
+                         "asked for your password.")
+            self.work(start, self.as_root(["update"]), self.after_update)
 
         def after_update(self, result, error):
             """Say how the update went. If part of it only takes effect after
