@@ -796,6 +796,10 @@
               # Sona Studio's word modes, producer, classical and jazz: measures,
               # dynamics, tempo words, chord symbols (checks/studio-words-test.py).
               python3 ${./checks/studio-words-test.py} ${self}
+              # Sona Studio's time signatures: bars and beats in 2/4 to 12/8 and
+              # across changes of time, the click, song and MIDI files, bars
+              # inserted and pasted across a change (checks/studio-meter-test.py).
+              python3 ${./checks/studio-meter-test.py} ${self}
               # Sona Studio's genre starter kits: every genre's band and patterns,
               # written in every key, inside each instrument's range, in whole
               # bars of the genre's time (checks/studio-genres-test.py).

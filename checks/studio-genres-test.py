@@ -139,9 +139,9 @@ def model_tests(sona):
                 beats = bars * bb
                 if song.end() != beats:
                     problems.append(f"{g['id']} {bars} bars {key}: ends at beat {song.end()}, not {beats}")
-                if beats % 4:
-                    problems.append(f"{g['id']} {bars} bars: not whole bars of four")
-                if any(s["beat"] % 4 or s["beat"] % bb for s in song.sections):
+                if song.meter.changes != [(1, g["sig"])]:
+                    problems.append(f"{g['id']}: the song is not in {g['meter']}: {song.meter.changes}")
+                if any(not song.meter.on_bar_line(s["beat"]) or s["beat"] % bb for s in song.sections):
                     problems.append(f"{g['id']}: a section not at the start of a bar: {song.sections}")
                 if (song.root, song.mode) != key or not song.tempo == g["tempo"][1]:
                     problems.append(f"{g['id']}: key or tempo not as asked")
@@ -150,7 +150,7 @@ def model_tests(sona):
                 for t in song.tracks:
                     for item in t["items"]:
                         lp = item["loop"]
-                        if not parts.is_part(lp) or item["start"] % bb or item["start"] % 4:
+                        if not parts.is_part(lp) or item["start"] % bb or not song.meter.on_bar_line(item["start"]):
                             problems.append(f"{g['id']} {t['name']}: {lp['name']} at {item['start']}")
                 # Saved and read back, the same.
                 data = song.to_json()
@@ -159,8 +159,8 @@ def model_tests(sona):
                 back = song_mod.Song.load(path)
                 if back.to_json() != data:
                     problems.append(f"{g['id']}: not the same after saving")
-    check(not problems, f"{made} new songs: they end where they should, sections on bars, saved and read back the "
-          "same" + ("" if not problems else ": " + "; ".join(problems[:5])))
+    check(not problems, f"{made} new songs: in the genre's own time signature, they end where they should, sections "
+          "and parts on its bar lines, saved and read back the same" + ("" if not problems else ": " + "; ".join(problems[:5])))
 
     song, words = genres.new_song("rock", bars=32)
     check([s["name"] for s in song.sections] == ["Intro", "Verse", "Chorus", "Verse 2", "Outro"]
@@ -183,8 +183,30 @@ def model_tests(sona):
     check([s["name"] for s in song.sections] == ["Verse", "Solo", "Verse 2"] and song.end() == 144,
           f"blues, 36 bars: three choruses of twelve: {[s['name'] for s in song.sections]}")
     song, words = genres.new_song("country-waltz", bars=16)
-    check(song.end() == 48 and [s["beat"] for s in song.sections] == [0, 24],
-          f"a waltz of 16 bars of three is 12 of Sona Studio's: {song.end() / 4} bars; {words}")
+    check(song.end() == 48 and [s["beat"] for s in song.sections] == [0, 24] and song.meter.changes == [(1, (3, 4))]
+          and song_mod.bars.end_bar(song) == 16 and [song.meter.bar_of(s["beat"]) for s in song.sections] == [1, 9]
+          and "three-four time, 16 bars" in words,
+          f"a waltz of 16 bars is in three-four time: 16 bars of three beats, the second section at bar 9; {words}")
+    for gid, sig, bar_len in (("jazz-waltz", (3, 4), 3), ("minuet", (3, 4), 3), ("soul-68", (6, 8), 3),
+                              ("slow-blues", (12, 8), 6), ("gospel-128", (12, 8), 6), ("pop", (4, 4), 4)):
+        if gid not in genres.BY_ID:
+            check(False, f"{gid} is a genre")
+            continue
+        song, words = genres.new_song(gid, bars=genres.BY_ID[gid]["lengths"][0])
+        check(song.meter.changes == [(1, sig)] and song.meter.bar_length_at(1) == bar_len
+              and all(song.meter.on_bar_line(i["start"]) and song.meter.on_bar_line(i["start"] + song_mod.loop_beats(i["loop"]))
+                      for t in song.tracks for i in t["items"]),
+              f"{gid}: in its real time, {sig[0]}/{sig[1]}, every part from bar line to bar line")
+    blues12 = genres.BY_ID["slow-blues"]
+    song, words = genres.new_song("slow-blues", bars=12)
+    hat12 = sorted({n["beat"] for t in song.tracks[:1] for i in t["items"][:1] for n in i["loop"]["notes"]
+                    if n["beat"] < 6})
+    check(song.tempo == 90 and "the dotted quarter note at 60" in words and "twelve-eight time" in words
+          and song.end() == 72 and hat12 == [i * 0.5 for i in range(12)],
+          f"a slow blues in real twelve-eight: bars of six beats, a sound on each of its twelve eighths "
+          f"({hat12}), 90 quarter notes a minute, the dotted quarter at 60: {words}")
+    check("72 to 114 beats a minute, usually 90, the dotted quarter note at 60" in genres.describe(blues12),
+          f"  and said so: {genres.describe(blues12)}")
     song, _w = genres.new_song("jazz", bars=32)
     check([s["name"] for s in song.sections] == ["Intro", "Head", "Solos", "Head 2", "Outro"],
           "jazz calls its sections Head and Solos")
@@ -299,8 +321,17 @@ def model_tests(sona):
     check(part["bars"] == 2 and part["_family"] == "avl" and part["sound"] == "drums"
           and part["name"] == "Reggae, Drums: One drop", f"a drum groove copied alone: {part['name']}, {part['bars']} bars")
     part = genres.groove_part("country-waltz", 0, 3, 0, 2, "major")
-    check(part["bars"] == 3 and len({n["beat"] for n in part["notes"]}) > 6,
-          f"a waltz's fill copied alone: four bars of three, the fill last, in three of Sona Studio's: {part['bars']}")
+    check(part.get("beats") == 3 and part.get("meter") == [3, 4] and len({n["beat"] for n in part["notes"]}) > 2,
+          f"a waltz's fill copied alone: one bar of three-four, and it says its time: {part}")
+    part = genres.groove_part("country-waltz", 0, 0, 0, 2, "major")
+    four = song_mod.Song()
+    _i, said = four.paste(part, 0, 0)
+    check("is in three-four time and the song is in four-four time here, so its bars are not the song's" in said,
+          f"  pasted into a song in four-four, that is said: {said}")
+    three = song_mod.Song()
+    three.meter.set([(1, (3, 4))])
+    _i, said = three.paste(part, 0, 0)
+    check("time" not in said, f"  into a waltz, nothing more is said: {said}")
     part = genres.groove_part("blues", 1, 0, 0, 9, "major")
     check(part["bars"] == 12 and part["_instrument"]["midi_program"] == 33,
           "a blues bass line copied alone: the twelve bars, played by a fingered bass on a new track")
