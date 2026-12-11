@@ -49,6 +49,9 @@
     open-world.flake = false;
     road-ready.url = "github:jhdrummer3/road-ready";
     road-ready.flake = false;
+    # Space Battles, Chase's audio space combat game (sona/package.nix in it).
+    space-battles.url = "github:chasecichorz/space-battles";
+    space-battles.flake = false;
 
     # The Sona Linux Installer: a Windows program that installs Sona with
     # no USB stick. Its Sona side is a NixOS module that the live disc
@@ -65,7 +68,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-world, road-ready, sona-linux-installer, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-world, road-ready, space-battles, sona-linux-installer, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -76,7 +79,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-world road-ready sona-linux-installer home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-world road-ready space-battles sona-linux-installer home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -98,7 +101,7 @@
       };
       # What Sona's files are handed besides the usual: where Linda and
       # Sona's own programs come from.
-      sonaArgs = { inherit linda postroom station sonobus github-notifier open-world road-ready; };
+      sonaArgs = { inherit linda postroom station sonobus github-notifier open-world road-ready space-battles; };
       # The files a Sona computer is made of. (The test in a virtual machine
       # further down is made of the same ones.)
       sonaModules = { name ? "sona", dir, users ? [ ], modules ? [ ], homeModules ? { } }:
@@ -197,7 +200,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sonobus github-notifier open-world road-ready sona-linux-installer;
+          inherit linda postroom station sonobus github-notifier open-world road-ready space-battles sona-linux-installer;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -224,7 +227,7 @@
       nixosConfigurations.sona-kids-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sonobus github-notifier open-world road-ready;
+          inherit linda postroom station sonobus github-notifier open-world road-ready space-battles;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -720,6 +723,7 @@
             then pkgs.callPackage "${open-world}/package.nix" { }
             else import "${open-world}/default.nix" { inherit pkgs; };
           road-ready = pkgs.callPackage "${road-ready}/sona/package.nix" { };
+          space-battles = pkgs.callPackage "${space-battles}/sona/package.nix" { };
           talking-maps = pkgs.callPackage ./talking-maps/package.nix { };
           # Sona's own parts that GitHub builds, signs and puts in the store
           # of ready-built parts, one link to each. ready-built.nix says
