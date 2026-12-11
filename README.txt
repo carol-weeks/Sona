@@ -1754,8 +1754,11 @@ bars 5 to 9". Use headphones, or the microphone records the song as
 well.
 
 - The recording goes on the track you are on if that is a Microphone
-  track with room there. If that track is taken there, it goes on a new
-  track (Microphone 2), and stays where you sang it. From another kind
+  track with room there. Recorded again from the same bar, over a
+  recording that is there, it becomes a take of that recording (see
+  "Several tracks at once, punch, loop recording and takes" below). If
+  the track is taken there otherwise, it goes on a new track
+  (Microphone 2), and stays where you sang it. From another kind
   of track it goes on a Microphone track with room, or a new one.
 - It sits on the track like a loop: Left and Right find it, W names it,
   I says when it was recorded and where its sound file is, Delete
@@ -1790,6 +1793,40 @@ well.
 - Both keys are in the track's menu too, near its end (Enter or the
   Menu key on a track): just before its last line, the whole song's
   menu, so Up twice from its first line reaches them.
+
+Several tracks at once, punch, loop recording and takes
+
+- Shift+R in Song arms the track you are on (again: not armed). With
+  tracks armed, Control+R records all of them at once, each from its
+  own input, all landing together on the beat. A track of notes that is
+  armed records what MIDI keyboards play at the same time. One
+  Control+Z takes the whole recording back. With no track armed,
+  Control+R records the microphone on the track you are on, as above.
+- Shift+I chooses a track's input: the sound input (L listens to it),
+  its channels ("Channel 3, mono" for a microphone on a sound
+  interface's third input, "Channels 1 and 2, stereo"), and monitoring.
+  For a track of notes: the MIDI keyboard it records, and whether a new
+  recording over a part is a new take, is merged into it, or replaces
+  its notes in those bars.
+- Shift+M: monitoring off, on, or automatic (while armed, when the song
+  is stopped or recording). You hear the input through the track's
+  effects, volume and pan, and Sona Studio says how late it is heard.
+  Use headphones. It is never in an exported file.
+- Shift+P: punch in and out. Mark bars with [ and ], press Shift+P, and
+  Control+R keeps only what comes in between them; what is outside
+  stays. Control+Shift+I, Recording options, types the punch points
+  (bar.beat.tick, or from the markers), and sets the pre-roll, the
+  post-roll and the count-in (none, one or two bars).
+- With Loop on, Control+R is loop recording: each time round the marked
+  bars is a take, said as it begins ("Take 2").
+- Y and Shift+Y in Song: the next take of the recording or part at the
+  playhead, and the one before, said with when it was recorded.
+- Control+Shift+Y: the Takes window. The takes and the sections of the
+  comp as lists: Left and Right choose each section's take, Space hears
+  the section with the song, K cuts a section, J joins it to the next,
+  Plus and Minus change the crossfades, F flattens the comp into one
+  recording. All of it can be undone.
+- Shift+W says what is armed and how the next recording goes.
 
 
 Radio shows with Virtual Cables
