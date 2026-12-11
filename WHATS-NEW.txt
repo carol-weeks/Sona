@@ -10,6 +10,19 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: all its instruments are really offered now. On a
+  computer where Sona Studio had already looked for its instruments
+  before the update that brought the Real instruments, Dexed, Odin2,
+  Vitalium, ZynAddSubFX and the real drum kits, it never looked again.
+  So the Sounds window (O) offered only Sona Studio's own sounds and
+  Surge XT's synthesizer sounds, which is why most of them sounded much
+  alike, and "New song from a genre" used them too. Now Sona Studio
+  notices when an update brought new instruments and looks for them by
+  itself the next time you open the Sounds window; it says "Looking for
+  plugins" if that takes a moment. Nothing for you to do. Also, Surge
+  XT's Vocoder sounds are no longer offered as instruments: they only
+  play a microphone, so they were silent.
+
 - Sona Studio: more effects, when you want them. In the Effects window
   (E, then A), the line "Get more effects..." near the end of the list
   opens a list of seven packs of free effects: LSP (compressors, limiters,

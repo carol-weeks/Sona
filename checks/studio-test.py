@@ -1445,6 +1445,9 @@ def engine_tests(studio, surge, demo, extra="", vst2_extra="", fst="", instrumen
         "XDG_DATA_HOME": os.path.join(scratch, "data"),
         "SONA_STUDIO_PLUGIN_PATH": surge + (":" + extra if extra else ""),
         "SONA_STUDIO_AUDIO": "null",
+        # What the stand-in device plays, kept so a test can hear it
+        # (distinct_instruments_tests).
+        "SONA_STUDIO_TEST_CAPTURE": os.path.join(scratch, "played.f32"),
     }
     # No display, no session bus, no sound server: the engine must not
     # need any of them.
@@ -1571,6 +1574,7 @@ def engine_tests(studio, surge, demo, extra="", vst2_extra="", fst="", instrumen
 
     volume_click_loud_tests(engine, loops, song_mod, drums, patches, scratch)
     sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, bool(extra))
+    distinct_instruments_tests(engine, song_mod, drums, patches, scratch, env.get("SONA_STUDIO_TEST_CAPTURE"))
     sfizz_engine_tests(engine, loops, song_mod, drums, patches, scratch)
     recorded_loop_tests(engine, song_mod, scratch, read_wav)
     arrange_engine_tests(engine, loops, song_mod, drums, patches, scratch)
@@ -4676,6 +4680,140 @@ def sfizz_engine_tests(engine, loops, song_mod, drums, patches, scratch):
     check("The preset Broken could not be read." in (r.get("problems") or ""), f"  a damaged one is said: {r.get('problems')}")
 
 
+def harmonics(x, rate, start, seconds, f0=261.63, count=10):
+    """The level of each of the first partials of a note (f0) in a piece
+    of a sound, in decibels under the strongest: what makes a piano, an
+    organ and a trumpet playing the same note sound different (Goertzel,
+    so no FFT library is needed)."""
+    a = int(start * rate)
+    seg = x[a:a + int(seconds * rate)]
+    out = []
+    for k in range(1, count + 1):
+        c = 2 * math.cos(2 * math.pi * f0 * k / rate)
+        s1 = s2 = 0.0
+        for v in seg:
+            s1, s2 = v + c * s1 - s2, s1
+        out.append(s1 * s1 + s2 * s2 - c * s1 * s2)
+    top = max(max(out), 1e-30)
+    return [max(10 * math.log10(max(p, 1e-30) / top), -60.0) for p in out]
+
+
+def timbre_apart(a, b):
+    return math.sqrt(sum((p - q) ** 2 for p, q in zip(a, b)) / len(a))
+
+
+def distinct_instruments_tests(engine, song_mod, drums, patches, scratch, capture):
+    """Different instruments sound different (December 11, 2026: "most of
+    them sound almost the same"). One held C4 through several of the
+    General MIDI Synth's instruments and of Surge XT's patches, rendered,
+    heard in the Sounds window (what the stand-in device really played:
+    SONA_STUDIO_TEST_CAPTURE), and from a song saved and opened again;
+    the partials of the note must differ, and no instrument may be the
+    piano. (Measured: piano, organ, violin, trumpet and flute differ by 12
+    to 31 dB; the same sound twice by under 2.)"""
+    from sonastudio import parts, sounds
+    Song = song_mod.Song
+    plugins = engine.call("plugins").get("instruments", [])
+    if not sounds.has_plugin(plugins, sounds.GM_SYNTH):
+        print("     (no --plugins: the General MIDI Synth's instruments are not compared)")
+        return
+    note = [{"pitch": 60, "beat": 0.0, "length": 3.5, "velocity": 100}]
+    chosen = {"Acoustic grand piano": 0, "Church organ": 19, "Violin": 40, "Trumpet": 56, "Flute": 73}
+
+    def gm(n):
+        return {"kind": "plugin", "plugin": sounds.GM_SYNTH, "plugin_name": "General MIDI Synth",
+                "name": sounds.GM_NAMES[n], "midi_program": n, "gain_db": 0.0}
+
+    def surge(p):
+        return {"kind": "surge", "patch": "patches_factory/" + p, "name": p, "gain_db": 0.0}
+
+    def song_with(inst):
+        song = Song()
+        song.tempo = 120
+        song.new_track("electric-piano")
+        sounds.set_instrument(song, 0, inst)
+        parts.from_recording(song, 0, 0, note)
+        return song
+
+    def send(song):
+        return engine.call("song", timeout=240, bpm=song.tempo, master_db=song.master_db(),
+                           effects=song.engine_effects(), tracks=song.engine_tracks(drums, patches))
+
+    def rendered(song, name):
+        send(song)
+        path = os.path.join(scratch, f"distinct-{name}.wav")
+        r = engine.call("render", timeout=300, path=path, start=0, end=4, tail=0.2)
+        if not (r.get("ok") and os.path.exists(path)):
+            return None
+        w = read_signed(path)
+        return harmonics(w["x"], w["rate"], 0.3, 1.0)
+
+    made = {}
+    for name, n in chosen.items():
+        made[name] = rendered(song_with(gm(n)), f"gm-{n}")
+    for p in ("Keys/Organ 1", "Leads/Classic Lead 1", "Plucks/Bell 1", "Pads/MKS-70 Warm Pad"):
+        made["Surge XT " + p] = rendered(song_with(surge(p)), "surge-" + p.split("/")[-1].replace(" ", "-"))
+    names = [k for k in made if made[k] is not None]
+    nearest = min(((timbre_apart(made[a], made[b]), a, b) for i, a in enumerate(names) for b in names[i + 1:]),
+                  default=(0.0, "", ""))
+    check(len(names) == len(made) and nearest[0] > 4,
+          f"different instruments sound different: the closest two, {nearest[1]} and {nearest[2]}, "
+          f"differ by {nearest[0]:.1f} dB in the partials of one note (more than 4; the same sound twice: under 2)")
+    piano = made["Acoustic grand piano"]
+    others = {k: timbre_apart(made[k], piano) for k in names if k.startswith(("Church", "Violin", "Trumpet", "Flute"))}
+    check(others and min(others.values()) > 6,
+          f"  and none of the General MIDI Synth's other instruments is the piano: "
+          f"{', '.join(f'{k} {v:.1f} dB' for k, v in others.items())}")
+    again = rendered(song_with(gm(56)), "gm-56-again")
+    check(again is not None and timbre_apart(again, made["Trumpet"]) < 2,
+          f"  the same instrument twice sounds the same ({timbre_apart(again or [0] * 10, made['Trumpet']):.1f} dB)")
+
+    # Saved and opened again: the trumpet is still the trumpet.
+    song = song_with(gm(56))
+    path = os.path.join(scratch, "distinct.sona-song")
+    song.save(path)
+    send(Song())
+    back = Song.load(path)
+    reopened = rendered(back, "gm-56-reopened")
+    check(reopened is not None and timbre_apart(reopened, made["Trumpet"]) < 2
+          and timbre_apart(reopened, piano) > 6,
+          f"  a song saved and opened again keeps its trumpet "
+          f"({timbre_apart(reopened or [0] * 10, made['Trumpet']):.1f} dB from it, "
+          f"{timbre_apart(reopened or [0] * 10, piano):.1f} from the piano)")
+    send(Song())
+
+    # Heard in the Sounds window, one after the other on the same General
+    # MIDI Synth (the window keeps it and only changes its instrument):
+    # what really went out, from the stand-in device.
+    if not capture:
+        return
+    open(capture, "wb").close()             # the stand-in device keeps what it plays while this is here
+    time.sleep(0.3)
+    heard = {}
+    for name, n in chosen.items():
+        engine.call("audition_stop")
+        sound = sounds.engine_sound(gm(n), "electric-piano", drums, patches)
+        engine.call("measure", timeout=120, sound=sound, notes=note, length=4)     # as the window does first
+        engine.call("audition", timeout=120, sound=sound, notes=note, length=4)
+        time.sleep(0.3)
+        a = os.path.getsize(capture) // 8
+        time.sleep(1.2)
+        b = os.path.getsize(capture) // 8
+        with open(capture, "rb") as f:
+            f.seek(a * 8)
+            data = f.read((b - a) * 8)
+        both = struct.unpack(f"<{len(data) // 4}f", data)
+        heard[name] = harmonics([both[i] + both[i + 1] for i in range(0, len(both) - 1, 2)], 44100, 0.0, 1.0)
+    engine.call("audition_stop", forget=True)
+    os.remove(capture)
+    apart = {k: timbre_apart(heard[k], heard["Acoustic grand piano"]) for k in heard if k != "Acoustic grand piano"}
+    like = {k: timbre_apart(heard[k], made[k]) for k in heard}
+    check(min(apart.values()) > 6 and max(like.values()) < 4,
+          f"  heard one after the other in the Sounds window, each is itself and none is the piano: "
+          f"{', '.join(f'{k} {v:.1f} dB from the piano' for k, v in apart.items())}; "
+          f"at most {max(like.values()):.1f} dB from its render")
+
+
 def sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, have_extra):
     """Chosen sounds, settings, effects, with the real engine."""
     from sonastudio import sounds
@@ -4711,7 +4849,7 @@ def sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, have_e
 
     # A track is given a Surge XT patch: another sound, about as loud.
     lib = sounds.surge_library(patches, os.path.join(scratch, "no-such-folder"))
-    check(len(lib) > 2500 and len(sounds.surge_categories(lib)) > 20,
+    check(len(lib) > 2500 and len(sounds.surge_categories(lib)) > 20 and "Vocoder" not in sounds.surge_categories(lib),
           f"Surge XT's library: {len(lib)} patches in {len(sounds.surge_categories(lib))} categories")
     song = Song()
     song.tempo = 120
@@ -5557,6 +5695,44 @@ def first_look_tests(studio, surge, extra, patches, scratch):
           and any(p["name"] == "Surge XT" for p in fresh_list.get("instruments", [])),
           "after an update, when a plugin it knew is no longer where it was, it says so too, and a look puts it right")
     engine.close(timeout=30)
+
+    # After an update that brings more instruments, while every plugin it
+    # knew is still where it was (on December 10, 2026 a computer that had
+    # looked on December 9, with Surge XT only, never looked again: its
+    # copy of Surge XT stayed on the computer, so the Sounds window had
+    # no Real instruments, no Dexed and no Odin2 at all, and nearly every
+    # sound offered was one of Surge XT's).
+    if extra:
+        env = fresh("more-instruments", surge)
+        events = []
+        engine = Engine(program, env=env, stderr=log, on_event=events.append)
+        engine.ready.wait(60)
+        _started, only_surge, _took = look(engine, events)
+        engine.close(timeout=30)
+        env = dict(env, SONA_STUDIO_PLUGIN_PATH=surge + ":" + extra)
+        events = []
+        engine = Engine(program, env=env, stderr=log, on_event=events.append)
+        engine.ready.wait(60)
+        stale = engine.call("plugins")
+        _started, more, _took = look(engine, events)
+        engine.close(timeout=30)
+        events = []
+        engine = Engine(program, env=env, stderr=log, on_event=events.append)
+        engine.ready.wait(60)
+        asked = time.monotonic()
+        again = engine.call("plugins")
+        quick = time.monotonic() - asked
+        looked = [e for e in events[1:] if e.get("event") != "gone"]
+        engine.close(timeout=30)
+        check(not sounds.has_plugin(only_surge.get("instruments", []), sounds.GM_SYNTH)
+              and stale.get("unlooked") is True
+              and sounds.has_plugin(more.get("instruments", []), sounds.GM_SYNTH) and more.get("unlooked") is False
+              and again.get("unlooked") is False and quick < 1.0 and not looked
+              and sounds.has_plugin(again.get("instruments", []), sounds.GM_SYNTH),
+              f"after an update that brings more instruments, it looks again though Surge XT is still where it was "
+              f"(said unlooked: {stale.get('unlooked')}); then it has the General MIDI Synth "
+              f"({len(more.get('instruments', []))} instruments), and the next time it does not look again "
+              f"(unlooked {again.get('unlooked')}, {quick:.2f} s, events {looked})")
     left = none_left(scratch, 2.0)
     check(not left, f"  and none of the second processes of these looks is left: {len(left)}")
     log.close()
