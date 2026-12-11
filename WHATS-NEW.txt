@@ -10,6 +10,12 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: a recorded loop you hear on its own (with the song
+  stopped, moving through the Loops list) now always starts with its
+  first hit. Often, mostly right after the song had been playing, the
+  first hit was left out, and now and then the first beat of your song
+  was heard instead. Nothing to set.
+
 - Sona Studio: played grooves. In Grooves (in the Library), the last
   line is now "Played grooves": about 8,000 drum grooves and fills played
   by ten real drummers and kept as notes, with every hit where the
