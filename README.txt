@@ -660,6 +660,23 @@ with the arrow keys, like a document. The message box is where you type.
   Folder (where Claude works), Commands (Claude Code's slash commands),
   Copy last reply and Save conversation. Each has an Alt key, and F1
   reads all of this in the window.
+- Remote Control lets you carry on the conversation from the Claude app
+  on your phone, or at claude.ai/code in a web browser, while Claude
+  keeps working on this computer with its files. Control+Shift+R, or the
+  Remote Control button, turns it on and off; typing /rc or
+  /remote-control in the message box does the same, and /rc with a name
+  after it gives the conversation that name on your phone. When it is
+  on, the window says so: open the Claude app or claude.ai/code and
+  choose the conversation. Its link is written in the conversation, and
+  Control+Shift+L copies it. What you type on the phone appears in the
+  window as "From your phone or the web", and is read aloud; Claude's
+  replies are shown and read in the window as always. When it is turned
+  off on the phone, or the connection is lost or comes back, that is
+  said. The button and F2 say whether it is on. If your Claude Code
+  settings (~/.claude/settings.json) have "remoteControlAtStartup":
+  true, the window turns it on by itself each time Claude Code starts,
+  as the terminal does. It needs Claude Code signed in with a claude.ai
+  account.
 
 It uses your own Claude account. If Claude Code is not signed in yet, the
 window says so, and its Sign in button opens a terminal where Claude Code

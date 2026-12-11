@@ -97,6 +97,13 @@ class Agent:
         window. True when it was used. name: GDK's name of the key."""
         return False
 
+    def own_command(self, ui, text):
+        """A message typed in the box that the window does itself instead
+        of sending it (a slash command the agent's program can't do in the
+        way the window runs it, such as Claude Code's /remote-control).
+        True when it was done here."""
+        return False
+
     def box_key(self, ui, name, held):
         """Shift+Enter or Control+Enter in the message box. True when the
         agent used it; else a new line is started."""

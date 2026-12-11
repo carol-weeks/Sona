@@ -67,6 +67,17 @@ with open(terminal, "w") as f:
             f"open({os.path.join(SCRATCH, 'terminal.log')!r}, 'a').write("
             "json.dumps(sys.argv[1:]) + '\\n')\n")
 os.chmod(terminal, stat.S_IRWXU)
+# And the stand-in claude (checks/claude-standin.py): never the real one,
+# which would link the person's own account to Remote Control.
+claude = os.path.join(BIN, "claude")
+with open(claude, "w") as f:
+    f.write(f"#!{sys.executable}\nimport runpy, sys\nsys.argv[0] = 'claude'\n"
+            f"runpy.run_path({os.path.join(ROOT, 'checks', 'claude-standin.py')!r}, "
+            "run_name='__main__')\n")
+os.chmod(claude, stat.S_IRWXU)
+os.environ.update(STANDIN_CLAUDE_LOG=os.path.join(SCRATCH, "claude.jsonl"),
+                  STANDIN_CLAUDE_SCENE=os.path.join(SCRATCH, "claude-scene.json"))
+os.environ.pop("CLAUDE_CONFIG_DIR", None)
 os.environ["STANDIN_STATE"] = os.path.join(SCRATCH, "agy-state.json")
 os.environ.pop("GEMINI_API_KEY", None)
 os.environ["PATH"] = BIN + os.pathsep + os.environ.get("PATH", "")
@@ -953,10 +964,11 @@ check("the files it keeps", [os.path.basename(p) for p in (ag.SETTINGS, ag.HISTO
 
 # ---------- Claude ----------
 print("== Claude Code Window: unchanged by the move to sonaagent")
-# The help as it was before the move (its SHA-256). When the help is
-# changed on purpose, put the new one's here.
+# The help as it was before the move (its SHA-256), with Remote Control's
+# lines added since. When the help is changed on purpose, put the new
+# one's here.
 check("its help is word for word as before", hashlib.sha256(cl.HELP.encode()).hexdigest() ==
-      "7bfbec946da939ddf96b8c05331459cded1504031ecbe1040e74c4e6afd96e07",
+      "b7928cbb18fab291615079e18c73290df5d0c5bea16bf0806f693781927885fc",
       hashlib.sha256(cl.HELP.encode()).hexdigest())
 check("the files it keeps are where they were", [os.path.basename(p) for p in (
     cl.SETTINGS, cl.HISTORY, cl.SESSIONS)] == ["claude.json", "claude-history.json",
@@ -997,7 +1009,249 @@ b.on_line(object(), {"type": "result"})
 check("lines from a claude program that was ended are left alone",
       len(w.called("turn_done")) == 2)
 check("Commands: its own, and not the ones for a terminal", [k for k, _ in b.command_rows()]
-      == ["compact"], str(b.command_rows()))
+      == ["compact", "remote-control"], str(b.command_rows()))
+
+
+# ---------- Claude Code: Remote Control ----------
+print("== Claude Code Window: Remote Control")
+check("the claude found is the stand-in, never the real one", cl.claude_program() == claude,
+      str(cl.claude_program()))
+
+
+def claude_scene(**given):
+    with open(os.environ["STANDIN_CLAUDE_SCENE"], "w") as f:
+        json.dump(given, f)
+
+
+def claude_in(subtype=None):
+    out = []
+    try:
+        for line in open(os.environ["STANDIN_CLAUDE_LOG"]):
+            entry = json.loads(line)
+            if entry.get("what") != "in":
+                continue
+            m = entry["message"]
+            if subtype is None or (m.get("request") or {}).get("subtype") == subtype:
+                out.append(m)
+    except OSError:
+        pass
+    return out
+
+
+def said(w):
+    """Everything the window said or wrote, in one text."""
+    return " | ".join(str(a[0]) for n, a in w.calls
+                      if n in ("note", "announce", "entry", "say_sent", "work") and a)
+
+
+def started_claude(w, scene_given):
+    claude_scene(**scene_given)
+    open(os.environ["STANDIN_CLAUDE_LOG"], "w").close()
+    check("it starts with no error", w.backend.start(w.folder) is None)
+    w.pump(lambda: "hello" not in [k for k, _ in w.backend.waiting.values()])
+
+
+class FakeGdk:
+    class ModifierType:
+        CONTROL_MASK, SHIFT_MASK, MOD1_MASK = 4, 1, 8
+
+
+check("/rc, /remote-control, on, off and a name are Remote Control",
+      [cl.rc_command(t) for t in ("/rc", " /remote-control ", "/rc off", "/rc On",
+                                  "/rc Sona work", "/rcx", "please /rc", "/compact")]
+      == [("toggle", None), ("toggle", None), ("off", None), ("on", None),
+          ("on", "Sona work"), None, None, None])
+
+w = fresh(cl.CLAUDE)
+started_claude(w, {"auto": False})
+args = json.loads(open(os.environ["STANDIN_CLAUDE_LOG"]).readline())["args"]
+check("Claude Code is asked to give back the messages it takes in",
+      "--replay-user-messages" in args and "stream-json" in args, str(args))
+check("with Claude Code's answer off, it is off", w.backend.rc == "off"
+      and not claude_in("remote_control"))
+w.relabel = lambda: cl.CLAUDE.relabel(w)
+
+
+class FakeButton:
+    label = ""
+
+    def set_label(self, text):
+        self.label = text
+
+
+w.rc_button = FakeButton()
+w.relabel()
+check("the button says it is off", w.rc_button.label == "Remote contro_l: off", w.rc_button.label)
+check("F2 says it is off", "Remote Control: off." in cl.CLAUDE.status_extra(w))
+check("a message from here is shown once, not as from the phone",
+      w.send_and_wait("Hello Claude") and w.called("finish_reply")[-1][0] ==
+      "You said: Hello Claude" and not w.called("work") and "From your phone" not in said(w),
+      said(w))
+sent_user = [m for m in claude_in() if m.get("type") == "user"]
+check("it went with a number of its own", sent_user and len(sent_user[-1].get("uuid", "")) == 36,
+      str(sent_user))
+n = len(w.calls)
+check("/rc in the message box is done by the window, not sent",
+      cl.CLAUDE.own_command(w, "/rc") is True and not [
+          m for m in claude_in() if m.get("type") == "user" and "/rc" in str(m)])
+w.pump(lambda: w.backend.rc == "on")
+asked = claude_in("remote_control")
+check("it asks Claude Code to turn Remote Control on", asked and asked[-1]["request"] ==
+      {"subtype": "remote_control", "enabled": True}, str(asked))
+check("and it is on", w.backend.rc == "on" and w.backend.rc_link ==
+      "https://claude.ai/code/session_standin")
+words = " | ".join(str(a[0]) for name, a in w.calls[n:] if name == "announce")
+check("it is said where to go on, and how to copy the link",
+      "Remote Control is on. Open the Claude app on your phone, or claude.ai/code in a web "
+      "browser, and choose this conversation. Control+Shift+L copies its link." in words, words)
+check("the link is in the conversation, not read aloud",
+      any("Its link: https://claude.ai/code/session_standin" in str(a[0])
+          for a in w.called("entry")) and "https://" not in words)
+check("the button and F2 say it is on", w.rc_button.label == "Remote contro_l: on"
+      and "Remote Control: on." in cl.CLAUDE.status_extra(w)
+      and "Remote Control: on." in cl.CLAUDE.working_extra(w))
+cl.CLAUDE.copy_link(w)
+check("Copy Remote Control link copies it",
+      w.called("copy")[-1] == ("https://claude.ai/code/session_standin",
+                               "Remote Control link copied."))
+check("Commands lists Remote Control, with its state, once",
+      [k for k, _ in w.backend.command_rows()].count("remote-control") == 1 and
+      "(now on;" in dict(w.backend.command_rows())["remote-control"])
+n = len(w.calls)
+w.backend.claude.ask({"subtype": "standin_event", "event": "phone"})
+w.pump(lambda: len(w.called("turn_done")) >= 2)
+check("a message typed on the phone is shown as one, and Claude works on it",
+      ("From your phone or the web: Hello from my phone",) in w.called("work"), said(w))
+check("and said", ("Message from Remote Control: ", "Hello from my phone") in w.called("say_sent"))
+check("that the phone is connected is said", "your phone or web browser is connected"
+      in said(w))
+check("and the reply to it is shown as any reply",
+      w.called("finish_reply")[-1][0] == "You said: Hello from my phone")
+n = len(w.calls)
+w.backend.claude.ask({"subtype": "standin_event", "event": "drop"})
+w.pump(lambda: "connected again" in said(w))
+check("a lost connection is said, and when it is back",
+      "Remote Control lost its connection" in said(w) and "connected again" in said(w)
+      and w.backend.rc == "on")
+w.Gdk = FakeGdk
+check("Control+Shift+R turns it off", cl.CLAUDE.window_key(w, "R", 5) is True)
+w.pump(lambda: w.backend.rc == "off")
+check("and Claude Code is asked so", claude_in("remote_control")[-1]["request"] ==
+      {"subtype": "remote_control", "enabled": False})
+check("that it is off is said, and the button says so",
+      "Remote Control is off." in said(w) and w.rc_button.label == "Remote contro_l: off")
+check("Control+Shift+L with it off says why there is no link",
+      cl.CLAUDE.window_key(w, "l", 5) and "There is no Remote Control link" in said(w))
+check("other keys are left to the window", cl.CLAUDE.window_key(w, "R", 4) is False)
+cl.CLAUDE.own_command(w, "/remote-control off")
+check("off when off says so, and asks Claude Code nothing",
+      "already off" in said(w) and claude_in("remote_control")[-1]["request"]["enabled"] is False
+      and len(claude_in("remote_control")) == 2)
+cl.CLAUDE.own_command(w, "/rc Kitchen laptop")
+w.pump(lambda: w.backend.rc == "on")
+check("/rc NAME turns it on with that name", claude_in("remote_control")[-1]["request"] ==
+      {"subtype": "remote_control", "enabled": True, "name": "Kitchen laptop"}
+      and 'choose "Kitchen laptop"' in said(w))
+w.backend.claude.ask({"subtype": "standin_event", "event": "ended"})
+w.pump(lambda: w.backend.rc == "off")
+check("turned off on the phone: it is said, and it is off",
+      "Remote Control is off: it was turned off on your phone" in said(w)
+      and w.rc_button.label == "Remote contro_l: off", said(w))
+w.backend.end()
+
+print("== Claude Code Window: Remote Control at the start, and errors")
+w = fresh(cl.CLAUDE)
+w.relabel = lambda: None
+started_claude(w, {"auto": True})
+w.pump(lambda: w.backend.rc == "on")
+check("Claude Code says it would be on at the start (remoteControlAtStartup): it is turned on",
+      w.backend.rc == "on" and "as your Claude Code settings ask" in said(w), said(w))
+check("Claude Code itself did not do it: the window asked, once",
+      len(claude_in("remote_control")) == 1)
+w.backend.end()
+check("the window keeps the person's choice for the next start", w.backend.rc_wanted is True)
+started_claude(w, {"auto": False})
+w.pump(lambda: w.backend.rc == "on")
+check("so a new conversation has it on again", w.backend.rc == "on")
+w.backend.remote_control(False)
+w.pump(lambda: w.backend.rc == "off")
+w.backend.end()
+started_claude(w, {"auto": True})
+w.pump(lambda: False, 1)
+check("and turned off in the window, it stays off for this window", w.backend.rc == "off"
+      and not claude_in("remote_control"))
+w.backend.end()
+
+os.makedirs(os.path.join(HOME, ".claude"), exist_ok=True)
+with open(os.path.join(HOME, ".claude", "settings.json"), "w") as f:
+    json.dump({"remoteControlAtStartup": True}, f)
+check("the setting is read from the scratch home's own settings", cl.remote_control_at_startup())
+w = fresh(cl.CLAUDE)
+w.relabel = lambda: None
+started_claude(w, {})
+w.pump(lambda: w.backend.rc == "on")
+check("an older Claude Code that doesn't say: the person's own setting counts",
+      w.backend.rc == "on")
+w.backend.end()
+os.remove(os.path.join(HOME, ".claude", "settings.json"))
+
+w = fresh(cl.CLAUDE)
+w.relabel = lambda: None
+started_claude(w, {"auto": False, "available": False})
+cl.CLAUDE.own_command(w, "/rc")
+check("where Claude Code says it can't be offered, nothing is asked, and that is said",
+      not claude_in("remote_control") and "Remote Control can't be used here" in said(w))
+w.backend.end()
+
+w = fresh(cl.CLAUDE)
+w.relabel = lambda: None
+started_claude(w, {"auto": False, "rc": "error"})
+cl.CLAUDE.own_command(w, "/rc")
+w.pump(lambda: "could not be turned on" in said(w))
+check("Claude Code's reason is said in plain words",
+      "Remote Control could not be turned on: Remote Control requires a claude.ai "
+      "subscription. Run claude auth login to sign in with your claude.ai account." in said(w),
+      said(w))
+check("and it stays off", w.backend.rc == "off" and w.backend.rc_wanted is False)
+w.backend.end()
+
+w = fresh(cl.CLAUDE)
+w.relabel = lambda: None
+started_claude(w, {"auto": False, "rc": "nolink"})
+cl.CLAUDE.own_command(w, "/rc on")
+w.pump(lambda: w.backend.rc == "on")
+cl.CLAUDE.copy_link(w)
+check("on with no link: no link is made up", w.backend.rc_link is None
+      and not w.called("copy") and "gave no link" in said(w))
+w.backend.claude.ask({"subtype": "standin_event", "event": "policy"})
+w.pump(lambda: w.backend.rc == "off")
+check("the organisation's policy turning it off is said", "organisation's policy" in said(w))
+w.backend.end()
+
+w = fresh(cl.CLAUDE)
+w.relabel = lambda: None
+cl.CLAUDE.own_command(w, "/rc")
+check("with Claude Code not running, it is kept for when it starts",
+      w.backend.rc_wanted is True and "not running now" in said(w))
+fake = object()
+w.backend.claude = fake
+w.backend.on_line(fake, {"type": "user", "isReplay": True, "uuid": "x",
+                         "message": {"content": "an old message, on Resume"}})
+check("messages given back while Remote Control is off are not taken for the phone's",
+      not w.called("work") and "From your phone" not in said(w))
+w.backend.rc = "on"
+w.backend.on_line(fake, {"type": "user", "isReplay": True, "uuid": "y", "isSynthetic": True,
+                         "message": {"content": "Claude Code's own note"}})
+w.backend.on_line(fake, {"type": "user", "isReplay": True, "uuid": "z",
+                         "message": {"content": "<local-command-stdout>x</local-command-stdout>"}})
+check("nor Claude Code's own notes", not w.called("work"))
+w.busy = True
+w.backend.on_line(fake, {"type": "user", "isReplay": True, "uuid": "p",
+                         "message": {"content": [{"type": "text", "text": "Also this"}]}})
+check("one from the phone while Claude works is shown, and waits its turn",
+      any("From your phone or the web: Also this" in str(a[0]) for a in w.called("entry"))
+      and not w.called("work"))
+w.backend.claude = None
 
 # ---------- Permissions (Control+Shift+U), in every window ----------
 print("== Permissions: rules and folders, in each agent's own files")
