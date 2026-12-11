@@ -4016,8 +4016,9 @@ def midifile_model_tests(loops, song_mod, scratch):
     # A second file, at bar 5 of a song that has notes: the song's tempo stays.
     i, said = midifile.into_song(song, midifile.parse(MIDI_FORMAT_1), 17, "Waltz.mid", gm=True)
     check(i == 2 and said == ("Imported Waltz.mid: 3 tracks, 4 notes, bar 5. The file changes its tempo 1 time; Sona Studio "
-                              "plays all of it at one tempo, the file's first. The file is in 3/4 time; Sona Studio counts "
-                              "bars in fours, so its bars are not the file's."), f"into a song with notes, at bar 5: {said!r}")
+                              "plays all of it at one tempo, the file's first. The file is in three-four time, and the song "
+                              "is in four-four time there, so the file's bars are not the song's. Control+Shift+T sets "
+                              "the song's time signature at a bar."), f"into a song with notes, at bar 5: {said!r}")
     names = [(t["name"], t["volume"], t["items"][0]["start"]) for t in song.tracks[2:]]
     check(song.tempo == 120 and song.root == 0 and names == [("Flute", 0, 16.0), ("Acoustic grand piano", 0, 16.0), ("Violin", 0, 16.0)],
           f"  names from the file, else the instrument's; the song keeps its tempo and key: {names}")
