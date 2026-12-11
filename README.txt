@@ -866,12 +866,24 @@ with "Your first song in five minutes". Shift+F1 shows the short list of
 keys in a window instead. What follows here is a summary.
 
 Words: F10, Words (the last line of the Song menu) chooses how Sona Studio
-speaks. Producer words (bars, decibels, tracks) are the default. Classical
+speaks. Automatic, from the song, is the default: each song speaks the
+words of its style, from the genre it was started from (Control+Shift+N)
+or from the styles of the first loops and grooves added to it, and says
+so once, for example "Jazz words, from your loops". Once decided, a
+song's words stay, and are kept in the song file. F10, Words, This song's
+words changes them, or decides again. Or choose one way for every song,
+which always wins: Producer words (bars, decibels, tracks). Classical
 words say measures, parts, dynamics like mezzo forte and tempo markings
 like Allegro. Jazz words say bars and beats as counted ("the and of
 three"), parts and takes, levels like medium loud, tempos like medium or
 up-tempo, keys like "in F", chord symbols like D minor 7, and choruses
-when the loop goes round the whole song.
+when the loop goes round the whole song. Band words say bars, parts and
+takes, verse and chorus, levels like medium or loud, tempos like
+mid-tempo or upbeat, keys like "in G", chords like E minor or D 7, and
+"sitting out" for a muted part. Electronic music and hip hop get producer
+words, orchestral and cinematic music classical words, jazz, blues, funk,
+soul and gospel jazz words, and pop, rock, country, folk, Latin, reggae
+and live or world loops band words. A choice made before stays as it was.
 
 Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages
 (and Search and the filters, for recorded loops). The main keys:

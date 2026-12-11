@@ -124,6 +124,16 @@ def words_tests(words, notes, song_mod, meter):
              "jazz: as counted, in three and in six-eight")
         same(words.pushed(34.5, 1.0), "pushed into bar 10", "jazz: the and of three in a waltz, over the bar line, is "
              "pushed")
+        words.set_mode(words.BAND)
+        same([words.place(33), notes.place_words(44.5), notes.place_words(45), notes.place_words(33.5)],
+             ["Bar 9, beat 2", "bar 13, the and of beat 1", "bar 13, the a of beat 1", "bar 9, the and of beat 2"],
+             "band: bars, and six-eight counted 1 and a")
+        same(words.text(song.meter_words()), "four-four time, three-four time from bar 9, six-eight time from bar 13",
+             "band: the song's time signatures, said as they are")
+        words.set_mode(words.CLASSICAL)
+        same(words.text(song.meter_words()),
+             "four-four time, three-four time from measure 9, six-eight time from measure 13",
+             "classical: the song's time signatures, with measures")
         words.set_mode(words.PRODUCER)
         same(song.meter_words(), "four-four time, three-four time from bar 9, six-eight time from bar 13",
              "the song's time signatures in words")
