@@ -10,6 +10,20 @@ says.
 December 10, 2026
 -----------------
 
+- Sona Studio's words now follow your song's style by themselves. A song
+  started from a genre speaks that genre's words; any other song decides
+  from the first loops or grooves you add, says so once ("Jazz words,
+  from your loops"), and then keeps those words. Electronic music and hip
+  hop get producer words, orchestral and film music classical words,
+  jazz, blues, funk, soul and gospel jazz words. There are new band
+  words for pop, rock, country, folk, Latin and reggae: bars, verse and
+  chorus, "upbeat", "in G", levels like medium and loud, chords like E
+  minor and D 7, and "sitting out" for a muted part. To change it: F10,
+  Words. "This song's words" changes one song; choosing producer,
+  classical, jazz or band words there uses them for every song. If you
+  chose words before, your choice is kept and nothing changes for you.
+  Guide section 19 explains it.
+
 - Sona Studio can now start a song in any style, not only electronic
   music. Press Control+Shift+N (or F10, New song from a genre), choose
   one of 31 genres, from pop, rock, blues, jazz, gospel, country,

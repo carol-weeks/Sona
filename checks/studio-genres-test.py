@@ -322,6 +322,29 @@ def model_tests(sona):
         g = genres.BY_ID["jazz"]
         said[m] = (words.text(t), words.text(genres.pattern_words(g, g["band"][1], g["band"][1]["patterns"][0],
                                                                   genres.JAZZ_MAJOR, 5, "major")))
+    # Automatic words: each genre's new song has its words, says itself in
+    # them and says so once; a groove pasted on an empty song decides too.
+    wrong = []
+    for g in genres.GENRES:
+        words.choose(words.AUTOMATIC)
+        words.follow(None)
+        s, t = genres.new_song(g["id"], bars=g["lengths"][0])
+        fam = words.family_of_genre(g["id"])
+        if s.words != fam or s.words_from != "genre" or not t.endswith(f"{words.FAMILY_NAMES[fam]} words, from the genre."):
+            wrong.append(f"{g['id']}: {s.words} {t[-40:]!r}")
+        with words.using(fam):
+            if words.tempo(s.tempo) not in t:
+                wrong.append(f"{g['id']}: not in its own words: {t!r}")
+        empty = song_mod.Song()
+        empty.paste(genres.groove_part(g["id"], 0, 0, 0, 0, "major"), 0, 0)
+        if empty.words != fam:
+            wrong.append(f"{g['id']}: a groove of it decided {empty.words}")
+        words.set_mode(words.PRODUCER)
+        _s, t = genres.new_song(g["id"], bars=g["lengths"][0])
+        if "words, from the genre" in t:
+            wrong.append(f"{g['id']}: said with producer words chosen")
+    check(not wrong, f"automatic words for all {len(genres.GENRES)} genres: new songs and grooves"
+          + ("" if not wrong else ": " + "; ".join(wrong[:5])))
     words.set_mode(words.PRODUCER)
     check(said["classical"][0] == "A new song, Jazz: 4 parts (Drums, Bass, Piano, Tenor saxophone), 140 beats per "
           "minute, Allegro, F major, 16 measures: Head, Solos. Space plays it.", f"classical words: {said['classical'][0]}")
