@@ -10,6 +10,19 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: played grooves. In Grooves (in the Library), the last
+  line is now "Played grooves": about 8,000 drum grooves and fills played
+  by ten real drummers and kept as notes, with every hit where the
+  drummer played it. They come from Google's Groove MIDI Dataset; Enter
+  gets them the first time, a 3 MB download, after asking. Then they are
+  listed by style (rock, funk, jazz, Latin, hip hop, soul and more) and
+  tempo, each said like "Funk, 96 beats a minute, 4 bars, drummer 3,
+  beat". Up and Down play them, Control+C copies one, Control+V pastes
+  it on your drum track and Control+T on a new one; it follows your
+  song's tempo and plays on your drum kit. If you share a song that uses
+  them, the credit Sona Studio writes into the credits file when you
+  export must go with it. Nothing is downloaded unless you ask.
+
 - Sona Studio: more instruments to get, and other sound sets for the
   Real instruments. In the Sounds window (O), the last kind but one is
   "Get more instruments...": packs of free synthesizers you can add when
