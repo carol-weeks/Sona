@@ -1222,16 +1222,32 @@ and delete):
   They are downloaded once, when you ask: in Sounds (O), the kind "Get
   sampled instruments" has a line for each collection, with what is in
   it and how big it is; Enter asks, then gets it, and says the progress
-  every 5 percent while you go on working (Enter again stops it; what
-  came is kept, and it goes on after Sona Studio was closed). The
+  while you go on working (Enter again stops it; what came is kept, and
+  it goes on after Sona Studio was closed). Several can be got at the
+  same time: Enter on another line starts it too; three are got at once
+  and the others wait their turn. Each line says how far it is, and
+  progress is said in one sentence for all of them ("3 downloads: 40, 12
+  and 5 percent"). The last line, Get everything, gets every collection
+  not here yet: it says the whole size and the free room first, and warns
+  plainly when it will not fit, but does not refuse. The
   collections: Pianos (about 850 MB: the Salamander concert grand, an
   upright, an old honky-tonk piano, two electric pianos); Guitars,
   basses, organs and drums (about 590 MB: classical and electric guitars,
   ukulele, two basses, four organs, accordion, tenor saxophone, clarinet,
   and MuldjordKit, a real drum kit); Percussion, world instruments and
-  synthesizers (about 210 MB); and Orchestra (about 2.2 GB, the
-  Versilian Community Sample Library: strings, brass, woodwinds, harp,
-  orchestral percussion, pipe organ). Their instruments are then in
+  synthesizers (about 210 MB); Orchestra (about 2.2 GB, VSCO 2
+  Community Edition: strings, brass, woodwinds, harp, orchestral
+  percussion, pipe organ); Versilian keyboards (about 1.3 GB, from the
+  Versilian Community Sample Library: a Kawai grand, a Yamaha upright,
+  five harpsichords, a Renaissance organ, three FM pianos); Versilian
+  folk and world instruments (about 760 MB: recorders, ocarina,
+  harmonicas, didgeridoo, harps, dan tranh, psaltery, kalimbas, mbiras,
+  balafon, vibraphone, marimba, chimes and more); Karoryfer guitars and
+  basses (about 900 MB: Growlybass, Emilyguitar, Black and Green
+  Guitars); Karoryfer strings, brass and reeds (about 1 GB: a double bass,
+  a cello, a tuba, alto and baritone saxophones, bagpipes, String
+  Cyborgs); and Osiris piano (about 490 MB). All of these new ones are
+  CC0, free for any music. Their instruments are then in
   Sounds as "Sampled instruments: Pianos" and so on; drum kits are
   offered on drum tracks. DrumGizmo kits are there too, one line each:
   big drum kits recorded with a microphone on every drum, played by
@@ -1330,7 +1346,9 @@ in it:
 - Studio effects: Guitar (about 65 MB): Guitarix and GxPlugins, guitar
   and bass amplifiers, cabinets and pedals.
 Enter installs the one that is chosen, as Sona Manager does (the
-password window asks first, if your computer needs a password). Sona
+password window asks first, if your computer needs a password); Alt+A,
+Install all packs, installs every one not installed, after saying the
+whole size and the free room. Sona
 Studio says how far it has got, then looks for the new effects by
 itself and says how many came, for example "18 new effects in the list
 of effects to add". Delete removes a pack again. The most useful effects
@@ -1339,6 +1357,35 @@ Compressor (evens out loud and quiet)", and come first in the list. The
 packs are also in Sona Manager's Popular Software, under Making audio
 and video, or: sona add sona-studio-effects-lsp (or calf, x42,
 airwindows, chow, zam, guitar).
+
+More instruments: in the Sounds window (O), the last kind but one is
+"Get more instruments...". Enter on it lists packs of free instruments,
+each with whether it is installed, its size and what is in it; Enter
+installs one as Sona Manager does, Delete removes it, Alt+A installs all
+that are not installed (after saying the whole size and the free room):
+- Studio instruments: OB-Xd and TAL-NoiseMaker (about 75 MB): two
+  analog-style synthesizers and Wolpertinger; TAL-NoiseMaker's 347 sounds
+  are named by kind ("Dirty Snow, lead"), basses first.
+- Studio instruments: String Machine (about 50 MB): the string ensemble
+  keyboards of the 1970s, 18 sounds.
+- Studio instruments: Helm (about 150 MB): a synthesizer with 274
+  sounds, by kind.
+- Studio instruments: JC303 acid bass (about 80 MB): the TB-303 bass.
+- Studio instruments: synthv1 (about 690 MB, it brings Qt): a classic
+  two-oscillator synthesizer with many settings.
+- Studio instruments: FluidR3 sound set (about 220 MB) and MuseScore
+  General sound set (about 285 MB): other recordings for the 128 Real
+  instruments. The kind just before the Real instruments, "Real
+  instruments' sound set", chooses which set they come from (GeneralUser
+  GS, which comes with Sona Studio, at first). The choice is yours, for
+  every song; a track keeps the set it was given. A song whose set is not
+  on this computer plays GeneralUser GS and says so when it is opened.
+After installing, Sona Studio looks for the new instruments and says
+how many came; after removing one, its instruments leave the list when
+Sona Studio is opened again. The packs are also in Sona Manager's
+Popular Software, under Making audio and video, or: sona add
+sona-studio-instruments-helm (or obxd-tal, string-machine, jc303,
+synthv1, gm-fluidr3, gm-musescore).
 
 Windows plugins: instruments and effects made for Windows, in the VST3
 or the VST2 format, can be used too. They run in Wine, through a program called

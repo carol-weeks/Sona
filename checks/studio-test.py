@@ -1183,7 +1183,7 @@ def samples_model_tests(loops, song_mod, scratch):
                 check(False, f"the pack {p['id']} has all it needs")
     big = {c["id"]: samples.size_words(samples.download_bytes(c)) for c in samples.COLLECTIONS}
     kit_colls = [c for c in samples.COLLECTIONS if c["id"].startswith("dg-")]
-    check(len(ids) > 50 and len(samples.COLLECTIONS) == 4 + len(kit_colls) and len(kit_colls) >= 3,
+    check(len(ids) > 50 and len(samples.COLLECTIONS) == 9 + len(kit_colls) and len(kit_colls) >= 3,
           f"the collections of sampled instruments: {len(ids)} packs, every one pinned and with a licence that "
           f"allows any music: {big}")
     vsco = samples.COLLECTIONS[3]["packs"][0]
@@ -1211,19 +1211,28 @@ def samples_model_tests(loops, song_mod, scratch):
     os.environ["SONA_STUDIO_SAMPLES"] = folder
     os.environ["SONA_STUDIO_SAMPLES_SOURCE"] = source
     try:
-        check(samples.installed() == [] and samples.Job.unfinished() is None, "at first there are none")
+        check(samples.installed() == [] and samples.Job.unfinished() == [], "at first there are none")
         lines = sounds.get_lines([])
-        check([ln["collection"] for ln in lines] == [c["id"] for c in colls]
+        check([ln["collection"] for ln in lines] == [c["id"] for c in colls] + ["*"]
+              and lines[-1]["label"].startswith(f"Get everything: the {len(colls)} collections above that are not "
+                                                "here yet, ")
               and lines[0]["label"].startswith("Test strings and drums: made-up strings and a made-up kit. A ")
               and "Enter to get it." in lines[0]["label"],
               f"Get sampled instruments: one line for each collection, with its size: {lines[0]['label']!r}")
         k = sounds.kinds("electric-piano", [], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"))
         check(k[-1]["label"] == sounds.GET_SAMPLES and k[-1].get("action") == "samples"
-              and len(k[-1]["sounds"]) == len(colls), "  it is the last kind of sound")
+              and len(k[-1]["sounds"]) == len(colls) + 1, "  it is the last kind of sound, with Get everything last")
         k = sounds.kinds("electric-piano", [], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"),
                          getting="two")
         check(k[-1]["sounds"][1]["label"] == "Test bells: being got now. Enter to stop.",
               "  the one being got says so")
+        k = sounds.kinds("electric-piano", [], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"),
+                         getting={"one": 40, "two": "waiting"})
+        got = [s["label"] for s in k[-1]["sounds"]]
+        check(got[0].endswith(": being got now, 40 percent. Enter to stop.")
+              and got[1] == "Test bells: waiting its turn to be got. Enter to take it off the list."
+              and not got[-1].startswith("Get everything"),
+              f"  several at once: each line says its own progress, or that it waits: {got[:2]}")
 
         # Closed while the many-file pack downloads: it goes on next time.
         said, done = [], []
@@ -1234,7 +1243,7 @@ def samples_model_tests(loops, song_mod, scratch):
         job.stop(closing=True)
         job.thread.join(10)
         part = os.path.join(folder, "two", "bell.part", "Keys", "Bell", "b 1.wav.part")
-        check(samples.Job.unfinished() == "two" and os.path.exists(part) and done == [False]
+        check(samples.Job.unfinished() == ["two"] and os.path.exists(part) and done == [False]
               and not [w for w in said if "percent" not in w],
               f"closed while downloading: it goes on next time ({os.path.getsize(part) if os.path.exists(part) else 0} "
               f"bytes kept)")
@@ -1250,8 +1259,8 @@ def samples_model_tests(loops, song_mod, scratch):
         check(bell.get("name") == "Bell" and bell.get("sfz") == "two/bell/Bell.sfz" and bell.get("collection") == "two"
               and samples.full_path(bell["sfz"]) == os.path.join(os.path.realpath(folder), "two", "bell", "Bell.sfz")
               and os.path.isfile(os.path.join(folder, "two", "bell", "Keys", "Bell", "b 1.wav"))
-              and samples.Job.unfinished() is None
-              and sorted(os.listdir(os.path.join(folder, "download"))) == ["lock", "state.json"],
+              and samples.Job.unfinished() == []
+              and sorted(os.listdir(os.path.join(folder, "download"))) == [],
               f"  the instrument is there, its files in their folders: {bell}")
 
         # A whole collection of archives, with a progress word every 5 percent.
@@ -1305,7 +1314,8 @@ def samples_model_tests(loops, song_mod, scratch):
               and not os.path.exists(os.path.join(folder, "evil", "outside.sfz")),
               f"a file that tries to leave its folder is refused: {said[-1]!r}")
 
-        # Two windows never get them at the same time.
+        # Two windows never get one collection at the same time; different
+        # collections are got at the same time.
         said.clear()
 
         class Slow(samples.Job):
@@ -1313,14 +1323,24 @@ def samples_model_tests(loops, song_mod, scratch):
                 time.sleep(0.8)
                 return True
         a = Slow("one", said.append, None, lambda ok: said.append(("first", ok)))
-        b = Slow("two", said.append, None, lambda ok: said.append(("second", ok)))
+        b = Slow("one", said.append, None, lambda ok: said.append(("second", ok)))
         a.start()
         time.sleep(0.2)
         b.start()
         b.thread.join()
         a.thread.join()
-        check(said == ["Sampled instruments are already being got by another Sona Studio window. It goes on there.",
-                       ("second", False), ("first", True)], f"one window at a time: {said}")
+        check(said == ["Test strings and drums are already being got by another Sona Studio window. It goes on there.",
+                       ("second", False), ("first", True)], f"one collection by one window at a time: {said}")
+        said.clear()
+        a = Slow("one", said.append, None, lambda ok: said.append(("first", ok)))
+        b = Slow("two", said.append, None, lambda ok: said.append(("second", ok)))
+        t0 = time.monotonic()
+        a.start()
+        b.start()
+        a.thread.join()
+        b.thread.join()
+        check(sorted(map(str, said)) == ["('first', True)", "('second', True)"] and time.monotonic() - t0 < 1.5,
+              f"  two collections at the same time: {said}")
 
         # The Sounds window's lists with them.
         k = sounds.kinds("electric-piano", [], os.path.join(scratch, "no-surge"), os.path.join(scratch, "none"))

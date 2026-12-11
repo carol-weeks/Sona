@@ -10,6 +10,37 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: more instruments to get, and other sound sets for the
+  Real instruments. In the Sounds window (O), the last kind but one is
+  "Get more instruments...": packs of free synthesizers you can add when
+  you want them. OB-Xd and TAL-NoiseMaker (with about 350 sounds, named
+  by kind: basses, leads, pads...), String Machine (the string keyboards
+  of the 1970s), Helm (274 sounds), the JC303 acid bass and synthv1.
+  Enter installs one (the password is asked for, as in Sona Manager),
+  Delete removes it, Alt+A installs them all after saying how big they
+  are and how much room there is. Two more packs are sound sets for the
+  128 Real instruments: FluidR3 and MuseScore General. The kind "Real
+  instruments' sound set", just before the Real instruments, chooses
+  which one they come from; GeneralUser GS, which comes with Sona Studio,
+  stays the one you start with, and songs you made keep the sound they
+  had. Nothing is installed unless you ask. They are also in Sona Manager,
+  Popular Software, under Making audio and video.
+
+- Sona Studio: five more collections of sampled instruments to get, all
+  free for any music: Versilian keyboards (a Kawai grand, a Yamaha
+  upright, five harpsichords, a Renaissance organ, FM pianos), Versilian
+  folk and world instruments (recorders, harmonicas, didgeridoo, harps,
+  kalimbas, mbiras, vibraphone and more), two collections from Karoryfer
+  Samples (guitars and basses; a double bass, a cello, a tuba, saxophones,
+  bagpipes) and the Osiris grand piano. And they no longer come one at a
+  time: choose several, and three are got at the same time while the
+  others wait their turn; each line says how far it is, and progress is
+  said in one sentence for all of them. "Get everything", the last line
+  of Get sampled instruments, gets every collection you do not have yet,
+  after saying how big they are in all and how much room your computer
+  has. Everything goes on where it stopped if Sona Studio is closed. In
+  the Sounds window (O), under Get sampled instruments.
+
 - Sona Studio: loops play along with your song while you choose them.
   Start the song, go to Loops and move through them with Up and Down:
   each loop (and each groove) now plays with the song, in time, the way
