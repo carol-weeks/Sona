@@ -842,6 +842,11 @@
               # the song file and undo (checks/studio-mix-test.py; the part with
               # the sound engine is in the "studio" check).
               python3 ${./checks/studio-mix-test.py} ${self}
+              # Sona Studio's previews with the song: settings, what is said,
+              # a bar line or a beat to begin on, the level from the song, the
+              # key (checks/studio-preview-test.py; the part with the sound
+              # engine is in the "studio" check).
+              python3 ${./checks/studio-preview-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
               # Codex app server and a stand-in agy (ACP), turned into what is
@@ -934,6 +939,12 @@
               # send heard on its bus, a sidechain ducking a track, every kind of
               # sound file read back, a loudness target reached.
               python3 ${./checks/studio-mix-test.py} --engine ${studio} ${studio.passthru.surge-xt}
+              # Previews with the song, played in real time and captured: on the
+              # song's beat at two tempos, across tempo changes, round marked
+              # bars and when changing loops; the level next to the song; a loop
+              # heard with the song stopped as before; the key's pitch and noise
+              # (checks/studio-preview-test.py).
+              python3 ${./checks/studio-preview-test.py} --engine ${self} ${studio}
               touch $out
             '';
           # Sona Studio's packs of more effects (sona-studio/effect-packs.nix),
