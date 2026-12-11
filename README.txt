@@ -1031,6 +1031,23 @@ recording.
   tracks with their sounds, effects, volume and pan, and the tempo and
   key, with nothing on them); and New song from a template. Templates are
   in Music, Sona Studio, Templates.
+- Any style of music: Control+Shift+N (or F10, New song from a genre)
+  makes a new song from one of 31 genres and variants: pop, rock, metal,
+  blues (also a slow twelve eight blues), jazz (also a jazz waltz), swing
+  and big band, funk, soul and R and B (also a six eight ballad), gospel
+  (also a twelve eight ballad), country (also a country waltz),
+  bluegrass, folk, salsa, bossa nova, cumbia, reggaeton, reggae, hip hop,
+  trap, house, techno, drum and bass, ambient, orchestral and film, a
+  string quartet and a minuet. It asks the genre, tempo, key and length
+  (the genre's own are offered), then makes the band's tracks with real
+  instruments and a calm first arrangement in named sections, written as
+  notes in your key. Grooves, in Loop kinds, has every genre's drum
+  grooves and fills, bass lines, chords and melodies one at a time: Enter
+  goes into a genre and a player, Up and Down play each pattern,
+  Control+C copies, Control+V pastes on your track, Control+T on a new
+  track with the band's instrument, Backspace goes back, I says what it
+  is. A waltz is written in bars of three: four of them take three of
+  Sona Studio's bars of four.
 
 Another sound for a track, its settings, and effects
 
