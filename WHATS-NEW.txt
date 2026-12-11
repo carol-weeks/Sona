@@ -7,7 +7,7 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
-December 10, 2026
+December 11, 2026
 -----------------
 
 - Sona Studio: time signatures. A song can now be in three-four, six-eight,
@@ -25,6 +25,10 @@ December 10, 2026
   in their real time. Loops in four-four pasted into a song in another
   time are pasted all the same, and Sona Studio says so plainly. Your
   songs stay as they were: a song saved before is in four-four.
+
+
+December 10, 2026
+-----------------
 
 - Sona Studio's words now follow your song's style by themselves. A song
   started from a genre speaks that genre's words; any other song decides
