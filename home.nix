@@ -431,6 +431,17 @@ in
     ${sona-dconf} default /org/gnome/desktop/wm/preferences/titlebar-font "'Sans Bold 10'"
   '';
 
+  # Bluetooth pairing questions are asked by Sona Bluetooth Pairing
+  # (sona-bt-pair, see sona.nix), which says the code aloud and asks in an
+  # ordinary window. Blueman's own pairing questions (its AuthAgent part)
+  # come as pop-ups a screen reader often can't reach, and the two would
+  # take the questions from each other. So Blueman's is off where nobody
+  # has chosen Blueman's parts themselves; someone who has keeps their
+  # choice.
+  home.activation.bluetoothPairingDefaults = lib.hm.dag.entryAfter [ "dconfSettings" ] ''
+    ${sona-dconf} default /org/blueman/general/plugin-list "['!AuthAgent']"
+  '';
+
   # Thunar, the file manager, starts in its list view (one file on a line,
   # which a screen reader reads best) for an account that has not set it
   # up yet. After that the view is the person's own choice.

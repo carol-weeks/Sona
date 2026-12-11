@@ -213,10 +213,27 @@
         "open-world": "open-world",
         "postroom": "postroom",
         "road-ready": "road-ready",
+        "sona-bt-pair": "sona-bt-pair",
         "sona-linux-installer": "sona-linux-installer",
         "sonobus": "sonobus",
         "space-battles": "space-battles",
         "station": "station"
+      }
+    },
+    "sona-bt-pair": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796969111,
+        "narHash": "sha256-pw5yF/KXDj9WmyXsKKDYER7skHhhIi78/ZFN9bhYPGg=",
+        "owner": "carol-weeks",
+        "repo": "sona-bt-pair",
+        "rev": "0f5bbd607c5a94a081bd1e79ae6c66abbbc1f1d2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "carol-weeks",
+        "repo": "sona-bt-pair",
+        "type": "github"
       }
     },
     "sona-linux-installer": {

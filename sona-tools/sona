@@ -888,6 +888,9 @@ SERVICES = [
     ("filesharing", "File sharing", "the Shared folder in your home folder can be read "
                                     "by Windows and Mac computers on your network"),
     ("autoupdate", "Automatic updates", "update every night at 3:30 by itself"),
+    ("airplay", "iPhone screen mirroring", "an iPhone can show its screen and play its "
+                                           "sound here (AirPlay), from Your phone on this "
+                                           "computer in the Bluetooth category"),
 ]
 SERVICES_STATE = "/etc/sona/services.json"
 SERVICES_FILE = "/etc/nixos/sona-services.json"
@@ -2431,6 +2434,48 @@ def bt_devices():
              for a, n, k, p, c in found]
     return sorted(found, key=lambda d: (not d[4], not d[3], d[1] == "Unnamed device",
                                         d[1].lower()))
+
+
+# ---------- Sona Bluetooth Pairing ----------
+#
+# Carol Weeks's Sona Bluetooth Pairing (bt-pair.nix) asks the pairing
+# questions: it says the device's name and code aloud and asks in an
+# ordinary window, Enter for yes and Escape for no. It starts at login;
+# these make sure it is running before Sona Manager pairs or makes the
+# computer visible, in case it was closed. The same test as Carol's own
+# sona-bt-pair-now: the background helper, not an open window.
+
+BT_PAIR_HELPER = re.compile(r"sona-bt-pair(-wrapped|\.py)?$")
+
+
+def bt_pair_helper_running():
+    try:
+        r = subprocess.run(["pgrep", "-u", str(os.getuid()), "-f",
+                            BT_PAIR_HELPER.pattern],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def bt_pair_helper_start(wait=True):
+    """Starts the pairing helper if it isn't running. True if it runs now
+    (or was started), False if it isn't installed. With wait, gives it two
+    seconds to register itself with Bluetooth."""
+    if not shutil.which("sona-bt-pair"):
+        return False
+    if bt_pair_helper_running():
+        return True
+    try:
+        subprocess.Popen(["setsid", "-f", "sona-bt-pair"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    if wait:
+        import time
+        time.sleep(2)
+    return True
 
 
 # ---------- Braille displays ----------
@@ -13365,7 +13410,9 @@ def run_gui(update=False, tab=None):
                       "Connect, disconnect or pair (Enter) pairs and connects it, or "
                       "disconnects it if it's connected, and Forget the selected device "
                       "(Delete) forgets it. To add a new one, put it in pairing mode, "
-                      "then use Search for devices.")
+                      "then use Search for devices. When a device asks to pair, its "
+                      "name and code are said aloud and a window asks: Enter for yes, "
+                      "Escape for no.")
             self.bt_list = self.make_list("Bluetooth devices", None,
                                           "No devices yet. Use Search for devices.")
             page.pack_start(self.titled("Bluetooth devices", self.bt_list), True, True, 0)
@@ -13378,8 +13425,19 @@ def run_gui(update=False, tab=None):
                 ("Connect, disconnect or pair the selected device", self.bt_enter),
                 ("Forget the selected device", self.bt_forget),
             ])
+            # Carol Weeks's "Your phone on this computer" (Sona Bluetooth
+            # Pairing): the phone's screen and sound here, and this keyboard
+            # as the phone's keyboard, for iPhone and Android.
+            self.note(page, "Your phone on this computer: see your phone's screen, hear "
+                      "it here, and type on it with this keyboard, for iPhone and Android. "
+                      "An iPhone's screen needs Let an iPhone show its screen here first.")
+            self.bt_phone_buttons = self.buttons(page, [
+                ("Your phone on this computer", self.bt_phone),
+                ("Let an iPhone show its screen here: off", self.bt_airplay),
+            ])
             page.on_show = self.refresh_bluetooth
-            self.add_tab(page, "Bluetooth", [self.bt_list] + self.bt_buttons, "bluetooth")
+            self.add_tab(page, "Bluetooth",
+                         [self.bt_list] + self.bt_buttons + self.bt_phone_buttons, "bluetooth")
 
         def refresh_bluetooth(self, then=None):
             def read():
@@ -13395,6 +13453,9 @@ def run_gui(update=False, tab=None):
                     return
                 adapter, devices = result
                 self.bt_on = bool(adapter) and adapter.get("Powered") == "yes"
+                self.bt_phone_buttons[1].set_label(
+                    "Let an iPhone show its screen here: "
+                    + ("on" if service_states().get("airplay") else "off"))
                 self.bt_buttons[2].set_label("Turn Bluetooth off" if self.bt_on
                                              else "Turn Bluetooth on")
                 if not adapter:
@@ -13418,13 +13479,17 @@ def run_gui(update=False, tab=None):
                     then()
             self.background(read, done)
 
-        def bt_run(self, start, steps, done_text, look_for=None):
+        def bt_run(self, start, steps, done_text, look_for=None, helper=False):
             """Run bluetoothctl steps in the background, saying how it went.
             look_for: the address of a device that isn't paired yet, to
-            search for again first if Bluetooth has forgotten it."""
+            search for again first if Bluetooth has forgotten it.
+            helper: first make sure the pairing helper (Sona Bluetooth
+            Pairing) runs, so a code is said aloud and asked in a window."""
             self.say(start)
 
             def run():
+                if helper:
+                    bt_pair_helper_start()
                 if look_for:
                     # Bluetooth forgets a device that isn't paired half a
                     # minute after it last heard from it. That is often
@@ -13479,9 +13544,11 @@ def run_gui(update=False, tab=None):
                             f"{name} is disconnected.")
             elif text.endswith("not paired"):
                 self.bt_run(f"Pairing with {name}. If it shows or asks for a code, "
-                            "answer it on the device and in the window that opens.",
+                            "you will hear it, and a window asks: Enter for yes, "
+                            "Escape for no.",
                             [("pair", address), ("trust", address), ("connect", address)],
-                            f"{name} is paired and connected.", look_for=address)
+                            f"{name} is paired and connected.", look_for=address,
+                            helper=True)
             else:
                 self.bt_run(f"Connecting {name}.", [("connect", address)],
                             f"{name} is connected.")
@@ -13509,10 +13576,58 @@ def run_gui(update=False, tab=None):
             self.background(run, done)
 
         def bt_visible(self):
-            self.bt_run("Other devices can find this computer for the next 3 minutes.",
-                        [("discoverable-timeout", "180"), ("discoverable", "on")],
+            # As Carol's "Get ready to pair" (sona-bt-pair-now) does, said by
+            # Sona Manager: Bluetooth on, the pairing helper running, and
+            # this computer visible and ready to pair for 3 minutes.
+            self.bt_run("Getting ready to pair. Other devices can find this computer for "
+                        "the next 3 minutes.",
+                        [("power", "on"), ("discoverable-timeout", "180"),
+                         ("pairable", "on"), ("discoverable", "on")],
                         "This computer can be found for 3 minutes, as "
-                        f"{socket.gethostname()}.")
+                        f"{socket.gethostname()}. On your phone or device, choose it. When "
+                        "you hear the code, press Enter if it matches.", helper=True)
+
+        def bt_phone(self):
+            """Carol's window, opened at "Your phone on this computer"."""
+            if not shutil.which("sona-bt-pair"):
+                self.say("Your phone on this computer comes with Bluetooth. Switch "
+                         "Bluetooth on in Services first.")
+                return
+            try:
+                subprocess.Popen(["sona-bt-pair", "--window", "--phone"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError as e:
+                self.say(f"Couldn't open Your phone on this computer: {e}")
+                return
+            self.say("Opening Your phone on this computer.")
+
+        def bt_airplay(self):
+            """Switches iPhone screen mirroring (the airplay service) on or
+            off: Avahi announces this computer and its ports are opened."""
+            if not self.free() or not self.need_installed():
+                return
+            turn_on = not service_states().get("airplay")
+            if turn_on:
+                question = ("Let an iPhone show its screen and play its sound here?\n\n"
+                            "Phones on your home network can then find this computer "
+                            "by its name, and the network ports AirPlay uses are opened "
+                            "(TCP 7000, 7001 and 7100; UDP 5353, 6000, 6001 and 7011). "
+                            "Nothing answers on them until you choose Start phone screen "
+                            "and sound in Your phone on this computer.")
+            else:
+                question = ("Stop letting an iPhone show its screen here? The ports are "
+                            "closed again.")
+            if not self.ask(question):
+                return
+
+            def done(result, error):
+                self.refresh_bluetooth()
+                self.refresh_services()
+                self.tell(result, error)
+            self.work(f"Turning iPhone screen mirroring {'on' if turn_on else 'off'}. "
+                      "You may be asked for your password.",
+                      self.as_root(["service", "airplay", "on" if turn_on else "off"]), done)
 
         def bt_power(self):
             on = not getattr(self, "bt_on", False)

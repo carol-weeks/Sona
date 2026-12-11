@@ -2181,6 +2181,10 @@ press Enter or Space; it asks before changing anything.
 - File sharing: the Shared folder in your home folder can be read by
   Windows and Mac computers on your network, without a password. Off.
 - Automatic updates: update every night at 3:30 by itself. Off.
+- iPhone screen mirroring: an iPhone can show its screen and play its
+  sound here (AirPlay), from Your phone on this computer. It announces
+  this computer on your home network and opens the ports AirPlay uses
+  (see Bluetooth, pairing and your phone). Off.
 
 In a terminal: sona service lists them, and sona service ssh off (or on)
 switches one. Your changes are kept in /etc/nixos/sona-services.json.
@@ -2309,6 +2313,53 @@ Sona Manager's Backup menu:
 
 In a terminal: sona backup DIR, sona restore-files DIR, sona save-setup
 DIR, sona restore-setup DIR.
+
+
+Bluetooth, pairing and your phone
+---------------------------------
+
+Sona Manager, Devices, Bluetooth lists your Bluetooth devices. Search for
+devices finds new ones in pairing mode; Enter on one pairs, trusts and
+connects it (or connects or disconnects one that is paired), and Delete
+forgets it. Let other devices find this computer gets it ready to pair
+for 3 minutes: Bluetooth on, visible, and ready to be asked.
+
+When a device asks to pair, Sona Bluetooth Pairing says the device's name
+and its code aloud and asks in an ordinary window, which the screen reader
+reads: Enter is "Yes, pair" and Escape is "No, refuse". Choose yes only if
+the device shows the same code. Nothing pairs unless you say yes, and a
+device you said yes to is trusted, so it reconnects by itself later. A
+headset that needs a code is offered 0000; press Enter to use it. A
+device that was never paired asks before it connects. Blueman's own
+pairing pop-ups are switched off for this (in Blueman's plugin list,
+AuthAgent; switch it back on there if you prefer them).
+
+Your phone on this computer (the button on the Bluetooth page, or Your
+Phone on This Computer in the Main Menu) opens the same program at that
+part. Choose My phone is an iPhone, or an Android phone, then:
+
+- Start phone keyboard: this computer becomes a Bluetooth keyboard called
+  Sona Keyboard. Pair it on the phone, then go to the Phone keyboard
+  button: every key goes to the phone, and F1 to F12 send VoiceOver or
+  TalkBack commands (F1 says them; F12 leaves).
+- Start phone screen and sound, iPhone: the phone's screen and sound,
+  VoiceOver too, come to this computer as "Sona Computer" (Control
+  Center, Screen Mirroring). This needs Let an iPhone show its screen
+  here on the Bluetooth page switched on once (a password is asked). It
+  announces this computer on your home network and opens TCP ports 7000,
+  7001 and 7100 and UDP ports 5353, 6000, 6001 and 7011. Nothing answers
+  on them until you start the phone screen, and it stops when you choose
+  Stop or close the window. Switch it off the same way.
+- Start phone screen, sound and control, Android: with a USB cable and USB
+  debugging on, or Connect Android over Wi-Fi (Wireless debugging), the
+  phone's screen opens in a window called Android phone; its sound plays
+  here (Android 11 and newer) and what you type there goes to the phone.
+- How to use this explains each step for your kind of phone.
+
+Sona Bluetooth Pairing is by Carol Weeks, a Sona user
+(github.com/carol-weeks/sona-bt-pair), under the GNU Affero General Public
+License, version 3; Sona builds it from her repository. Its licence and
+README are in /run/current-system/sw/share/doc/sona-bt-pair.
 
 
 Fingerprint reader
