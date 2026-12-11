@@ -5292,6 +5292,59 @@ def sxm_forget():
     av_remove(SIRIUSXM_ACCOUNT)
 
 
+SIRIUSXM_LOG = os.path.join(os.environ.get("XDG_STATE_HOME")
+                            or os.path.expanduser("~/.local/state"),
+                            "sona-media-center", "siriusxm.log")
+
+
+def sxm_log(step, status, answer):
+    """One line about a sign-in step, for finding out why signing in fails:
+    the step, SiriusXM's answer number, its error name and the names (never
+    the values) of what it sent back. Never the email address, the password
+    or a session. The last 200 lines are kept."""
+    try:
+        if isinstance(answer, dict):
+            what = str(answer.get("code") or "") or "fields: " + ",".join(sorted(answer)[:12])
+        else:
+            what = "not JSON"
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {step}: {status} {what}"
+        os.makedirs(os.path.dirname(SIRIUSXM_LOG), exist_ok=True)
+        old = []
+        if os.path.exists(SIRIUSXM_LOG):
+            with open(SIRIUSXM_LOG) as f:
+                old = f.read().splitlines()[-199:]
+        with open(SIRIUSXM_LOG, "w") as f:
+            f.write("\n".join(old + [line]) + "\n")
+    except OSError:
+        pass
+
+
+def sxm_refused(status, answer):
+    """Words for SiriusXM turning the email address and password away,
+    from the reason it gives."""
+    code = str(answer.get("code") or "") if isinstance(answer, dict) else ""
+    about = str(answer.get("description") or "").strip() if isinstance(answer, dict) else ""
+    low = code.lower()
+    if status == 429 or "toomany" in low or "rate" in low or "throttl" in low:
+        return SiriusXMError("SiriusXM says there were too many sign in tries. Wait a "
+                             "few minutes, then try again.")
+    if "lock" in low or "suspend" in low or "disabled" in low:
+        return SiriusXMSignIn("SiriusXM has locked or paused this account. Sign in at "
+                              "siriusxm.com, or call SiriusXM, to unlock it.")
+    if "reset" in low or ("expired" in low and "password" in low):
+        return SiriusXMSignIn("SiriusXM wants a new password for this account. Set one "
+                              "at siriusxm.com, then sign in here with it.")
+    if not code or "credential" in low or "password" in low or "notfound" in low \
+            or "unauthorized" in low:
+        return SiriusXMSignIn(
+            "SiriusXM did not accept that email address and password. Use the ones "
+            "you sign in to siriusxm.com with. If you sign in there with a code sent "
+            "to you, or with Apple or Google, your account may have no password: set "
+            "one in your account settings at siriusxm.com, then use it here.")
+    return SiriusXMSignIn("SiriusXM turned the sign in away"
+                          + (f": {about}" if about else "") + f" (its reason: {code}).")
+
+
 def sxm_text(texts, name):
     t = (texts or {}).get(name) if isinstance(texts, dict) else None
     if isinstance(t, dict):
@@ -5482,6 +5535,7 @@ class SiriusXM:
                             "browser": "Firefox", "browserVersion": "140.0",
                             "userAgent": SIRIUSXM_BROWSER, "sdk": "web", "app": "web",
                             "sdkVersion": "140.0", "appVersion": "140.0"}}})
+                    sxm_log("register this computer", status, answer)
                     if status >= 300:
                         raise self.trouble(status, "sign in")
                     if not isinstance(answer, dict) or not answer.get("grant"):
@@ -5492,6 +5546,7 @@ class SiriusXM:
                     sxm_save(dict(sxm_state(), **state))
                 status, answer = self.call("POST", "session/v1/sessions/anonymous",
                                            bearer=state["grant"])
+                sxm_log("start a session", status, answer)
                 if status in (401, 403) and attempt == 0:
                     # This computer's registration has run out: once more,
                     # as a new one.
@@ -5503,16 +5558,24 @@ class SiriusXM:
             anon, _ = self.session(answer)
             status, answer = self.call("POST", "identity/v1/identities/authenticate/password",
                                        {"handle": email, "password": password}, bearer=anon)
-            if status in (400, 401, 403, 404):
-                raise SiriusXMSignIn("SiriusXM did not accept that email address and "
-                                     "password. Use the ones you sign in to siriusxm.com "
-                                     "with.")
+            sxm_log("check the email address and password", status, answer)
+            if status in (400, 401, 403, 404, 429):
+                raise sxm_refused(status, answer)
             grant = answer.get("grant") if isinstance(answer, dict) else None
+            if status < 300 and not grant and isinstance(answer, dict) and any(
+                    w in " ".join(answer).lower()
+                    for w in ("challenge", "otp", "mfa", "verif", "code")):
+                raise SiriusXMSignIn(
+                    "SiriusXM wants an extra check for this account, such as a code "
+                    "sent to you, and Sona Media Center can't do that yet. The log "
+                    "file siriusxm.log in .local/state/sona-media-center says what "
+                    "it asked for.")
             if status >= 300 or not grant:
                 raise self.trouble(status, "sign in") if status >= 300 else \
                     SiriusXMError(SIRIUSXM_CHANGED)
             status, answer = self.call("POST", "session/v1/sessions/authenticated",
                                        bearer=grant)
+            sxm_log("start the signed-in session", status, answer)
             if status >= 300 or not isinstance(answer, dict):
                 raise self.trouble(status, "sign in")
             token, until = self.session(answer)

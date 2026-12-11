@@ -7,6 +7,17 @@ If you don't want something, it can be turned off or changed as each entry
 says.
 
 
+December 11, 2026
+-----------------
+
+- Sona Media Center, SiriusXM: when signing in fails, it now says SiriusXM's
+  real reason: a wrong password, a locked account, too many tries, or an
+  account that signs in with a code instead of a password. Before, every
+  refusal sounded like a wrong password. Each sign in step is also noted in
+  siriusxm.log in .local/state/sona-media-center, without your email
+  address, password or session.
+
+
 December 10, 2026
 -----------------
 
