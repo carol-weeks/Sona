@@ -10,6 +10,33 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio has a menu bar, as most programs do: File, Edit, Song,
+  Track, Mix, Tools, View and Help. Every command is in it, and each line
+  says its key, so you can find anything without guessing and learn the
+  keys as you go. F10, or Alt pressed and let go on its own, opens it at
+  File; Alt+F, Alt+E, Alt+N, Alt+T, Alt+X, Alt+O, Alt+V and Alt+H open
+  each menu straight away. No line is greyed out: one that can't act
+  right now says why. F10 used to open the Song menu; everything that was
+  in it is now in the menu bar.
+  Tools has everything there is to get in one place: the loop library,
+  sampled instruments (Get everything too), Get more instruments
+  (Install all packs too), the Real instruments' sound set, played
+  grooves, Get more effects and Windows plugins.
+  F3 is Find a command: type a few letters of what you want, like "loud"
+  or "marker", and Enter does the command found. Each is listed with its
+  menu and its key.
+  View shows and hides the parts of the window you don't use (Library,
+  Search and filters, the list of loops, the Tempo, Key and Time
+  signature boxes, Messages, the status line). A hidden part also leaves
+  the Tab order. Your choice is kept; View shows a part again.
+  Loop kinds is now called Library. Some access keys changed so that no
+  letter does two things: Tempo is Alt+P (Alt+E now opens Edit), Messages
+  is Alt+A (it shared Alt+M with Time signature), and Library is Alt+B
+  (Alt+K still works too). Control+X in Song cuts the loop at the
+  playhead. F1 now says the keys in the Notes list and the microphone
+  check too, and the lines of a track's menu (Enter on a track) are no
+  longer greyed out.
+
 - Sona Studio: played grooves. In Grooves (in the Library), the last
   line is now "Played grooves": about 8,000 drum grooves and fills played
   by ten real drummers and kept as notes, with every hit where the
@@ -64,7 +91,7 @@ December 11, 2026
   its next bar line. Escape stops the loop and the song plays on; Space
   stops both. Control+Up and Control+Down in Loops make these previews
   louder or quieter. To have it as before (a loop stops the song and
-  plays alone), press P in Loops, or use the Song menu (F10), which also
+  plays alone), press P in Loops, or use the View menu, which also
   has "Previews follow the song's key". With the song stopped nothing
   changed.
 
@@ -97,7 +124,7 @@ December 11, 2026
   amount, and G puts a note at a place you type, like 5.2.480.
 
 - Sona Studio: positions as bars, beats and ticks. Alt+Slash, or the
-  Song menu (F10), has every place said as three numbers, "5, 2, 480"
+  View menu, has every place said as three numbers, "5, 2, 480"
   for bar 5, beat 2, 480 ticks, the way Pro Tools, Logic and Cakewalk
   show them: the playhead, T, the nudges, the Notes list and markers. It
   is off at first; Alt+Slash again turns it off.
@@ -124,7 +151,7 @@ December 11, 2026
   Alt+Shift+Up and Down move it. Your songs are autosaved every 2
   minutes to a file of their own, and offered back if Sona Studio stops
   without saving; saving keeps the last 5 saves as backups. Change or
-  turn off autosave and backups in the Song menu (F10). Control+E still
+  turn off autosave and backups in the File menu. Control+E still
   makes the same WAV file as before until you choose otherwise, and your
   songs sound as they did.
 

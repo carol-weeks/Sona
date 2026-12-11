@@ -445,6 +445,8 @@ GENRE_KEYS = "Control+Shift+N" in KEYS_HELP      # genre starter kits (sonastudi
 METER_KEYS = "Control+Shift+T" in KEYS_HELP      # time signatures (sonastudio/meter.py)
 TIME_KEYS = "Control+Shift+P" in KEYS_HELP       # tempo changes, markers, quantize (sonastudio/ui_time.py)
 NUDGE_KEYS = "Alt+Comma" in KEYS_HELP            # micro edits by the nudge amount (sonastudio/ui_nudge.py)
+MENU_BAR = "Alt+B" in KEYS_HELP and "F3 " in KEYS_HELP     # the menu bar, Find a command (sonastudio/ui_menus.py)
+LIBRARY = "Library" if MENU_BAR else "Loop kinds"           # (what Loop kinds is called now)
 
 # ----- how long a key takes, with Linda as Sona starts it, and without -----
 
@@ -475,7 +477,7 @@ if part("studio"):
 
     # Genre starter kits, while the song is still new (so no question
     # about keeping changes comes first): New song from a genre, and
-    # Grooves in Loop kinds, with I typed on its list.
+    # Grooves in Library, with I typed on its list.
     if GENRE_KEYS:
         def genre_question():
             ms, m = size(STUDIO_LOG), mark()
@@ -489,7 +491,7 @@ if part("studio"):
             return f"{out}; window {now!r}, closed with Escape, no new song; Linda: {heard[:120]}"
 
         check("Control+Shift+N asks for a genre, Escape makes nothing", genre_question)
-        key_check("End in Loop kinds: the last kind", "end", "End")
+        key_check(f"End in {LIBRARY}: the last kind", "end", "End")
         key_check("Up: Grooves", "up", "Up", linda=("Grooves",))
         key_check("Tab goes to the genres", "tab", "Tab", linda=("Pop",))
         key_check("Enter goes into Pop", "ret", "Return", ["Pop: 5 players"])
@@ -498,13 +500,13 @@ if part("studio"):
         key_check("I in Grooves says what the groove is", "i", "i", ["Pop, Drums: Pop backbeat: 2 bars"])
         key_check("Backspace goes back to the players", "backspace", "BackSpace", linda=("Drums",))
         key_check("Backspace goes back to the genres", "backspace", "BackSpace", linda=("Pop",))
-        key_check("Shift+Tab goes back to Loop kinds", "shift-tab", ("ISO_Left_Tab", "Tab"), shift=True)
+        key_check(f"Shift+Tab goes back to {LIBRARY}", "shift-tab", ("ISO_Left_Tab", "Tab"), shift=True)
         key_check("Home: Sona Studio's own drum loops again", "home", "Home", linda=("Drums",))
     else:
         NOTES.append("Genre starter kits (Control+Shift+N, Grooves) are not in this Sona Studio, so they were "
                      "not tried.")
 
-    check("Tab goes from Loop kinds to Loops",
+    check(f"Tab goes from {LIBRARY} to Loops",
           lambda: typed("tab", "Tab", linda=("Loops", "Basic beat")))
 
     def loops_list():
@@ -724,9 +726,9 @@ if part("studio"):
           "its level; Space stops both", preview_with_song)
     key_check("Shift+Tab goes back from Song to Loops", "shift-tab", "ISO_Left_Tab", shift=True,
               linda=("Loops",))
-    key_check("Shift+Tab again goes to Loop kinds", "shift-tab", "ISO_Left_Tab", shift=True,
-              linda=("Loop kinds", "Drums"))
-    key_check("Down in Loop kinds goes to Bass", "down", "Down", linda=("Bass, 12 loops",))
+    key_check(f"Shift+Tab again goes to {LIBRARY}", "shift-tab", "ISO_Left_Tab", shift=True,
+              linda=(LIBRARY, "Drums"))
+    key_check(f"Down in {LIBRARY} goes to Bass", "down", "Down", linda=("Bass, 12 loops",))
     key_check("Down again goes to Keys", "down", "Down", linda=("Keys, 9 loops",))
 
     def search_box():
@@ -891,7 +893,8 @@ if part("studio"):
         key_check("H goes to the next section", "h", "h", ["Chorus, bar 2"])
         key_check("Shift+H goes to the section before", "shift-h", "H", ["Verse, bar 1"], shift=True)
         check("Control+Shift+H lists the sections, Escape closes the list", sections_window)
-        check("F10 opens the Song menu", song_menu)
+        if not MENU_BAR:
+            check("F10 opens the Song menu", song_menu)
         check("Control+I asks how many bars to insert (Escape: none)",
               answered("ctrl-i", "i", "^Insert bars$", "Insert how many empty bars"))
         check("Control+D asks how many bars to delete (Escape: none)",
@@ -920,6 +923,72 @@ if part("studio"):
         NOTES.append("Pan, sections and bars (Alt+arrows, H, Control+H, I, D, B, T, F10) are not in this "
                      "Sona Studio, so they were not tried.")
     key_check("Up in Song goes back to the drum track", "up", "Up", linda=("Drum kit: Basic beat",))
+
+    # The menu bar, Find a command, the access keys (sonastudio/ui_menus.py,
+    # commands.py). A menu has the keyboard while it is open: Escape twice
+    # leaves it and the menu bar, back on the track.
+    def opens_menu(key, name, *heard, says=()):
+        def fn():
+            m = mark()
+            out = typed(key, name, says, linda=())
+            got = said(m, *heard)
+            press("esc", "esc", pause=0.6)
+            time.sleep(1)
+            where = look("focus", "sona-studio")
+            assert "Drum kit" in where, f"Escape twice should leave the menus, back on the track: {where}"
+            return f"{out}; Linda: {got[:160]}; back on {where[:60]}"
+        return fn
+
+    def goes_to(key, name, part):
+        def fn():
+            out = typed(key, name, linda=())
+            time.sleep(1)
+            where = look("focus", "sona-studio")
+            assert part in where, f"The keyboard should be in {part}: {where}"
+            return f"{out}; the keyboard is on: {where[:100]}"
+        return fn
+
+    def find_command():
+        ms, m = size(STUDIO_LOG), mark()
+        out = typed("f3", "F3", ["Find a command"])
+        now = wait_active("^Find a command$", timeout=15)
+        type_words("mute")
+        time.sleep(1.5)
+        _, words = studio_since(ms)
+        assert any(w.startswith("1 command") for w in words), f"Typing mute should leave 1 command: {words}"
+        heard = spoken(m)
+        press("ret")
+        wait_active(MAIN, timeout=15)
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            _, words = studio_since(ms)
+            if any("Drum kit muted" in w for w in words):
+                break
+            time.sleep(0.2)
+        assert any("Drum kit muted" in w for w in words), f"Enter on Track > Mute should mute: {words}"
+        return f"{out}; window {now!r}; typed mute; Linda: {heard[-120:]}; Enter: Drum kit muted"
+
+    if MENU_BAR:
+        check("F10 opens the menu bar at File", opens_menu("f10", "F10", "File"))
+        check("Alt+E opens the Edit menu, on Undo", opens_menu("alt-e", "e", "Undo"))
+        check("Alt+F opens the File menu, on New song", opens_menu("alt-f", "f", "New song"))
+        check("Alt+T opens the Track menu", opens_menu("alt-t", "t", "track's menu"))
+        check("Alt pressed and let go alone opens the menu bar", opens_menu("alt", ("Alt_L", "Alt_R"), "File"))
+        check("F3: Find a command; typing mute finds Track > Mute; Enter mutes the track", find_command)
+        key_check("M lets the track play again", "m", "m", ["Drum kit plays again"])
+        check("Alt+P goes to Tempo", goes_to("alt-p", "p", "Tempo"))
+        check("Alt+A goes to Messages", goes_to("alt-a", "a", "Messages"))
+        # (The Time signature box is a button inside a drop-down list, which
+        # the look at the focus does not find: Linda saying it is the proof.)
+        key_check("Alt+M goes to Time signature", "alt-m", "m", linda=("Time signature",))
+        check("Alt+B goes to Library", goes_to("alt-b", "b", "Library"))
+        check("Alt+S goes back to Song", goes_to("alt-s", "s", "Drum kit"))
+        key_check("Control+X cuts the loop at the playhead", "ctrl-x", "x", ["Cut Basic beat from Drum kit"],
+                  ctrl=True)
+        key_check("Control+Z puts it back", "ctrl-z", "z", ["Undid"], ctrl=True)
+    else:
+        NOTES.append("The menu bar, Find a command and the new access keys are not in this Sona Studio, so they "
+                     "were not tried.")
     if OCTAVE_KEYS:
         key_check("Shift+Up on the drum track says it has no octave", "shift-up", "Up",
                   ["Drum kit is a drum track"], shift=True)
