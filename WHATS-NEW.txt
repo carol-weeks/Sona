@@ -10,6 +10,9 @@ says.
 December 10, 2026
 -----------------
 
+- Changed: Sona's contact address is now support@sonalinux.com, in the
+  README and on the website.
+
 - Fixed: in Virtual Cables, a Bluetooth microphone or headset added to a
   cable never reached it. Bluetooth names have colons in them, and the
   sound system read the name only up to the first colon, so the feed
