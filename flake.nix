@@ -868,6 +868,13 @@
               # key (checks/studio-preview-test.py; the part with the sound
               # engine is in the "studio" check).
               python3 ${./checks/studio-preview-test.py} ${self}
+              # The MIDI tools: the hi-hat roll's timing, velocities and pan
+              # points, generators in the key and scale and the same for the
+              # same take, transformations that undo each other, variations,
+              # the scale, and controllers, pitch bend and program changes in
+              # parts, the song file and MIDI files (checks/studio-miditools-test.py;
+              # the part with the sound engine is in the "studio" check).
+              python3 ${./checks/studio-miditools-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
               # Codex app server and a stand-in agy (ACP), turned into what is
@@ -970,6 +977,10 @@
               # heard with the song stopped as before; the key's pitch and noise
               # (checks/studio-preview-test.py).
               python3 ${./checks/studio-preview-test.py} --engine ${self} ${studio}
+              # The MIDI tools played: a roll's hits and its pan sweep from the
+              # left into the centre, an arpeggio's timing to a millisecond, a
+              # part's controller heard (checks/studio-miditools-test.py).
+              python3 ${./checks/studio-miditools-test.py} --engine ${studio}
               touch $out
             '';
           # Sona Studio's packs of more effects (sona-studio/effect-packs.nix),
