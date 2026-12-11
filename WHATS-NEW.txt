@@ -10,6 +10,16 @@ says.
 December 10, 2026
 -----------------
 
+- New in Sona Studio: musicians' words. If you learned music in a school
+  band, an orchestra or lessons, Sona Studio can speak your language:
+  measure 5 instead of bar 5, the trumpet part instead of the trumpet
+  track, mezzo forte and fortissimo instead of decibels, "120 beats per
+  minute, Allegro", and notes as written: "C sharp 4, quarter note,
+  measure 3, the and of beat 2". To turn it on, press F10 in Sona Studio
+  and choose "Use musicians' words", the last line. Choose it again to
+  turn it off. It is off unless you turn it on, and it never changes
+  your songs. Guide section 19 has the whole list.
+
 - Sona Kids: Control+Alt+Shift+Q now works everywhere, also inside a game
   that fills the screen. It brings Sona Kids back and asks for the
   parent's password, and the grown-up window can then close the game. Before,
