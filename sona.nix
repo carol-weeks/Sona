@@ -45,6 +45,7 @@ let
   virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
   teamtalk = pkgs.callPackage ./teamtalk.nix { };
   rsgames = pkgs.callPackage ./rsgames.nix { };
+  coderabbit = pkgs.callPackage ./coderabbit/package.nix { };
   barnard = pkgs.callPackage ./barnard.nix { };
   fenrir = pkgs.callPackage ./fenrir.nix { };
 
@@ -894,10 +895,14 @@ in
     # own, the Claude Code Window (sona-claude), the Codex Window
     # (sona-codex) and the Antigravity Window (sona-antigravity), in
     # sona-tools.nix, which run these same claude, codex and agy programs.
+    # And CodeRabbit's command line (coderabbit), which reviews changes
+    # before they go up and reads CodeRabbit's findings on a pull request
+    # (coderabbit/package.nix).
     gh
     claude-code
     codex
     antigravity-cli
+    coderabbit
     # Headset settings (battery, sidetone).
     headsetcontrol
     # Game tools.

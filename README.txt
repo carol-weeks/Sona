@@ -82,7 +82,7 @@ What you get
   programs talk with Linda), Steam, VMware
   Workstation, Syncthing, the Terminator terminal, the Onboard on-screen
   keyboard, the AI coding helpers Claude Code and Codex for the terminal,
-  which read their replies aloud, and many command line tools (git,
+  which read their replies aloud, CodeRabbit's code reviewer, and many command line tools (git,
   yt-dlp, sox, wormhole and more).
 - Automatic login, so Linda can start talking straight away. If you turn
   it off, a login screen that talks by itself asks for your password (see
@@ -770,6 +770,25 @@ What you chose is kept in antigravity.json in .config/sona, next to
 antigravity-history.json and antigravity-sessions.json. Conversations
 are kept by Antigravity, so one started in the window can be carried on
 in the terminal (/resume, or Open in a terminal) and the other way round.
+
+
+CodeRabbit in the terminal
+--------------------------
+
+CodeRabbit is an AI code reviewer. On GitHub it reviews pull requests.
+Its terminal program, coderabbit, is part of Sona. Type these in a
+terminal, inside a git folder:
+
+- coderabbit auth login: sign in with your CodeRabbit account, once.
+- coderabbit review: review the changes you have not sent up yet, in
+  plain text.
+- coderabbit pullrequest NUMBER --show-prompts: what CodeRabbit found on
+  a GitHub pull request, in the form AI helpers such as Claude Code and
+  Codex can act on.
+- coderabbit doctor: check that everything is ready.
+
+Sona's updates bring new versions of it. Its own "coderabbit update"
+can't change the copy Sona installed.
 
 
 Sona Media Center
