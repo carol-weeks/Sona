@@ -715,6 +715,14 @@
           sona-studio-effects-chow = pkgs.sona-studio-effects-chow;
           sona-studio-effects-zam = pkgs.sona-studio-effects-zam;
           sona-studio-effects-guitar = pkgs.sona-studio-effects-guitar;
+          # More instruments for Sona Studio, as packs (optional; sona-studio/instrument-packs.nix).
+          sona-studio-instruments-obxd-tal = pkgs.sona-studio-instruments-obxd-tal;
+          sona-studio-instruments-string-machine = pkgs.sona-studio-instruments-string-machine;
+          sona-studio-instruments-helm = pkgs.sona-studio-instruments-helm;
+          sona-studio-instruments-jc303 = pkgs.sona-studio-instruments-jc303;
+          sona-studio-instruments-synthv1 = pkgs.sona-studio-instruments-synthv1;
+          sona-studio-instruments-gm-fluidr3 = pkgs.sona-studio-instruments-gm-fluidr3;
+          sona-studio-instruments-gm-musescore = pkgs.sona-studio-instruments-gm-musescore;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
           audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
@@ -826,6 +834,12 @@
               # their effects (checks/studio-effects-test.py; the part with
               # the sound engine is the "studio-effects" check).
               python3 ${./checks/studio-effects-test.py} --model ${self}
+              # Sona Studio's packs of more instruments and the sound sets of
+              # Real instruments, and every collection of sampled instruments
+              # to download: named the same everywhere, licences, checks
+              # (checks/studio-instruments-test.py; the part with the sound
+              # engine is the "studio-instruments" check).
+              python3 ${./checks/studio-instruments-test.py} --model ${self}
               # Sona Studio's genre starter kits: every genre's band and patterns,
               # written in every key, inside each instrument's range, in whole
               # bars of the genre's time (checks/studio-genres-test.py).
@@ -972,6 +986,29 @@
               { nativeBuildInputs = [ pkgs.python3 ]; } ''
               export HOME=$TMPDIR
               python3 ${./checks/studio-effects-test.py} --engine ${self} ${studio} ${studio.passthru.surge-xt} ${packArgs}
+              touch $out
+            '';
+          # Sona Studio's packs of more instruments and its sound sets for
+          # Real instruments (sona-studio/instrument-packs.nix), with the
+          # real sound engine and no sound card: each pack's size, its
+          # instruments found, every one (and the first sound of each of its
+          # kinds) playing a note, all of them different, their settings
+          # named; each sound set playing the Real instruments, not the same
+          # as GeneralUser GS; installing one played out
+          # (checks/studio-instruments-test.py). Builds the packs.
+          #     nix build -L .#checks.x86_64-linux.studio-instruments
+          studio-instruments =
+            let
+              studio = self.packages.x86_64-linux.sona-studio;
+              ids = [ "obxd-tal" "string-machine" "helm" "jc303" "synthv1" "gm-fluidr3" "gm-musescore" ];
+              packArgs = lib.concatMapStringsSep " " (id:
+                let p = self.packages.x86_64-linux."sona-studio-instruments-${id}"; in
+                "${id}=${p}=${pkgs.closureInfo { rootPaths = [ p ]; }}") ids;
+            in
+            pkgs.runCommand "sona-studio-instruments-check"
+              { nativeBuildInputs = [ pkgs.python3 ]; } ''
+              export HOME=$TMPDIR
+              python3 ${./checks/studio-instruments-test.py} --engine ${self} ${studio} ${studio.passthru.surge-xt} ${pkgs.x42-gmsynth} ${packArgs}
               touch $out
             '';
           # Sona's TeamTalk bot (the teamtalk-bot folder: StreamerBot, run by
