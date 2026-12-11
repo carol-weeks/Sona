@@ -184,7 +184,7 @@
           # is listed too.
           { label = "Calculator"; command = "gnome-calculator"; icon = "accessories-calculator";
             color = "#1565c0"; }
-          { label = "Memory Match"; command = "purple-place"; icon = "purple-place";
+          { label = "Memory Match"; command = "purple-desserts"; icon = "applications-games";
             color = "#6a1b9a"; }
         ];
         system.stateVersion = "26.11";

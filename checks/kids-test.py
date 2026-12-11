@@ -13,7 +13,8 @@
 #   - The screen reader is off by default, and when a parent turns it on
 #     (Control+Alt+N, which runs sona-reader) it starts and really speaks.
 #   - Leaving needs the parent's password: the parent account and the
-#     password check are in place.
+#     password check are in place, and Control+Alt+Shift+Q leaves from
+#     inside a game (and can close it).
 #
 # Run it with:   nix build -L .#sona-kids-vm-test
 #
@@ -116,6 +117,35 @@ with subtest("There is no way out to a terminal, browser or the menu"):
     # The launcher is still up and still the window on screen.
     machine.succeed("pgrep -u kid -f 'bin/[.]?sona-kids'")
     machine.wait_for_window("Sona Kids", timeout=30)
+
+with subtest("Control+Alt+Shift+Q leaves from inside a game, with the parent's password"):
+    # A game fills the screen and the tiles have stepped aside. The key
+    # (kids.nix: sona-kids leave) brings Sona Kids back with its question.
+    open_first_tile()
+    machine.wait_until_succeeds(kid("xdotool search --class gnome-calculator"), timeout=90)
+    machine.wait_until_fails(kid("xdotool search --onlyvisible --name '^Sona Kids$'"),
+                             timeout=30)
+    machine.sleep(2)
+    machine.succeed(kid("xdotool key ctrl+alt+shift+q"))
+    machine.wait_until_succeeds(
+        kid("xdotool search --onlyvisible --name '^Leave Sona Kids$'"), timeout=30)
+    # The game is still open behind it.
+    machine.succeed(kid("xdotool search --class gnome-calculator"))
+    machine.succeed(kid("xdotool search --name '^Leave Sona Kids$' windowactivate --sync"))
+    machine.sleep(1)
+    machine.succeed(kid("xdotool type --delay 80 parentpw"))
+    machine.succeed(kid("xdotool key Return"))
+    machine.wait_until_succeeds(
+        kid("xdotool search --onlyvisible --name '^Sona Kids: grown-up$'"), timeout=60)
+    # Its first choice is to close the game that is open (Alt+C).
+    machine.succeed(kid("xdotool search --name '^Sona Kids: grown-up$' windowactivate --sync"))
+    machine.sleep(1)
+    machine.succeed(kid("xdotool key alt+c"))
+    machine.wait_until_fails(kid("xdotool search --class gnome-calculator"), timeout=60)
+    machine.wait_until_succeeds(kid("xdotool search --onlyvisible --name '^Sona Kids$'"),
+                                timeout=60)
+    machine.fail(kid("xdotool search --onlyvisible --name '^Sona Kids: grown-up$'"))
+    machine.succeed("pgrep -u kid -f 'bin/[.]?sona-kids'")
 
 with subtest("The screen reader is off by default"):
     machine.fail(kid("linda -k"))

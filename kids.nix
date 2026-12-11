@@ -62,6 +62,12 @@ let
   # the menu, the Run window, the file manager, screenshots) are NOT here,
   # and sona-session does not read /etc/sona/keys for a kids account.
   kidsKeys = ''
+    # Control+Alt+Shift+Q: the grown-up's way out, from anywhere, also
+    # from inside a full-screen game. Sona Kids comes to the front and asks
+    # for the parent's password (sona-kids leave).
+    ctrl + alt + shift + q
+        sona-kids leave
+
     # Control+Alt+N starts the screen reader, so a blind parent can use
     # Sona Kids too. Off by default (the child can see).
     ctrl + alt + n
@@ -95,7 +101,7 @@ let
       icon = "gcompris"; color = "#1565c0"; }
     { label = "Draw"; command = "tuxpaint"; icon = "tuxpaint"; color = "#2e7d32"; }
     { label = "Stickers"; command = "ktuberling"; icon = "ktuberling"; color = "#ad1457"; }
-    { label = "Memory Match"; command = "purple-place"; icon = "purple-place"; color = "#6a1b9a"; }
+    { label = "Memory Match"; command = "purple-desserts"; icon = "applications-games"; color = "#6a1b9a"; }
     { label = "Music"; command = "sona-kids music"; icon = "folder-music"; color = "#e65100"; }
   ];
 in
@@ -169,7 +175,7 @@ in
         pkgs.gcompris
         pkgs.tuxpaint
         pkgs.kdePackages.ktuberling
-        # Carol's Purple Place (Memory Match) is already installed by
+        # Carol's Purple Desserts (Memory Match) is already installed by
         # sona.nix, so it is not repeated here.
         pkgs.playerctl
       ];
