@@ -812,6 +812,11 @@
               # across changes of time, the click, song and MIDI files, bars
               # inserted and pasted across a change (checks/studio-meter-test.py).
               python3 ${./checks/studio-meter-test.py} ${self}
+              # Sona Studio's tempo changes, markers, quantize and humanize: the
+              # tempo maths both ways through changes at once and gradual ones,
+              # the song and MIDI files, bars moved, the words of each mode
+              # (checks/studio-tempo-test.py).
+              python3 ${./checks/studio-tempo-test.py} ${self}
               # Sona Studio's packs of more effects: named the same everywhere,
               # installed or not, how one is installed, the plain names of
               # their effects (checks/studio-effects-test.py; the part with
