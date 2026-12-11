@@ -875,8 +875,8 @@ key by window. Shift+F1 shows the short list of keys in a window instead. What f
 
 The menu bar: F10, or Alt pressed and let go alone, opens it at File.
 Every command of Sona Studio is in it, each line with its key: File,
-Edit, Song, Track, Mix, Tools, View and Help, opened straight away with
-Alt+F, Alt+E, Alt+N, Alt+T, Alt+X, Alt+O, Alt+V and Alt+H. No line is
+Edit, Clip, Song, Track, Mix, Tools, View and Help, opened straight away
+with Alt+F, Alt+E, Alt+C, Alt+N, Alt+T, Alt+X, Alt+O, Alt+V and Alt+H. No line is
 greyed out: one that can't act says why. F3, Find a command: type a few
 letters of what you want ("loud", "marker", "control+x"), Down goes to
 the commands found, each with its menu and its key, and Enter does one.
@@ -1153,6 +1153,22 @@ recording.
   below the top), Fade in and Fade out (from a sixteenth note to 4 bars),
   and As it came. These are kept with the song and go with the clip when
   it is copied. I says them.
+- Audio editing, in the Clip menu (Alt+C) and the clip's menu: Alt+[ and
+  Alt+] trim the clip's start and end to the playhead; the nudge amount
+  goes on past a tick to a grid step, 10 milliseconds and 1 sample; fade
+  shapes (even, slow at first, fast at first, S-curve); a crossfade with
+  the clip just before (10 to 500 milliseconds); the clip's own volume
+  typed in decibels; Reverse; pitch in semitones and cents, its speed
+  kept; Phase invert; Mono; stretch a recording to the song's tempo or to
+  a length in bars; Strip silence (what counts as silence and for how
+  long, as plain choices); Alt+Page Down and Alt+Page Up go from peak to
+  peak in the clip, Alt+Home to its loudest moment. Bring in sound files
+  at the playhead (several at once each on a track of its own, lined
+  up); Bounce this track in place (a recording of it on a new track
+  below, the track muted and kept); F freezes the track you are on, or
+  unfreezes it. After each edit about three seconds from just before it
+  are played, so it is heard; Clip, Hear each edit turns that off. Each
+  is undone with Control+Z and saved with the song.
 - Shift+Space while the song plays stops it and leaves the playhead where
   it stopped, so a place found by ear can be worked on. Space still stops
   and goes back to where playing began.

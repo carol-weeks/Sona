@@ -49,7 +49,7 @@ ALL = commands.everything()
 ids = [c.id for c in ALL]
 check(len(ids) == len(set(ids)), f"every command has an id of its own ({len(ids)} commands)")
 menus = [m for m, _ in commands.MENUS]
-check(menus == ["File", "Edit", "Song", "Track", "Mix", "Tools", "View", "Help"],
+check(menus == ["File", "Edit", "Clip", "Song", "Track", "Mix", "Tools", "View", "Help"],
       f"the menus, in order: {menus}")
 check(all(c.menu in menus for c in ALL), "every command is in one of the menus")
 check(all(c.label and c.label[0].isupper() for c in ALL), "every command has a line, beginning with a capital")

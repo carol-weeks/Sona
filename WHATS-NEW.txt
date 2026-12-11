@@ -10,6 +10,20 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: audio editing. Recordings, recorded loops and sound files
+  can now be edited as in other studio programs, from a new Clip menu
+  (Alt+C) and the clip's menu (Shift+Enter): trim a clip's start or end
+  to the playhead (Alt+[ and Alt+]), nudge it by 10 milliseconds, a
+  sample or a grid step, shape its fades, crossfade two clips that meet,
+  type its volume in decibels, reverse it, change its pitch in semitones
+  and cents, invert its phase, make it mono, stretch it to the song's
+  tempo or to some bars, strip the silence out of it, and go from peak to
+  peak in it (Alt+Page Down, Alt+Page Up, Alt+Home). Sound files can be
+  brought in at the playhead, several at once on tracks of their own; a
+  track can be bounced in place; F freezes a track so a slow computer
+  keeps up, and F again unfreezes it. Each edit is said in plain words
+  and a moment of the song is played so you hear it; Clip, Hear each
+  edit turns that off. Everything is undone with Control+Z.
 - Sona Studio has Touch pads: Control+Shift+D, or Tools, Touch pads. Drum
   pads to play beats, an XY pad that sweeps a filter, an echo, a beat
   repeat (stutter) or a gate as one finger moves around a square, and a

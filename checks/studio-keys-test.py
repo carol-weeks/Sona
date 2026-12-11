@@ -445,6 +445,7 @@ GENRE_KEYS = "Control+Shift+N" in KEYS_HELP      # genre starter kits (sonastudi
 METER_KEYS = "Control+Shift+T" in KEYS_HELP      # time signatures (sonastudio/meter.py)
 TIME_KEYS = "Control+Shift+P" in KEYS_HELP       # tempo changes, markers, quantize (sonastudio/ui_time.py)
 NUDGE_KEYS = "Alt+Comma" in KEYS_HELP            # micro edits by the nudge amount (sonastudio/ui_nudge.py)
+AUDIOEDIT_KEYS = "Alt+Page Down" in KEYS_HELP    # audio editing (sonastudio/ui_audioedit.py)
 MENU_BAR = "Alt+B" in KEYS_HELP and "F3 " in KEYS_HELP     # the menu bar, Find a command (sonastudio/ui_menus.py)
 LIBRARY = "Library" if MENU_BAR else "Loop kinds"           # (what Loop kinds is called now)
 
@@ -1101,6 +1102,20 @@ if part("studio"):
         key_check("Home goes back to the start", "home", "Home", ["Bar 1"])
     else:
         NOTES.append("Micro edits (Comma, Period, Slash) are not in this Sona Studio, so they were not tried.")
+
+    # Audio editing (sonastudio/ui_audioedit.py): F is a letter of Song,
+    # as L and M are; the Alt keys on a loop of notes say what they are for.
+    if AUDIOEDIT_KEYS:
+        key_check("Alt+Home on a loop of notes: peaks are for recorded sound", "alt-home", "Home",
+                  ["Basic beat is notes, not recorded sound"])
+        key_check("Alt+] at the clip's start: move into it first", "alt-bracket_right", "bracketright",
+                  ["Move the playhead into Basic beat to trim its end there"])
+        key_check("F freezes the track", "f", "f", ["Drum kit is frozen"], wait=10.0, timeout=60)
+        key_check("F again unfreezes it", "f", "f", ["Drum kit is unfrozen"])
+        if MENU_BAR:
+            check("Alt+C opens the Clip menu, on Trim the clip's start", opens_menu("alt-c", "c", "Trim the clip's start"))
+    else:
+        NOTES.append("Audio editing (Alt+Page Down, F) is not in this Sona Studio, so it was not tried.")
 
     # Tempo changes, markers, quantize and humanize (sonastudio/ui_time.py):
     # J and U are letters of Song, as L and M are; the others ask in a

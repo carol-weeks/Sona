@@ -936,6 +936,13 @@
               # file (checks/studio-recording-test.py; the part with the sound
               # engine is in the "studio" check).
               python3 ${./checks/studio-recording-test.py} ${self}
+              # Sona Studio's audio editing: trimming to the playhead, nudging
+              # by 10 ms, a sample or a grid step, fade shapes, crossfades,
+              # backwards and forwards again, pitch, phase, mono, stretching,
+              # strip silence, peaks, sound files brought in, bounce, freeze,
+              # the song file and undo (checks/studio-audioedit-test.py; the
+              # part with the sound engine is in the "studio" check).
+              python3 ${./checks/studio-audioedit-test.py} ${self}
               # Sona Studio's Touch pads: the drum pads of a kit and of an
               # instrument, keys and pads, how loud by where a pad is struck,
               # the notes pad in the song's scale, the XY pad's effects and
@@ -1063,6 +1070,11 @@
               # left into the centre, an arpeggio's timing to a millisecond, a
               # part's controller heard (checks/studio-miditools-test.py).
               python3 ${./checks/studio-miditools-test.py} --engine ${studio}
+              # Audio editing heard: backwards sample for sample, phase and
+              # mono, an octave up, twice as long, fade shapes, a crossfade
+              # with no gap or bump, the scan, strip silence, a frozen track
+              # that sounds as before (checks/studio-audioedit-test.py).
+              python3 ${./checks/studio-audioedit-test.py} --engine ${self} ${studio}
               # The Touch effects of the XY pad: at rest the sound is left alone
               # sample for sample; the filter, the gate, the echo and the beat
               # repeat heard doing what they say; an XY move written as
