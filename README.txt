@@ -999,9 +999,9 @@ Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
   when the song changes tempo); the Tempo and Key fields set them
   exactly.
 - Control+S saves the song, Control+O opens one, Control+N starts a new
-  one, and Control+E makes a sound file (WAV) of the whole song. Songs
-  and sound files go in Music, Sona Studio. (MIDI files: see "MIDI
-  files" below.)
+  one, and Control+E makes a sound file of the whole song (a WAV file,
+  until other choices are made with Control+Shift+F). Songs and sound
+  files go in Music, Sona Studio. (MIDI files: see "MIDI files" below.)
 
 Bars and sections: a chorus in the middle of a song
 
@@ -1041,6 +1041,46 @@ line of a track's menu.
   names are saved with the song.
 - While Play notes is on, H is a note: use the Song menu then (F10), or
   turn Play notes off with N first.
+
+Mixing: buses, sends, sidechain, automation, export choices, autosave
+---------------------------------------------------------------------
+
+- Shift+B makes a bus: a track of its own kind, said "bus", that plays
+  no loops and mixes what tracks send to it (one reverb for many tracks,
+  a drums bus). It has effects (E), volume, pan, mute and solo. Buses
+  stay on when another track is solo ("solo-safe").
+- B on a track opens its Sends: A or Insert adds a send to a bus, Left
+  and Right make it a decibel quieter or louder, Enter types a level, P
+  takes it before or after the track's volume, Delete takes it away. The
+  last line is where the track's sound goes: to the whole song, or into
+  a bus.
+- An effect that can listen to another track (Sona Studio's own
+  Compressor, the Calf Sidechain compressor, gate and limiter) has
+  "Listens to" as the first line of its settings: Enter there chooses
+  the track, for example a kick that ducks the bass.
+- A on a track opens its Automation (Shift+A: the whole song's): volume,
+  pan, mute, each send, and any setting of its sound or effects that
+  moves by itself as the song plays. Each is a list of points, "Bar 9:
+  3 decibels quieter, straight line to the next point". Insert or A adds
+  a point at the playhead, Left and Right change it, Enter types a value,
+  Shift+Left and Shift+Right move it, C chooses a straight line, a
+  smooth curve or a jump, Delete takes it away, Control+C and Control+V
+  copy and paste points. Control+Shift+A records automation while the
+  song plays: what you move (volume, pan, mute, a setting, a MIDI knob)
+  is written as points, in touch mode at first (latch and write are in
+  the Song menu).
+- Control+Shift+F: export choices, kept with the song: WAV, FLAC, MP3,
+  Ogg Vorbis or Opus; 44.1, 48 or 96 kHz; 16, 24 or 32-bit; dither; the
+  quality; a loudness target (minus 14 LUFS for streaming and others);
+  the whole song, the marked bars or between two markers; and each track
+  and each bus as a file of its own.
+- Shift+F2 renames a track or bus; Alt+Shift+Up and Alt+Shift+Down move
+  it up or down.
+- A song with unsaved changes is autosaved every 2 minutes to a file of
+  its own, never over your song; if Sona Studio stops without saving, it
+  offers the song back the next time. Saving over a song keeps the last
+  5 saves in Music, Sona Studio, Backups. Both are changed in the Song
+  menu (F10).
 
 Clips, how loud, exports and templates (ideas from REAPER and OSARA)
 -----------------------------------------------------------------------

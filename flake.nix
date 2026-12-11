@@ -826,6 +826,12 @@
               # written in every key, inside each instrument's range, in whole
               # bars of the genre's time (checks/studio-genres-test.py).
               python3 ${./checks/studio-genres-test.py} ${self}
+              # Sona Studio's mixing: automation (points, curves, words, recording
+              # in touch, latch and write), buses, sends, outputs and sidechains,
+              # export choices, autosave and backups, renaming and moving tracks,
+              # the song file and undo (checks/studio-mix-test.py; the part with
+              # the sound engine is in the "studio" check).
+              python3 ${./checks/studio-mix-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
               # Codex app server and a stand-in agy (ACP), turned into what is
@@ -908,6 +914,10 @@
               # genres rendered, not silent, not clipping, every track heard.
               python3 ${./checks/studio-genres-test.py} --engine ${studio} ${studio.passthru.surge-xt} \
                 --plugins ${morePlugins}
+              # Mixing with the engine: automation heard changing over time, a
+              # send heard on its bus, a sidechain ducking a track, every kind of
+              # sound file read back, a loudness target reached.
+              python3 ${./checks/studio-mix-test.py} --engine ${studio} ${studio.passthru.surge-xt}
               touch $out
             '';
           # Sona Studio's packs of more effects (sona-studio/effect-packs.nix),
