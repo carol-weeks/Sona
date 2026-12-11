@@ -32,6 +32,14 @@
     station.url = "github:chasecichorz/station";
     station.flake = false;
 
+    # Sona Bluetooth Pairing, by Carol Weeks, from her own GitHub
+    # (bt-pair.nix): the pairing helper that says the code aloud and asks
+    # in a window the screen reader reads, and "Your phone on this
+    # computer". It is under the AGPL-3.0, so it stays in its own
+    # repository and Sona only builds it.
+    sona-bt-pair.url = "github:carol-weeks/sona-bt-pair";
+    sona-bt-pair.flake = false;
+
     # SonoBus, for playing music and talking together over the internet,
     # from Sona's copy with a control socket (sonobus.nix). Optional.
     sonobus.url = "github:chasecichorz/sonobus";
@@ -68,7 +76,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-world, road-ready, space-battles, sona-linux-installer, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, sona-bt-pair, station, sonobus, github-notifier, open-world, road-ready, space-battles, sona-linux-installer, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -79,7 +87,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-world road-ready space-battles sona-linux-installer home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom sona-bt-pair station sonobus github-notifier open-world road-ready space-battles sona-linux-installer home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -101,7 +109,7 @@
       };
       # What Sona's files are handed besides the usual: where Linda and
       # Sona's own programs come from.
-      sonaArgs = { inherit linda postroom station sonobus github-notifier open-world road-ready space-battles; };
+      sonaArgs = { inherit linda postroom sona-bt-pair station sonobus github-notifier open-world road-ready space-battles; };
       # The files a Sona computer is made of. (The test in a virtual machine
       # further down is made of the same ones.)
       sonaModules = { name ? "sona", dir, users ? [ ], modules ? [ ], homeModules ? { } }:
@@ -200,7 +208,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sonobus github-notifier open-world road-ready space-battles sona-linux-installer;
+          inherit linda postroom sona-bt-pair station sonobus github-notifier open-world road-ready space-battles sona-linux-installer;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -227,7 +235,7 @@
       nixosConfigurations.sona-kids-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sonobus github-notifier open-world road-ready space-battles;
+          inherit linda postroom sona-bt-pair station sonobus github-notifier open-world road-ready space-battles;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -703,6 +711,7 @@
           virtual-cables = pkgs.callPackage ./virtual-cables.nix { };
           xp-theme = pkgs.callPackage ./xp-theme.nix { };
           postroom = pkgs.callPackage ./postroom.nix { src = postroom; };
+          sona-bt-pair = pkgs.callPackage ./bt-pair.nix { src = sona-bt-pair; };
           station = pkgs.sona-station;
           sonobus = pkgs.sona-sonobus;
           # Windows plugins for Sona Studio (optional; sona-studio/windows-plugins.nix).
@@ -914,6 +923,14 @@
               # stand-in nmcli: no card, Wi-Fi off, a wrong password, a
               # network without internet (checks/installer-wifi-test.py).
               python3 ${./checks/installer-wifi-test.py} ${self}
+              # Sona Bluetooth Pairing (Carol Weeks's sona-bt-pair): its
+              # pairing helper against a made-up Bluetooth service on a
+              # private message bus: it registers, says the code aloud, asks,
+              # refuses on no and trusts on yes (checks/bt-pair-test.py).
+              PATH=${pkgs.dbus}/bin:$PATH \
+              GI_TYPELIB_PATH=${lib.makeSearchPath "lib/girepository-1.0" (map (p: p.out) (with pkgs; [ gtk3 glib gdk-pixbuf pango harfbuzz at-spi2-core gobject-introspection ]))} \
+                ${pkgs.python3.withPackages (ps: [ ps.pygobject3 ])}/bin/python3 ${./checks/bt-pair-test.py} ${self} \
+                ${pkgs.callPackage ./bt-pair.nix { src = sona-bt-pair; }}
               # Apple Music played in Apple's own web player, driven through
               # Firefox's remote control, against a stand-in Firefox
               # (checks/apple-web-test.py; needs Python's websockets), and

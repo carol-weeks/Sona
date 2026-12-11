@@ -293,6 +293,7 @@ let
     tailscale = false;   # reach your computers from anywhere
     docker = false;      # containers
     filesharing = false; # share a folder with Windows and Mac computers
+    airplay = false;     # an iPhone shows its screen here (AirPlay, UxPlay)
     autoupdate = false;  # update every night by itself
   };
   on = config.sona.services;
@@ -632,6 +633,33 @@ in
           "d /srv/shared 0755 ${user} users -"
           "L+ /home/${user}/Shared - - - - /srv/shared"
         ];
+    })
+
+    # iPhone screen mirroring: an iPhone shows its screen and plays its
+    # sound (VoiceOver too) on this computer, through UxPlay, an AirPlay
+    # receiver, from "Your phone on this computer" (Sona Bluetooth Pairing,
+    # bt-pair.nix). Off until someone switches it on in Sona Manager
+    # (Bluetooth page, or Services). It needs:
+    # - Avahi to announce the computer on the home network and to let
+    #   UxPlay announce "Sona Computer" there (also the computer's address,
+    #   so the phone can find it);
+    # - these ports open: TCP 7000, 7001 and 7100, UDP 6000, 6001 and 7011
+    #   (UxPlay's fixed ports, uxplay -p), and UDP 5353 (Avahi).
+    # Nothing listens on the TCP and UDP ports above until the person
+    # chooses "Start phone screen and sound", and it stops when they choose
+    # Stop or close the window.
+    (lib.mkIf on.airplay {
+      services.avahi = {
+        enable = true;
+        openFirewall = true;
+        settings.publish = {
+          disable-publishing = false;
+          disable-user-service-publishing = false;
+          publish-addresses = true;
+        };
+      };
+      networking.firewall.allowedTCPPorts = [ 7000 7001 7100 ];
+      networking.firewall.allowedUDPPorts = [ 6000 6001 7011 ];
     })
 
     # Update every night at 3:30 by itself ("sona update"). If the computer

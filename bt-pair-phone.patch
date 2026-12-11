@@ -1,0 +1,28 @@
+diff --git a/sona-bt-pair.py b/sona-bt-pair.py
+index 784d5ec..4ffcc6b 100644
+--- a/sona-bt-pair.py
++++ b/sona-bt-pair.py
+@@ -12,6 +12,9 @@ It also has a window (sona-bt-pair --window) with two sections:
+ phone screen here and lets this keyboard control the phone, for iPhone and
+ Android (phone_link.py).
+ 
++sona-bt-pair --window --phone opens the window at "Your phone on this
++computer".
++
+ Test mode (no Bluetooth involved):  sona-bt-pair --test-dialog
+ """
+ import json
+@@ -823,7 +826,12 @@ class MainWindow(Gtk.Window):
+ 
+ def run_window():
+     ensure_agent()
+-    MainWindow()
++    win = MainWindow()
++    if "--phone" in sys.argv:
++        # Opened at "Your phone on this computer": the phone choice that is
++        # on gets the keyboard, instead of "Get ready to pair".
++        (win.android_radio if win.phone == "android"
++         else win.iphone_radio).grab_focus()
+     Gtk.main()
+ 
+ 

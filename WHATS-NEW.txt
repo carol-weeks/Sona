@@ -18,6 +18,20 @@ December 11, 2026
   read, not change, those folders. Your own settings in that file stay as
   they are. To undo it, remove the two read_file lines from the file; Sona adds
   them only once.
+- Bluetooth pairing you can hear. When a phone, headset or keyboard asks
+  to pair, its name and code are said aloud and a normal window asks:
+  Enter for yes, Escape for no. Blueman's pop-ups, which a screen reader
+  often couldn't reach, no longer ask. Sona Manager's Bluetooth page
+  pairs this way, and Let other devices find this computer gets
+  everything ready for 3 minutes. New on the same page: Your phone on
+  this computer, to use this keyboard as your iPhone's or Android phone's
+  keyboard, and to see and hear the phone here (also in the Main Menu as
+  Your Phone on This Computer). An iPhone's screen needs Let an iPhone
+  show its screen here switched on first; that opens the network ports
+  AirPlay uses, so it stays off until you choose it. This is Sona
+  Bluetooth Pairing, written by Carol Weeks, a Sona user. Not yet tried
+  with a real phone. To have Blueman's pop-ups back, add AuthAgent again
+  in Blueman's plugins.
 
 - Sona Studio: recording a band. Arm tracks with Shift+R and Control+R
   records all of them at once, each from its own input or channels of a
