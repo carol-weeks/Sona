@@ -868,6 +868,13 @@
               # key (checks/studio-preview-test.py; the part with the sound
               # engine is in the "studio" check).
               python3 ${./checks/studio-preview-test.py} ${self}
+              # The MIDI tools: the hi-hat roll's timing, velocities and pan
+              # points, generators in the key and scale and the same for the
+              # same take, transformations that undo each other, variations,
+              # the scale, and controllers, pitch bend and program changes in
+              # parts, the song file and MIDI files (checks/studio-miditools-test.py;
+              # the part with the sound engine is in the "studio" check).
+              python3 ${./checks/studio-miditools-test.py} ${self}
               # Sona Studio's one list of commands: the menu bar, Find a
               # command, the key list and the guide made from it agree, every
               # key once, every command does something; View is kept
@@ -987,6 +994,10 @@
               # beats, a comp plays the right takes with crossfades, monitoring
               # goes through the track (checks/studio-recording-test.py).
               python3 ${./checks/studio-recording-test.py} --engine ${self} ${studio} ${studio.passthru.surge-xt}
+              # The MIDI tools played: a roll's hits and its pan sweep from the
+              # left into the centre, an arpeggio's timing to a millisecond, a
+              # part's controller heard (checks/studio-miditools-test.py).
+              python3 ${./checks/studio-miditools-test.py} --engine ${studio}
               touch $out
             '';
           # Sona Studio's packs of more effects (sona-studio/effect-packs.nix),

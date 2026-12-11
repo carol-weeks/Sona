@@ -496,7 +496,7 @@ if part("studio"):
         key_check("Tab goes to the genres", "tab", "Tab", linda=("Pop",))
         key_check("Enter goes into Pop", "ret", "Return", ["Pop: 5 players"])
         key_check("Down: the drums", "down", "Down", linda=("Drums",))
-        key_check("Enter shows the drum grooves", "ret", "Return", ["Drums: 4 patterns"])
+        key_check("Enter shows the drum grooves", "ret", "Return", ["Drums: 14 patterns"])
         key_check("I in Grooves says what the groove is", "i", "i", ["Pop, Drums: Pop backbeat: 2 bars"])
         key_check("Backspace goes back to the players", "backspace", "BackSpace", linda=("Drums",))
         key_check("Backspace goes back to the genres", "backspace", "BackSpace", linda=("Pop",))
@@ -672,6 +672,23 @@ if part("studio"):
           window("e", "e", ["Effects of Drum kit"], "^Effects of Drum kit$"))
     check("Shift+E opens the effects of the whole song",
           window("shift-e", "E", ["Effects of the whole song"], "^Effects of the whole song$", shift=True))
+
+    # The MIDI tools (December 11, 2026): V, Shift+D and the windows D, G,
+    # X and Shift+K open.
+    key_check("V makes a variation of the loop", "v", "v", ["Variation 1 of Basic beat"])
+    key_check("V again: the next variation", "v", "v", ["Variation 2 of Basic beat"])
+    key_check("Control+Z takes the variation back", "ctrl-z", "z", ["Undid: variation 2"], ctrl=True)
+    key_check("Shift+D makes a trap roll on a track of its own", "shift-d", "D",
+              ["Hi-hat roll: 8 hits", "from the left into the centre"], shift=True)
+    key_check("Control+Z takes the roll back", "ctrl-z", "z", ["Undid: a hi-hat roll"], ctrl=True)
+    check("D opens the hi-hat roll's window, Escape closes it",
+          window("d", "d", [], "^Hi-hat roll$", linda=("Hi-hat roll",)))
+    check("G opens Generate notes, Escape closes it",
+          window("g", "g", [], "^Generate notes$", linda=("Generate notes",)))
+    check("X opens Transform notes, Escape closes it",
+          window("x", "x", [], "^Transform notes$", linda=("Transform notes",)))
+    check("Shift+K opens the song's scale, Escape closes it",
+          window("shift-k", "K", [], "^Scale of the song$", shift=True, linda=("Scale of the song",)))
 
     def effects_a():
         typed("e", "e", ["Effects of Drum kit"], timeout=120)
@@ -1376,15 +1393,25 @@ if part("studio"):
             press("esc")
             wait_active("^Notes of Basic beat$", timeout=15)
             heard.append(said(m, "Not moved"))
+        # K: scale degrees said; E: a controller, pitch bend or program change.
+        m = mark()
+        press("k")
+        heard.append(said(m, "Scale degrees"))
+        m = mark()
+        press("e")
+        wait_active("^Add an event$", timeout=15)
+        press("esc")
+        wait_active("^Notes of Basic beat$", timeout=15)
+        heard.append(said(m, "No event was added"))
         ms = size(STUDIO_LOG)
         press("esc")
         wait_active(MAIN, timeout=15)
         time.sleep(1)
         _, words = studio_since(ms)
-        return (f"window {now!r}, keyboard on: {where}; U, D, L and S each changed the note; Linda: "
+        return (f"window {now!r}, keyboard on: {where}; U, D, L, S, K and E each answered; Linda: "
                 + " / ".join(h[-60:] for h in heard) + f"; closing said: {' / '.join(words)[:120]}")
 
-    check("F2 opens the notes; U, D, L and S in that list change a note", notes_window)
+    check("F2 opens the notes; U, D, L and S in that list change a note; K and E answer", notes_window)
     key_check("Control+Z undoes what the Notes window did", "ctrl-z", "z", ["Undid"], ctrl=True)
     key_check("Delete removes the loop at the playhead", "delete", "Delete",
               ["Deleted Basic beat from Drum kit, bar 1"])
