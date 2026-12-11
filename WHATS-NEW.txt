@@ -10,6 +10,13 @@ says.
 December 10, 2026
 -----------------
 
+- Sona Kids: Control+Alt+Shift+Q now works everywhere, also inside a game
+  that fills the screen. It brings Sona Kids back and asks for the
+  parent's password, and the grown-up window can then close the game. Before,
+  the key only worked on the tiles. Holding the top-left corner still works.
+- Fixed: in Sona Kids, the Memory Match tile did nothing since the game
+  was renamed Purple Desserts. It opens Purple Desserts again.
+
 - New: CodeRabbit's code reviewer for the terminal. Type coderabbit
   review inside a git folder to have your changes checked before you send
   them up. Sign in once with coderabbit auth login. See "CodeRabbit in

@@ -6,6 +6,10 @@
                          use. sona-session starts this instead of the
                          normal desktop when the person logging in is a
                          kids account (see kids.nix and sona-session).
+    sona-kids leave      the grown-up's way out, from anywhere: brings Sona
+                         Kids to the front, even over a game, and asks
+                         for the parent's password. The kids session
+                         runs this for Control+Alt+Shift+Q (kids.nix).
     sona-kids music [FOLDER]
                          a simple, offline music player with big buttons,
                          for the "Music" tile. Plays the sound files in
@@ -17,10 +21,12 @@ grid comes back. There is no way from here to a terminal, a web browser,
 the file manager or another person's files: the normal desktop, its menu
 and its keys are not started at all for a kids account (sona-session).
 
-Leaving Sona Kids needs a grown-up: press and hold the top-left corner for
-two seconds (or Control+Alt+Shift+Q), then type the parent's password.
-After that a small window offers the settings (Sona Manager), the screen
-reader (so a blind parent can use Sona Kids too), or logging out.
+Leaving Sona Kids needs a grown-up: press Control+Alt+Shift+Q (it works
+everywhere, also inside a game), or press and hold the top-left corner for
+two seconds, then type the parent's password. After that a small window
+offers to close the game that is open (if one is), the settings (Sona
+Manager), the screen reader (so a blind parent can use Sona Kids too), or
+logging out.
 
 The screen reader is off by default, because the child can see. A parent
 can turn it on for a kids account (Sona Manager, Family), from the grown-up
@@ -40,6 +46,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -50,6 +57,34 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 SYSTEM_CONFIG = "/etc/sona/kids.json"
+
+
+def pid_file():
+    """Where the running launcher writes its process number, so that
+    "sona-kids leave" can find it."""
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.path.join(run, "sona-kids.pid")
+
+
+def ask_launcher_to_leave():
+    """"sona-kids leave": tell the running launcher to ask for the parent's
+    password. Only a process that really is this user's sona-kids gets the
+    signal."""
+    try:
+        with open(pid_file()) as f:
+            pid = int(f.read().split()[0])
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            cmdline = f.read().split(b"\0")
+        if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+            raise ValueError("not ours")
+        if not any(os.path.basename(w) in (b"sona-kids", b".sona-kids-wrapped")
+                   for w in cmdline):
+            raise ValueError("not sona-kids")
+        os.kill(pid, signal.SIGUSR1)
+        return 0
+    except (OSError, ValueError, IndexError):
+        print("Sona Kids is not running.", file=sys.stderr)
+        return 1
 
 
 def config():
@@ -66,14 +101,14 @@ def config():
 
 # Tiles Sona ships with, used when nothing else says otherwise. Each
 # program is confirmed to be in Sona (gcompris, tuxpaint, ktuberling and
-# Carol's Purple Place), and "music" is sona-kids' own player.
+# Carol's Purple Desserts), and "music" is sona-kids' own player.
 DEFAULT_TILES = [
     {"label": "Learn and Play", "command": "gcompris-qt --fullscreen",
      "icon": "gcompris", "color": "#1565c0"},
     {"label": "Draw", "command": "tuxpaint", "icon": "tuxpaint", "color": "#2e7d32"},
     {"label": "Stickers", "command": "ktuberling", "icon": "ktuberling",
      "color": "#ad1457"},
-    {"label": "Memory Match", "command": "purple-place", "icon": "purple-place",
+    {"label": "Memory Match", "command": "purple-desserts", "icon": "applications-games",
      "color": "#6a1b9a"},
     {"label": "Music", "command": "sona-kids music", "icon": "folder-music",
      "color": "#e65100"},
@@ -224,6 +259,8 @@ class Launcher(Gtk.Window):
     def __init__(self):
         super().__init__(title="Sona Kids")
         self.running = None          # the program now open, while one is
+        self.running_label = ""      # its tile's name
+        self.asking = False          # the password question is showing
         self.set_decorated(False)
         self.set_skip_taskbar_hint(True)
         self.set_skip_pager_hint(True)
@@ -238,6 +275,16 @@ class Launcher(Gtk.Window):
         css.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_screen(
             screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        # "sona-kids leave" (Control+Alt+Shift+Q, from the kids session's
+        # keys) sends SIGUSR1: ask for the parent's password, even while a
+        # game has the screen.
+        try:
+            with open(pid_file(), "w") as f:
+                f.write(f"{os.getpid()}\n")
+        except OSError:
+            pass
+        GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1, self.on_leave_signal)
 
         overlay = Gtk.Overlay()
         self.add(overlay)
@@ -365,6 +412,7 @@ class Launcher(Gtk.Window):
         except OSError:
             return
         self.running = process
+        self.running_label = tile.get("label", "")
         # Step aside so the program has the screen to itself. It comes back
         # when the program closes.
         self.hide()
@@ -372,6 +420,7 @@ class Launcher(Gtk.Window):
 
     def ended(self, _pid, _status):
         self.running = None
+        self.running_label = ""
         self.show_all()
         self.present()
         self.fullscreen()
@@ -393,9 +442,37 @@ class Launcher(Gtk.Window):
             return True
         return False
 
-    def begin_exit(self):
+    def on_leave_signal(self):
+        GLib.idle_add(self.leave_from_anywhere)
+        return True   # keep listening
+
+    def leave_from_anywhere(self):
+        """Control+Alt+Shift+Q: come to the front, over a game if one is
+        open, and ask for the parent's password. If the grown-up goes back,
+        the game has the screen again."""
+        if self.asking:
+            return False
         if self.running is not None:
+            self.show_all()
+            self.fullscreen()
+        self.present()
+        self.begin_exit(anywhere=True)
+        if self.running is not None:
+            self.hide()
+        return False
+
+    def begin_exit(self, anywhere=False):
+        # The corner and the window's own key only work on the tiles; the
+        # key from the kids session's key list works anywhere.
+        if (self.running is not None and not anywhere) or self.asking:
             return
+        self.asking = True
+        try:
+            self.ask_password()
+        finally:
+            self.asking = False
+
+    def ask_password(self):
         parent = parent_user()
         dialog = Gtk.Dialog(title="Leave Sona Kids", transient_for=self, modal=True)
         dialog.set_keep_above(True)
@@ -444,7 +521,10 @@ class Launcher(Gtk.Window):
     def grown_up_menu(self):
         dialog = Gtk.Dialog(title="Sona Kids: grown-up", transient_for=self, modal=True)
         dialog.set_keep_above(True)
-        SETTINGS, READER, LOGOUT = 1, 2, 3
+        SETTINGS, READER, LOGOUT, CLOSE = 1, 2, 3, 4
+        if self.running is not None:
+            name = self.running_label or "the game"
+            dialog.add_button(f"_Close {name}", CLOSE)
         dialog.add_button("_Settings (Sona Manager)", SETTINGS)
         dialog.add_button("Start screen _reader", READER)
         dialog.add_button("_Log out", LOGOUT)
@@ -461,7 +541,9 @@ class Launcher(Gtk.Window):
         dialog.destroy()
         while Gtk.events_pending():
             Gtk.main_iteration()
-        if answer == SETTINGS:
+        if answer == CLOSE:
+            self.close_running()
+        elif answer == SETTINGS:
             try:
                 subprocess.Popen(["sona", "gui"], stdin=subprocess.DEVNULL)
             except OSError:
@@ -473,6 +555,26 @@ class Launcher(Gtk.Window):
                 subprocess.Popen(["sona-session", "logout"], stdin=subprocess.DEVNULL)
             except OSError:
                 pass
+
+    def close_running(self):
+        """Close the open game: ask it nicely, then make it stop after three
+        seconds. When it has gone, the tiles come back (ended)."""
+        process = self.running
+        if process is None:
+            return
+        try:
+            process.terminate()
+        except OSError:
+            return
+
+        def force():
+            if process.poll() is None:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+            return False
+        GLib.timeout_add_seconds(3, force)
 
 
 # ---------- the music tile: a simple, offline player ----------
@@ -612,6 +714,8 @@ class MusicPlayer(Gtk.Window):
 
 def main():
     args = sys.argv[1:]
+    if args == ["leave"]:
+        return ask_launcher_to_leave()
     if args and args[0] == "music":
         window = MusicPlayer(music_folder(args[1:]))
     elif args:
