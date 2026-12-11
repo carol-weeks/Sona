@@ -8034,6 +8034,32 @@ def arrange_engine_tests(engine, loops, song_mod, drums, patches, scratch):
         # A third of a second before each of those (half a beat) it is hard left.
         quietest = max(rms_of(got[1][int((t - 1 / 3) * rate) - 200:int((t - 1 / 3) * rate) + 200]) for t in expected[1:])
         check(quietest < 0.02 * base90, f"  all the way: hard left, the right side is all but silent ({quietest / base90:.4f})")
+    # Through a change of tempo (tempo.py): 120 for two bars, then 60. Once
+    # a bar, it goes through the centre going right in the middle of each
+    # bar: at 1 and 3 seconds, then (beats 10 and 14) at 6 and 10.
+    changing = Song.load(path)
+    changing.tempo = 120
+    changing.tempos.put(8, 60)
+    r = engine.call("song", timeout=120, bpm=changing.tempo, tempos=changing.engine_tempos(),
+                    master_db=changing.master_db(), effects=changing.engine_effects(),
+                    tracks=changing.engine_tracks(drums, patches, resolve))
+    engine.call("param", n=0, text="once a bar", track=changing.tracks[0]["id"],
+                effect=changing.tracks[0]["effects"][0]["uid"])
+    tpath = os.path.join(scratch, "autopan-tempo.wav")
+    r2 = engine.call("render", timeout=300, path=tpath, start=0, end=16, tail=0)
+    if r.get("ok") and r2.get("ok") and os.path.exists(tpath):
+        l_all, r_all, rate_ = read_stereo(tpath)
+        step = int(0.05 * rate_)
+        turns = []
+        for i in range(0, int(12 * rate_) - step, step):
+            l, rr = rms_of(l_all[i:i + step]), rms_of(r_all[i:i + step])
+            turns.append((rr - l) / max(1e-6, l + rr))
+        crossings = [round(i * 0.05, 2) for i in range(1, len(turns)) if turns[i - 1] < 0 <= turns[i]]
+        check(len(crossings) == 4 and all(abs(t - e) < 0.1 for t, e in zip(crossings, [1, 3, 6, 10])),
+              f"Auto pan keeps time through a change of tempo (120, then 60 from bar 3): through the centre going "
+              f"right at {crossings} s (1, 3, 6, 10)")
+    else:
+        check(False, f"Auto pan through a change of tempo: {r} {r2}")
     # Switched off, it is gone; and on the whole song it moves everything.
     sounds.toggle_effect(opened, 0, opened.tracks[0]["effects"][0]["uid"])
     got = render(opened, "autopan-off")
