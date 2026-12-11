@@ -30,6 +30,7 @@ import csv
 import http.server
 import io
 import json
+import math
 import os
 import shutil
 import struct
@@ -370,9 +371,12 @@ def read_wav(path):
     return rate, mono
 
 
+FRACTION = float(os.environ.get("ONSET_FRACTION", "0.5"))
+
+
 def onset(mono, rate, around, window=0.03):
     """Where a hit expected near "around" seconds begins: the first sample
-    over half of the loudest one near it."""
+    over a part (FRACTION) of the loudest one near it."""
     a, b = max(0, int((around - window) * rate)), min(len(mono), int((around + window) * rate))
     if b <= a:
         return None
@@ -380,7 +384,7 @@ def onset(mono, rate, around, window=0.03):
     if top < 0.01:
         return None
     for i in range(a, b):
-        if mono[i] >= top / 2:
+        if mono[i] >= top * FRACTION:
             return i / rate
     return None
 
@@ -413,11 +417,15 @@ def engine_tests(studio, plugins):
           "first": 0, "bars": 2}
     real_td11 = pg.td11_notes
     pg.td11_notes = lambda _ph, base=None: [dict(n) for n in raw]
-    kits = [("Sona Studio's own kit", None, "sona"),
+    # (The AVL kits begin each note at the start of their own steps of 64
+    # samples, 1.45 ms: measured, every hit of a drum began at the same
+    # place in those steps. So for them a hit is expected at the step its
+    # moment falls in; the engine's part is still checked to the sample.)
+    kits = [("Sona Studio's own kit", None, "sona", 1),
             ("the AVL Black Pearl kit", {"kind": "plugin", "plugin": avl, "name": "Black Pearl",
-                                         "plugin_name": "AVL Drumkits"}, "avl")]
+                                         "plugin_name": "AVL Drumkits"}, "avl", 64)]
     try:
-        for kit_name, inst, family in kits:
+        for kit_name, inst, family, step in kits:
             start = {}
             for key in (36, 38):        # each drum's own start, alone on the beat
                 song = song_mod.Song()
@@ -452,15 +460,20 @@ def engine_tests(studio, plugins):
                 for copy in range(2):
                     for n in raw:
                         key = next(k for k in (36, 38) if grooves.drum_key(pg.TD11[k], family) == n["pitch"])
-                        want = (4.0 + copy * 8.0 + n["beat"]) * spb + (start[key] or 0.0)
+                        at = (4.0 + copy * 8.0 + n["beat"]) * spb
+                        at = math.ceil(at * rate / step - 1e-9) * step / rate
+                        want = at + (start[key] or 0.0)
                         got = onset(mono, rate, want, 0.02)
+                        if os.environ.get("ONSET_DEBUG"):
+                            print("     ", key, round(want, 4), got and round((got - want) * 1000, 2))
                         if got is None:
                             missing += 1
                         else:
                             worst = max(worst, abs(got - want))
                 check(missing == 0 and worst < 0.001,
                       f"{kit_name} at {bpm} beats a minute: {2 * len(raw) - missing} hits, each within "
-                      f"{worst * 1000:.2f} ms of where the drummer played it (a millisecond allowed)")
+                      f"{worst * 1000:.2f} ms of where the drummer played it (a millisecond allowed)"
+                      + (f"; the kit's own steps of {step} samples taken into account" if step > 1 else ""))
     finally:
         pg.td11_notes = real_td11
     engine.call("song", timeout=60, bpm=120, tracks=[])
