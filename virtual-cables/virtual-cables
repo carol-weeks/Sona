@@ -386,10 +386,10 @@ def feed_command(cables, c, f):
         # capture what an output device is playing
         target = f["source"][:-len(".monitor")] if f["source"].endswith(".monitor") else f["source"]
         cap = (f"node.name={tag}_in node.description={desc} stream.capture.sink=true "
-               f"target.object={target} node.dont-fallback=true audio.position=[FL,FR]")
+               f"target.object={spa_str(target)} node.dont-fallback=true audio.position=[FL,FR]")
     else:
         cap = (f"node.name={tag}_in node.description={desc} "
-               f"target.object={f['source']} node.dont-fallback=true audio.position=[FL,FR]")
+               f"target.object={spa_str(f['source'])} node.dont-fallback=true audio.position=[FL,FR]")
     into = f"{base}_mix" if feeds_mixer(cables, f) else f"{base}_input"
     # never fall back to the default output: a mic must not leak into the headset
     play = (f"node.name={tag}_out node.description={desc} target.object={into} "
