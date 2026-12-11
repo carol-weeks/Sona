@@ -49,6 +49,9 @@
     open-world.flake = false;
     road-ready.url = "github:jhdrummer3/road-ready";
     road-ready.flake = false;
+    # Space Battles, Chase's audio space combat game (sona/package.nix in it).
+    space-battles.url = "github:chasecichorz/space-battles";
+    space-battles.flake = false;
 
     # The Sona Linux Installer: a Windows program that installs Sona with
     # no USB stick. Its Sona side is a NixOS module that the live disc
@@ -65,7 +68,7 @@
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-world, road-ready, sona-linux-installer, home-manager, ... }:
+  outputs = { self, nixpkgs, linda, postroom, station, sonobus, github-notifier, open-world, road-ready, space-battles, sona-linux-installer, home-manager, ... }:
     let
       lib = nixpkgs.lib;
 
@@ -76,7 +79,7 @@
       sources = input: [ input.outPath ]
         ++ lib.concatMap sources (builtins.attrValues (input.inputs or { }));
       sonaSources = lib.unique ([ self.outPath ]
-        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-world road-ready sona-linux-installer home-manager ]);
+        ++ lib.concatMap sources [ nixpkgs linda postroom station sonobus github-notifier open-world road-ready space-battles sona-linux-installer home-manager ]);
 
       readJSON = dir: name: default:
         if builtins.pathExists (dir + "/${name}")
@@ -98,7 +101,7 @@
       };
       # What Sona's files are handed besides the usual: where Linda and
       # Sona's own programs come from.
-      sonaArgs = { inherit linda postroom station sonobus github-notifier open-world road-ready; };
+      sonaArgs = { inherit linda postroom station sonobus github-notifier open-world road-ready space-battles; };
       # The files a Sona computer is made of. (The test in a virtual machine
       # further down is made of the same ones.)
       sonaModules = { name ? "sona", dir, users ? [ ], modules ? [ ], homeModules ? { } }:
@@ -197,7 +200,7 @@
       nixosConfigurations.sona-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sonobus github-notifier open-world road-ready sona-linux-installer;
+          inherit linda postroom station sonobus github-notifier open-world road-ready space-battles sona-linux-installer;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -224,7 +227,7 @@
       nixosConfigurations.sona-kids-iso = lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = {
-          inherit linda postroom station sonobus github-notifier open-world road-ready;
+          inherit linda postroom station sonobus github-notifier open-world road-ready space-battles;
           sonaInputs = sonaSources;
           sonaSelf = self;
         };
@@ -704,6 +707,14 @@
           sonobus = pkgs.sona-sonobus;
           # Windows plugins for Sona Studio (optional; sona-studio/windows-plugins.nix).
           sona-studio-windows-plugins = pkgs.sona-studio-windows-plugins;
+          # More effects for Sona Studio, as packs (optional; sona-studio/effect-packs.nix).
+          sona-studio-effects-lsp = pkgs.sona-studio-effects-lsp;
+          sona-studio-effects-calf = pkgs.sona-studio-effects-calf;
+          sona-studio-effects-x42 = pkgs.sona-studio-effects-x42;
+          sona-studio-effects-airwindows = pkgs.sona-studio-effects-airwindows;
+          sona-studio-effects-chow = pkgs.sona-studio-effects-chow;
+          sona-studio-effects-zam = pkgs.sona-studio-effects-zam;
+          sona-studio-effects-guitar = pkgs.sona-studio-effects-guitar;
           sona-media-center = pkgs.callPackage ./sona-media-center/package.nix { };
           audiovault-desktop = pkgs.callPackage ./audiovault-desktop/package.nix { };
           github-notifier = pkgs.callPackage "${github-notifier}/package.nix" { };
@@ -712,6 +723,7 @@
             then pkgs.callPackage "${open-world}/package.nix" { }
             else import "${open-world}/default.nix" { inherit pkgs; };
           road-ready = pkgs.callPackage "${road-ready}/sona/package.nix" { };
+          space-battles = pkgs.callPackage "${space-battles}/sona/package.nix" { };
           talking-maps = pkgs.callPackage ./talking-maps/package.nix { };
           # Sona's own parts that GitHub builds, signs and puts in the store
           # of ready-built parts, one link to each. ready-built.nix says
@@ -805,6 +817,11 @@
               # the song and MIDI files, bars moved, the words of each mode
               # (checks/studio-tempo-test.py).
               python3 ${./checks/studio-tempo-test.py} ${self}
+              # Sona Studio's packs of more effects: named the same everywhere,
+              # installed or not, how one is installed, the plain names of
+              # their effects (checks/studio-effects-test.py; the part with
+              # the sound engine is the "studio-effects" check).
+              python3 ${./checks/studio-effects-test.py} --model ${self}
               # Sona Studio's genre starter kits: every genre's band and patterns,
               # written in every key, inside each instrument's range, in whole
               # bars of the genre's time (checks/studio-genres-test.py).
@@ -891,6 +908,28 @@
               # genres rendered, not silent, not clipping, every track heard.
               python3 ${./checks/studio-genres-test.py} --engine ${studio} ${studio.passthru.surge-xt} \
                 --plugins ${morePlugins}
+              touch $out
+            '';
+          # Sona Studio's packs of more effects (sona-studio/effect-packs.nix),
+          # with the real sound engine and no sound card: each pack's size,
+          # its plugins found, every effect of every pack played on a drum
+          # loop without a crash, one a pack plainly changing the sound with
+          # its settings named, and installing one played out
+          # (checks/studio-effects-test.py). Builds the engine and the
+          # packs, so it is not part of the quick checks.
+          #     nix build -L .#checks.x86_64-linux.studio-effects
+          studio-effects =
+            let
+              studio = self.packages.x86_64-linux.sona-studio;
+              ids = [ "lsp" "calf" "x42" "airwindows" "chow" "zam" "guitar" ];
+              packArgs = lib.concatMapStringsSep " " (id:
+                let p = self.packages.x86_64-linux."sona-studio-effects-${id}"; in
+                "${id}=${p}=${pkgs.closureInfo { rootPaths = [ p ]; }}") ids;
+            in
+            pkgs.runCommand "sona-studio-effects-check"
+              { nativeBuildInputs = [ pkgs.python3 ]; } ''
+              export HOME=$TMPDIR
+              python3 ${./checks/studio-effects-test.py} --engine ${self} ${studio} ${studio.passthru.surge-xt} ${packArgs}
               touch $out
             '';
           # Sona's TeamTalk bot (the teamtalk-bot folder: StreamerBot, run by

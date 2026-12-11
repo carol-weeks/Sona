@@ -8,7 +8,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, postroom, station, sonobus, github-notifier, open-world, road-ready, ... }:
+{ config, lib, pkgs, linda, postroom, station, sonobus, github-notifier, open-world, road-ready, space-battles, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -259,6 +259,9 @@ let
     then pkgs.callPackage "${open-world}/package.nix" { }
     else import "${open-world}/default.nix" { inherit pkgs; };
   road-ready-game = pkgs.callPackage "${road-ready}/sona/package.nix" { };
+  # Chase's audio space combat game, from its own GitHub:
+  #     nix flake update space-battles
+  space-battles-game = pkgs.callPackage "${space-battles}/sona/package.nix" { };
   # OpenEVV for Speech Dispatcher, from the same OpenEVV source Linda uses.
   openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
   # RHVoice with English only: its 8 English voices (Alan, BDL, CLB, Dasha,
@@ -509,6 +512,15 @@ in
       # about 1.9 GB: never on the install disc).
       sona-studio-windows-plugins = final.callPackage ./sona-studio/windows-plugins.nix { };
     })
+    # More effects for Sona Studio, one pack at a time (none on the install
+    # disc): sona-studio-effects-lsp, -calf, -x42, -airwindows, -chow, -zam
+    # and -guitar (sona-studio/effect-packs.nix).
+    # (The names are written out: an overlay's names must not depend on
+    # what it makes.)
+    (final: _:
+      let packs = final.callPackage ./sona-studio/effect-packs.nix { }; in
+      lib.genAttrs' [ "lsp" "calf" "x42" "airwindows" "chow" "zam" "guitar" ]
+        (id: lib.nameValuePair "sona-studio-effects-${id}" packs.${id}))
   ];
 
   # ===== Fenrir, the screen reader for the text consoles =====
@@ -767,6 +779,7 @@ in
     github-notifier-app
     open-world-game
     road-ready-game
+    space-battles-game
     sona-dictate
     sona-reader
     sona-assist
@@ -824,6 +837,8 @@ in
     # Josh's audio games: Open World and Road Ready.
     open-world-game
     road-ready-game
+    # Chase's audio space combat game, Space Battles.
+    space-battles-game
     # Carol's programs (the carol folder): LifePulse Atlas and Purple Desserts
     # in Games, Story Shelf in Office.
     lifepulse-atlas-game
