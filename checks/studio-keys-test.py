@@ -614,6 +614,41 @@ if part("studio"):
     key_check("N turns Play notes off", "n", "n", ["Play notes off"])
     key_check("F4 again: notes are not said", "f4", "F4", ["Notes are not said"])
 
+    def touch_pads():
+        """The Touch pads (Control+Shift+D): every letter of the drum pads
+        reaches its pad with Linda running (the window writes "pad on PITCH
+        VELOCITY"), and Slash on the XY pad is said."""
+        ms, ml = size(STUDIO_LOG), mark()
+        machine.send_key("ctrl-shift-d", log=False)
+        wait_active("^Touch pads")
+        said(ml, "Pad 1")
+        wanted = {"z": 36, "x": 38, "c": 42, "v": 46, "a": 39, "s": 37, "d": 45, "f": 48,
+                  "q": 49, "w": 51, "e": 70, "r": 42}
+        lost = []
+        for k, pitch in wanted.items():
+            start = size(STUDIO_LOG)
+            machine.send_key(k, log=False)
+            deadline = time.time() + 6
+            while not re.search(rf"^pad on {pitch} ", since(STUDIO_LOG, start), re.M):
+                if time.time() > deadline:
+                    lost.append(k)
+                    break
+                time.sleep(0.15)
+        assert not lost, f"These pad keys never played their pad: {lost}. Linda got: {linda_keys(ml)}"
+        ml2 = mark()
+        start = size(STUDIO_LOG)
+        machine.send_key("alt-x", log=False)
+        time.sleep(1.5)
+        machine.send_key("slash", log=False)
+        machine.wait_until_succeeds(f"tail -c +{start + 1} {STUDIO_LOG} | grep -q '^say cutoff 100 percent'",
+                                    timeout=secs(20))
+        heard = said(ml2, "cutoff 100 percent")
+        machine.send_key("esc", log=False)
+        wait_active(MAIN)
+        return f"12 pad keys played their pads; Slash on the XY pad: {heard[:120]}"
+
+    check("Touch pads: the drum pads' letters reach their pads with Linda, Slash says the XY pad", touch_pads)
+
     # The windows a letter opens.
     def window(key, name, says, title, shift=False, linda=None, ctrl=False):
         def fn():

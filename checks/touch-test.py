@@ -213,22 +213,21 @@ with subtest("Sona Studio's Touch pads: two fingers on two pads at once, the XY 
     machine.wait_until_succeeds(person("xdotool search --onlyvisible --name '^Touch pads'"), timeout=30)
     machine.sleep(2)
     machine.screenshot("studio-touch-pads")
-    # An empty song: a track to play is made, an electric piano, and the
-    # pads are notes of C major from C 3.
-    x1, y1, _w, h = where("sona-studio", "Pad 1, C 3")
-    x2, y2, _w, _h = where("sona-studio", "Pad 6, A 3")
+    # A new song has a drum kit track: the pads are its drums.
+    x1, y1, _w, h = where("sona-studio", "Pad 1, kick")
+    x2, y2, _w, _h = where("sona-studio", "Pad 7, low tom")
     finger(f"fdown 1 {x1} {y1 - h // 3}")
     finger(f"fdown 2 {x2} {y2 + h // 3}")
-    log = machine.succeed("grep '^pad' /tmp/studio-touch.log || true")
-    print(log)
-    ons = [ln.split() for ln in log.splitlines() if ln.startswith("pad on")]
-    assert [o[2] for o in ons] == ["48", "57"], f"Two fingers did not play C 3 and A 3 together: {log}"
-    assert int(ons[0][3]) > int(ons[1][3]) + 30, f"High in a pad was not louder than low in a pad: {log}"
-    assert "pad off" not in log, f"A note stopped while its finger was still down: {log}"
+    pads_log = machine.succeed("grep '^pad' /tmp/studio-touch.log || true")
+    print(pads_log)
+    ons = [ln.split() for ln in pads_log.splitlines() if ln.startswith("pad on")]
+    assert [o[2] for o in ons] == ["36", "45"], f"Two fingers did not play the kick and the low tom together: {pads_log}"
+    assert int(ons[0][3]) > int(ons[1][3]) + 30, f"High in a pad was not louder than low in a pad: {pads_log}"
+    assert "pad off" not in pads_log, f"A note stopped while its finger was still down: {pads_log}"
     finger("fup 1")
     finger("fup 2")
-    log = machine.succeed("grep '^pad' /tmp/studio-touch.log")
-    assert "pad off 48" in log and "pad off 57" in log, f"Lifting the fingers did not let the notes go: {log}"
+    pads_log = machine.succeed("grep '^pad' /tmp/studio-touch.log")
+    assert "pad off 36" in pads_log and "pad off 45" in pads_log, f"Lifting the fingers did not let the notes go: {pads_log}"
     # The XY pad: a finger drawn across, and a second finger's tap says
     # where the point is.
     machine.succeed(person("xdotool key alt+x"))
