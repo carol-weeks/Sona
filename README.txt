@@ -848,6 +848,12 @@ Sona Studio explained step by step, in sections with headings, starting
 with "Your first song in five minutes". Shift+F1 shows the short list of
 keys in a window instead. What follows here is a summary.
 
+Musicians' words: for those who learned music in a band or an orchestra,
+F10, "Use musicians' words" (the last line of the Song menu) makes Sona
+Studio say measures instead of bars, parts instead of tracks, dynamics
+like mezzo forte instead of decibels, and tempo markings like Allegro.
+Choose it again to turn it off. It is off unless you turn it on.
+
 Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages
 (and Search and the filters, for recorded loops). The main keys:
 
