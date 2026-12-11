@@ -808,6 +808,11 @@
               # across changes of time, the click, song and MIDI files, bars
               # inserted and pasted across a change (checks/studio-meter-test.py).
               python3 ${./checks/studio-meter-test.py} ${self}
+              # Sona Studio's packs of more effects: named the same everywhere,
+              # installed or not, how one is installed, the plain names of
+              # their effects (checks/studio-effects-test.py; the part with
+              # the sound engine is the "studio-effects" check).
+              python3 ${./checks/studio-effects-test.py} --model ${self}
               # Sona Studio's genre starter kits: every genre's band and patterns,
               # written in every key, inside each instrument's range, in whole
               # bars of the genre's time (checks/studio-genres-test.py).
@@ -894,6 +899,28 @@
               # genres rendered, not silent, not clipping, every track heard.
               python3 ${./checks/studio-genres-test.py} --engine ${studio} ${studio.passthru.surge-xt} \
                 --plugins ${morePlugins}
+              touch $out
+            '';
+          # Sona Studio's packs of more effects (sona-studio/effect-packs.nix),
+          # with the real sound engine and no sound card: each pack's size,
+          # its plugins found, every effect of every pack played on a drum
+          # loop without a crash, one a pack plainly changing the sound with
+          # its settings named, and installing one played out
+          # (checks/studio-effects-test.py). Builds the engine and the
+          # packs, so it is not part of the quick checks.
+          #     nix build -L .#checks.x86_64-linux.studio-effects
+          studio-effects =
+            let
+              studio = self.packages.x86_64-linux.sona-studio;
+              ids = [ "lsp" "calf" "x42" "airwindows" "chow" "zam" "guitar" ];
+              packArgs = lib.concatMapStringsSep " " (id:
+                let p = self.packages.x86_64-linux."sona-studio-effects-${id}"; in
+                "${id}=${p}=${pkgs.closureInfo { rootPaths = [ p ]; }}") ids;
+            in
+            pkgs.runCommand "sona-studio-effects-check"
+              { nativeBuildInputs = [ pkgs.python3 ]; } ''
+              export HOME=$TMPDIR
+              python3 ${./checks/studio-effects-test.py} --engine ${self} ${studio} ${studio.passthru.surge-xt} ${packArgs}
               touch $out
             '';
           # Sona's TeamTalk bot (the teamtalk-bot folder: StreamerBot, run by
