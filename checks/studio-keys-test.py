@@ -978,7 +978,9 @@ if part("studio"):
         key_check("M lets the track play again", "m", "m", ["Drum kit plays again"])
         check("Alt+P goes to Tempo", goes_to("alt-p", "p", "Tempo"))
         check("Alt+A goes to Messages", goes_to("alt-a", "a", "Messages"))
-        check("Alt+M goes to Time signature", goes_to("alt-m", "m", "Time signature"))
+        # (The Time signature box is a button inside a drop-down list, which
+        # the look at the focus does not find: Linda saying it is the proof.)
+        key_check("Alt+M goes to Time signature", "alt-m", "m", linda=("Time signature",))
         check("Alt+B goes to Library", goes_to("alt-b", "b", "Library"))
         check("Alt+S goes back to Song", goes_to("alt-s", "s", "Drum kit"))
         key_check("Control+X cuts the loop at the playhead", "ctrl-x", "x", ["Cut Basic beat from Drum kit"],
