@@ -10,6 +10,10 @@ says.
 December 11, 2026
 -----------------
 
+- Fixed: after almost every update, Sona asked you to log out and back
+  in, although the desktop had not changed. It now asks only when the
+  desktop really changed.
+
 - Sona Studio: the middle of a real studio. Automation: A on a track
   lists what can move by itself as the song plays (its volume, pan,
   mute, its sends, and any setting of its sound or effects, such as a

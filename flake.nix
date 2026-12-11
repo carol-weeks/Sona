@@ -770,6 +770,10 @@
               # Cloud Storage, against a stand-in rclone
               # (checks/cloud-key-test.py).
               python3 ${./checks/cloud-key-test.py} ${self}
+              # After an update, "log out and back in" only when the desktop
+              # really changed, not when only its store path moved
+              # (checks/logout-advice-test.py).
+              python3 ${./checks/logout-advice-test.py} ${self}
               # Dictation: writing down while the person talks, cut only in
               # pauses, and the graphics card used only when it has shown
               # it works (checks/dictate-test.py).
