@@ -4839,8 +4839,9 @@ def distinct_instruments_tests(engine, song_mod, drums, patches, scratch, captur
     heard in the Sounds window (what the stand-in device really played:
     SONA_STUDIO_TEST_CAPTURE), and from a song saved and opened again;
     the partials of the note must differ, and no instrument may be the
-    piano. (Measured: piano, organ, violin, trumpet and flute differ by 12
-    to 31 dB; the same sound twice by under 2.)"""
+    piano. (Measured: piano, organ, violin, trumpet and flute differ by 11
+    to 35 dB, Surge XT's lead and pad by 4 to 6; the same sound twice by
+    under 1.)"""
     from sonastudio import parts, sounds
     Song = song_mod.Song
     plugins = engine.call("plugins").get("instruments", [])
@@ -4886,9 +4887,9 @@ def distinct_instruments_tests(engine, song_mod, drums, patches, scratch, captur
     names = [k for k in made if made[k] is not None]
     nearest = min(((timbre_apart(made[a], made[b]), a, b) for i, a in enumerate(names) for b in names[i + 1:]),
                   default=(0.0, "", ""))
-    check(len(names) == len(made) and nearest[0] > 4,
+    check(len(names) == len(made) and nearest[0] > 3,
           f"different instruments sound different: the closest two, {nearest[1]} and {nearest[2]}, "
-          f"differ by {nearest[0]:.1f} dB in the partials of one note (more than 4; the same sound twice: under 2)")
+          f"differ by {nearest[0]:.1f} dB in the partials of one note (more than 3; the same sound twice: under 2)")
     piano = made["Acoustic grand piano"]
     others = {k: timbre_apart(made[k], piano) for k in names if k.startswith(("Church", "Violin", "Trumpet", "Flute"))}
     check(others and min(others.values()) > 6,
