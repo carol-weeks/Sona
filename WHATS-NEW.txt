@@ -40,6 +40,7 @@ December 11, 2026
   after saying how big they are in all and how much room your computer
   has. Everything goes on where it stopped if Sona Studio is closed. In
   the Sounds window (O), under Get sampled instruments.
+
 - Sona Studio: loops play along with your song while you choose them.
   Start the song, go to Loops and move through them with Up and Down:
   each loop (and each groove) now plays with the song, in time, the way
