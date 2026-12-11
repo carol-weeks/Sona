@@ -442,6 +442,7 @@ MICROPHONE = "Control+Shift+R" in KEYS_HELP
 ARRANGE_KEYS = "Alt+Left" in KEYS_HELP and "Control+Shift+H" in KEYS_HELP
 GENRE_KEYS = "Control+Shift+N" in KEYS_HELP      # genre starter kits (sonastudio/ui_grooves.py)
 METER_KEYS = "Control+Shift+T" in KEYS_HELP      # time signatures (sonastudio/meter.py)
+TIME_KEYS = "Control+Shift+P" in KEYS_HELP       # tempo changes, markers, quantize (sonastudio/ui_time.py)
 
 # ----- how long a key takes, with Linda as Sona starts it, and without -----
 
@@ -902,6 +903,55 @@ if part("studio"):
     key_check("Home goes to the start", "home", "Home", ["Bar 1"])
     key_check("Minus makes the song slower", "minus", "minus", ["105 beats a minute"])
     key_check("Plus makes it faster", "shift-equal", "plus", ["110 beats a minute"], shift=True)
+
+    # Tempo changes, markers, quantize and humanize (sonastudio/ui_time.py):
+    # J and U are letters of Song, as L and M are; the others ask in a
+    # window of their own, closed here with Escape.
+    def asks(key, name, title, after, ctrl=False, shift=False, says=()):
+        def fn():
+            ms, m = size(STUDIO_LOG), mark()
+            out = typed(key, name, says, ctrl=ctrl, shift=shift)
+            now = wait_active(title, timeout=15)
+            time.sleep(1)
+            where = look("focus", "sona-studio")
+            press("esc")
+            wait_active(MAIN, timeout=15)
+            deadline = time.time() + 10
+            while after and time.time() < deadline:
+                _, words = studio_since(ms)
+                if any(after in w for w in words):
+                    break
+                time.sleep(0.2)
+            heard = said(m, after) if after else spoken(m)[:120]
+            return f"{out}; window {now!r}, keyboard on: {where}; Escape; Linda: {heard[-120:]}"
+        return fn
+
+    if TIME_KEYS:
+        key_check("J with no markers says so", "j", "j", ["No markers yet"])
+        key_check("Control+J adds a marker at the playhead", "ctrl-j", "j", ["Marker 1, Marker 1, at bar 1"],
+                  ctrl=True)
+        key_check("Right goes to bar 2 (for the markers)", "right", "Right", ["Bar 2"])
+        key_check("Shift+J goes to the marker before", "shift-j", "J", ["Marker 1, Marker 1, bar 1"], shift=True)
+        key_check("J: no marker after the last", "j", "j", ["No more markers after this"])
+        key_check("Control+1 goes to marker 1", "ctrl-1", "1", ["Marker 1, Marker 1, bar 1"], ctrl=True)
+        check("Control+Shift+J lists the markers, Escape closes the list",
+              asks("ctrl-shift-j", "J", "^Markers$", "", ctrl=True, shift=True, says=["Markers: 1"]))
+        check("Shift+T asks for a tempo change at the playhead (Escape: as it was)",
+              asks("shift-t", "T", "^Tempo change at bar 1$", "The tempo is as it was", shift=True))
+        check("Control+Shift+P lists the tempo changes, Escape closes the list",
+              asks("ctrl-shift-p", "P", "^Tempo changes$", "", ctrl=True, shift=True, says=["No tempo changes yet"]))
+        key_check("U humanizes the loop at the playhead (it becomes a part)", "u", "u",
+                  ["Humanized Basic beat", "part of this song now"])
+        key_check("Control+Z undoes it", "ctrl-z", "z", ["Undid: humanize Basic beat"], ctrl=True)
+        check("Shift+U asks how much to humanize (Escape: nothing)",
+              asks("shift-u", "U", "^Humanize$", "Nothing was humanized", shift=True))
+        check("Shift+Q asks how to quantize (Escape: nothing)",
+              asks("shift-q", "Q", "^Quantize$", "Nothing was quantized", shift=True))
+        key_check("Control+Z takes the marker away again", "ctrl-z", "z", ["Undid: add the marker Marker 1"],
+                  ctrl=True)
+    else:
+        NOTES.append("Tempo changes, markers, quantize and humanize (Shift+T, J, U) are not in this Sona Studio, "
+                     "so they were not tried.")
 
     def play_stop():
         out = [typed("spc", "space")]
