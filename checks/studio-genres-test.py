@@ -316,11 +316,44 @@ def model_tests(sona):
     check(last["pitch"] % 12 == 5, f"the pop tune's answer ends on the root of its chord, F: {last['pitch']}")
     check(all(n["pitch"] % 12 in (0, 2, 4, 5, 7, 9, 11) for n in tune), "and every note is in C major")
 
+    # Every player has more to choose from (December 11, 2026): ten drum
+    # grooves and the roll fills, eight bass lines, eight chord patterns,
+    # six tunes; the genre's own first, in their places; names not doubled.
+    for g in genres.GENRES:
+        for spec in g["band"]:
+            pats = spec["patterns"]
+            grooves_n = len([p for p in pats if not p.get("fill")])
+            want = {"drums": 10, "bass": 8, "chords": 8, "lead": 6}.get(spec["role"], 0)
+            if grooves_n < want or len({p["name"] for p in pats}) != len(pats):
+                check(False, f"{g['id']}, {spec['name']}: {grooves_n} patterns, names {len({p['name'] for p in pats})} of {len(pats)}")
+                break
+        else:
+            continue
+        break
+    else:
+        check(True, "every genre's players: 10 drum grooves, 8 bass lines, 8 chord patterns, 6 tunes at least, "
+                    "each name once")
+    trap = genres.BY_ID["trap"]["band"][0]
+    roll = next(p for p in trap["patterns"] if p["name"] == "Hi-hat roll fill")
+    notes = genres.write(genres.BY_ID["trap"], trap, roll, "i", 0, "minor", 1, family="gm")
+    hats = [n for n in notes if n["pitch"] == 42 and n["beat"] >= 3]
+    check(len(hats) == 8 and hats[0]["velocity"] < hats[-1]["velocity"],
+          f"trap's hi-hat roll fill: eight thirty-seconds on the last beat, rising ({[n['velocity'] for n in hats]})")
+    for g in genres.GENRES:
+        for spec in g["band"]:
+            for p in spec["patterns"]:
+                try:
+                    genres.write(g, spec, p, genres.progressions_of(g, genres.modes_of(g)[0])[0], 0,
+                                 genres.modes_of(g)[0], 2, family="gm")
+                except Exception as e:  # noqa: BLE001
+                    check(False, f"{g['id']}, {spec['name']}, {p['name']}: {e}")
+
     # Grooves: a pattern as a part on its own.
     part = genres.groove_part("reggae", 0, 0, 0, 9, "minor")
     check(part["bars"] == 2 and part["_family"] == "avl" and part["sound"] == "drums"
           and part["name"] == "Reggae, Drums: One drop", f"a drum groove copied alone: {part['name']}, {part['bars']} bars")
-    part = genres.groove_part("country-waltz", 0, 3, 0, 2, "major")
+    first_fill = next(i for i, p in enumerate(genres.grooves_of(genres.BY_ID["country-waltz"]["band"][0])) if p.get("fill"))
+    part = genres.groove_part("country-waltz", 0, first_fill, 0, 2, "major")
     check(part.get("beats") == 3 and part.get("meter") == [3, 4] and len({n["beat"] for n in part["notes"]}) > 2,
           f"a waltz's fill copied alone: one bar of three-four, and it says its time: {part}")
     part = genres.groove_part("country-waltz", 0, 0, 0, 2, "major")
