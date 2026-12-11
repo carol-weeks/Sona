@@ -201,3 +201,58 @@ with subtest("Leave window: a tap on Cancel closes it"):
                              timeout=20)
     # Still here: Cancel was what was tapped.
     machine.succeed("pgrep -u sona -f 'bin/[.]?sona-session'")
+
+with subtest("Sona Studio's Touch pads: two fingers on two pads at once, the XY pad, a second finger's tap"):
+    # What the window plays is written to its log (SONA_STUDIO_DEBUG):
+    # "pad on PITCH VELOCITY", "pad off PITCH", "xy X Y".
+    machine.succeed(person("SONA_STUDIO_DEBUG=1 sona-studio > /tmp/studio-touch.log 2>&1 &"))
+    machine.wait_until_succeeds(person("xdotool search --onlyvisible --name 'Sona Studio$'"), timeout=90)
+    machine.sleep(8)        # the sound engine starts
+    machine.succeed(person("xdotool search --onlyvisible --name 'Sona Studio$' windowactivate --sync"))
+    machine.succeed(person("xdotool key ctrl+shift+d"))
+    machine.wait_until_succeeds(person("xdotool search --onlyvisible --name '^Touch pads'"), timeout=30)
+    machine.sleep(2)
+    machine.screenshot("studio-touch-pads")
+    # An empty song: a track to play is made, an electric piano, and the
+    # pads are notes of C major from C 3.
+    x1, y1, _w, h = where("sona-studio", "Pad 1, C 3")
+    x2, y2, _w, _h = where("sona-studio", "Pad 6, A 3")
+    finger(f"fdown 1 {x1} {y1 - h // 3}")
+    finger(f"fdown 2 {x2} {y2 + h // 3}")
+    log = machine.succeed("grep '^pad' /tmp/studio-touch.log || true")
+    print(log)
+    ons = [ln.split() for ln in log.splitlines() if ln.startswith("pad on")]
+    assert [o[2] for o in ons] == ["48", "57"], f"Two fingers did not play C 3 and A 3 together: {log}"
+    assert int(ons[0][3]) > int(ons[1][3]) + 30, f"High in a pad was not louder than low in a pad: {log}"
+    assert "pad off" not in log, f"A note stopped while its finger was still down: {log}"
+    finger("fup 1")
+    finger("fup 2")
+    log = machine.succeed("grep '^pad' /tmp/studio-touch.log")
+    assert "pad off 48" in log and "pad off 57" in log, f"Lifting the fingers did not let the notes go: {log}"
+    # The XY pad: a finger drawn across, and a second finger's tap says
+    # where the point is.
+    machine.succeed(person("xdotool key alt+x"))
+    machine.sleep(2)
+    x, y, w, h = where("sona-studio", "XY pad: *")
+    side = min(w, h) - 8
+    left, bottom = x - side // 2 + 10, y + side // 2 - 10
+    finger(f"fdown 1 {left} {bottom}")
+    for k in range(1, 6):
+        finger(f"fmove 1 {left + k * (side // 2 - 10) // 5} {bottom - k * (side // 2 - 10) // 5}")
+    finger(f"fdown 2 {x + side // 3} {y - side // 3}")
+    finger("fup 2")
+    machine.screenshot("studio-touch-xy")
+    finger("fup 1")
+    xy = machine.succeed("grep '^xy' /tmp/studio-touch.log")
+    print(xy)
+    moves = [tuple(float(v) for v in ln.split()[1:]) for ln in xy.splitlines()]
+    assert moves and moves[0][0] < 0.1 and moves[0][1] < 0.1, f"The finger did not start at the bottom left: {xy}"
+    assert any(abs(a - 0.5) < 0.08 and abs(b - 0.5) < 0.08 for a, b in moves), f"The finger did not reach the middle: {xy}"
+    assert moves[-1] == (1.0, 0.0), f"Lifting the finger did not go back to the start: {xy}"
+    said = machine.succeed("grep '^say' /tmp/studio-touch.log || true")
+    print(said)
+    assert "say cutoff" in said, f"A second finger's tap did not say where the point is: {said}"
+    second = [tuple(float(v) for v in ln.split()[1:]) for ln in xy.splitlines()]
+    assert all(b < 0.6 for _a, b in second), f"The second finger moved the point: {xy}"
+    escape()
+    machine.succeed(person("xdotool search --name 'Sona Studio$' windowclose"))

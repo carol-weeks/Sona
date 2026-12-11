@@ -10,6 +10,16 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio has Touch pads: Control+Shift+D, or Tools, Touch pads. Drum
+  pads to play beats, an XY pad that sweeps a filter, an echo, a beat
+  repeat (stutter) or a gate as one finger moves around a square, and a
+  notes pad in the song's scale. Several fingers at once on a touchscreen,
+  or the mouse, or the keys (each page says its keys with F1). Each pad is
+  read by the screen reader, and Slash (or a second finger's tap) says
+  where the XY pad's point is. Control+R records what you play into the
+  track, and the XY pad's moves as automation. The XY pad adds a new
+  effect, Touch effects, to the whole song (or the track) the first time
+  it is used; Control+Z takes it away, and at rest it changes nothing.
 - Antigravity's sandbox works on Sona. With Sandbox on (in the Antigravity
   Window, Control+Shift+B, or "agy --sandbox"), every command Antigravity
   ran failed with "not found", because its sandbox could not see where

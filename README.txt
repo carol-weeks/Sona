@@ -1561,6 +1561,41 @@ F4 turns "say notes" on and off: each note is said as you play it ("C
 4"), and a chord by its name ("C major"). It is off unless you turn it
 on, because speech always comes a moment after the music.
 
+Touch pads: Control+Shift+D (or Tools, Touch pads) opens pads to play
+with your fingers on a touchscreen, several at once, or with the mouse or
+the keys. They play the track you were on in Song. F11 fills the screen
+with them; F1 says the keys; Escape closes. Four pages: Alt+D Drum pads,
+Alt+X the XY pad, Alt+N the notes pad, Alt+B drum pads and XY pad side by
+side.
+
+- Drum pads: 16 pads, pad 1 at the bottom left. On a drum track each is a
+  drum, on another track a note of the song's scale. Struck higher up a
+  pad is louder (or by how hard it is pressed, if the touchscreen tells).
+  Keys: Z X C V pads 1 to 4, A S D F 5 to 8, Q W E R 9 to 12, 1 2 3 4 13
+  to 16, held as long as the key. Comma and period: softer and louder.
+  Each pad is a button the screen reader reads, "Pad 1, kick".
+- The XY pad: one finger on a square moves two settings. At first the
+  filter of the Touch effects (across: how open, up: how much it rings);
+  the Effect drop-down (Alt+E) also has Echo, Beat repeat (a stutter) and
+  Gate, all in time with the song, or Settings you choose (Alt+A for
+  across and Alt+P for up: any setting of the track's sound, its effects
+  or the whole song's effects). On (Alt+O): the whole song, or this track.
+  The first move adds the Touch effects there and says so (Control+Z
+  takes them away); at rest they leave the sound exactly as it was.
+  Lifting the finger (Alt+L) goes back to the start, or holds. Slash, or
+  a tap with a second finger, says where the point is: "cutoff 60
+  percent, resonance 30 percent". From the keys: the arrow keys move the
+  point while held (Shift slower, Control faster); letting go is lifting
+  the finger.
+- The notes pad: two rows of 8 notes of the song's scale, the upper an
+  octave higher. A finger sliding along a row plays each note it comes
+  to. Keys: A to K the lower row, Q to I the upper; Z and X an octave
+  down and up.
+- Control+R records what you play on the pads into the track, as R in
+  Song does, and the XY pad's moves as automation; Space or Control+R
+  stops. With automation recording on (Control+Shift+A), the XY pad's
+  moves are written whenever the song plays.
+
 Recording: R, in Song, records what you play on the track you are on,
 from the bar the playhead is in. You hear four clicks, one bar, and then
 it records, while the rest of the song plays along. After the four

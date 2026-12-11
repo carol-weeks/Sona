@@ -10,6 +10,9 @@ one, and then does with it what a finger does:
     echo "dtap X Y" > FIFO           a double tap
     echo "hold X Y" > FIFO           a finger held still for a second
     echo "swipe X1 Y1 X2 Y2" > FIFO  a finger drawn from one point to another
+    echo "fdown N X Y" > FIFO        finger N (1 to 9) goes down and stays there,
+    echo "fmove N X Y" > FIFO        moves,
+    echo "fup N" > FIFO              lifts: several fingers at once
 
 X and Y are in screen points. The screen size is given when serving
 (--size WIDTHxHEIGHT), so points can be turned into the touchscreen's own
@@ -67,6 +70,7 @@ def where(program, name):
 class Finger:
     def __init__(self, ui, width, height):
         self.ui, self.width, self.height, self.ident = ui, width, height, 0
+        self.held = set()           # the fingers (slots) down now, for fdown, fmove, fup
 
     def at(self, x, y):
         return (round(x * TOP / (self.width - 1)), round(y * TOP / (self.height - 1)))
@@ -125,6 +129,51 @@ class Finger:
             self.move(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
         time.sleep(0.05)
         self.up()
+
+
+    # Several fingers at once: each in its own slot of the touchscreen.
+    def fdown(self, n, x, y):
+        from evdev import ecodes as e
+        n = int(n)
+        self.ident += 1
+        ax, ay = self.at(x, y)
+        ui = self.ui
+        ui.write(e.EV_ABS, e.ABS_MT_SLOT, n)
+        ui.write(e.EV_ABS, e.ABS_MT_TRACKING_ID, self.ident)
+        ui.write(e.EV_ABS, e.ABS_MT_POSITION_X, ax)
+        ui.write(e.EV_ABS, e.ABS_MT_POSITION_Y, ay)
+        if not self.held:
+            ui.write(e.EV_KEY, e.BTN_TOUCH, 1)
+            ui.write(e.EV_ABS, e.ABS_X, ax)
+            ui.write(e.EV_ABS, e.ABS_Y, ay)
+        self.held.add(n)
+        ui.syn()
+
+    def fmove(self, n, x, y):
+        from evdev import ecodes as e
+        ax, ay = self.at(x, y)
+        ui = self.ui
+        ui.write(e.EV_ABS, e.ABS_MT_SLOT, int(n))
+        ui.write(e.EV_ABS, e.ABS_MT_POSITION_X, ax)
+        ui.write(e.EV_ABS, e.ABS_MT_POSITION_Y, ay)
+        if int(n) == min(self.held, default=int(n)):
+            ui.write(e.EV_ABS, e.ABS_X, ax)
+            ui.write(e.EV_ABS, e.ABS_Y, ay)
+        ui.syn()
+
+    def fup(self, n):
+        from evdev import ecodes as e
+        n = int(n)
+        ui = self.ui
+        ui.write(e.EV_ABS, e.ABS_MT_SLOT, n)
+        ui.write(e.EV_ABS, e.ABS_MT_TRACKING_ID, -1)
+        self.held.discard(n)
+        if not self.held:
+            ui.write(e.EV_KEY, e.BTN_TOUCH, 0)
+        ui.syn()
+        # (tap and the others use slot 0, as before)
+        ui.write(e.EV_ABS, e.ABS_MT_SLOT, 0)
+        ui.syn()
 
 
 def serve(fifo, size):
