@@ -10,6 +10,19 @@ says.
 December 10, 2026
 -----------------
 
+- Sona Studio now offers three ways of speaking: producer words (bars,
+  decibels, tracks, as before), classical words (measures, forte,
+  Allegro) and, new, jazz words. With jazz words Sona Studio says "bar 9,
+  the and of three", "120 beats a minute, medium tempo", "in B flat",
+  levels like "medium loud" instead of decibels, "laying out" for a
+  muted part, "tighten the time", "take 2", and chord symbols like
+  "D minor 7" or "C major 7 over E" for notes that sound together. Going
+  round the whole song is going round the form, and each time is said:
+  "Chorus 2". To choose, press F10 in Sona Studio, then Words, the last
+  line, and one of the three. Producer words stay unless you choose
+  another. If you had turned on musicians' words, you keep classical
+  words. Guide section 19 has the whole list.
+
 - New in Sona Studio: musicians' words. If you learned music in a school
   band, an orchestra or lessons, Sona Studio can speak your language:
   measure 5 instead of bar 5, the trumpet part instead of the trumpet
