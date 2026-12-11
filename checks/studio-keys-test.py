@@ -535,6 +535,10 @@ if part("studio"):
     check("Space in Loops plays the loop, and stops it", loops_space)
     key_check("Down in Loops goes to the next loop", "down", "Down", linda=("Four on the floor",))
     key_check("Up in Loops goes back", "up", "Up", linda=("Basic beat",))
+    # Previews with the song (ui_preview.py): P switches them, Control+Up
+    # and Control+Down set their level.
+    key_check("P in Loops switches previews with the song off", "p", "p", ["Preview with the song off"])
+    key_check("P again switches them on", "p", "p", ["Preview with the song on"])
     key_check("Control+C in Loops copies the loop", "ctrl-c", "c", ["Copied Basic beat"], ctrl=True)
     key_check("Tab goes on to Song", "tab", "Tab", linda=("Song",))
     key_check("Control+V pastes the loop on a new track", "ctrl-v", "v",
@@ -694,6 +698,30 @@ if part("studio"):
 
     # A second track, of notes, for the windows O and P open: back to Loop
     # kinds, down to Keys, its first loop copied and pasted in Song.
+    def preview_with_song():
+        out = [typed("spc", "space")]           # the song plays (from Song)
+        time.sleep(1.0)
+        out.append(typed("shift-tab", "ISO_Left_Tab", shift=True, linda=("Loops",)))
+        out.append(typed("down", "Down"))
+        time.sleep(2.0)
+        # The next key's line says whether the song plays and a loop is heard.
+        ms = size(STUDIO_LOG)
+        out.append(typed("ctrl-up", "Up", ["Preview 3 decibels louder"], ctrl=True))
+        keys, _ = studio_since(ms)
+        assert keys and keys[0]["playing"] and keys[0]["auditioning"], \
+            f"Down in Loops while the song played did not preview the loop with it: {keys[:1]}"
+        out.append(typed("ctrl-down", "Down", ["Preview level as set by the song"], ctrl=True))
+        out.append(typed("spc", "space"))       # Space in Loops stops both
+        time.sleep(1.0)
+        ms = size(STUDIO_LOG)
+        out.append(typed("tab", "Tab", linda=("Song",)))
+        keys, _ = studio_since(ms)
+        assert keys and not keys[0]["playing"] and not keys[0]["auditioning"], \
+            f"Space in Loops did not stop the song and the preview: {keys[:1]}"
+        return "Down previewed the loop with the song; Space stopped both. " + " // ".join(out)
+
+    check("While the song plays, Down in Loops previews the next loop with it; Control+Up and Control+Down "
+          "its level; Space stops both", preview_with_song)
     key_check("Shift+Tab goes back from Song to Loops", "shift-tab", "ISO_Left_Tab", shift=True,
               linda=("Loops",))
     key_check("Shift+Tab again goes to Loop kinds", "shift-tab", "ISO_Left_Tab", shift=True,
