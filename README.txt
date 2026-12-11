@@ -14,7 +14,7 @@ Download
 
 Website: https://sona-linux.sourceforge.io
 Download the ISO: https://sourceforge.net/projects/sona-linux/files
-Contact: chasecichorz@gmail.com
+Contact: support@sonalinux.com
 
 Write the ISO to a USB stick of 16 GB or more (on Windows with Rufus, in
 "DD Image mode", not "ISO Image mode"; balenaEtcher does not work at the
