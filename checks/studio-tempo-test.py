@@ -265,7 +265,7 @@ def word_tests(words, tempo, S, meter):
     for mode, (change, here) in want.items():
         words.set_mode(mode)
         same(words.text(tempo.change_words(song, song.tempos.changes[0])), change, f"{mode} words: a gradual change")
-        same(words.text(tempo.here_words(song, 58)), here, f"  T inside it")
+        same(words.text(tempo.here_words(song, 58)), here, "  T inside it")
     words.set_mode("classical")
     same([words.tempo_change(100, 132), words.tempo_change(132, 100), words.tempo_change(80, 110, None, 110),
           words.tempo_change(60, 120, "4 bars")],
