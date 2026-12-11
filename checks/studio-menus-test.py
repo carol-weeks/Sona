@@ -172,9 +172,10 @@ acts |= {"go-" + p for p, _n, _k in commands.PARTS}
 acts |= {c.id for c in C if c.kind == "choose"}
 check(not sorted(set(ids) - acts), f"every command does something: not: {sorted(set(ids) - acts)}")
 check(not sorted(acts - set(ids)), f"nothing does something that is not a command: {sorted(acts - set(ids))}")
+menus_source = open(os.path.join(STUDIO, "sonastudio", "ui_menus.py"), encoding="utf-8").read()
+choices_source = menus_source.split("\ndef choices(", 1)[1].split("\ndef ", 1)[0]
 for cid in [c.id for c in C if c.kind == "choose"]:
-    check(f'cid == "{cid}"' in open(os.path.join(STUDIO, "sonastudio", "ui_menus.py"), encoding="utf-8").read(),
-          f"{cid} has its choices")
+    check(f'"{cid}"' in choices_source, f"{cid} has its choices (ui_menus.choices)")
 
 # ----- the guide -----
 guide = open(os.path.join(STUDIO, "guide.html"), encoding="utf-8").read()

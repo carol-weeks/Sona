@@ -20,8 +20,8 @@ December 11, 2026
   in it is now in the menu bar.
   Tools has everything there is to get in one place: the loop library,
   sampled instruments (Get everything too), Get more instruments
-  (Install all packs too), the Real instruments' sound set, Get more
-  effects and Windows plugins.
+  (Install all packs too), the Real instruments' sound set, played
+  grooves, Get more effects and Windows plugins.
   F3 is Find a command: type a few letters of what you want, like "loud"
   or "marker", and Enter does the command found. Each is listed with its
   menu and its key.
@@ -36,6 +36,19 @@ December 11, 2026
   playhead. F1 now says the keys in the Notes list and the microphone
   check too, and the lines of a track's menu (Enter on a track) are no
   longer greyed out.
+
+- Sona Studio: played grooves. In Grooves (in the Library), the last
+  line is now "Played grooves": about 8,000 drum grooves and fills played
+  by ten real drummers and kept as notes, with every hit where the
+  drummer played it. They come from Google's Groove MIDI Dataset; Enter
+  gets them the first time, a 3 MB download, after asking. Then they are
+  listed by style (rock, funk, jazz, Latin, hip hop, soul and more) and
+  tempo, each said like "Funk, 96 beats a minute, 4 bars, drummer 3,
+  beat". Up and Down play them, Control+C copies one, Control+V pastes
+  it on your drum track and Control+T on a new one; it follows your
+  song's tempo and plays on your drum kit. If you share a song that uses
+  them, the credit Sona Studio writes into the credits file when you
+  export must go with it. Nothing is downloaded unless you ask.
 
 - Sona Studio: more instruments to get, and other sound sets for the
   Real instruments. In the Sounds window (O), the last kind but one is
