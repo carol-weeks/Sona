@@ -38,6 +38,11 @@ The keys (F1 in the window reads them):
     Escape              stop Claude while it works
     F2                  say what Claude is doing now
     Alt+1, 2, 3         send a suggested follow-up
+    Control+Shift+R     Remote Control on or off: carry on this conversation
+                        in the Claude app on your phone or at claude.ai/code
+                        (/rc or /remote-control in the message box does the
+                        same; /rc NAME gives the conversation a name there)
+    Control+Shift+L     copy the conversation's Remote Control link
 
 Speech. A reply is handed to the screen reader, which says it in its own
 voice (Linda's agentSpeech add-on, the same way sona-agent-speech does it
@@ -69,6 +74,7 @@ import signal
 import subprocess
 import sys
 import threading
+import uuid
 
 # The common part of Sona's agent windows (sonaagent/__init__.py): beside
 # this program in sona-tools, and in lib/sona-agent where it is installed.
@@ -445,6 +451,86 @@ def session_text(path, most=400):
     return said[-most:]
 
 
+# ---------- Remote Control ----------
+#
+# Remote Control lets a person carry on a conversation from the Claude app
+# on their phone, or from claude.ai/code in a web browser, while Claude
+# Code keeps running here, with this computer's files and tools. In the
+# terminal it is /remote-control (/rc), or the setting
+# "remoteControlAtStartup": true in ~/.claude/settings.json.
+#
+# The slash command itself says "isn't available in this environment" in
+# the way this window runs Claude Code (claude -p with stream-json). What
+# Claude Code 2.1.331 has for a program like this window instead (read in
+# its own code, not tried with a real account):
+#
+# - A control request {"subtype": "remote_control", "enabled": true}, and
+#   an optional "name" (the conversation's name in the app's list). The
+#   answer on success is {"session_url": "https://claude.ai/code/...",
+#   "connect_url": "https://claude.ai/code?environment=...",
+#   "environment_id", "bridge_session_id", "bridge_epoch"}. On failure it
+#   is an error with Claude Code's own words: not signed in with a
+#   claude.ai account, a plan without it, turned off by the
+#   organisation's policy, "Remote Control cannot be enabled from inside
+#   a remote session", and so on. {"enabled": false} turns it off and
+#   answers with nothing. On when it is on already answers as on.
+# - While it is on, lines {"type": "system", "subtype": "bridge_state",
+#   "state": ..., "detail": ...}: "ready" (waiting for the phone),
+#   "connected" (a phone or browser is there; "recovered": true when it
+#   came back), "reconnecting", "failed" (with "failure_kind":
+#   "ended_elsewhere", "auth", "network" or "terminal"), and
+#   "policy_disabled" (the organisation turned it off meanwhile).
+# - A message typed on the phone is taken in like one from this window.
+#   With --replay-user-messages Claude Code writes each message it takes
+#   in back out, as {"type": "user", "isReplay": true, "uuid": ...}: the
+#   window's own carry the number (uuid) it sent them with, so the ones
+#   with another number came from the phone.
+# - remoteControlAtStartup is NOT acted on by Claude Code itself in this
+#   mode. Its answer to "initialize" says what it would do in the
+#   terminal ("remote_control_auto_enable", after the person's setting,
+#   a "false" in the folder's own settings, and the organisation's
+#   policy), "so IDE hosts can mirror TUI behavior", and whether Remote
+#   Control can be offered at all ("remote_control_available"). The
+#   window turns it on itself when that says so. An older Claude Code
+#   without those answers: the person's own settings.json is read.
+
+RC_WORDS = {"on": "on", "starting": "turning on", "stopping": "turning off", "off": "off",
+            "lost": "on, but the connection is lost"}
+
+
+def remote_control_at_startup():
+    """Whether the person's own Claude Code settings (user scope) turn
+    Remote Control on at the start: "remoteControlAtStartup": true."""
+    path = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"),
+                        "settings.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("remoteControlAtStartup") is True
+
+
+def rc_command(text):
+    """A message that is the /remote-control (or /rc) command: (what to
+    do, the name), what being "toggle", "on" or "off". None for any other
+    message. "/rc NAME" turns it on with that name for the conversation."""
+    m = re.fullmatch(r"/(rc|remote-control)(?:\s+(.*))?", text.strip(), re.S)
+    if not m:
+        return None
+    rest = " ".join((m.group(2) or "").split())
+    if rest.lower() in ("on", "off"):
+        return rest.lower(), None
+    return ("on", rest[:100]) if rest else ("toggle", None)
+
+
+def rc_problem(words):
+    """Claude Code's words for why Remote Control can't be on, made plain:
+    its own sentence, without the marks for code."""
+    words = " ".join(str(words or "").replace("`", "").split())
+    return words or "Claude Code did not say why"
+
+
 # ---------- the claude program ----------
 
 class Claude:
@@ -469,9 +555,12 @@ class Claude:
         if not program:
             return ("Claude Code is not installed on this computer: there is no program "
                     "called claude.")
+        # --replay-user-messages: each message Claude Code takes in comes
+        # back out, so that one sent from the phone through Remote Control
+        # can be shown (see ClaudeBackend.on_replay).
         cmd = [program, "-p", "--input-format", "stream-json", "--output-format",
                "stream-json", "--verbose", "--include-partial-messages",
-               "--permission-prompt-tool", "stdio"]
+               "--replay-user-messages", "--permission-prompt-tool", "stdio"]
         if model and model != "default":
             cmd += ["--model", model]
         if mode and mode != "default":
@@ -522,10 +611,14 @@ class Claude:
         except (OSError, ValueError, AttributeError):
             return False
 
-    def say(self, text):
-        """A message from the person."""
-        return self.write({"type": "user", "message": {"role": "user", "content": text},
-                           "parent_tool_use_id": None})
+    def say(self, text, ident=None):
+        """A message from the person. ident: its number (a UUID), which
+        Claude Code gives back when it replays the message."""
+        message = {"type": "user", "message": {"role": "user", "content": text},
+                   "parent_tool_use_id": None}
+        if ident:
+            message["uuid"] = ident
+        return self.write(message)
 
     def ask(self, body):
         """A request to Claude Code itself (stop, change the model...).
@@ -613,9 +706,21 @@ class ClaudeBackend(Backend):
         self.slash = []            # their names, as each turn reports them
         self.terminal_only = set()
         self.problem = None        # what Claude Code said went wrong, this message
+        # Remote Control (see "Remote Control" above). rc: "off",
+        # "starting", "on", "lost" (the connection dropped, Claude Code
+        # tries again) or "stopping". rc_wanted: what the person chose in
+        # this window, kept for the next claude program it starts (a new
+        # conversation, Resume); None until they choose, and then
+        # Claude Code's own "at startup" answer counts.
+        self.rc, self.rc_wanted, self.rc_link, self.rc_name = "off", None, None, None
+        self.rc_available = True
+        self.rc_phone = False      # a phone or browser is there
+        self.mine = collections.OrderedDict()   # numbers of the messages sent from here
 
     # ----- what the window asks -----
     def start(self, folder, resume=None):
+        self.rc_reset()
+        self.mine.clear()
         self.claude = Claude(self.ui.post, self.on_line, self.on_exit)
         wrong = self.claude.start(folder, self.ui.settings["model"],
                                   self.ui.settings["mode"], resume)
@@ -636,7 +741,11 @@ class ClaudeBackend(Backend):
 
     def send(self, text):
         self.problem = None
-        return self.claude.say(text)
+        ident = str(uuid.uuid4())
+        self.mine[ident] = text
+        while len(self.mine) > 200:
+            self.mine.popitem(last=False)
+        return self.claude.say(text, ident)
 
     def interrupt(self):
         number = self.claude.ask({"subtype": "interrupt"})
@@ -648,6 +757,7 @@ class ClaudeBackend(Backend):
             self.claude.stop()
             self.claude = None
         self.waiting = {}
+        self.rc_reset()
 
     def change(self, kind, value):
         request = ({"subtype": "set_model", "model": value} if kind == "model"
@@ -677,6 +787,11 @@ class ClaudeBackend(Backend):
         have = {name for name, _ in commands}
         rows = [(name, f"{name}: {text}") for name, text in COMMANDS
                 if not commands or name in have]
+        # Done by the window itself (own_command), so always there.
+        rows.append(("remote-control", "remote-control: Remote Control on or off, to carry on "
+                     "this conversation in the Claude app on your phone or at claude.ai/code "
+                     f"(now {RC_WORDS[self.rc]}; Control+Shift+R)"))
+        known["remote-control"] = known["rc"] = ""
         for name, text in sorted(commands):
             # Left out: ones that need a terminal, and Claude Code's
             # own inner ones.
@@ -703,7 +818,10 @@ class ClaudeBackend(Backend):
         elif kind == "result":
             self.on_result(m)
         elif kind == "user":
-            self.on_tool_results(m)
+            if m.get("isReplay"):
+                self.on_replay(m)
+            else:
+                self.on_tool_results(m)
         elif kind == "system":
             self.on_system(m)
         elif kind == "control_request":
@@ -798,6 +916,8 @@ class ClaudeBackend(Backend):
                     speak=False)
         elif sub == "api_retry":
             ui.set_status("Claude is not answering. Trying again.")
+        elif sub == "bridge_state":
+            self.on_bridge(m)
 
     def on_answer(self, response):
         """Claude Code's answer to something this window asked it."""
@@ -815,8 +935,11 @@ class ClaudeBackend(Backend):
                              for c in body.get("commands") or []
                              if isinstance(c, dict) and isinstance(c.get("name"), str)]
             self.ui.relabel()
+            self.rc_at_start(body)
         elif kind in ("model", "mode"):
             self.ui.changed(kind, extra, ok, response.get("error"))
+        elif kind == "rc":
+            self.rc_answer(extra, ok, body, response.get("error"))
 
     def on_exit(self, claude, code):
         """Claude Code ended."""
@@ -824,10 +947,210 @@ class ClaudeBackend(Backend):
             return
         self.claude = None
         self.waiting = {}
+        if self.rc != "off":
+            self.rc_reset()
+            self.ui.relabel()
+            if not claude.closing:
+                self.ui.note("Remote Control is off: Claude Code stopped. It comes on again "
+                             "when Claude Code starts with your next message.")
         if claude.closing:
             return
         said = " ".join(claude.errors)[-600:]
         self.ui.exited(code, said, "No conversation found" in said)
+
+
+    # ----- Remote Control (see "Remote Control" above) -----
+    def rc_reset(self):
+        """No Remote Control: the claude program it was part of is gone."""
+        self.rc, self.rc_link, self.rc_phone = "off", None, False
+
+    def rc_at_start(self, body):
+        """Claude Code has answered "initialize": Remote Control is turned
+        on when the person turned it on in this window before, or else
+        when Claude Code says it would be on in the terminal (the
+        person's remoteControlAtStartup)."""
+        self.rc_available = body.get("remote_control_available") is not False
+        auto = body.get("remote_control_auto_enable")
+        if not isinstance(auto, bool):
+            auto = remote_control_at_startup()     # an older Claude Code
+        want = self.rc_wanted if self.rc_wanted is not None else auto
+        if want and self.rc_available and self.rc == "off":
+            self.remote_control(True, self.rc_name, started=True)
+
+    def remote_control(self, on, name=None, started=False):
+        """Turns Remote Control on or off. started: on by itself, as
+        Claude Code starts."""
+        ui = self.ui
+        if on and not self.rc_available:
+            ui.note("Remote Control can't be used here: Claude Code says it is turned off on "
+                    "this computer, or your account is not a claude.ai one.")
+            return
+        if self.claude is None or not self.claude.alive():
+            self.rc_wanted = on
+            if name:
+                self.rc_name = name
+            ui.relabel()
+            ui.note("Claude Code is not running now. Remote Control will be "
+                    + ("on" if on else "off") + " when it starts with your next message.")
+            return
+        if self.rc in ("starting", "stopping"):
+            ui.announce("One moment. Remote Control is still being turned "
+                        + ("on." if self.rc == "starting" else "off."))
+            return
+        if on and self.rc in ("on", "lost"):
+            # (Claude Code answers a second "on" with the one that is
+            # there, under its old name.)
+            ui.announce("Remote Control is already on." + (
+                " Control+Shift+L copies its link." if self.rc_link else "")
+                + (" For another name, turn it off first, then on with the new name."
+                   if name else ""))
+            return
+        if not on and self.rc == "off":
+            ui.announce("Remote Control is already off.")
+            return
+        request = {"subtype": "remote_control", "enabled": bool(on)}
+        if on and name:
+            request["name"] = name
+        number = self.claude.ask(request)
+        if number is None:
+            ui.note("Remote Control could not be asked for: Claude Code is not taking "
+                    "anything in. Try again.")
+            return
+        if name:
+            self.rc_name = name
+        self.waiting[number] = ("rc", (bool(on), started))
+        self.rc = "starting" if on else "stopping"
+        ui.relabel()
+        ui.set_status("Turning Remote Control " + ("on." if on else "off."))
+        if not started:
+            ui.announce("Turning Remote Control " + ("on." if on else "off."))
+
+    def rc_toggle(self):
+        self.remote_control(self.rc in ("off", "stopping"))
+
+    def rc_answer(self, asked, ok, body, error):
+        """Claude Code's answer to turning Remote Control on or off."""
+        on, started = asked
+        ui = self.ui
+        if on:
+            if ok:
+                self.rc, self.rc_wanted = "on", True
+                link = body.get("session_url") or body.get("connect_url")
+                self.rc_link = link if isinstance(link, str) and link.startswith("https://") \
+                    else None
+                which = f'"{self.rc_name}"' if self.rc_name else "this conversation"
+                head = ("Remote Control is on" + (", as your Claude Code settings ask"
+                                                  if started else "") + ". ")
+                words = (head + "Open the Claude app on your phone, or claude.ai/code in a web "
+                         f"browser, and choose {which}.")
+                # The link goes in the conversation (Enter there opens it),
+                # and is said only as the key that copies it: a long web
+                # address read out letter by letter helps nobody.
+                ui.entry(words + (f"\nIts link: {self.rc_link}" if self.rc_link else "") + "\n")
+                ui.announce(words + (" Control+Shift+L copies its link." if self.rc_link
+                                     else ""))
+            else:
+                self.rc_reset()
+                if not started:
+                    self.rc_wanted = False
+                ui.note("Remote Control could not be turned on: " + rc_problem(error))
+        elif ok:
+            self.rc_reset()
+            self.rc_wanted = False
+            ui.note("Remote Control is off. This conversation is no longer on your phone or "
+                    "claude.ai/code.")
+        else:
+            self.rc = "on"
+            ui.note("Remote Control could not be turned off: " + rc_problem(error))
+        ui.relabel()
+        ui.set_status(ui.working_words() if ui.busy else "Ready.")
+
+    def on_bridge(self, m):
+        """How Remote Control's connection stands (bridge_state)."""
+        if self.rc not in ("on", "lost"):
+            # Turned off already, or being turned on or off: the answer to
+            # that says how it went.
+            return
+        state, detail = m.get("state"), rc_problem(m.get("detail")) if m.get("detail") else ""
+        ui = self.ui
+        if state == "connected":
+            back = self.rc == "lost" or m.get("recovered")
+            if self.rc in ("on", "lost"):
+                self.rc = "on"
+            if back:
+                ui.note("Remote Control is connected again.")
+            elif not self.rc_phone:
+                ui.note("Remote Control: your phone or web browser is connected to this "
+                        "conversation.")
+            self.rc_phone = True
+        elif state == "ready":
+            if self.rc == "lost":
+                self.rc = "on"
+                ui.note("Remote Control is connected again.")
+        elif state == "reconnecting":
+            if self.rc == "on":
+                self.rc = "lost"
+                ui.note("Remote Control lost its connection. Claude Code is trying again.")
+        elif state == "failed":
+            kind = m.get("failure_kind")
+            if kind == "network":
+                self.rc = "lost"
+                ui.note("Remote Control lost its connection" + (f": {detail}" if detail
+                                                                else "")
+                        + ". Claude Code tries again by itself.")
+            else:
+                self.rc_reset()
+                self.rc_wanted = False
+                why = {"ended_elsewhere": "it was turned off on your phone or at claude.ai, "
+                       "or this conversation was opened somewhere else",
+                       "auth": "Claude Code's sign-in is no longer good. Sign in again "
+                       "(claude auth login)"}.get(kind, detail or "the connection ended")
+                ui.note("Remote Control is off: " + why + (
+                    f" ({detail})" if detail and kind in ("ended_elsewhere", "auth") else "")
+                    + ".")
+        elif state == "policy_disabled":
+            self.rc_reset()
+            self.rc_wanted = False
+            ui.note("Remote Control is off: your organisation's policy turned it off"
+                    + (f" ({detail})" if detail else "") + ".")
+        ui.relabel()
+
+    def on_replay(self, m):
+        """A message Claude Code took in, written back out
+        (--replay-user-messages). The ones this window sent are known by
+        their number; the others came through Remote Control, from the
+        phone or the web, and are shown and said like a sent message."""
+        ident = m.get("uuid")
+        if ident in self.mine:
+            del self.mine[ident]
+            return
+        if m.get("isSynthetic") or m.get("parent_tool_use_id") or self.rc == "off":
+            return      # Claude Code's own, a helper's, or old ones on Resume
+        content = content_of(m)
+        if isinstance(content, list):
+            if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+                return
+            content = "\n".join(str(b.get("text", "")) for b in content
+                                if isinstance(b, dict) and b.get("type") == "text")
+        if not isinstance(content, str) or not content.strip():
+            return
+        text = content.strip()
+        if text.startswith(("<", "[Request interrupted")):
+            return      # Claude Code's own notes, in tags
+        # Same words as one sent from here and not given back yet: that
+        # one, with a number Claude Code did not keep.
+        for key, said in list(self.mine.items()):
+            if said.strip() == text:
+                del self.mine[key]
+                return
+        ui = self.ui
+        line = "From your phone or the web: " + text
+        if ui.busy:
+            ui.entry(line + "\n")
+        else:
+            ui.last_prompt = text
+            ui.work(line)
+        ui.say_sent("Message from Remote Control: ", text)
 
     # ----- permission, questions, plans -----
     def handle_request(self, m):
@@ -966,6 +1289,13 @@ class ClaudeAgent(Agent):
         "this window.")
     commands_title = "Claude Code's commands"
     commands_ok = "_Put in the message box"
+    help_box = ("\n/rc or /remote-control, typed and sent, turns Remote Control on or off "
+                "(see Remote Control below). /rc on and /rc off say which; /rc and a name "
+                "turns it on with that name for the conversation, as your phone lists it.")
+    help_keys = ("\nControl+Shift+R, or the Remote Control button, turns Remote Control on or "
+                 "off."
+                 "\nControl+Shift+L, or the Copy Remote Control link button, copies the link "
+                 "to this conversation at claude.ai/code while Remote Control is on.")
     help_does = (
         "Each thing Claude does is a line in the conversation, such as \"Claude is editing "
         "sona.nix, in ~/Projects/Sona\", \"Claude is deleting old.txt, in ~/Documents\" or "
@@ -1000,6 +1330,17 @@ class ClaudeAgent(Agent):
         "Read aloud chooses what is spoken: Claude's replies, also each thing Claude does, "
         "or nothing.\n"
         "Suggest follow-ups switches the suggested follow-ups on or off.\n"
+        "Remote Control, Control+Shift+R, lets you carry on this conversation from the "
+        "Claude app on your phone, or at claude.ai/code in a web browser, while Claude keeps "
+        "working on this computer. When it is on, open the app or the web page and choose "
+        "the conversation. The button says whether it is on, and F2 says it too. What you "
+        "type there is shown here, starting with \"From your phone or the web\", and "
+        "read aloud, and Claude's replies are shown and read here as always. When it is "
+        "turned off on the phone, or the connection is lost, that is said. If your Claude "
+        "Code settings have remoteControlAtStartup on, it is turned on by itself whenever "
+        "Claude Code starts. It needs Claude Code signed in with a claude.ai account.\n"
+        "Copy Remote Control link puts the conversation's link at claude.ai on the "
+        "clipboard.\n"
         "Sign in is there when Claude Code is not signed in yet.")
 
     def __init__(self):
@@ -1028,7 +1369,57 @@ class ClaudeAgent(Agent):
         return suggestions_for(prompt, reply, holder)
 
     def status_extra(self, ui):
-        return f"Permission mode: {ui.mode_name()}. "
+        return (f"Permission mode: {ui.mode_name()}. "
+                f"Remote Control: {RC_WORDS[ui.backend.rc]}. ")
+
+    def working_extra(self, ui):
+        rc = ui.backend.rc
+        return "" if rc == "off" else f" Remote Control: {RC_WORDS[rc]}."
+
+    def more_rows(self, ui):
+        ui.rc_button = ui.button("", ui.backend.rc_toggle)
+        ui.rc_button.get_accessible().set_description("Control+Shift+R")
+        copy = ui.button("Copy Remote Control lin_k", lambda: self.copy_link(ui))
+        copy.get_accessible().set_description("Control+Shift+L")
+        return [[ui.rc_button, copy]]
+
+    def relabel(self, ui):
+        button = getattr(ui, "rc_button", None)
+        if button is not None:
+            button.set_label("Remote contro_l: " + RC_WORDS[ui.backend.rc])
+
+    def copy_link(self, ui):
+        link = ui.backend.rc_link
+        if not link:
+            ui.announce(("There is no Remote Control link: Remote Control is "
+                         + RC_WORDS[ui.backend.rc] + ".") if ui.backend.rc != "on" else
+                        "Claude Code gave no link this time. Open the Claude app or "
+                        "claude.ai/code and choose the conversation there.")
+            return
+        ui.copy(link, "Remote Control link copied.")
+
+    def window_key(self, ui, name, held):
+        Gdk = ui.Gdk
+        if held != Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK:
+            return False
+        if name.lower() == "r":
+            ui.backend.rc_toggle()
+            return True
+        if name.lower() == "l":
+            self.copy_link(ui)
+            return True
+        return False
+
+    def own_command(self, ui, text):
+        asked = rc_command(text)
+        if asked is None:
+            return False
+        what, name = asked
+        if what == "toggle":
+            ui.backend.rc_toggle()
+        else:
+            ui.backend.remote_control(what == "on", name)
+        return True
 
 
 CLAUDE = ClaudeAgent()

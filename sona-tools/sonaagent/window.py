@@ -676,6 +676,11 @@ def run(agent, folder):
                 self.announce("Type a message first.")
                 self.box.grab_focus()
                 return
+            if not from_queue and agent.own_command(self, text):
+                # The window does this one itself, at once, even while the
+                # agent works.
+                self.took(text)
+                return
             if self.busy:
                 # Like the agent in the terminal: a message written while
                 # it works waits, and is sent when it has finished.
@@ -1547,11 +1552,11 @@ def run(agent, folder):
                 return
             self.copy(self.last_reply)
 
-        def copy(self, text):
+        def copy(self, text, said="Copied."):
             clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
             clipboard.set_text(text, -1)
             clipboard.store()       # so it is still there when this window is closed
-            self.announce("Copied.")
+            self.announce(said)
 
         def save_conversation(self):
             text = self.buf.get_text(self.buf.get_start_iter(), self.buf.get_end_iter(), False)

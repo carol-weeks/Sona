@@ -10,6 +10,19 @@ says.
 December 10, 2026
 -----------------
 
+- New in the Claude Code Window: Remote Control. Carry on a conversation
+  from the Claude app on your phone, or at claude.ai/code in a web
+  browser, while Claude keeps working on this computer. Press
+  Control+Shift+R, or the Remote Control button, or type /rc in the
+  message box and press Enter. The window says when it is on, and where
+  to go: open the Claude app and choose the conversation.
+  Control+Shift+L copies its link. What you type on your phone shows up
+  in the window as "From your phone or the web" and is read aloud. The
+  same key, button or /rc turns it off again. It is off unless you turn
+  it on, or unless your Claude Code settings already say
+  "remoteControlAtStartup": true, as in the terminal. It needs Claude
+  Code signed in with a claude.ai account.
+
 - New in Sona Studio: musicians' words. If you learned music in a school
   band, an orchestra or lessons, Sona Studio can speak your language:
   measure 5 instead of bar 5, the trumpet part instead of the trumpet
