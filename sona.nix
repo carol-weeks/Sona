@@ -512,6 +512,15 @@ in
       # about 1.9 GB: never on the install disc).
       sona-studio-windows-plugins = final.callPackage ./sona-studio/windows-plugins.nix { };
     })
+    # More effects for Sona Studio, one pack at a time (none on the install
+    # disc): sona-studio-effects-lsp, -calf, -x42, -airwindows, -chow, -zam
+    # and -guitar (sona-studio/effect-packs.nix).
+    # (The names are written out: an overlay's names must not depend on
+    # what it makes.)
+    (final: _:
+      let packs = final.callPackage ./sona-studio/effect-packs.nix { }; in
+      lib.genAttrs' [ "lsp" "calf" "x42" "airwindows" "chow" "zam" "guitar" ]
+        (id: lib.nameValuePair "sona-studio-effects-${id}" packs.${id}))
   ];
 
   # ===== Fenrir, the screen reader for the text consoles =====

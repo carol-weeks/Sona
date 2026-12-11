@@ -1222,6 +1222,38 @@ work (it is made for Windows and Mac, and is used through its own
 window), but many Kontakt libraries also come as SFZ files, which sfizz
 plays: the sampled instruments above are SFZ too.
 
+More effects: seven packs of free effects can be added when you want
+them (they are not installed at first, and not on the install disc). In
+the Effects window (E or Shift+E), press A; the line above "Windows
+plugins..." at the end of the list is "Get more effects...". Enter on it
+lists the packs, each with whether it is installed, its size and what is
+in it:
+- Studio effects: LSP (about 105 MB): compressors, limiters, gates,
+  expanders, de-essers, equalizers, multiband dynamics, delays, chorus,
+  flanger, phaser.
+- Studio effects: Calf (about 150 MB): reverb, vintage delay, compressor,
+  equalizers, chorus, rotary speaker, tape, saturator, vinyl and more.
+- Studio effects: x42 (about 110 MB): an equalizer, a peak limiter, a
+  compressor, autotune, stereo balance.
+- Studio effects: Airwindows (about 45 MB): about 180 small effects.
+- Studio effects: Chow (about 95 MB): tape machine, phaser, Centaur
+  overdrive.
+- Studio effects: ZamAudio (about 70 MB): ZamVerb (a convolution reverb
+  with real rooms built in), a maximizer, compressors, equalizers and
+  more.
+- Studio effects: Guitar (about 65 MB): Guitarix and GxPlugins, guitar
+  and bass amplifiers, cabinets and pedals.
+Enter installs the one that is chosen, as Sona Manager does (the
+password window asks first, if your computer needs a password). Sona
+Studio says how far it has got, then looks for the new effects by
+itself and says how many came, for example "18 new effects in the list
+of effects to add". Delete removes a pack again. The most useful effects
+of each pack have a plain name and say what they do, such as "LSP
+Compressor (evens out loud and quiet)", and come first in the list. The
+packs are also in Sona Manager's Popular Software, under Making audio
+and video, or: sona add sona-studio-effects-lsp (or calf, x42,
+airwindows, chow, zam, guitar).
+
 Windows plugins: instruments and effects made for Windows, in the VST3
 or the VST2 format, can be used too. They run in Wine, through a program called
 yabridge. This needs an extra program that is not installed by itself,
@@ -1792,7 +1824,9 @@ shortcuts for those same buttons.
   on. Space or Enter picks one to install, the same as in Find New
   Software (your picks are shared between the two categories). Delete
   uninstalls one you installed, after asking. T tries it without
-  installing.
+  installing. Under Making audio and video are the packs of more effects
+  for Sona Studio ("Studio effects: LSP" and six more), with their
+  sizes; they can also be installed from Sona Studio's Effects window.
 - Installed Programs (Alt+I): every program on the computer. Uninstall
   (or Delete) removes one you added; the ones that are part of Sona
   stay. Try it (or T) runs one.

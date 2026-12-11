@@ -10,6 +10,23 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: more effects, when you want them. In the Effects window
+  (E, then A), the line "Get more effects..." near the end of the list
+  opens a list of seven packs of free effects: LSP (compressors, limiters,
+  gates, equalizers, de-essers), Calf (reverb, delay, rotary speaker, tape,
+  vinyl), x42 (an equalizer, a peak limiter, autotune), Airwindows (about
+  180 small effects), Chow (tape machine, phaser, Centaur overdrive),
+  ZamAudio (ZamVerb, a convolution reverb, a maximizer) and Guitar
+  (Guitarix amplifiers, cabinets and pedals). Each line says how big the
+  pack is, from about 45 MB to about 150 MB. Enter installs one, the same
+  way Sona Manager does, and asks for your password first if your computer
+  needs it. Then Sona Studio finds the new effects by itself and says how
+  many came. The most useful ones have plain names that say what they do,
+  such as "LSP Compressor (evens out loud and quiet)", and come first in
+  the list. Nothing is installed unless you choose it; Delete in the same
+  list removes a pack again. The packs are also in Sona Manager, Popular
+  Software, under Making audio and video.
+
 - New game: Space Battles, an audio space combat game, under Games in the
   Main Menu. You fly a fighter in space and hear everything around you in
   3D sound: enemies, missiles, asteroids. Play with a PlayStation or Xbox
