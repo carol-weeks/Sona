@@ -313,6 +313,23 @@ def model_tests(sona):
                         "F major seventh, D seventh"), f"in F, with flats: {said}")
     check(genres.describe(genres.BY_ID["salsa"]).startswith("Latin: salsa: the clave"), "a genre described")
 
+    # The words chosen (words.py): classical and jazz words read sensibly.
+    from sonastudio import words
+    said = {}
+    for m in words.MODES:
+        words.set_mode(m)
+        _s, t = genres.new_song("jazz", bars=16)
+        g = genres.BY_ID["jazz"]
+        said[m] = (words.text(t), words.text(genres.pattern_words(g, g["band"][1], g["band"][1]["patterns"][0],
+                                                                  genres.JAZZ_MAJOR, 5, "major")))
+    words.set_mode(words.PRODUCER)
+    check(said["classical"][0] == "A new song, Jazz: 4 parts (Drums, Bass, Piano, Tenor saxophone), 140 beats per "
+          "minute, Allegro, F major, 16 measures: Head, Solos. Space plays it.", f"classical words: {said['classical'][0]}")
+    check(said["jazz"][0] == "A new song, Jazz: 4 parts (Drums, Bass, Piano, Tenor saxophone), 140 beats a minute, "
+          "medium tempo, in F, 16 bars: Head, Solos. Space plays it.", f"jazz words: {said['jazz'][0]}")
+    check(said["jazz"][1].endswith("Over G minor 7, C 7, F major 7, G minor 7, C 7, F major 7, D 7")
+          and said["producer"][1].endswith("D seventh"), f"jazz chord symbols: {said['jazz'][1]}")
+
     # Song keys pasted parts use: the window does it, but the part plays.
     s = song_mod.Song()
     idx, said = s.paste(genres.groove_part("pop", 1, 0, 0, 0, "major"), 0, 0)
