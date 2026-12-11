@@ -439,6 +439,7 @@ OCTAVE_KEYS = bool(re.search(r"^\s+Shift\+Up", KEYS_HELP, re.M))
 MIDI_CONTROLS = "Control+Shift+M" in KEYS_HELP
 MIDI_FILES = "Control+Shift+O" in KEYS_HELP
 MICROPHONE = "Control+Shift+R" in KEYS_HELP
+MIXING = "Shift+B" in KEYS_HELP and "Control+Shift+F" in KEYS_HELP
 ARRANGE_KEYS = "Alt+Left" in KEYS_HELP and "Control+Shift+H" in KEYS_HELP
 GENRE_KEYS = "Control+Shift+N" in KEYS_HELP      # genre starter kits (sonastudio/ui_grooves.py)
 METER_KEYS = "Control+Shift+T" in KEYS_HELP      # time signatures (sonastudio/meter.py)
@@ -1149,6 +1150,105 @@ if part("studio"):
         NOTES.append("Control+Shift+O and Control+Shift+E (MIDI files) are not in this Sona Studio, "
                      "so they were not tried.")
 
+    # Mixing (sonastudio/ui_mix.py): automation, sends, buses, renaming
+    # and moving, recording automation, export choices. Each window is
+    # closed again and each change undone, so the song is as it was for
+    # what comes after. A, C and R in the Automation window's points, and
+    # A and P in the Sends window, are letters in lists of their own.
+    def in_dialog(key, words, timeout=15):
+        """A key typed in one of Sona Studio's own windows (they do not
+        write down the keys they get): what it did must be said, by Sona
+        Studio and by Linda."""
+        ms, m = size(STUDIO_LOG), mark()
+        press(key)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            _, got = studio_since(ms)
+            if any(words in w for w in got):
+                return f"{key}: {said(m, words)[:100]}"
+            time.sleep(0.3)
+        _, got = studio_since(ms)
+        raise AssertionError(f"{key} in the window did not lead to {words!r}; Sona Studio said {got or 'nothing'}; "
+                             f"Linda got: {linda_keys(m) or 'no key'}")
+
+    def mix_automation():
+        typed("a", "a", ["Automation of Drum kit"], timeout=30)
+        wait_active("^Automation of Drum kit$", timeout=20)
+        time.sleep(1.5)
+        m = mark()
+        press("tab")
+        out = [f"Tab: {said(m, 'does not move yet')[:80]}"]
+        out.append(in_dialog("a", "Added a point, 1 of 1"))
+        out.append(in_dialog("c", "it counts once a point comes after this one"))
+        press("r")
+        now = wait_active("^How recording writes$", timeout=15)
+        press("esc")
+        wait_active("^Automation of Drum kit$", timeout=15)
+        press("esc")
+        wait_active(MAIN, timeout=15)
+        out.append(typed("ctrl-z", "z", ["Undid: shape of a point"], ctrl=True))
+        out.append(typed("ctrl-z", "z", ["Undid: add a point to Volume"], ctrl=True))
+        return " // ".join(out) + f"; R opened {now!r}"
+
+    def mix_sends():
+        typed("b", "b", ["Sends of Drum kit"], timeout=30)
+        wait_active("^Sends of Drum kit$", timeout=20)
+        time.sleep(1.5)
+        press("a")
+        now = wait_active("^Send to which bus$", timeout=15)
+        time.sleep(1)
+        press("ret")
+        wait_active("^New bus$", timeout=15)
+        time.sleep(1)
+        out = [f"A opened {now!r}", in_dialog("ret", "sends to Reverb bus")]
+        wait_active("^Sends of Drum kit$", timeout=15)
+        time.sleep(0.5)
+        out.append(in_dialog("p", "taken before the track's volume"))
+        press("esc")
+        wait_active(MAIN, timeout=15)
+        out.append(typed("ctrl-z", "z", ["Undid: send of Drum kit to Reverb bus before the volume"], ctrl=True))
+        out.append(typed("ctrl-z", "z", ["Undid: send Drum kit to Reverb bus"], ctrl=True))
+        out.append(typed("ctrl-z", "z", ["Undid: add the bus Reverb bus"], ctrl=True))
+        return " // ".join(out)
+
+    def mix_asks(key, name, title, after, ctrl=False, shift=False):
+        def fn():
+            ms = size(STUDIO_LOG)
+            out = typed(key, name, ctrl=ctrl, shift=shift, linda=())
+            now = wait_active(title, timeout=15)
+            time.sleep(1)
+            press("esc")
+            wait_active(MAIN, timeout=15)
+            deadline = time.time() + 10
+            while time.time() < deadline and not any(after in w for w in studio_since(ms)[1]):
+                time.sleep(0.3)
+            _, words = studio_since(ms)
+            assert any(after in w for w in words), f"After Escape, {after!r} was not said: {words}"
+            return f"{out}; window {now!r}; Escape: {after}"
+        return fn
+
+    if MIXING:
+        check("A opens the track's automation; A, C and R in its points add a point, shape it, choose how "
+              "recording writes", mix_automation)
+        check("B opens the track's sends; A adds a send (and a bus), P takes it before the volume", mix_sends)
+        check("Shift+B asks for a new bus's name (Escape: none)",
+              mix_asks("shift-b", "B", "^New bus$", "No bus was made", shift=True))
+        check("Shift+F2 asks for a new name (Escape: as it was)",
+              mix_asks("shift-f2", "F2", "^Rename$", "Drum kit keeps its name", shift=True))
+        key_check("Alt+Shift+Down moves the track down", "alt-shift-down", "Down",
+                  ["Drum kit moved down, after Electric piano: track 2 of 2"], shift=True)
+        key_check("Alt+Shift+Up moves it back up", "alt-shift-up", "Up",
+                  ["Drum kit moved up, before Electric piano: track 1 of 2"], shift=True)
+        key_check("Control+Shift+A turns recording automation on", "ctrl-shift-a", "A",
+                  ["Recording automation on, in touch"], ctrl=True, shift=True)
+        key_check("Control+Shift+A again turns it off", "ctrl-shift-a", "A", ["Recording automation off"],
+                  ctrl=True, shift=True)
+        check("Control+Shift+F shows the export choices (Escape: nothing exported)",
+              mix_asks("ctrl-shift-f", "F", "^Export$", "Nothing was exported", ctrl=True, shift=True))
+    else:
+        NOTES.append("Automation, sends and buses (A, B, Shift+B) are not in this Sona Studio, so they were "
+                     "not tried.")
+
     def notes_window():
         m = mark()
         typed("f2", "F2")
@@ -1238,7 +1338,7 @@ if part("studio"):
 
 LETTERS = [("l", "l", False), ("shift-l", "L", True), ("m", "m", False), ("s", "s", False),
            ("c", "c", False), ("t", "t", False), ("w", "w", False), ("k", "k", False), ("i", "i", False),
-           ("n", "n", False), ("q", "q", False)]
+           ("n", "n", False), ("q", "q", False), ("a", "a", False), ("b", "b", False)]
 
 if part("before"):
     LABEL[0] = "before the fix (keys that arrived)"
@@ -1289,7 +1389,7 @@ if part("before"):
         return (f"{where}; {len(LETTERS)} letters typed ({' '.join(k for k, _, _ in LETTERS)}), none "
                 f"arrived, Sona Studio said nothing; Linda got: {got}")
 
-    check("Before the fix: every letter in Song is lost (L, Shift+L, M, S, C, T, W, K, I, N, Q)", before_song)
+    check("Before the fix: every letter in Song is lost (L, Shift+L, M, S, C, T, W, K, I, N, Q, A, B)", before_song)
 
     def before_others():
         # Not letters, but keys that type a character: told, not judged.

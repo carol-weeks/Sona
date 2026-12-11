@@ -770,6 +770,10 @@
               # Cloud Storage, against a stand-in rclone
               # (checks/cloud-key-test.py).
               python3 ${./checks/cloud-key-test.py} ${self}
+              # After an update, "log out and back in" only when the desktop
+              # really changed, not when only its store path moved
+              # (checks/logout-advice-test.py).
+              python3 ${./checks/logout-advice-test.py} ${self}
               # Dictation: writing down while the person talks, cut only in
               # pauses, and the graphics card used only when it has shown
               # it works (checks/dictate-test.py).
@@ -832,6 +836,12 @@
               # nudge amount (checks/studio-timing-test.py; the analysis and
               # the engine are in the "studio" check).
               python3 ${./checks/studio-timing-test.py} ${self}
+              # Sona Studio's mixing: automation (points, curves, words, recording
+              # in touch, latch and write), buses, sends, outputs and sidechains,
+              # export choices, autosave and backups, renaming and moving tracks,
+              # the song file and undo (checks/studio-mix-test.py; the part with
+              # the sound engine is in the "studio" check).
+              python3 ${./checks/studio-mix-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
               # Codex app server and a stand-in agy (ACP), turned into what is
@@ -920,6 +930,10 @@
               # expected (checks/studio-timing-test.py).
               ${pkgs.python3.withPackages (ps: [ ps.numpy ])}/bin/python3 ${./checks/studio-timing-test.py} --analysis ${self}
               python3 ${./checks/studio-timing-test.py} --engine ${self} ${studio}
+              # Mixing with the engine: automation heard changing over time, a
+              # send heard on its bus, a sidechain ducking a track, every kind of
+              # sound file read back, a loudness target reached.
+              python3 ${./checks/studio-mix-test.py} --engine ${studio} ${studio.passthru.surge-xt}
               touch $out
             '';
           # Sona Studio's packs of more effects (sona-studio/effect-packs.nix),
