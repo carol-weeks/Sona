@@ -875,6 +875,11 @@
               # parts, the song file and MIDI files (checks/studio-miditools-test.py;
               # the part with the sound engine is in the "studio" check).
               python3 ${./checks/studio-miditools-test.py} ${self}
+              # Sona Studio's one list of commands: the menu bar, Find a
+              # command, the key list and the guide made from it agree, every
+              # key once, every command does something; View is kept
+              # (checks/studio-menus-test.py).
+              python3 ${./checks/studio-menus-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
               # Codex app server and a stand-in agy (ACP), turned into what is
