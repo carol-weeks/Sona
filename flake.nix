@@ -844,6 +844,13 @@
               # written in every key, inside each instrument's range, in whole
               # bars of the genre's time (checks/studio-genres-test.py).
               python3 ${./checks/studio-genres-test.py} ${self}
+              # Sona Studio's played grooves (the Groove MIDI Dataset): a tiny
+              # made-up dataset got through the download job from a local web
+              # server, the index, phrases cut at bar lines, every hit as the
+              # drummer played it, the drum kits' keys, the words, pasting and
+              # the credits (checks/studio-played-grooves-test.py; the part
+              # with the sound engine is in the "studio" check).
+              python3 ${./checks/studio-played-grooves-test.py} ${self}
               # Sona Studio's timing check of the loop library and its micro
               # edits: the shipped table, corrections applied, ticks and bars,
               # beats and ticks, moving, slipping and trimming clips by the
@@ -943,6 +950,10 @@
               # genres rendered, not silent, not clipping, every track heard.
               python3 ${./checks/studio-genres-test.py} --engine ${studio} ${studio.passthru.surge-xt} \
                 --plugins ${morePlugins}
+              # Played grooves played by the engine: a drummer's off-grid hits,
+              # on Sona Studio's own kit and an AVL kit at two tempos, each
+              # within a millisecond of where it was played.
+              python3 ${./checks/studio-played-grooves-test.py} --engine ${studio} --plugins ${morePlugins}
               # The timing check: the analysis sorts made-up loops of known
               # tempo and start as they are; corrected loops land on the click
               # at three tempos, and a slipped clip begins at the sample
