@@ -1163,7 +1163,15 @@ recording.
   track with the band's instrument, Backspace goes back, I says what it
   is. Each style is in its own time signature: a new waltz song is in
   three-four, the soul ballad in six-eight, the slow blues and the gospel
-  ballad in twelve-eight.
+  ballad in twelve-eight. The last line of Grooves is Played grooves:
+  about 7,900 drum grooves and fills played by ten real drummers, kept as
+  notes with every hit where it was played (Magenta's Groove MIDI
+  Dataset, CC BY 4.0, credited when you export). Enter gets them the
+  first time (3 MB), then shows them by style and tempo, said like "Funk,
+  96 beats a minute, 4 bars, drummer 3, beat"; two lines at the top show
+  beats or fills only, or one length only. Up and Down play them,
+  Control+C, Control+V and Control+T as above; they play on the kit of
+  the drum track they land on.
 
 Another sound for a track, its settings, and effects
 
