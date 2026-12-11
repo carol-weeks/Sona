@@ -911,9 +911,23 @@ Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages
   its own. It is in the track's menu too (Enter on the track).
   Control+Shift+V asks how many times to paste a loop, one after
   another. Control+G goes to a bar.
+- Time signatures. A new song is in four-four. The Time signature box,
+  after Key, sets the whole song's time (4/4, 3/4, 2/4, 6/8, 12/8, 9/8,
+  2/2, 5/4, 7/8 and more, or Other). Control+Shift+T sets the time from
+  the playhead's bar on: type it like 3/4 or 6/8, and Sona Studio says,
+  for example, "Now in three-four time from bar 9". It is in the Song
+  menu (F10) too, and Control+Z undoes it. Six-eight, nine-eight and
+  twelve-eight are counted in dotted quarters, each three eighths; two-two
+  in half notes; seven-eight in eighths. Bars, beats, Control+Left and
+  Right, the loop marks, inserting and copying bars, the count-in before
+  recording, the click (a higher click on each bar's first beat; in
+  six-eight every eighth, the dotted beats louder) and MIDI files all
+  follow it. Sona Studio's own loops and the loop library's are in
+  four-four: pasted into a song in another time, Sona Studio says so and
+  how many times to paste one so it ends on a bar line.
 - W says what is at the playhead on every track, for example "Bar 9:
   Drum kit, Basic beat; Electric bass, Pop bass". T says the tempo, the
-  key and where you are.
+  key, the time signature and where you are.
 - Space plays from the playhead and stops. Square brackets mark where a
   loop of bars starts and ends ([ at the first bar, ] at the last), and L
   turns that loop on and off. With no bars marked, L loops the whole
@@ -1058,8 +1072,9 @@ recording.
   goes into a genre and a player, Up and Down play each pattern,
   Control+C copies, Control+V pastes on your track, Control+T on a new
   track with the band's instrument, Backspace goes back, I says what it
-  is. A waltz is written in bars of three: four of them take three of
-  Sona Studio's bars of four.
+  is. Each style is in its own time signature: a new waltz song is in
+  three-four, the soul ballad in six-eight, the slow blues and the gospel
+  ballad in twelve-eight.
 
 Another sound for a track, its settings, and effects
 
@@ -1446,9 +1461,11 @@ for many songs.
   asks whether to keep the song's tempo or take the file's; either way
   the notes keep their places in the bars.
 - If the file changes its tempo on the way, all of it plays at its first
-  tempo, and Sona Studio says so. A file that is not in four-four time
-  is imported too, but Sona Studio counts bars in fours, so its bar
-  numbers are not the file's; it says that as well.
+  tempo, and Sona Studio says so. An empty song takes the file's time
+  signatures too, with every change. Imported into a song in another
+  time, the song keeps its own, and Sona Studio says the file's bars are
+  not the song's. Exporting a MIDI file writes the song's time
+  signatures.
 - Control+O opens a MIDI file as a new song: the same, into an empty
   song. Control+S then saves it as a Sona Studio song.
 - What you imported are parts like those you record: F2 shows their

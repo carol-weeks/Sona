@@ -507,7 +507,8 @@ def automatic_checks(words, notes, song_mod, scratch):
          "a tie between producer and band at 100 (both genres hold it): the first loop's, producer first")
     same(words.tempo_hint(200, ["producer", "classical"]), None, "no genre of either holds 200: no hint")
     same(words.tempo_hint(174, ["producer", "jazz", "band"]), None, "174 is held by jazz, band and producer: no hint")
-    same(words.tempo_hint(56, ["jazz", "producer", "classical"]), "jazz", "56 is held only by jazz (slow blues)")
+    same(words.tempo_hint(62, ["jazz", "band"]), "jazz", "62 is held by jazz (the six-eight soul ballad), not band: "
+         "jazz (tempos count quarter notes, so the twelve-eight slow blues is 72 to 114 now)")
 
     # ----- a song decides early, then stays -----
     words.choose("automatic")

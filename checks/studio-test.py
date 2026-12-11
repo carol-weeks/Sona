@@ -2305,6 +2305,8 @@ def midi_engine_tests(studio, base_env, loops, song_mod, drums, patches, scratch
     r = engine.call("record_stop")
     check(r.get("ok") is False, f"  stopping twice: {r.get('error')!r}")
 
+    meter_engine_tests(engine, loops, song_mod, drums, patches)
+
     # The pedal while recording: the note lasts until the pedal comes up.
     engine.call("record", **{"from": 0, "count_in": 4})
     while engine.call("state").get("beat", -9) < 0.5:
@@ -2421,6 +2423,82 @@ PACTL_SOURCES = """[
   "description": "Scarlett 2i2 Analog Stereo", "monitor_source": "", "properties": {}},
  {"index": 62, "state": "IDLE", "name": "cable-a", "description": "", "properties": {"device.description": "Cable A"}}
 ]"""
+
+
+def meter_engine_tests(engine, loops, song_mod, drums, patches):
+    """Time signatures in the engine (sonastudio/meter.py, engine/meter.h):
+    where the click plays, and how strongly, in 3/4, 6/8 and 7/8 and
+    across a change of time; heard in the stand-in sound device by a
+    player who plays a note the moment each click is heard (so each note's
+    place is where a click was), with the loudest moment of each click."""
+    from sonastudio import meter
+    Song = song_mod.Song
+
+    def quiet(changes, tempo):
+        s = Song()
+        s.tempo = tempo
+        s.meter.set(changes)
+        s.paste(loops.BY_ID["drums-basic"], 0, 0, times=12)
+        s.toggle(0, "mute")
+        engine.call("song", timeout=120, bpm=tempo, master_db=s.master_db(), tracks=s.engine_tracks(drums, patches),
+                    meter=s.meter.engine())
+        return s
+
+    s = quiet([(1, (6, 8))], 60)
+    got = [tuple(c) for c in engine.call("click_beats", **{"from": 0, "to": 6})["clicks"]]
+    check(got == [(i * 0.5, 2 if i % 6 == 0 else (1 if i % 3 == 0 else 0)) for i in range(12)],
+          f"six-eight: a click on every eighth, the bar's first high, the second dotted quarter strong: {got}")
+    s = quiet([(1, (4, 4)), (3, (3, 4)), (5, (7, 8))], 120)
+    got = [tuple(c) for c in engine.call("click_beats", **{"from": 6, "to": 18})["clicks"]]
+    want = [(6.0, 1), (7.0, 1), (8.0, 2), (9.0, 1), (10.0, 1), (11.0, 2), (12.0, 1), (13.0, 1)] + \
+           [(14.0 + i * 0.5, 2 if i == 0 else 1) for i in range(7)] + [(17.5, 2)]
+    check(got == want, f"four-four, three-four from bar 3, seven-eight from bar 5: the clicks across both changes: {got}")
+    engine.call("stop")
+    st = engine.call("state")
+    check(st.get("bar") == s.meter.bar_of(st.get("beat", 0)), f"  the engine counts bars the same way: {st.get('bar')}")
+
+    def heard(changes, tempo, bar, bars=2):
+        """Records from "bar" after a count-in of one bar, the click on:
+        (the places of the notes played on the clicks, the loudest moment
+        of each click heard, count-in first)."""
+        s = quiet(changes, tempo)
+        start, count_in = s.meter.bar_start(bar), s.meter.bar_length_at(bar)
+        engine.call("live", track="t1")
+        engine.call("click", on=True)
+        engine.call("midi_test", heard=True)
+        engine.call("midi_test", play_on_clicks=38, count=40, ms=60)
+        engine.call("record", **{"from": start, "count_in": count_in})
+        time.sleep((count_in + s.meter.bar_start(bar + bars) - start + 0.8) * 60 / tempo)
+        r = engine.call("record_stop")
+        levels = engine.call("midi_test", heard=False).get("levels", [])
+        engine.call("midi_test", play_on_clicks=38, count=0)
+        engine.call("click", on=False)
+        return s, start, [n["beat"] for n in r.get("notes", [])], levels
+
+    for changes, tempo, bar, what in (([(1, (3, 4))], 120, 2, "three-four"),
+                                      ([(1, (6, 8))], 60, 2, "six-eight"),
+                                      ([(1, (4, 4)), (9, (3, 4))], 120, 9, "three-four from bar 9, after four-four")):
+        s, start, beats, levels = heard(changes, tempo, bar)
+        sig = s.meter.sig_at_bar(bar)
+        clicks = meter.clicks(sig)
+        bar_len = meter.bar_length(sig)
+        want = [start + k * bar_len + off for k in range(2) for off, _l in clicks] + [start + 2 * bar_len]
+        off_ms = [abs(b - w) * 60000 / tempo for b, w in zip(beats, want)]
+        want_levels = [lvl for _o, lvl in clicks] * 3 + [2]
+        # (a click still sounding from before may be heard first: the
+        # last ones heard are the count-in and the two bars)
+        levels = levels[-len(want_levels):]
+        n = min(len(levels), len(want_levels))
+        by_level = {}
+        for got_level, lvl in zip(levels[:n], want_levels[:n]):
+            by_level.setdefault(lvl, []).append(got_level)
+        lo = {lvl: min(v) for lvl, v in by_level.items()}
+        hi = {lvl: max(v) for lvl, v in by_level.items()}
+        accents = all(lo[a] > hi[b] * 1.15 for a, b in ((2, 1), (1, 0), (2, 0)) if a in lo and b in hi)
+        check(len(beats) == len(want) and max(off_ms, default=99) < 3.0 and n == len(want_levels) and accents,
+              f"{what} at {tempo}: the clicks heard after a count-in of one bar of it land on its beats, within "
+              f"{max(off_ms, default=99):.2f} ms ({len(beats)} of {len(want)}), and the loud ones are where the "
+              f"bars begin{' and the dotted quarters' if 0 in lo else ''}: levels {[round(x, 3) for x in levels]}")
 
 
 def mic_model_tests(loops, song_mod, scratch):
@@ -4016,8 +4094,9 @@ def midifile_model_tests(loops, song_mod, scratch):
     # A second file, at bar 5 of a song that has notes: the song's tempo stays.
     i, said = midifile.into_song(song, midifile.parse(MIDI_FORMAT_1), 17, "Waltz.mid", gm=True)
     check(i == 2 and said == ("Imported Waltz.mid: 3 tracks, 4 notes, bar 5. The file changes its tempo 1 time; Sona Studio "
-                              "plays all of it at one tempo, the file's first. The file is in 3/4 time; Sona Studio counts "
-                              "bars in fours, so its bars are not the file's."), f"into a song with notes, at bar 5: {said!r}")
+                              "plays all of it at one tempo, the file's first. The file is in three-four time, and the song "
+                              "is in four-four time there, so the file's bars are not the song's. Control+Shift+T sets "
+                              "the song's time signature at a bar."), f"into a song with notes, at bar 5: {said!r}")
     names = [(t["name"], t["volume"], t["items"][0]["start"]) for t in song.tracks[2:]]
     check(song.tempo == 120 and song.root == 0 and names == [("Flute", 0, 16.0), ("Acoustic grand piano", 0, 16.0), ("Violin", 0, 16.0)],
           f"  names from the file, else the instrument's; the song keeps its tempo and key: {names}")
