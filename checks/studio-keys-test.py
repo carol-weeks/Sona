@@ -444,6 +444,7 @@ ARRANGE_KEYS = "Alt+Left" in KEYS_HELP and "Control+Shift+H" in KEYS_HELP
 GENRE_KEYS = "Control+Shift+N" in KEYS_HELP      # genre starter kits (sonastudio/ui_grooves.py)
 METER_KEYS = "Control+Shift+T" in KEYS_HELP      # time signatures (sonastudio/meter.py)
 TIME_KEYS = "Control+Shift+P" in KEYS_HELP       # tempo changes, markers, quantize (sonastudio/ui_time.py)
+NUDGE_KEYS = "Alt+Comma" in KEYS_HELP            # micro edits by the nudge amount (sonastudio/ui_nudge.py)
 
 # ----- how long a key takes, with Linda as Sona starts it, and without -----
 
@@ -905,6 +906,36 @@ if part("studio"):
     key_check("Minus makes the song slower", "minus", "minus", ["105 beats a minute"])
     key_check("Plus makes it faster", "shift-equal", "plus", ["110 beats a minute"], shift=True)
 
+    # Micro edits by the nudge amount (sonastudio/ui_nudge.py): Comma,
+    # Period and Slash, with Shift, Control and Alt. Basic beat is at bar 1
+    # and bar 2; the nudge amount is a quarter of a beat at first.
+    if NUDGE_KEYS:
+        key_check("Comma: the clip can't go before the start", "comma", "comma",
+                  ["Basic beat is at the start of the song"])
+        key_check("Period: the next clip is in the way", "dot", "period", ["Basic beat can't go a quarter of a beat later"])
+        key_check("Shift+Period slips what is inside the clip later", "shift-dot", ("greater", "period"),
+                  ["Inside Basic beat: a quarter of a beat later"], shift=True)
+        key_check("Shift+Comma slips it back", "shift-comma", ("less", "comma"),
+                  ["Inside Basic beat: a quarter of a beat earlier"], shift=True)
+        key_check("Control+Period trims the clip's start later", "ctrl-dot", "period",
+                  ["its start a quarter of a beat later"], ctrl=True)
+        key_check("Control+Comma trims it earlier again", "ctrl-comma", "comma",
+                  ["its start a quarter of a beat earlier"], ctrl=True)
+        key_check("Control+Shift+Comma trims the clip's end earlier", "ctrl-shift-comma", ("less", "comma"),
+                  ["its end a quarter of a beat earlier"], ctrl=True, shift=True)
+        for _ in range(5):
+            key_check("Control+Z undoes a micro edit", "ctrl-z", "z", ["Undid: "], ctrl=True)
+        key_check("Alt+Period: a finer nudge amount", "alt-dot", "period", ["Nudge: an eighth of a beat"])
+        key_check("Alt+Comma: a coarser one", "alt-comma", "comma", ["Nudge: a quarter of a beat"])
+        key_check("Slash says the playhead and the clip exactly", "slash", "slash",
+                  ["Playhead at bar 1, beat 1", "Basic beat begins at bar 1, beat 1"])
+        key_check("Alt+Slash: positions as bars, beats and ticks", "alt-slash", "slash",
+                  ["Positions as bars, beats and ticks: on"])
+        key_check("Alt+Slash again: off", "alt-slash", "slash", ["Positions as bars, beats and ticks: off"])
+        key_check("Home goes back to the start", "home", "Home", ["Bar 1"])
+    else:
+        NOTES.append("Micro edits (Comma, Period, Slash) are not in this Sona Studio, so they were not tried.")
+
     # Tempo changes, markers, quantize and humanize (sonastudio/ui_time.py):
     # J and U are letters of Song, as L and M are; the others ask in a
     # window of their own, closed here with Escape.
@@ -1237,6 +1268,17 @@ if part("studio"):
         m = mark()
         press("s")
         heard.append(said(m, "sixteenth note"))
+        if NUDGE_KEYS:
+            # By the nudge amount (a quarter of a beat), and G: a place typed.
+            m = mark()
+            press("shift-right")
+            heard.append(said(m, "quarter of a beat later"))
+            m = mark()
+            press("g")
+            wait_active("^Put the note at$", timeout=15)
+            press("esc")
+            wait_active("^Notes of Basic beat$", timeout=15)
+            heard.append(said(m, "Not moved"))
         ms = size(STUDIO_LOG)
         press("esc")
         wait_active(MAIN, timeout=15)

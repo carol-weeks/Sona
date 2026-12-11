@@ -442,6 +442,7 @@ class ArrangeUI:
              f"(Control+Shift+T)", self.time_signature)
         menu.append(Gtk.SeparatorMenuItem())
         win.time.fill_song_menu(menu)      # tempo changes and markers (ui_time.py)
+        win.nudge.fill_song_menu(menu)     # the nudge amount, positions in ticks (ui_nudge.py)
         win.edit.fill_song_menu(menu)      # how loud, exports, templates (ui_edit.py)
         win.mix.fill_song_menu(menu)       # automation, buses, export choices, autosave (ui_mix.py)
 

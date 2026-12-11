@@ -26,6 +26,8 @@ Keys:
     Search              type words: a name, an instrument, a style, a maker;
                         Down or Enter goes to the loops found
     Style, Tempo, Key, Sort  narrow the list and put it in order
+    Timing              "Timing checked only" hides the loops whose timing
+                        is uncertain (I says what the timing check found)
 
   In Loops
     Up, Down            hear each loop: a recorded loop as it was recorded,
@@ -105,6 +107,19 @@ Keys:
                         a part or a recording, with its bar
     Shift+Left, Shift+Right  the clip at the playhead a beat earlier, later
                         (with Control: a bar)
+    Comma, Period       the clip at the playhead earlier, later by the
+                        nudge amount (a beat down to a tick; 960 ticks to
+                        a quarter note)
+    Shift+Comma, Shift+Period  slip: what is inside the clip earlier,
+                        later; the clip stays where it is
+    Control+Comma, Control+Period  the clip's start earlier, later
+    Control+Shift+Comma, Control+Shift+Period  the clip's end earlier, later
+    Alt+Comma, Alt+Period  the nudge amount coarser, finer (one setting for
+                        every nudge, kept for every song)
+    Slash               where exactly: the playhead and the clip there, and
+                        the nudge amount
+    Alt+Slash           positions as bars, beats and ticks ("5, 2, 480"),
+                        on or off
     Control+K           split the clip at the playhead in two there; Delete
                         then takes away the half at the playhead
     Shift+Enter         the clip's menu: for a recording or a recorded loop
@@ -258,7 +273,11 @@ move the note a sixteenth earlier or later; U and D a semitone up or down
 (with Shift an octave; on the drum track another drum); L and S longer
 and shorter; Plus and Minus louder and softer; A or Insert adds a note
 (or play one on a MIDI keyboard); Delete removes it; Escape closes, and
-one Control+Z then takes back everything changed there.
+one Control+Z then takes back everything changed there. With Shift, Left
+and Right move the note, and L and S make it longer and shorter, by the
+nudge amount; G puts it at a place typed as bar.beat.tick (like 5.2.480);
+Slash says its exact place; Alt+Comma, Alt+Period and Alt+Slash as in
+Song.
 
 New song from a genre (Control+Shift+N): Alt+G Genre, Alt+T Tempo, Alt+K
 Key, Alt+L Length, Alt+M makes the song, Escape makes nothing.
@@ -421,6 +440,7 @@ def run_gui():
     from sonastudio import ui_grooves      # Grooves in Loop kinds, New song from a genre
     from sonastudio import ui_edit         # clips, how loud, exporting tracks, templates
     from sonastudio import ui_time         # tempo changes, markers, quantize and humanize
+    from sonastudio import ui_nudge        # the nudge amount, slip, trim, positions in ticks
     from sonastudio import ui_mix          # automation, buses and sends, export choices, autosave
 
     def cycle_focus(win, stops, event):
@@ -534,7 +554,9 @@ def run_gui():
                                                   ("none", "No key")]
                                           + [(k, loops.key_name(*k)) for k in key_choices()])
             self.sort_combo = self.choice("Sort", library.SORT_CHOICES)
-            for w in (slabel, self.search, self.style_combo, self.tempo_combo, self.keyf_combo, self.sort_combo):
+            self.timing_combo = self.choice("Timing", library.TIMING_CHOICES)     # the timing check (library.py)
+            for w in (slabel, self.search, self.style_combo, self.tempo_combo, self.keyf_combo, self.sort_combo,
+                      self.timing_combo):
                 self.filters.pack_start(w, w is self.search, w is self.search, 0)
                 w.show()
             right.pack_start(self.filters, False, False, 0)
@@ -590,7 +612,8 @@ def run_gui():
             box.pack_start(self.titled("_Messages", self.log, height=80), False, True, 0)
 
             self.stops = [self.kind_list, self.search, self.style_combo, self.tempo_combo, self.keyf_combo,
-                          self.sort_combo, self.loop_list, self.track_list, self.tempo_spin, self.key_combo,
+                          self.sort_combo, self.timing_combo, self.loop_list, self.track_list, self.tempo_spin,
+                          self.key_combo,
                           self.meter_combo, self.log]
             self.instruments = ui_instruments.Browser(self)     # Instruments in Loop kinds
             self.grooves = ui_grooves.Grooves(self)             # Grooves in Loop kinds (genres.py)
@@ -599,6 +622,7 @@ def run_gui():
             self.arrange = ui_arrange.ArrangeUI(self)   # pan, bars and sections
             self.time = ui_time.TimeUI(self)            # tempo changes, markers, quantize, humanize
             self.edit = ui_edit.EditUI(self, studio_folder, cache_folder)   # clips, levels, exports, templates
+            self.nudge = ui_nudge.NudgeUI(self)         # the nudge amount, slip, trim, positions in ticks
             self.controls = ui_controls.ControlsUI(self, studio_folder)     # a MIDI controller's knobs and buttons
             self.mix = ui_mix.MixUI(self, studio_folder, cache_folder)       # automation, buses, sends, exports, autosave
             self.connect("key-press-event", self.on_window_key)
@@ -989,7 +1013,7 @@ def run_gui():
                 self.grooves.stop()
             self.kind = kind
             self.filters.set_visible(self.recorded() or kind == ui_instruments.KIND)
-            for combo in (self.style_combo, self.tempo_combo, self.keyf_combo, self.sort_combo):
+            for combo in (self.style_combo, self.tempo_combo, self.keyf_combo, self.sort_combo, self.timing_combo):
                 combo.set_visible(kind != ui_instruments.KIND)
             self.search.get_accessible().set_name("Search instruments" if kind == ui_instruments.KIND
                                                   else "Search loops")
@@ -1030,7 +1054,8 @@ def run_gui():
                                       tempo=self.filter_value(self.tempo_combo) or "any",
                                       key=self.filter_value(self.keyf_combo), words=self.search.get_text(),
                                       sort=self.filter_value(self.sort_combo) or "name",
-                                      song_tempo=self.song.tempo, song_key=(self.song.root, self.song.mode))
+                                      song_tempo=self.song.tempo, song_key=(self.song.root, self.song.mode),
+                                      timing=self.filter_value(self.timing_combo) or "any")
             self.shown = 0
             had_focus = self.focus_in(self.loop_list)
             self.filling = True
@@ -1190,6 +1215,10 @@ def run_gui():
                 # stretched or moved. It is fitted to the song's tempo and
                 # key only once it is pasted in the song.
                 audio = dict(audio, stretch=False, semitones=0)
+                audio.pop("start", None)
+                if (loop.get("start") or 0) > 0:
+                    # The timing check: heard from its first beat.
+                    audio["offset"] = loop["start"]
                 as_recorded = dict(loop, stretch=False)
                 if not as_recorded.get("seconds") and loop.get("file_bpm") and loop.get("beats"):
                     as_recorded["seconds"] = loop["beats"] * 60.0 / loop["file_bpm"]
@@ -2086,6 +2115,9 @@ def run_gui():
                 return True
             # Clips: next and previous, moving, splitting, their menu (ui_edit.py).
             if self.edit.track_key(key, ctrl, bool(event.state & Gdk.ModifierType.SHIFT_MASK), alt):
+                return True
+            # Comma, Period, Slash: by the nudge amount, slip, trim (ui_nudge.py).
+            if self.nudge.track_key(key, ctrl, bool(event.state & Gdk.ModifierType.SHIFT_MASK), alt):
                 return True
             if alt:
                 return False

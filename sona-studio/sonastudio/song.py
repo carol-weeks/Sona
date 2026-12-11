@@ -15,7 +15,7 @@ import os
 
 from . import bars, clips, controls, guard, kits, library, loops, markers, meter, octave, pan, recordings, samples, sounds
 from . import automation, mixing
-from . import grid, tempo as tempos
+from . import grid, tempo as tempos, ticks
 from . import words as musical
 
 BEATS_PER_BAR = 4       # in a loop of Sona Studio's own, and in four-four
@@ -41,6 +41,19 @@ def song_copy(loop):
     """What a song keeps of a loop: everything needed to play it, without
     the search words the browser adds."""
     return {k: copy.deepcopy(v) for k, v in loop.items() if not k.startswith("_") and k != "tags"}
+
+
+def checked_timing(loop):
+    """A recorded loop of the library in a song saved before the timing
+    check (library.apply_timing): it gets the check's tempo and start
+    when that leaves its length in the song as it is, so the song stays
+    the same shape and its loops land on the click. Pieces of a loop
+    ("cut") and loops already checked are left as they are."""
+    if (loop.get("source") != "library" or "timing" in loop or "cut" in loop
+            or not loop.get("stretch", True)):
+        return loop
+    checked = library.apply_timing(copy.deepcopy(loop))
+    return checked if checked.get("beats") == loop.get("beats") else loop
 
 
 def is_audio(loop):
@@ -84,6 +97,8 @@ def place_words(beat, capital=True, m=None):
     """'Bar 9', or 'Bar 9 beat 3' when not on the first beat. The beat is
     the one counted in the bar's time signature (in six-eight, a dotted
     quarter)."""
+    if ticks.bbt_on():
+        return ticks.bbt_words(beat, m or meter.current())     # '9, 3, 0' (ticks.py)
     if musical.on():
         return musical.place(beat, capital, m)   # 'Measure 9, beat 3'
     m = m or meter.current()
@@ -840,6 +855,7 @@ class Song:
                         if not (isinstance(loop.get("file"), str) and int(loop.get("beats") or 0) >= 1
                                 and isinstance(loop.get("name"), str)):
                             continue
+                        loop = checked_timing(loop)
                     elif not (int(loop.get("bars", 0)) >= 1 and isinstance(loop.get("notes"), list)):
                         continue
                     track["items"].append({"start": max(0.0, float(i["start"])), "loop": loop})
