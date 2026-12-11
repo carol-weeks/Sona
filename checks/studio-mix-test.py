@@ -441,6 +441,18 @@ def export_tests(S, E, loops):
                               "From Verse to Chorus, bar 2", f"From Chorus to the end, bars 3 to {song.meter.bar_of(song.end() - 0.001)}"],
          "what part of the song can be exported")
     same(E.file_name("A/B", E.tidy({"format": "flac"}), "bars 3 to 6"), "A-B, bars 3 to 6.flac", "the file's name")
+    # A template keeps buses and sends, not automation (its places are that song's).
+    from sonastudio import automation as A, mixing, templates
+    t = two_tracks(S, loops)
+    mixing.new_bus(t)
+    mixing.add_send(t, 0, t.tracks[2]["id"])
+    A.add_point(t, t.tracks[0], {"what": "volume"}, 4, -3)
+    A.add_point(t, None, {"what": "volume"}, 4, -3)
+    studio = os.path.join(SCRATCH, "templates-studio")
+    templates.save(t, studio, "With a bus")
+    new, _w = templates.new_song(studio, "With a bus")
+    check(mixing.is_bus(new.tracks[2]) and new.tracks[0].get("sends") and not new.tracks[0].get("automation")
+          and not new.automation, "a template keeps buses and sends, and no automation")
     same(E.loudness_words(-14, -14.3), " Its loudness is minus 14.3 LUFS, as chosen.", "the loudness reached, said")
     check("could not be made louder" in E.loudness_words(-9, -11), "  and when it could not get there")
 
@@ -636,9 +648,11 @@ def engine(studio, surge):
         "HOME": scratch, "TMPDIR": scratch, "XDG_RUNTIME_DIR": scratch,
         "XDG_CONFIG_HOME": os.path.join(scratch, "config"), "XDG_DATA_HOME": os.path.join(scratch, "data"),
         "SONA_STUDIO_PLUGIN_PATH": surge, "SONA_STUDIO_AUDIO": "null",
+        "SONA_STUDIO_TEST_MIDI": "1",       # a made-up MIDI controller, for the knob below
     }
     log = open(os.path.join(scratch, "engine.log"), "w")
-    eng = Engine(os.path.join(studio, "bin", "sona-studio-engine"), env=env, stderr=log)
+    events = []
+    eng = Engine(os.path.join(studio, "bin", "sona-studio-engine"), env=env, stderr=log, on_event=events.append)
     check(eng.ready.wait(60) and not eng.gone, "the engine starts")
     tone = os.path.join(scratch, "Tone.wav")
     tone_wav(tone, 8.0)
@@ -907,6 +921,34 @@ def engine(studio, surge):
     r, path = render(song, "plain-lufs.wav", end=8, measure=True)
     check(r.get("ok") and r.get("lufs") is not None and not near(r.get("lufs"), -14, 2),
           f"  without a target it stays as it is: {r.get('lufs')}")
+    # 11. A knob tied to a setting tells each move while automation is
+    # recorded, and only where it stopped otherwise.
+    song = tone_song("Tone")
+    uid, _w = sounds.add_effect(song, 0, {"kind": "builtin", "type": "lowpass", "name": "Low-pass filter"})
+    send(song)
+    eng.call("midi_test", connect="Made-up knobs")
+    binding = {"id": "knob", "kind": "cc", "channel": 1, "number": 74, "track": song.tracks[0]["id"],
+               "effect": uid, "param": "frequency"}
+    eng.call("controls", bindings=[binding], moves=True)
+    events.clear()
+    for v in (10, 40, 70, 100):
+        eng.call("midi_test", message=[0xB0, 74, v])
+        time.sleep(0.08)
+    time.sleep(0.6)
+    moves = [e for e in events if e.get("event") == "control_move"]
+    check(len(moves) >= 3 and moves[0].get("param") == "frequency" and moves[0].get("effect") == uid
+          and moves[-1]["value"] > moves[0]["value"],
+          f"recording automation: a knob's every move is told, with its setting and value ({len(moves)} moves)")
+    eng.call("controls", bindings=[binding], moves=False)
+    events.clear()
+    for v in (20, 50):
+        eng.call("midi_test", message=[0xB0, 74, v])
+        time.sleep(0.08)
+    time.sleep(0.8)
+    check(not [e for e in events if e.get("event") == "control_move"]
+          and [e for e in events if e.get("event") == "control"],
+          "  not recording: only where it stopped is told, as before")
+
     # 10. A bus stem and a track stem of one song.
     song = tone_song("Tone", "Pulse")
     _i, _w = mixing.new_bus(song, "Group")

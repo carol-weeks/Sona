@@ -10,6 +10,28 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: the middle of a real studio. Automation: A on a track
+  lists what can move by itself as the song plays (its volume, pan,
+  mute, its sends, and any setting of its sound or effects, such as a
+  filter opening over eight bars), each as a list of points you add,
+  change, move, copy and paste, with a straight line, a smooth curve or
+  a jump between them. Control+Shift+A records it: while the song plays,
+  what you move (volume, pan, mute, a setting, a MIDI knob) is written
+  as points. Buses and sends: Shift+B makes a bus (one reverb for many
+  tracks, or a drums bus), B on a track sends it there, before or after
+  its volume, or sends all of it into a bus. A compressor can listen to
+  another track (a kick that ducks the bass): "Listens to", the first
+  line of its settings. Export choices (Control+Shift+F): FLAC, MP3, Ogg
+  Vorbis and Opus besides WAV, 48 and 96 kHz, 24 and 32-bit, dither, a
+  loudness target such as minus 14 LUFS for streaming, between two
+  markers, and each bus as well as each track. Shift+F2 renames a track,
+  Alt+Shift+Up and Down move it. Your songs are autosaved every 2
+  minutes to a file of their own, and offered back if Sona Studio stops
+  without saving; saving keeps the last 5 saves as backups. Change or
+  turn off autosave and backups in the Song menu (F10). Control+E still
+  makes the same WAV file as before until you choose otherwise, and your
+  songs sound as they did.
+
 - Sona Studio: tempo changes, markers, and quantize with swing. A song
   can now change tempo at any bar or beat, at once or gradually over some
   bars (slowing down at the end, speeding up into the last chorus).
