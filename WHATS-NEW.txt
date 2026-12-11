@@ -10,6 +10,23 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: tempo changes, markers, and quantize with swing. A song
+  can now change tempo at any bar or beat, at once or gradually over some
+  bars (slowing down at the end, speeding up into the last chorus).
+  Shift+T sets a tempo change at the playhead; Control+Shift+P lists them
+  (Enter changes one, Delete takes it away). Tempos can have decimals,
+  like 92.5, and go from 20 to 400 beats a minute. T says the tempo where
+  you are and the next change. Everything follows: notes, loops, the
+  click, recordings, Auto pan, exported sound files and MIDI files.
+  Markers name any place in the song: Control+J adds one at the playhead
+  (also while playing), J and Shift+J go to the next and the one before,
+  Control+1 to Control+9 go to one by number, Control+Shift+J lists them.
+  Q still tidies a part to sixteenth notes; Shift+Q now chooses the grid
+  (quarters to thirty-seconds, or triplets), how strongly, and swing. U
+  humanizes a part (its timing a little loose, as a person plays), and
+  Shift+U chooses how much. Your songs stay as they were: a song saved
+  before has one tempo and no markers until you add them.
+
 - Sona Studio: more effects, when you want them. In the Effects window
   (E, then A), the line "Get more effects..." near the end of the list
   opens a list of seven packs of free effects: LSP (compressors, limiters,

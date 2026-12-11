@@ -929,8 +929,25 @@ Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
   four-four: pasted into a song in another time, Sona Studio says so and
   how many times to paste one so it ends on a bar line.
 - W says what is at the playhead on every track, for example "Bar 9:
-  Drum kit, Basic beat; Electric bass, Pop bass". T says the tempo, the
-  key, the time signature and where you are.
+  Drum kit, Basic beat; Electric bass, Pop bass". T says the tempo where
+  you are (and the next tempo change), the key, the time signature and
+  where you are.
+- Tempo changes. Shift+T sets a tempo change at the playhead: type the
+  tempo (20 to 400, decimals too, like 92.5), then choose "At once" or
+  "Gradually, over some bars" and how many bars. Sona Studio says it,
+  for example "Bar 29: slowing down to 80 beats a minute over 4 bars".
+  Control+Shift+P lists the tempo changes: Enter changes one, Delete
+  takes it away. Inside a gradual change T says "slowing down, now 95
+  beats a minute, to 80 by bar 33". Notes, loops (recorded loops are
+  stretched piece by piece), the click, the count-in, Auto pan,
+  recordings and the exported sound file all follow the tempo where they
+  are. Classical words say ritardando, accelerando and a tempo.
+- Markers: Control+J puts a marker at the playhead (while the song plays,
+  where it is), named Marker 1, Marker 2 and so on, with no question. J
+  and Shift+J in Song go to the next marker and the one before;
+  Control+1 to Control+9 go to the first nine. Control+Shift+J lists
+  them: Enter goes to one, F2 renames it, Delete takes it away. A marker
+  is said when you land on it and as the song plays past it.
 - Space plays from the playhead and stops. Square brackets mark where a
   loop of bars starts and ends ([ at the first bar, ] at the last), and L
   turns that loop on and off. With no bars marked, L loops the whole
@@ -978,8 +995,9 @@ Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
 - Delete removes the loop at the playhead on the track; Control+Delete
   removes the whole track. Control+Z undoes and says what it undid;
   Control+Y does it again.
-- Minus and Plus change the tempo by 5; the Tempo and Key fields set
-  them exactly.
+- Minus and Plus change the tempo by 5 (the tempo the playhead is in,
+  when the song changes tempo); the Tempo and Key fields set them
+  exactly.
 - Control+S saves the song, Control+O opens one, Control+N starts a new
   one, and Control+E makes a sound file (WAV) of the whole song. Songs
   and sound files go in Music, Sona Studio. (MIDI files: see "MIDI
@@ -1415,9 +1433,14 @@ Electric piano, bars 5 to 8".
   the recording.
 - If the track already has a loop where you played, the part goes on a
   new track with the same sound, and Sona Studio says so.
-- Notes land where you played them. Q tidies the timing of the part at
-  the playhead: every note moves to the nearest sixteenth note.
-  Control+Z brings your own timing back.
+- Notes land where you played them. Q quantizes the part at the
+  playhead: at first every note moves to the nearest sixteenth note.
+  Shift+Q chooses the grid (quarter to thirty-second notes, or
+  triplets), the strength (100 percent onto the grid, 50 half way) and
+  the swing (0 to 75 percent; 33 is a triplet shuffle); the song keeps
+  the choice for Q. U humanizes the part: each note a few milliseconds
+  earlier or later and a little softer or harder, the same every time;
+  Shift+U chooses how much. Control+Z brings your own timing back.
 - Control+C in Song copies the loop or part at the playhead on the track
   you are on; Control+V pastes it at another bar, as with loops.
 - A part keeps its own notes when you change the song's key. It follows
@@ -1495,8 +1518,11 @@ for many songs.
   file names one. If your song already has loops or parts, Sona Studio
   asks whether to keep the song's tempo or take the file's; either way
   the notes keep their places in the bars.
-- If the file changes its tempo on the way, all of it plays at its first
-  tempo, and Sona Studio says so. An empty song takes the file's time
+- If the file changes its tempo on the way, an empty song (or one that
+  takes the file's tempo) takes the changes too; a song that keeps its
+  own tempo keeps it, and Sona Studio says so. The file's markers become
+  the song's. Exporting writes the song's tempo changes (a gradual one as
+  small steps, read back as one gradual change) and markers. An empty song takes the file's time
   signatures too, with every change. Imported into a song in another
   time, the song keeps its own, and Sona Studio says the file's bars are
   not the song's. Exporting a MIDI file writes the song's time

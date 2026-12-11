@@ -1573,6 +1573,7 @@ def engine_tests(studio, surge, demo, extra="", vst2_extra="", fst="", instrumen
     sounds_engine_tests(engine, loops, song_mod, drums, patches, scratch, bool(extra))
     sfizz_engine_tests(engine, loops, song_mod, drums, patches, scratch)
     recorded_loop_tests(engine, song_mod, scratch, read_wav)
+    tempo_engine_tests(engine, loops, song_mod, drums, patches, scratch)
     arrange_engine_tests(engine, loops, song_mod, drums, patches, scratch)
     midifile_engine_tests(engine, loops, song_mod, drums, patches, scratch)
     edit_engine_tests(engine, song_mod, scratch)
@@ -2305,6 +2306,7 @@ def midi_engine_tests(studio, base_env, loops, song_mod, drums, patches, scratch
     r = engine.call("record_stop")
     check(r.get("ok") is False, f"  stopping twice: {r.get('error')!r}")
 
+    tempo_click_tests(engine, song_mod, drums, patches)     # (first: the time signature tests leave the song at 120)
     meter_engine_tests(engine, loops, song_mod, drums, patches)
 
     # The pedal while recording: the note lasts until the pedal comes up.
@@ -2499,6 +2501,134 @@ def meter_engine_tests(engine, loops, song_mod, drums, patches):
               f"{what} at {tempo}: the clicks heard after a count-in of one bar of it land on its beats, within "
               f"{max(off_ms, default=99):.2f} ms ({len(beats)} of {len(want)}), and the loud ones are where the "
               f"bars begin{' and the dotted quarters' if 0 in lo else ''}: levels {[round(x, 3) for x in levels]}")
+
+
+def tempo_click_tests(engine, song_mod, drums, patches):
+    """Tempo changes in the engine (sonastudio/tempo.py): the click is
+    heard on every beat across a change at once and a gradual one, by a
+    player who plays a note the moment each click is heard."""
+    s = song_mod.Song()
+    s.tempo = 150
+    s.tempos.put(6, 100)                 # at once, at beat 6
+    s.tempos.put(10, 200, 4)             # from beat 10, gradually to 200 over 4 beats
+    s.paste(song_mod.loops.BY_ID["drums-basic"], 0, 0, times=6)
+    s.toggle(0, "mute")
+    engine.call("song", timeout=120, bpm=s.tempo, tempos=s.engine_tempos(), master_db=s.master_db(),
+                tracks=s.engine_tracks(drums, patches), meter=s.meter.engine())
+    engine.call("live", track="t1")
+    engine.call("click", on=True)
+    engine.call("midi_test", play_on_clicks=38, count=40, ms=40)
+    engine.call("record", **{"from": 0, "count_in": 4})
+    time.sleep(1.6 + s.tempos.seconds_at(18) + 0.3)
+    r = engine.call("record_stop")
+    engine.call("midi_test", play_on_clicks=38, count=0)
+    engine.call("click", on=False)
+    beats = [n["beat"] for n in r.get("notes", []) if -0.2 < n["beat"] < 17.8]
+    off_ms = [abs(s.tempos.seconds_at(b) - s.tempos.seconds_at(round(b))) * 1000 for b in beats]
+    check(len(beats) >= 17 and [round(b) for b in beats[:18]] == list(range(len(beats[:18])))
+          and max(off_ms, default=99) < 3.0,
+          f"tempo 150, 100 at once from beat 6, gradually to 200 over beats 10 to 14: the clicks heard land on "
+          f"every beat, within {max(off_ms, default=99):.2f} ms ({len(beats)} heard): {[round(b, 3) for b in beats]}")
+
+
+def tempo_engine_tests(engine, loops, song_mod, drums, patches, scratch):
+    """Tempo changes through the engine, rendered (sonastudio/tempo.py):
+    notes and recorded loops land where the window says each beat is, at
+    once and through a ramp; the exported length follows the tempo."""
+    from sonastudio import library, parts
+    libdir = os.path.join(scratch, "library")
+    loops_ = library.load_index(libdir)
+    resolve = library.resolver(libdir, None)
+    Song = song_mod.Song
+
+    def render(song, name, end, tail=0.0):
+        r = engine.call("song", timeout=180, bpm=song.tempo, tempos=song.engine_tempos(),
+                        master_db=song.master_db(), meter=song.meter.engine(),
+                        tracks=song.engine_tracks(drums, patches, resolve))
+        path = os.path.join(scratch, name)
+        r2 = engine.call("render", timeout=300, path=path, start=0, end=end, tail=tail)
+        if not (r.get("ok") and r2.get("ok") and os.path.exists(path)):
+            check(False, f"{name}: {r} {r2}")
+            return None, r2
+        return read_wav(path), r2
+
+    def tempo_song():
+        s = Song()
+        s.tempo = 120
+        s.tempos.put(8, 90)                  # bar 3: 90 at once
+        s.tempos.put(16, 60, 8)              # bars 5 and 6: gradually to 60
+        s.tempos.put(28, 92.5)               # bar 8: 92.5 at once
+        return s
+
+    # A kick on every beat, as a part: each where the tempo map says.
+    s = tempo_song()
+    s.new_track("drums")
+    part = parts.make("Beats", "drums", [{"pitch": 36, "beat": float(b), "length": 0.2, "velocity": 110}
+                                         for b in range(32)], 32)
+    s.tracks[0]["items"].append({"start": 0, "loop": part})
+    w, r2 = render(s, "tempo-notes.wav", 32, tail=0.5)
+    if w:
+        hits = onsets(w, gap=0.3)
+        want = [s.tempos.seconds_at(b) for b in range(32)]
+        off = [round((h - x) * 1000, 1) for h, x in zip(hits, want)]
+        check(len(hits) == 32 and max(abs(x) for x in off) < 6,
+              f"a kick on each of 32 beats, 120, 90 at once, gradually to 60 over 2 bars, 92.5: every one where "
+              f"the window says, off by at most {max((abs(x) for x in off), default=99)} ms ({len(hits)} heard)")
+        exp = r2.get("expected_seconds", 0)
+        check(abs(exp - (s.tempos.seconds_at(32) + 0.5)) < 0.01 or abs(exp - s.tempos.seconds_at(32)) < 0.01,
+              f"  the exported length follows the tempo: {exp:.3f} s (the window: {s.tempos.seconds_at(32):.3f})")
+
+    # A recorded loop that follows the tempo (2 bars at 90, a click on
+    # every beat), pasted 4 times: every beat on its place, through the
+    # change at once and the ramp.
+    clicks = by_id(loops_, 100001)
+    if clicks:
+        s = tempo_song()
+        s.paste(clicks, 0, 0, times=4)
+        w, _r = render(s, "tempo-loop.wav", 32, tail=0.3)
+        if w:
+            hits = [h for h in onsets(w, gap=0.15) if h < s.tempos.seconds_at(32) - 0.01]
+            want = [s.tempos.seconds_at(b) for b in range(32)]
+            off = [round((h - x) * 1000, 1) for h, x in zip(hits, want)]
+            check(len(hits) == 32 and max(abs(x) for x in off) < 12,
+                  f"a recorded loop that follows the tempo, through a change at once and a gradual one: 32 beats, "
+                  f"off by at most {max((abs(x) for x in off), default=99)} ms ({len(hits)} heard): {off}")
+        # Cut in two inside the ramp (Control+K): still every beat in time.
+        from sonastudio import clips as clips_mod
+        clips_mod.split(s, 0, 18.5)
+        w, _r = render(s, "tempo-loop-cut.wav", 32, tail=0.3)
+        if w:
+            hits = [h for h in onsets(w, gap=0.15) if h < s.tempos.seconds_at(32) - 0.01]
+            off = [round((h - s.tempos.seconds_at(b)) * 1000, 1) for b, h in enumerate(hits)]
+            check(len(hits) == 32 and max(abs(x) for x in off) < 12,
+                  f"  and cut in two inside the ramp: off by at most {max((abs(x) for x in off), default=99)} ms")
+
+    # Faster than Tracktion's own top speed: 360 beats a minute.
+    s = Song()
+    s.tempo = 360
+    s.new_track("drums")
+    part = parts.make("Fast", "drums", [{"pitch": 37, "beat": float(b), "length": 0.1, "velocity": 110}
+                                        for b in range(0, 24, 2)], 24)
+    s.tracks[0]["items"].append({"start": 0, "loop": part})
+    w, r2 = render(s, "tempo-360.wav", 24)
+    if w:
+        hits = onsets(w, gap=0.25)
+        off = [round((h - k / 3.0) * 1000, 1) for k, h in enumerate(hits)]
+        check(len(hits) == 12 and max(abs(x) for x in off) < 6 and abs(r2.get("expected_seconds", 0) - 4.0) < 0.01,
+              f"360 beats a minute (above Tracktion's own 300): a rim click every 2 beats, a third of a second apart, "
+              f"off by at most {max((abs(x) for x in off), default=99)} ms; 24 beats last 4 s")
+
+    # Back to one tempo: the old way, nothing left of the changes.
+    s = Song()
+    s.tempo = 120
+    s.new_track("drums")
+    s.tracks[0]["items"].append({"start": 0, "loop": parts.make("One", "drums", [
+        {"pitch": 36, "beat": float(b), "length": 0.2, "velocity": 110} for b in range(8)], 8)})
+    w, r2 = render(s, "tempo-plain.wav", 8)
+    if w:
+        hits = onsets(w, gap=0.3)
+        off = [round((h - 0.5 * k) * 1000, 1) for k, h in enumerate(hits)]
+        check(len(hits) == 8 and max(abs(x) for x in off) < 6, f"  then one tempo again, 120: off by {off} ms")
 
 
 def mic_model_tests(loops, song_mod, scratch):
@@ -4093,8 +4223,8 @@ def midifile_model_tests(loops, song_mod, scratch):
     song.redo()
     # A second file, at bar 5 of a song that has notes: the song's tempo stays.
     i, said = midifile.into_song(song, midifile.parse(MIDI_FORMAT_1), 17, "Waltz.mid", gm=True)
-    check(i == 2 and said == ("Imported Waltz.mid: 3 tracks, 4 notes, bar 5. The file changes its tempo 1 time; Sona Studio "
-                              "plays all of it at one tempo, the file's first. The file is in three-four time, and the song "
+    check(i == 2 and said == ("Imported Waltz.mid: 3 tracks, 4 notes, bar 5. The file changes its tempo 1 time; the song "
+                              "keeps its own tempo. The file is in three-four time, and the song "
                               "is in four-four time there, so the file's bars are not the song's. Control+Shift+T sets "
                               "the song's time signature at a bar."), f"into a song with notes, at bar 5: {said!r}")
     names = [(t["name"], t["volume"], t["items"][0]["start"]) for t in song.tracks[2:]]
@@ -4109,9 +4239,9 @@ def midifile_model_tests(loops, song_mod, scratch):
     i, said = midifile.into_song(empty, {"parts": []}, 0, "silence.mid")
     check(i is None and said == "silence.mid has no notes, so nothing was imported." and not empty.undo_stack,
           f"a file with no notes: {said!r}")
-    fast = dict(midifile.parse(MIDI_FORMAT_0), tempo=300.0)
+    fast = dict(midifile.parse(MIDI_FORMAT_0), tempo=450.0)
     i, said = midifile.into_song(empty, fast, 0, "fast.mid", take_tempo=True)
-    check(empty.tempo == 240 and "The file's tempo, 300, is faster than Sona Studio goes: it plays at 240." in said,
+    check(empty.tempo == 400 and "The file's tempo, 450, is faster than Sona Studio goes: it plays at 400." in said,
           f"a tempo Sona Studio does not go to: {said!r}")
     long_one = {"parts": [{"name": "", "channel": 1, "program": 0, "drums": False, "volume": 100,
                            "notes": [{"pitch": 60, "beat": float(b), "length": 1.0, "velocity": 90} for b in (0, 3994, 4100)]},
@@ -7904,6 +8034,32 @@ def arrange_engine_tests(engine, loops, song_mod, drums, patches, scratch):
         # A third of a second before each of those (half a beat) it is hard left.
         quietest = max(rms_of(got[1][int((t - 1 / 3) * rate) - 200:int((t - 1 / 3) * rate) + 200]) for t in expected[1:])
         check(quietest < 0.02 * base90, f"  all the way: hard left, the right side is all but silent ({quietest / base90:.4f})")
+    # Through a change of tempo (tempo.py): 120 for two bars, then 60. Once
+    # a bar, it goes through the centre going right in the middle of each
+    # bar: at 1 and 3 seconds, then (beats 10 and 14) at 6 and 10.
+    changing = Song.load(path)
+    changing.tempo = 120
+    changing.tempos.put(8, 60)
+    r = engine.call("song", timeout=120, bpm=changing.tempo, tempos=changing.engine_tempos(),
+                    master_db=changing.master_db(), effects=changing.engine_effects(),
+                    tracks=changing.engine_tracks(drums, patches, resolve))
+    engine.call("param", n=0, text="once a bar", track=changing.tracks[0]["id"],
+                effect=changing.tracks[0]["effects"][0]["uid"])
+    tpath = os.path.join(scratch, "autopan-tempo.wav")
+    r2 = engine.call("render", timeout=300, path=tpath, start=0, end=16, tail=0)
+    if r.get("ok") and r2.get("ok") and os.path.exists(tpath):
+        l_all, r_all, rate_ = read_stereo(tpath)
+        step = int(0.05 * rate_)
+        turns = []
+        for i in range(0, int(12 * rate_) - step, step):
+            l, rr = rms_of(l_all[i:i + step]), rms_of(r_all[i:i + step])
+            turns.append((rr - l) / max(1e-6, l + rr))
+        crossings = [round(i * 0.05, 2) for i in range(1, len(turns)) if turns[i - 1] < 0 <= turns[i]]
+        check(len(crossings) == 4 and all(abs(t - e) < 0.1 for t, e in zip(crossings, [1, 3, 6, 10])),
+              f"Auto pan keeps time through a change of tempo (120, then 60 from bar 3): through the centre going "
+              f"right at {crossings} s (1, 3, 6, 10)")
+    else:
+        check(False, f"Auto pan through a change of tempo: {r} {r2}")
     # Switched off, it is gone; and on the whole song it moves everything.
     sounds.toggle_effect(opened, 0, opened.tracks[0]["effects"][0]["uid"])
     got = render(opened, "autopan-off")
