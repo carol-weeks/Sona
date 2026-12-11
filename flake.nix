@@ -793,8 +793,8 @@
               # and every loop in every key (checks/studio-test.py; the
               # part with the sound engine is the "studio" check).
               python3 ${./checks/studio-test.py} --model ${self}
-              # Sona Studio's musicians' words: measures, parts, dynamics,
-              # tempo markings, notes as written (checks/studio-words-test.py).
+              # Sona Studio's word modes, producer, classical and jazz: measures,
+              # dynamics, tempo words, chord symbols (checks/studio-words-test.py).
               python3 ${./checks/studio-words-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
