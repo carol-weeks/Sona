@@ -292,7 +292,7 @@ def marker_tests(S, markers, bars):
     same([x["name"] for x in song.markers], ["Marker 2", "Marker 1"], "  the markers are in order of place")
     same(markers.number_of(song, m2), 1, "  and numbered in that order")
     _m, w = markers.add(song, 2, pw)
-    check(_m is m2 and "already" in w and len(song.markers) == 2, f"  a second one at the same place is said, not made: {w}")
+    check(_m is None and "already" in w and len(song.markers) == 2, f"  a second one at the same place is said, not made: {w}")
     same(markers.rename(song, m, "Hit", pw), "Renamed the marker Marker 1 to Hit.", "F2 renames")
     same([markers.next_one(song, 0, 1)["name"], markers.next_one(song, 2, 1)["name"], markers.next_one(song, 6.5, -1)["name"],
           markers.next_one(song, 6.5, 1)], ["Marker 2", "Hit", "Marker 2", None], "J and Shift+J find the next and the one before")
