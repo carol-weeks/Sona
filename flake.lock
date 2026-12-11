@@ -142,11 +142,11 @@
     "open-world": {
       "flake": false,
       "locked": {
-        "lastModified": 1796856696,
-        "narHash": "sha256-m0Fxp2fpgM9N+yjAP3GbAsLCn0anttAJnHU1vC9x6BU=",
+        "lastModified": 1796941443,
+        "narHash": "sha256-RWXMLjfmxNHBelaWNEEvBFyzSL3Rtyn1q4SMbebvBzY=",
         "owner": "sona-groop",
         "repo": "open-world",
-        "rev": "6dc43d8ad772dc891a48353f2da474e43be7744b",
+        "rev": "53c787482b15ddca8784846041cc59d9de0db61f",
         "type": "github"
       },
       "original": {
@@ -175,11 +175,11 @@
     "postroom": {
       "flake": false,
       "locked": {
-        "lastModified": 1796847265,
-        "narHash": "sha256-Ic0JOvVG5dwq3SOFpJ3ug/wIJPIciwBS+fPCTAab87w=",
+        "lastModified": 1796885161,
+        "narHash": "sha256-nU/WcupkktDvBLPdx8MoxBsJVssAaD/nJ5qf1o5K9kk=",
         "owner": "chasecichorz",
         "repo": "postroom",
-        "rev": "a73e61ca4029a41c44897f23c912160f7f53dbdc",
+        "rev": "7f6ff9f8b4dbc3dde7e4f7a0c83f31441ca89cea",
         "type": "github"
       },
       "original": {
