@@ -2453,7 +2453,9 @@ def meter_engine_tests(engine, loops, song_mod, drums, patches):
     want = [(6.0, 1), (7.0, 1), (8.0, 2), (9.0, 1), (10.0, 1), (11.0, 2), (12.0, 1), (13.0, 1)] + \
            [(14.0 + i * 0.5, 2 if i == 0 else 1) for i in range(7)] + [(17.5, 2)]
     check(got == want, f"four-four, three-four from bar 3, seven-eight from bar 5: the clicks across both changes: {got}")
-    check(engine.call("state").get("bar") == 1, "  the engine counts bars the same way")
+    engine.call("stop")
+    st = engine.call("state")
+    check(st.get("bar") == s.meter.bar_of(st.get("beat", 0)), f"  the engine counts bars the same way: {st.get('bar')}")
 
     def heard(changes, tempo, bar, bars=2):
         """Records from "bar" after a count-in of one bar, the click on:
@@ -2483,6 +2485,9 @@ def meter_engine_tests(engine, loops, song_mod, drums, patches):
         want = [start + k * bar_len + off for k in range(2) for off, _l in clicks] + [start + 2 * bar_len]
         off_ms = [abs(b - w) * 60000 / tempo for b, w in zip(beats, want)]
         want_levels = [lvl for _o, lvl in clicks] * 3 + [2]
+        # (a click still sounding from before may be heard first: the
+        # last ones heard are the count-in and the two bars)
+        levels = levels[-len(want_levels):]
         n = min(len(levels), len(want_levels))
         by_level = {}
         for got_level, lvl in zip(levels[:n], want_levels[:n]):
