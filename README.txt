@@ -867,12 +867,24 @@ Sona Studio explained step by step, in sections with headings, starting
 with "Start here: your first song in five minutes", and ending with every
 key by window. Shift+F1 shows the short list of keys in a window instead. What follows here is a summary.
 
-Words: F10, Words (the last line of the Song menu) chooses how Sona Studio
+The menu bar: F10, or Alt pressed and let go alone, opens it at File.
+Every command of Sona Studio is in it, each line with its key: File,
+Edit, Song, Track, Mix, Tools, View and Help, opened straight away with
+Alt+F, Alt+E, Alt+N, Alt+T, Alt+X, Alt+O, Alt+V and Alt+H. No line is
+greyed out: one that can't act says why. F3, Find a command: type a few
+letters of what you want ("loud", "marker", "control+x"), Down goes to
+the commands found, each with its menu and its key, and Enter does one.
+View shows and hides parts of the window you don't use (Library, Search
+and filters, the list of loops, the Tempo, Key and Time signature boxes,
+Messages, the status line); a hidden part leaves the Tab order too, and
+the choice is kept.
+
+Words: View, Words chooses how Sona Studio
 speaks. Automatic, from the song, is the default: each song speaks the
 words of its style, from the genre it was started from (Control+Shift+N)
 or from the styles of the first loops and grooves added to it, and says
 so once, for example "Jazz words, from your loops". Once decided, a
-song's words stay, and are kept in the song file. F10, Words, This song's
+song's words stay, and are kept in the song file. Song, This song's
 words changes them, or decides again. Or choose one way for every song,
 which always wins: Producer words (bars, decibels, tracks). Classical
 words say measures, parts, dynamics like mezzo forte and tempo markings
@@ -887,9 +899,12 @@ words, orchestral and cinematic music classical words, jazz, blues, funk,
 soul and gospel jazz words, and pop, rock, country, folk, Latin, reggae
 and live or world loops band words. A choice made before stays as it was.
 
-Tab moves between Loop kinds, Loops, Song, Tempo, Key, Time signature
-and Messages (and Search and the filters, for recorded loops). Alt+K,
-Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
+Tab moves between Library (it was called Loop kinds), Loops, Song,
+Tempo, Key, Time signature and Messages (and Search and the filters, for
+recorded loops). Alt+B (or Alt+K) goes straight to Library, Alt+R to
+Search, Alt+L to Loops, Alt+S to Song, Alt+P to Tempo (it was Alt+E,
+which now opens Edit), Alt+Y to Key, Alt+M to Time signature and Alt+A
+to Messages (they shared Alt+M before). The main keys:
 
 - In Loops: Up and Down play each loop (a recorded loop as it was
   recorded; it follows the song's tempo and key once pasted);
@@ -901,7 +916,7 @@ Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
   on its own next bar line. Escape stops the loop and the song plays on;
   Space stops both. P in Loops switches this off and on (then a loop
   stops the song and plays alone, as before); Control+Up and
-  Control+Down make previews louder and quieter. The Song menu (F10) has
+  Control+Down make previews louder and quieter. The View menu has
   these and "Previews follow the song's key".
 - In Song: Up and Down go through the tracks, each saying what it has at
   the playhead. Left and Right move the playhead a bar and say the bar
@@ -922,13 +937,14 @@ Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
   to lay a loop on top of another one, or to give a bass line a bass of
   its own. It is in the track's menu too (Enter on the track).
   Control+Shift+V asks how many times to paste a loop, one after
-  another. Control+G goes to a bar.
+  another. Control+G goes to a bar. In Song, Control+X cuts the loop or
+  part at the playhead: it is copied, and taken away.
 - Time signatures. A new song is in four-four. The Time signature box,
   after Key, sets the whole song's time (4/4, 3/4, 2/4, 6/8, 12/8, 9/8,
   2/2, 5/4, 7/8 and more, or Other). Control+Shift+T sets the time from
   the playhead's bar on: type it like 3/4 or 6/8, and Sona Studio says,
   for example, "Now in three-four time from bar 9". It is in the Song
-  menu (F10) too, and Control+Z undoes it. Six-eight, nine-eight and
+  menu too, and Control+Z undoes it. Six-eight, nine-eight and
   twelve-eight are counted in dotted quarters, each three eighths; two-two
   in half notes; seven-eight in eighths. Bars, beats, Control+Left and
   Right, the loop marks, inserting and copying bars, the count-in before
@@ -1015,9 +1031,9 @@ Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
 Bars and sections: a chorus in the middle of a song
 
 A song grows in the middle as well as at its end. These keys work on
-the whole song, every track at once, at the bar the playhead is in. F10
-opens the Song menu, which has every one of them; it is also the last
-line of a track's menu.
+the whole song, every track at once, at the bar the playhead is in. The Edit
+and Song menus have every one of them; they are also the last line of a
+track's menu.
 
 - Control+I inserts empty bars. It asks how many (8, unless you type
   another number). Everything from the playhead's bar on moves that much
@@ -1048,8 +1064,8 @@ line of a track's menu.
 - Section names, and the bars marked with [ and ], move with inserted
   and deleted bars. Each of these is undone with Control+Z. Section
   names are saved with the song.
-- While Play notes is on, H is a note: use the Song menu then (F10), or
-  turn Play notes off with N first.
+- While Play notes is on, H is a note: use the Song menu then (Alt+N),
+  or turn Play notes off with N first.
 
 Mixing: buses, sends, sidechain, automation, export choices, autosave
 ---------------------------------------------------------------------
@@ -1077,7 +1093,7 @@ Mixing: buses, sends, sidechain, automation, export choices, autosave
   copy and paste points. Control+Shift+A records automation while the
   song plays: what you move (volume, pan, mute, a setting, a MIDI knob)
   is written as points, in touch mode at first (latch and write are in
-  the Song menu).
+  the Mix menu, How recording writes).
 - Control+Shift+F: export choices, kept with the song: WAV, FLAC, MP3,
   Ogg Vorbis or Opus; 44.1, 48 or 96 kHz; 16, 24 or 32-bit; dither; the
   quality; a loudness target (minus 14 LUFS for streaming and others);
@@ -1088,8 +1104,8 @@ Mixing: buses, sends, sidechain, automation, export choices, autosave
 - A song with unsaved changes is autosaved every 2 minutes to a file of
   its own, never over your song; if Sona Studio stops without saving, it
   offers the song back the next time. Saving over a song keeps the last
-  5 saves in Music, Sona Studio, Backups. Both are changed in the Song
-  menu (F10).
+  5 saves in Music, Sona Studio, Backups. Both are changed in the File
+  menu: Autosave, Backups kept.
 
 Clips, how loud, exports and templates (ideas from REAPER and OSARA)
 -----------------------------------------------------------------------
@@ -1117,7 +1133,7 @@ recording.
   where exactly the playhead and the clip are. In the Notes list (F2),
   Shift+Left, Shift+Right, Shift+L and Shift+S go by the nudge amount,
   and G puts the note at a place typed as bar.beat.tick, like 5.2.480.
-- Positions as bars, beats and ticks: Alt+Slash (or the Song menu) has
+- Positions as bars, beats and ticks: Alt+Slash (or the View menu) has
   every place said as three numbers, "5, 2, 480", as Pro Tools, Logic and
   Cakewalk show them. Off at first; Alt+Slash again turns it off.
 - The loop library's timing was checked: loops that came in late or
@@ -1139,14 +1155,14 @@ recording.
   with what streaming services would do with it (they play songs at about
   minus 14). Control+Shift+L says the same of the track you are on,
   alone. Nothing is played aloud: it is measured in a moment.
-- The Song menu (F10) also has: Export the marked bars (the bars marked
+- The File menu also has: Export the marked bars (the bars marked
   with [ and ], as a sound file of their own); Export each track as a
   sound file of its own (in a folder "SONG tracks", each as long as the
   song so they line up in another program); Save as a template (the
   tracks with their sounds, effects, volume and pan, and the tempo and
   key, with nothing on them); and New song from a template. Templates are
   in Music, Sona Studio, Templates.
-- Any style of music: Control+Shift+N (or F10, New song from a genre)
+- Any style of music: Control+Shift+N (or File, New song from a genre)
   makes a new song from one of 31 genres and variants: pop, rock, metal,
   blues (also a slow twelve eight blues), jazz (also a jazz waltz), swing
   and big band, funk, soul and R and B (also a six eight ballad), gospel
@@ -1156,7 +1172,7 @@ recording.
   string quartet and a minuet. It asks the genre, tempo, key and length
   (the genre's own are offered), then makes the band's tracks with real
   instruments and a calm first arrangement in named sections, written as
-  notes in your key. Grooves, in Loop kinds, has every genre's drum
+  notes in your key. Grooves, in Library, has every genre's drum
   grooves and fills, bass lines, chords and melodies one at a time: Enter
   goes into a genre and a player, Up and Down play each pattern,
   Control+C copies, Control+V pastes on your track, Control+T on a new
@@ -1212,7 +1228,7 @@ and delete):
   line, a tune or a groove, in the song's key); D switches between
   "Hear it with your track's notes" and "Hear its demo", and the choice
   is kept.
-- Instruments, the last lines of Loop kinds: every sound a track can
+- Instruments, the last lines of Library: every sound a track can
   have, to browse like loops. Enter goes into a kind, Backspace goes
   back, Up and Down play each instrument's demo, Search finds them.
   Control+C copies one; in Song, Control+V gives the track you are on
@@ -1413,7 +1429,8 @@ The loop library: about 8,000 recorded loops
 Besides its own loops, Sona Studio can have about 8,000 loops recorded
 by people (drums, bass, keys, guitar, synths, pads, vocals and other
 sounds), from the Freesound Loop Dataset. They are not part of Sona: in
-Loop kinds, the last line is "Get the loop library"; press Enter on it.
+Library, the last line is "Get the loop library"; press Enter on it (or
+Tools, Get the loop library).
 It is downloaded once from Zenodo, a research archive: 8.8 GB. Then the
 loops are unpacked and made ready, which takes a few minutes, and the
 download is removed; about 4 GB stays. While it is made it needs about
@@ -1428,7 +1445,7 @@ a song that uses loops of the second kind, Sona Studio also writes NAME
 credits.txt next to the sound file. If you share the song, put those
 credits with it, for example in its description.
 
-- In Loop kinds, the recorded loops come after Sona Studio's own, one
+- In Library, the recorded loops come after Sona Studio's own, one
   line for each kind of instrument, and "All recorded loops".
 - Then come Search, Style, Tempo, Key and Sort. Type words in Search (a
   name, an instrument, a style, who made it); Down or Enter goes to the
