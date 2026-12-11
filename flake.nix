@@ -880,6 +880,12 @@
               # key once, every command does something; View is kept
               # (checks/studio-menus-test.py).
               python3 ${./checks/studio-menus-test.py} ${self}
+              # Sona Studio's recording on several tracks at once: arming,
+              # inputs and channels, monitoring, punch, pre-roll, takes from
+              # loop recording, comps, notes merged or replaced, undo, the song
+              # file (checks/studio-recording-test.py; the part with the sound
+              # engine is in the "studio" check).
+              python3 ${./checks/studio-recording-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
               # Codex app server and a stand-in agy (ACP), turned into what is
@@ -982,6 +988,12 @@
               # heard with the song stopped as before; the key's pitch and noise
               # (checks/studio-preview-test.py).
               python3 ${./checks/studio-preview-test.py} --engine ${self} ${studio}
+              # Recording with the engine's made-up inputs: two tracks at once
+              # land together, channels of an interface, a punch changes only
+              # its bars, loop recording makes takes of the right length on the
+              # beats, a comp plays the right takes with crossfades, monitoring
+              # goes through the track (checks/studio-recording-test.py).
+              python3 ${./checks/studio-recording-test.py} --engine ${self} ${studio} ${studio.passthru.surge-xt}
               # The MIDI tools played: a roll's hits and its pan sweep from the
               # left into the centre, an arpeggio's timing to a millisecond, a
               # part's controller heard (checks/studio-miditools-test.py).

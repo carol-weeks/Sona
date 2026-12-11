@@ -10,6 +10,21 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: recording a band. Arm tracks with Shift+R and Control+R
+  records all of them at once, each from its own input or channels of a
+  sound interface (Shift+I chooses), together on the beat, with keyboard
+  parts too. Shift+M lets you hear an input through its track's effects
+  (off, on, or automatic), and says how late it is heard. Shift+P punches
+  in and out between the marked bars, with pre-roll, post-roll and the
+  count-in set in Recording options (Control+Shift+I). With Loop on, each
+  time round is a take. Recording again over a recording makes a take of
+  it: Y and Shift+Y choose one, and Control+Shift+Y opens its Takes
+  window to build a comp from the best parts, bar by bar, with
+  crossfades, and flatten it. Notes can be merged into a part or replace
+  it. Nothing changes until you arm a track or record over a recording:
+  Control+R with nothing armed still records the microphone as before.
+  Not yet tried with a real sound interface.
+
 - Sona Studio: MIDI tools, and the hi-hat roll. In Song, on the track
   you are on: D makes a hi-hat roll, the quick "brrr" of trap and hip
   hop, sweeping in from the left to the centre. You choose its speed
