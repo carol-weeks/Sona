@@ -215,6 +215,7 @@
         "road-ready": "road-ready",
         "sona-linux-installer": "sona-linux-installer",
         "sonobus": "sonobus",
+        "space-battles": "space-battles",
         "station": "station"
       }
     },
@@ -251,6 +252,22 @@
       "original": {
         "owner": "chasecichorz",
         "repo": "sonobus",
+        "type": "github"
+      }
+    },
+    "space-battles": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796973494,
+        "narHash": "sha256-CLSYXPMtuRXifIdah3qsSz3FEuE9UizDlm5el1TUb3g=",
+        "owner": "chasecichorz",
+        "repo": "space-battles",
+        "rev": "3af5809da8e18433055ba2139c0bbc469c69ec14",
+        "type": "github"
+      },
+      "original": {
+        "owner": "chasecichorz",
+        "repo": "space-battles",
         "type": "github"
       }
     },

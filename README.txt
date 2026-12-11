@@ -74,7 +74,9 @@ What you get
 - More programs: Brave (web browser), Evolution (email, contacts and
   calendar), Thunderbird (email), Spotify, TeamTalk 5, RS Games
   (accessible online games, under Games in the menu), two audio games by
-  Josh (Open World and Road Ready, also under Games), three
+  Josh (Open World and Road Ready, also under Games), Space Battles
+  (an audio space combat game in 3D sound, played with a controller or
+  the keyboard, under Games; F1 in the game says its keys), three
   programs by Carol (LifePulse Atlas, a life simulation game, and
   Purple Desserts, three games for all ages, both under Games; Story Shelf,
   to write, read aloud and publish stories, poems and novels, under

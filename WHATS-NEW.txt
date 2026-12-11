@@ -10,6 +10,13 @@ says.
 December 11, 2026
 -----------------
 
+- New game: Space Battles, an audio space combat game, under Games in the
+  Main Menu. You fly a fighter in space and hear everything around you in
+  3D sound: enemies, missiles, asteroids. Play with a PlayStation or Xbox
+  controller (it rumbles) or the keyboard. It has spoken menus, three
+  difficulty levels, keys you can change, and a radar you listen to. F1 in
+  the game says its keys. It is new, so tell Chase what you think.
+
 - Sona Studio's guide (F1 in Sona Studio) is brought up to date with
   everything added in the last days: genres, words, time signatures, the
   new instruments and more. It now begins with "Start here", a first song

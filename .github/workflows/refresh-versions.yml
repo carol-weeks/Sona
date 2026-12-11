@@ -82,7 +82,7 @@ jobs:
       - name: Look for newer programs
         id: update
         run: |
-          nix flake update postroom station github-notifier open-world road-ready sona-linux-installer 2>&1 | tee update.log
+          nix flake update postroom station github-notifier open-world road-ready space-battles sona-linux-installer 2>&1 | tee update.log
           # CodeRabbit's command line is a download, not a flake input.
           ./coderabbit/update.sh 2>&1 | tee -a update.log
           if git diff --quiet flake.lock coderabbit/version.json; then
@@ -94,7 +94,7 @@ jobs:
       - name: Build the programs, and check that Sona still evaluates
         if: steps.update.outputs.changed == 'yes'
         run: |
-          nix build --no-link --print-build-logs .#postroom .#station .#github-notifier .#coderabbit
+          nix build --no-link --print-build-logs .#postroom .#station .#github-notifier .#coderabbit .#space-battles
           nix eval --raw .#sona-system.drvPath
           # The Sona Linux Installer's part is only on the install disc.
           nix eval --raw .#nixosConfigurations.sona-iso.config.system.build.toplevel.drvPath
