@@ -86,6 +86,12 @@ What you get
   keyboard, the AI coding helpers Claude Code and Codex for the terminal,
   which read their replies aloud, CodeRabbit's code reviewer, and many command line tools (git,
   yt-dlp, sox, wormhole and more).
+- Programs made by members of the Sona team, which come with Sona and can
+  be removed if you don't want them (see "Programs made by the Sona
+  team" under Sona Manager): by Josh, Sona Media Center, Talking Maps,
+  Sona Jukebox, Open World, Road Ready and the Talking Clock's sound
+  packs; by Carol Weeks, Sona Bluetooth Pairing, LifePulse Atlas, Story
+  Shelf and Purple Desserts.
 - Automatic login, so Linda can start talking straight away. If you turn
   it off, a login screen that talks by itself asks for your password (see
   "Logging in").
@@ -2099,9 +2105,12 @@ shortcuts for those same buttons.
   installing. Under Making audio and video are the packs of more effects
   for Sona Studio ("Studio effects: LSP" and six more), with their
   sizes; they can also be installed from Sona Studio's Effects window.
+  Under Made by the Sona team are the programs that come with Sona and
+  can be removed (see below).
 - Installed Programs (Alt+I): every program on the computer. Uninstall
-  (or Delete) removes one you added; the ones that are part of Sona
-  stay. Try it (or T) runs one.
+  (or Delete) removes one you added, or one that is part of Sona and
+  says "can be removed"; the other parts of Sona stay. Try it (or T)
+  runs one.
 - Startup Programs (Alt+O): the programs that start when you log in.
   Enter or Space switches one on or off; Add a program adds one.
 - Recommended Services (Alt+M): see Services below.
@@ -2195,6 +2204,49 @@ The same things work in a terminal:
     sona undo
 
 The programs you add are kept in /etc/nixos/sona-apps.json.
+
+Programs made by the Sona team
+------------------------------
+
+These programs come with Sona on every computer, and each one can be
+removed and put back. They were made by members of the Sona team: Josh
+and Carol Weeks. Removing one asks first and says what goes with it.
+It stays removed through every update, until you put it back.
+
+To remove one: Sona Manager, Popular Software, Show "Made by the Sona
+team", select it and press Delete. Or Installed Programs, select it and
+Uninstall. To put it back: the same list in Popular Software, Enter
+picks it, then Install picked programs. In a terminal:
+
+    sona remove talking-maps
+    sona add talking-maps
+    sona list                   (also says which ones you removed)
+
+The names to use:
+
+- media-center: Sona Media Center, by Josh, with its TeamTalk bot.
+  Without it, music and video files still open in VLC, and your
+  music, recordings and bookmarks stay in your home folder.
+- talking-maps: Talking Maps, by Josh. Its weather and traffic alerts
+  stop while it is removed.
+- jukebox: Sona Jukebox, by Josh. The network ports it opens for a
+  room at home (TCP 47830 and 47831, UDP 47830 and 47832) close with it.
+- open-world and road-ready: Josh's audio games.
+- clock-sounds: the Talking Clock's sound packs, by Josh (grandfather
+  clock, church bells, cuckoo clock, farmyard, digital and calm). The
+  Talking Clock stays, with its Standard sounds: the Westminster chime
+  and your desktop sound pack's alarm. A clock set to one of the packs
+  uses the Standard sounds instead.
+- bluetooth-pairing: Sona Bluetooth Pairing, by Carol Weeks. Without
+  it, Bluetooth still pairs, but Blueman's own windows ask the pairing
+  questions again, and a screen reader may not always reach them. Your
+  Phone on This Computer goes with it; in Sona Manager's Bluetooth page,
+  its button offers to put it back.
+- lifepulse-atlas, storyshelf and purple-desserts: Carol's programs.
+  While a Sona Kids account shows Memory Match, Purple Desserts stays
+  installed for it, even if it was removed.
+
+What was removed is kept in /etc/nixos/sona-programs.json.
 
 
 Services
@@ -2394,7 +2446,9 @@ part. Choose My phone is an iPhone, or an Android phone, then:
 Sona Bluetooth Pairing is by Carol Weeks, a Sona user
 (github.com/carol-weeks/sona-bt-pair), under the GNU Affero General Public
 License, version 3; Sona builds it from her repository. Its licence and
-README are in /run/current-system/sw/share/doc/sona-bt-pair.
+README are in /run/current-system/sw/share/doc/sona-bt-pair. It can be
+removed ("sona remove bluetooth-pairing", see Programs made by the Sona
+team); Blueman's own pairing pop-ups then ask again.
 
 
 Fingerprint reader

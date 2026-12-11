@@ -5,7 +5,8 @@ Terminal:
     sona find WORDS      search for programs
     sona add NAME...     install programs
     sona remove NAME...  uninstall programs added with sona add
-    sona list            show the programs added with sona add
+    sona list            show the programs added with sona add, and the
+                         programs that come with Sona and were removed
     sona try NAME        run a program once without installing it
     sona check           see whether updates are available
     sona update          update everything
@@ -56,7 +57,10 @@ Terminal:
     sona gui             open the Sona Manager window (also: no command)
 
 Programs added here are kept in /etc/nixos/sona-apps.json, so nobody has
-to edit Nix files by hand.
+to edit Nix files by hand. Some programs that come with Sona can be removed
+too, and put back: "sona remove talking-maps", "sona add talking-maps"
+(the list is in /etc/sona/programs.json; what was removed is kept in
+/etc/nixos/sona-programs.json, so it stays removed through updates).
 """
 
 import json
@@ -71,6 +75,11 @@ import sys
 FLAKE_FILE = "/etc/sona/flake"
 APPS_FILE = "/etc/nixos/sona-apps.json"
 PREVIOUS_FILE = "/etc/nixos/.sona-apps-previous.json"
+# Programs that come with Sona and can be removed (sona-programs.nix): the
+# list with each one's state, made when the system is built, and the file
+# that says which ones this computer's person removed.
+PROGRAMS_STATE = "/etc/sona/programs.json"
+PROGRAMS_FILE = "/etc/nixos/sona-programs.json"
 README = "/etc/sona/README.txt"
 
 
@@ -93,6 +102,56 @@ def load_apps(path=APPS_FILE):
         return [a for a in apps if isinstance(a, str)]
     except (OSError, ValueError):
         return []
+
+
+def removable_programs():
+    """The programs that come with Sona and can be removed: dicts with id,
+    name, by, about, commands, with (what changes), installed, removed and
+    neededBy (what keeps it installed though it was removed)."""
+    try:
+        with open(PROGRAMS_STATE) as f:
+            items = json.load(f).get("programs", [])
+        return [p for p in items if isinstance(p, dict) and p.get("id")]
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def removable(name):
+    """The removable program a name means (its id, one of its commands, or
+    its name), or None."""
+    want = name.strip().lower()
+    for p in removable_programs():
+        if want in (p["id"], p.get("name", "").lower()) or want in p.get("commands", []):
+            return p
+    return None
+
+
+def is_installed(program_id):
+    """Whether a removable program is installed now. True when this system
+    does not know it (built before it could be removed)."""
+    p = removable(program_id)
+    return p is None or bool(p.get("installed"))
+
+
+def load_choice(path=PROGRAMS_FILE):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_removed(path=PROGRAMS_FILE):
+    removed = load_choice(path).get("removed", [])
+    return [r for r in removed if isinstance(r, str)] if isinstance(removed, list) else []
+
+
+def save_removed(removed, path=PROGRAMS_FILE):
+    # Whatever else the file holds is kept as it is.
+    data = load_choice(path)
+    data["removed"] = sorted(set(removed))
+    write_file(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
 def write_file(path, text):
@@ -409,45 +468,86 @@ def need_flake():
 def do_add(names, log):
     need_flake()
     apps = load_apps()
-    new = []
+    removed = load_removed()
+    new, back = [], []
     for n in names:
-        if n in apps:
+        p = removable(n)
+        if p is not None:
+            if p["id"] in removed:
+                back.append(p)
+            else:
+                log(f"{p['name']} is already installed.")
+        elif n in apps:
             log(f"{n} is already installed.")
         elif not exists(n):
             raise RuntimeError(f"There is no program called {n}. Try sona find.")
         else:
             new.append(n)
-    if not new:
+    if not new and not back:
         return "Nothing to add."
+    done = ", ".join([p["name"] for p in back] + new)
     return change(apps, apps + new, log,
-                  f"Installed: {', '.join(new)}. Programs with a window are in the menu.")
+                  f"Installed: {done}. Programs with a window are in the menu.",
+                  (removed, [r for r in removed if r not in {p["id"] for p in back}]))
 
 
 def do_remove(names, log):
     need_flake()
     apps = load_apps()
-    gone = [n for n in names if n in apps]
+    removed = load_removed()
+    gone, out, kept = [], [], []
     for n in names:
-        if n not in apps:
-            log(f"{n} was not added with Sona Manager, so it can't be removed here.")
-    if not gone:
+        p = removable(n)
+        if n in apps:
+            gone.append(n)
+        elif p is not None:
+            if p["id"] in removed:
+                log(f"{p['name']} is already removed.")
+            else:
+                out.append(p)
+                if p.get("neededBy"):
+                    kept.append(p)
+        else:
+            log(f"{n} was not added with Sona Manager, and is not one of Sona's "
+                "programs that can be removed, so it can't be removed here.")
+    if not gone and not out:
         return "Nothing to remove."
-    return change(apps, [a for a in apps if a not in gone], log,
-                  f"Removed: {', '.join(gone)}.")
+    done = f"Removed: {', '.join([p['name'] for p in out] + gone)}."
+    for p in out:
+        if p.get("with"):
+            done += f" {p['with']}"
+    for p in kept:
+        done += (f" {p['name']} stays installed while {' and '.join(p['neededBy'])} "
+                 "uses it, and goes when that no longer does.")
+    if out:
+        done += " To put it back: sona add " + " ".join(p["id"] for p in out) + "."
+    return change(apps, [a for a in apps if a not in gone], log, done,
+                  (removed, removed + [p["id"] for p in out]))
 
 
-def change(old, new, log, done):
+def change(old, new, log, done, programs=None):
+    """old, new: the lists of added programs before and after. programs:
+    (removed before, removed after), for Sona's own programs that can be
+    removed, or None when those don't change."""
     had_file = os.path.exists(APPS_FILE)
+    had_programs = os.path.exists(PROGRAMS_FILE)
     save_apps(new)
+    if programs is not None:
+        save_removed(programs[1])
     if rebuild(log):
         save_apps(old, PREVIOUS_FILE)
         return done
-    # It didn't work: put the list back as it was. The system itself only
-    # changes when the build succeeds.
+    # It didn't work: put the lists back as they were. The system itself
+    # only changes when the build succeeds.
     if had_file:
         save_apps(old)
     else:
         os.remove(APPS_FILE)
+    if programs is not None:
+        if had_programs:
+            save_removed(programs[0])
+        elif os.path.exists(PROGRAMS_FILE):
+            os.remove(PROGRAMS_FILE)
     raise RuntimeError("The change didn't work, so nothing was changed. "
                        "The log says why.")
 
@@ -3447,7 +3547,27 @@ def popular():
         else:
             st = "not installed"
         out.append((category, name, label, desc, st))
+    # Programs that come with Sona and can be removed and put back.
+    for p in removable_programs():
+        out.append((TEAM_CATEGORY, p["id"], f"{p['name']}, by {p['by']}", p["about"],
+                    removable_state(p)))
     return out
+
+
+# Popular Software's category for the programs that come with Sona and
+# can be removed (sona-programs.nix): made by the Sona team's own members.
+TEAM_CATEGORY = "Made by the Sona team"
+REMOVABLE = "part of Sona, can be removed"
+
+
+def removable_state(p):
+    """How Popular Software and Installed Programs describe a program that
+    comes with Sona and can be removed."""
+    if p.get("installed") and not p.get("removed"):
+        return REMOVABLE
+    if p.get("installed"):
+        return f"removed, but kept while {' and '.join(p.get('neededBy') or ['Sona'])} uses it"
+    return "removed; Enter picks it to put it back"
 
 
 # ---------- Sound ----------
@@ -5003,7 +5123,7 @@ REBUILT = False
 def managed_files():
     directory = (flake() or "/etc/nixos#").split("#")[0]
     return [APPS_FILE, SERVICES_FILE, EXTRA_FILE, SETTINGS_FILE, USERS_FILE,
-            HARDWARE_FILE, os.path.join(directory, "flake.lock"),
+            HARDWARE_FILE, PROGRAMS_FILE, os.path.join(directory, "flake.lock"),
             # Stable or testing is a line in flake.nix, so Undo covers it.
             os.path.join(directory, "flake.nix")]
 
@@ -5882,7 +6002,8 @@ def restore_words(done, partly, failed, links=()):
 def save_setup(dest, log):
     target = os.path.join(dest, "sona-setup")
     os.makedirs(target, exist_ok=True)
-    for path in (APPS_FILE, SERVICES_FILE, EXTRA_FILE, "/etc/nixos/sona-settings.json"):
+    for path in (APPS_FILE, SERVICES_FILE, EXTRA_FILE, "/etc/nixos/sona-settings.json",
+                 PROGRAMS_FILE):
         saved = os.path.join(target, os.path.basename(path))
         if os.path.exists(path):
             shutil.copy(path, target)
@@ -5970,6 +6091,16 @@ def restore_checked(folder, log):
         if not isinstance(apps, list) or not all(isinstance(a, str) for a in apps):
             raise wrong("sona-apps.json")
         out[APPS_FILE] = json.dumps(sorted(set(apps)), indent=2) + "\n"
+    programs = read("sona-programs.json")
+    if programs is not None:
+        removed = programs.get("removed") if isinstance(programs, dict) else None
+        if not isinstance(removed, list) or not all(isinstance(r, str) for r in removed):
+            raise wrong("sona-programs.json")
+        known = {p["id"] for p in removable_programs()}
+        for r in sorted(set(removed) - known):
+            log(f"Skipped {r}: this Sona has no program called that that can be removed.")
+        out[PROGRAMS_FILE] = json.dumps({"removed": sorted(set(removed) & known)},
+                                        indent=2, sort_keys=True) + "\n"
     services = read("sona-services.json")
     if services is not None:
         if not isinstance(services, dict):
@@ -7645,6 +7776,11 @@ def cli(argv):
         elif cmd == "list":
             apps = load_apps() + [name for name, _ in flatpak_installed()]
             print("\n".join(apps) if apps else "No programs added with Sona Manager yet.")
+            gone = [p for p in removable_programs() if p.get("removed")]
+            if gone:
+                print("Removed from the programs that come with Sona (sona add NAME puts "
+                      "one back): " + ", ".join(f"{p['name']} ({p['id']})" for p in gone)
+                      + ".")
         elif cmd == "hardware":
             if args[:1] == ["fix"] and len(args) == 2:
                 code = as_root(argv)
@@ -8135,10 +8271,13 @@ Popular Software: programs most people want, like Discord, Zoom, Chrome
 and LibreOffice. Show picks a kind (chat, music, games and so on). Space
 or Enter picks one to install (picks are shared with Find New Software).
 Delete uninstalls one you installed. T tries it without installing.
+Under Made by the Sona team are programs that come with Sona and can be
+removed: Delete removes one, and Enter picks a removed one to put back.
 
 Installed Programs: every program on the computer. Type in its search
 box and press Enter to narrow the list. Delete uninstalls a program you
-added; the ones that are part of Sona stay. T tries one.
+added, or a part of Sona that says it can be removed; the other parts of
+Sona stay. T tries one.
 
 Startup Programs: the programs that start when you log in. Enter or
 Space switches one on or off. Add a program adds one from the menu.
@@ -8485,8 +8624,10 @@ def run_gui(update=False, tab=None):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             note = Gtk.Label(xalign=0, label=(
                 "Every program on this computer. The buttons after the list work on "
-                "the selected one: Uninstall removes one you added (Delete); the ones "
-                "that are part of Sona stay. Try it runs it (T)."))
+                "the selected one: Uninstall removes one you added (Delete), or one "
+                "that is part of Sona and says it can be removed; the other parts of "
+                "Sona stay. Removed programs of Sona's are put back in Popular "
+                "Software, Made by the Sona team. Try it runs it (T)."))
             note.set_line_wrap(True)
             page.pack_start(note, False, False, 4)
             self.inst_find = self.search_box(page, "_Search installed programs:",
@@ -9352,6 +9493,10 @@ def run_gui(update=False, tab=None):
                 self.say("Pick a program in Installed programs first.")
                 return
             info = {i[0]: i for i in installed_programs()}.get(name)
+            if info and not info[2] and removable(name) is not None:
+                self.remove_part_of_sona(removable(name), lambda r, e: (
+                    self.refresh_mine(), self.tell(r, e)))
+                return
             if info and not info[2]:
                 self.tell(f"{name} is part of Sona, so it can't be uninstalled here.", True)
                 return
@@ -9372,6 +9517,24 @@ def run_gui(update=False, tab=None):
                     name = next((a for a in apps if a.split(".")[-1] == name), name)
                 self.work(f"Uninstalling {name}. You may be asked for your password.",
                           self.as_root(["remove", name]))
+
+        def remove_part_of_sona(self, p, done):
+            """Remove a program that comes with Sona, after saying what goes
+            with it and how to get it back."""
+            if p.get("removed"):
+                self.say(f"{p['name']} is already removed. Enter on it in Popular "
+                         f"Software, {TEAM_CATEGORY}, picks it to put it back.")
+                return
+            if not self.free() or not self.need_installed():
+                return
+            question = (f"Remove {p['name']}? It comes with Sona, and you can put it back "
+                        f"at any time: Popular Software, {TEAM_CATEGORY}, or the command "
+                        f"sona add {p['id']}.")
+            if p.get("with"):
+                question += "\n\n" + p["with"]
+            if self.ask(question):
+                self.work(f"Removing {p['name']}. You may be asked for your password.",
+                          self.as_root(["remove", p["id"]]), done)
 
         def try_selected(self):
             # From the Actions menu this can be asked on any page: it works
@@ -9572,8 +9735,13 @@ def run_gui(update=False, tab=None):
             items = [i for i in installed_programs()
                      if (i[2] or not self.inst_mine_only.get_active())
                      and all(w in (i[0] + " " + i[3]).lower() for w in words)]
+            def state(name, added):
+                if added:
+                    return "added by you"
+                p = removable(name)
+                return REMOVABLE if p is not None and p.get("installed") else "part of Sona"
             self.fill(self.mine, [(name, f"{name}{' ' + version if version else ''}, "
-                                         f"{'added by you' if added else 'part of Sona'}"
+                                         f"{state(name, added)}"
                                          f"{': ' + desc if desc else ''}")
                                   for name, version, added, desc in items])
             count = "1 program found." if len(items) == 1 else f"{len(items)} programs found."
@@ -10213,6 +10381,9 @@ def run_gui(update=False, tab=None):
             if st == "part of Sona":
                 self.tell(f"{label} is part of Sona, so it is already installed.")
                 return
+            if st == REMOVABLE or st.startswith("removed, but kept"):
+                self.say(f"{label} is installed. Delete removes it.")
+                return
             if not self.need_installed():
                 return
             if name.startswith("service:"):
@@ -10234,6 +10405,9 @@ def run_gui(update=False, tab=None):
             if not item:
                 return
             _, name, label, _, st = item
+            if removable(name) is not None:
+                self.remove_part_of_sona(removable(name), self.after_popular)
+                return
             if st != "installed by you":
                 self.say(f"{label} wasn't installed by you, so there is nothing to "
                          "uninstall.")
@@ -10359,7 +10533,11 @@ def run_gui(update=False, tab=None):
 
         def popular_try(self):
             name = self.selected(self.popular)
-            if name and name.startswith("service:"):
+            if name and removable(name) is not None:
+                p = removable(name)
+                self.say(f"{p['name']} is installed: it is in the Main Menu." if p.get("installed")
+                         else f"{p['name']} can't be tried. Enter picks it to put it back.")
+            elif name and name.startswith("service:"):
                 self.say("That one is a service, so it can't be tried.")
             elif name:
                 self.work(f"Getting {name} ready to try.",
@@ -13406,13 +13584,21 @@ def run_gui(update=False, tab=None):
 
         def build_bluetooth(self):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            # Sona Bluetooth Pairing (Carol Weeks's) asks the pairing
+            # questions; it can be removed, and Blueman's own questions
+            # come back then.
+            pairing = is_installed("bluetooth-pairing")
             self.note(page, "The buttons after the list work on the selected device: "
                       "Connect, disconnect or pair (Enter) pairs and connects it, or "
                       "disconnects it if it's connected, and Forget the selected device "
                       "(Delete) forgets it. To add a new one, put it in pairing mode, "
-                      "then use Search for devices. When a device asks to pair, its "
-                      "name and code are said aloud and a window asks: Enter for yes, "
-                      "Escape for no.")
+                      "then use Search for devices. "
+                      + ("When a device asks to pair, its name and code are said aloud "
+                         "and a window asks: Enter for yes, Escape for no." if pairing else
+                         "When a device asks to pair, Blueman's own window asks. Sona "
+                         "Bluetooth Pairing, which says the code aloud and asks in a "
+                         "window made for the screen reader, was removed; Your phone on "
+                         "this computer puts it back."))
             self.bt_list = self.make_list("Bluetooth devices", None,
                                           "No devices yet. Use Search for devices.")
             page.pack_start(self.titled("Bluetooth devices", self.bt_list), True, True, 0)
@@ -13587,8 +13773,25 @@ def run_gui(update=False, tab=None):
                         f"{socket.gethostname()}. On your phone or device, choose it. When "
                         "you hear the code, press Enter if it matches.", helper=True)
 
+        def offer_pairing_back(self, what):
+            """Sona Bluetooth Pairing was removed: say so, and offer to put
+            it back. True if it was removed (whether or not it goes back)."""
+            if is_installed("bluetooth-pairing"):
+                return False
+            if self.free() and self.need_installed() and self.ask(
+                    f"{what} comes with Sona Bluetooth Pairing, by Carol Weeks, which was "
+                    "removed from this computer. Put it back now? It also says a "
+                    "device's pairing code aloud and asks in a window made for the "
+                    "screen reader."):
+                self.work("Putting Sona Bluetooth Pairing back. You may be asked for your "
+                          "password.", self.as_root(["add", "bluetooth-pairing"]),
+                          lambda r, e: self.tell(r, e))
+            return True
+
         def bt_phone(self):
             """Carol's window, opened at "Your phone on this computer"."""
+            if self.offer_pairing_back("Your phone on this computer"):
+                return
             if not shutil.which("sona-bt-pair"):
                 self.say("Your phone on this computer comes with Bluetooth. Switch "
                          "Bluetooth on in Services first.")
@@ -13605,9 +13808,11 @@ def run_gui(update=False, tab=None):
         def bt_airplay(self):
             """Switches iPhone screen mirroring (the airplay service) on or
             off: Avahi announces this computer and its ports are opened."""
+            turn_on = not service_states().get("airplay")
+            if turn_on and self.offer_pairing_back("Letting an iPhone show its screen here"):
+                return
             if not self.free() or not self.need_installed():
                 return
-            turn_on = not service_states().get("airplay")
             if turn_on:
                 question = ("Let an iPhone show its screen and play its sound here?\n\n"
                             "Phones on your home network can then find this computer "

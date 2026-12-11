@@ -10,8 +10,10 @@ Settings, alarms and timers are kept in ~/.config/sona/clock.json.
 Speech goes through speech-dispatcher (spd-say); sounds play with paplay.
 The Westminster chime is made once with sox and kept in ~/.cache/sona-clock.
 The other chimes and the alarm sounds come from the clock's sound packs
-(clock-sounds, installed in share/sona-clock/sounds; SOURCES.txt there
-says where each sound comes from).
+(clock-sounds, by Josh; installed in share/sona-clock/sounds; SOURCES.txt
+there says where each sound comes from). The packs can be removed in Sona
+Manager ("sona remove clock-sounds"): the clock then offers only its
+Standard sounds, and a clock set to a pack uses those instead.
 """
 
 import array
@@ -57,6 +59,9 @@ ALARM_CHOICES = [("desktop", "The desktop sound pack's alarm"),
                  ("grandfather", "Wind-up alarm clock"), ("church", "Church bells ringing"),
                  ("cuckoo", "Cuckoo clock"), ("farmyard", "Rooster"),
                  ("digital", "Digital watch alarm"), ("calm", "Blackbird singing")]
+# Said after a sound whose pack was removed (Sona Manager).
+NOT_HERE = (", but the clock sound packs are not installed, so the Standard sound "
+            "plays. Sona Manager puts them back: sona add clock-sounds")
 DEFAULTS = {"chime": "off", "style": "speak", "hour24": False, "quiet": True,
             "quiet_from": "22:00", "quiet_to": "07:00", "alarms": [], "timers": [],
             "chime_sound": "westminster", "alarm_sound": "desktop"}
@@ -218,11 +223,15 @@ def find_sound(names):
     return None
 
 
-# The sound packs' sounds: installed beside the program (share/sona-clock/
-# sounds), or, run from a copy of the Sona repository, in clock-sounds.
+# The sound packs' sounds: installed in the system (share/sona-clock/
+# sounds, a package of their own that can be removed), or, run from a copy
+# of the Sona repository, in clock-sounds.
 HERE = os.path.dirname(os.path.realpath(__file__))
-SOUND_DIRS = [os.path.join(os.path.dirname(HERE), "share", "sona-clock", "sounds"),
-              os.path.join(HERE, "clock-sounds")]
+SOUND_DIRS = ([os.path.join(d, "sona-clock", "sounds") for d in os.environ.get(
+                  "XDG_DATA_DIRS", "").split(":") if d]
+              + ["/run/current-system/sw/share/sona-clock/sounds",
+                 os.path.join(os.path.dirname(HERE), "share", "sona-clock", "sounds"),
+                 os.path.join(HERE, "clock-sounds")])
 
 
 def pack_sound(name):
@@ -231,6 +240,18 @@ def pack_sound(name):
         if os.path.exists(p):
             return p
     return None
+
+
+def have_sound(choice):
+    """Whether a pack's chime or alarm sound is on this computer. The
+    Standard ones (the Westminster chime, the desktop's alarm) always are."""
+    return (choice in ("standard", "westminster", "desktop")
+            or bool(pack_sound(f"chime_{choice}.wav")))
+
+
+def installed_choices(choices):
+    """Only the choices whose sounds are here: the packs can be removed."""
+    return [(k, label) for k, label in choices if have_sound(k)]
 
 
 def pack_chime(pack):
@@ -792,9 +813,13 @@ def window():
             self.fill(self.settings, [
                 ("chime", "Chimes: " + dict(CHIMES)[data["chime"]]),
                 ("style", "Chimes are: " + dict(STYLES)[data["style"]]),
-                ("pack", "Clock sounds: " + dict(PACKS).get(pack_of(data), "your own mix")),
-                ("chime_sound", "Chime sound: " + dict(CHIME_SOUNDS)[data["chime_sound"]]),
-                ("alarm_sound", "Alarm sound: " + dict(ALARM_CHOICES)[data["alarm_sound"]]),
+                ("pack", "Clock sounds: " + dict(PACKS).get(pack_of(data), "your own mix")
+                 + ("" if have_sound(data["chime_sound"]) and have_sound(data["alarm_sound"])
+                    else NOT_HERE)),
+                ("chime_sound", "Chime sound: " + dict(CHIME_SOUNDS)[data["chime_sound"]]
+                 + ("" if have_sound(data["chime_sound"]) else NOT_HERE)),
+                ("alarm_sound", "Alarm sound: " + dict(ALARM_CHOICES)[data["alarm_sound"]]
+                 + ("" if have_sound(data["alarm_sound"]) else NOT_HERE)),
                 ("quiet", "Quiet hours: " + (
                     f"on, from {hhmm_words(data['quiet_from'], h24)} to "
                     f"{hhmm_words(data['quiet_to'], h24)}" if data["quiet"] else "off")),
@@ -950,7 +975,7 @@ def window():
                 got = self.choose("Chimes are", STYLES, data["style"])
             elif key == "pack":
                 # Both sounds of a pack at once.
-                pack = self.choose("Clock sounds", PACKS, pack_of(data))
+                pack = self.choose("Clock sounds", installed_choices(PACKS), pack_of(data))
                 if pack is None:
                     return True
                 with changing():
@@ -961,9 +986,11 @@ def window():
                 self.tell(self.settings, key)
                 return True
             elif key == "chime_sound":
-                got = self.choose("Chime sound", CHIME_SOUNDS, data["chime_sound"])
+                got = self.choose("Chime sound", installed_choices(CHIME_SOUNDS),
+                                  data["chime_sound"])
             elif key == "alarm_sound":
-                got = self.choose("Alarm sound", ALARM_CHOICES, data["alarm_sound"])
+                got = self.choose("Alarm sound", installed_choices(ALARM_CHOICES),
+                                  data["alarm_sound"])
             elif key == "test_alarm":
                 threading.Thread(target=try_alarm, args=(data,), daemon=True).start()
                 return True
