@@ -800,6 +800,11 @@
               # across changes of time, the click, song and MIDI files, bars
               # inserted and pasted across a change (checks/studio-meter-test.py).
               python3 ${./checks/studio-meter-test.py} ${self}
+              # Sona Studio's tempo changes, markers, quantize and humanize: the
+              # tempo maths both ways through changes at once and gradual ones,
+              # the song and MIDI files, bars moved, the words of each mode
+              # (checks/studio-tempo-test.py).
+              python3 ${./checks/studio-tempo-test.py} ${self}
               # Sona Studio's genre starter kits: every genre's band and patterns,
               # written in every key, inside each instrument's range, in whole
               # bars of the genre's time (checks/studio-genres-test.py).

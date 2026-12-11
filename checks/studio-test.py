@@ -4223,8 +4223,8 @@ def midifile_model_tests(loops, song_mod, scratch):
     song.redo()
     # A second file, at bar 5 of a song that has notes: the song's tempo stays.
     i, said = midifile.into_song(song, midifile.parse(MIDI_FORMAT_1), 17, "Waltz.mid", gm=True)
-    check(i == 2 and said == ("Imported Waltz.mid: 3 tracks, 4 notes, bar 5. The file changes its tempo 1 time; Sona Studio "
-                              "plays all of it at one tempo, the file's first. The file is in three-four time, and the song "
+    check(i == 2 and said == ("Imported Waltz.mid: 3 tracks, 4 notes, bar 5. The file changes its tempo 1 time; the song "
+                              "keeps its own tempo. The file is in three-four time, and the song "
                               "is in four-four time there, so the file's bars are not the song's. Control+Shift+T sets "
                               "the song's time signature at a bar."), f"into a song with notes, at bar 5: {said!r}")
     names = [(t["name"], t["volume"], t["items"][0]["start"]) for t in song.tracks[2:]]
@@ -4239,9 +4239,9 @@ def midifile_model_tests(loops, song_mod, scratch):
     i, said = midifile.into_song(empty, {"parts": []}, 0, "silence.mid")
     check(i is None and said == "silence.mid has no notes, so nothing was imported." and not empty.undo_stack,
           f"a file with no notes: {said!r}")
-    fast = dict(midifile.parse(MIDI_FORMAT_0), tempo=300.0)
+    fast = dict(midifile.parse(MIDI_FORMAT_0), tempo=450.0)
     i, said = midifile.into_song(empty, fast, 0, "fast.mid", take_tempo=True)
-    check(empty.tempo == 240 and "The file's tempo, 300, is faster than Sona Studio goes: it plays at 240." in said,
+    check(empty.tempo == 400 and "The file's tempo, 450, is faster than Sona Studio goes: it plays at 400." in said,
           f"a tempo Sona Studio does not go to: {said!r}")
     long_one = {"parts": [{"name": "", "channel": 1, "program": 0, "drums": False, "volume": 100,
                            "notes": [{"pitch": 60, "beat": float(b), "length": 1.0, "velocity": 90} for b in (0, 3994, 4100)]},
