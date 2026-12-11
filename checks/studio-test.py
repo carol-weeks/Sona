@@ -2306,8 +2306,8 @@ def midi_engine_tests(studio, base_env, loops, song_mod, drums, patches, scratch
     r = engine.call("record_stop")
     check(r.get("ok") is False, f"  stopping twice: {r.get('error')!r}")
 
+    tempo_click_tests(engine, song_mod, drums, patches)     # (first: the time signature tests leave the song at 120)
     meter_engine_tests(engine, loops, song_mod, drums, patches)
-    tempo_click_tests(engine, song_mod, drums, patches)
 
     # The pedal while recording: the note lasts until the pedal comes up.
     engine.call("record", **{"from": 0, "count_in": 4})
