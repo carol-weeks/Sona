@@ -494,7 +494,7 @@ if part("studio"):
         key_check("Tab goes to the genres", "tab", "Tab", linda=("Pop",))
         key_check("Enter goes into Pop", "ret", "Return", ["Pop: 5 players"])
         key_check("Down: the drums", "down", "Down", linda=("Drums",))
-        key_check("Enter shows the drum grooves", "ret", "Return", ["Drums: 4 patterns"])
+        key_check("Enter shows the drum grooves", "ret", "Return", ["Drums: 14 patterns"])
         key_check("I in Grooves says what the groove is", "i", "i", ["Pop, Drums: Pop backbeat: 2 bars"])
         key_check("Backspace goes back to the players", "backspace", "BackSpace", linda=("Drums",))
         key_check("Backspace goes back to the genres", "backspace", "BackSpace", linda=("Pop",))
