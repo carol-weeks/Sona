@@ -10,6 +10,11 @@ says.
 December 10, 2026
 -----------------
 
+- New: CodeRabbit's code reviewer for the terminal. Type coderabbit
+  review inside a git folder to have your changes checked before you send
+  them up. Sign in once with coderabbit auth login. See "CodeRabbit in
+  the terminal" in the README. It does nothing until you use it.
+
 - Changed: Sona's contact address is now support@sonalinux.com, in the
   README and on the website.
 

@@ -690,6 +690,8 @@
           };
           teamtalk = pkgs.callPackage ./teamtalk.nix { };
           rsgames = pkgs.callPackage ./rsgames.nix { };
+          # CodeRabbit's command line (not free software, like Claude Code).
+          coderabbit = (import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; }).callPackage ./coderabbit/package.nix { };
           barnard = pkgs.callPackage ./barnard.nix { };
           fenrir = pkgs.callPackage ./fenrir.nix { };
           sona-dictate = pkgs.callPackage ./dictate.nix { };
