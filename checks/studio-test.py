@@ -102,6 +102,7 @@ and says how long it took and how many loops of each kind there are.
 Nothing is played out loud.
 """
 
+import cmath
 import http.server
 import io
 import json
@@ -4830,20 +4831,57 @@ def sfizz_engine_tests(engine, loops, song_mod, drums, patches, scratch):
     check("The preset Broken could not be read." in (r.get("problems") or ""), f"  a damaged one is said: {r.get('problems')}")
 
 
-def harmonics(x, rate, start, seconds, f0=261.63, count=10):
+def fft(v):
+    """The discrete Fourier transform of a list whose length is a power
+    of two (radix 2, in place on a copy; no FFT library is needed)."""
+    a = [complex(x) for x in v]
+    n = len(a)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j |= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    size = 2
+    while size <= n:
+        w = cmath.exp(-2j * math.pi / size)
+        half = size // 2
+        steps = [w ** k for k in range(half)]
+        for start in range(0, n, size):
+            for k in range(half):
+                u, t = a[start + k], a[start + k + half] * steps[k]
+                a[start + k], a[start + k + half] = u + t, u - t
+        size *= 2
+    return a
+
+
+def harmonics(x, rate, start, seconds, f0=261.63, count=10, width=0.03):
     """The level of each of the first partials of a note (f0) in a piece
     of a sound, in decibels under the strongest: what makes a piano, an
-    organ and a trumpet playing the same note sound different (Goertzel,
-    so no FFT library is needed)."""
+    organ and a trumpet playing the same note sound different.
+
+    Each partial is all that is heard within 3 percent of it (a Hann
+    window, then a Fourier transform of the longest power of two that
+    fits in "seconds"), not one exact frequency. A synthesizer such as
+    Surge XT plays a note as several slightly detuned voices that begin
+    at random places each time; measured at one exact frequency they
+    beat in and out, and the same patch rendered twice differed by up to
+    12 dB, so two different patches could seem alike on one run and not
+    the next (seen December 11, 2026). Summed over the band they do not."""
+    n = 1
+    while n * 2 <= int(seconds * rate):
+        n *= 2
     a = int(start * rate)
-    seg = x[a:a + int(seconds * rate)]
+    seg = list(x[a:a + n]) + [0.0] * max(0, n - len(x[a:a + n]))
+    spectrum = fft([v * (0.5 - 0.5 * math.cos(2 * math.pi * i / (n - 1))) for i, v in enumerate(seg)])
     out = []
     for k in range(1, count + 1):
-        c = 2 * math.cos(2 * math.pi * f0 * k / rate)
-        s1 = s2 = 0.0
-        for v in seg:
-            s1, s2 = v + c * s1 - s2, s1
-        out.append(s1 * s1 + s2 * s2 - c * s1 * s2)
+        lo = int(math.ceil(k * f0 * (1 - width) * n / rate))
+        hi = int(math.floor(k * f0 * (1 + width) * n / rate))
+        out.append(sum(abs(spectrum[b]) ** 2 for b in range(max(lo, 0), min(hi, n // 2) + 1)))
     top = max(max(out), 1e-30)
     return [max(10 * math.log10(max(p, 1e-30) / top), -60.0) for p in out]
 
@@ -4859,9 +4897,10 @@ def distinct_instruments_tests(engine, song_mod, drums, patches, scratch, captur
     heard in the Sounds window (what the stand-in device really played:
     SONA_STUDIO_TEST_CAPTURE), and from a song saved and opened again;
     the partials of the note must differ, and no instrument may be the
-    piano. (Measured: piano, organ, violin, trumpet and flute differ by 11
-    to 35 dB, Surge XT's lead and pad by 4 to 6; the same sound twice by
-    under 1.)"""
+    piano. (Measured, 12 times: the closest two always 5.9 dB apart, the
+    flute and the violin; the others from the piano 8.5 to 24; the
+    General MIDI Synth's same sound twice 0, Surge XT's under 1, its
+    MKS-70 Warm Pad, which changes as it is held, up to 4.6.)"""
     from sonastudio import parts, sounds
     Song = song_mod.Song
     plugins = engine.call("plugins").get("instruments", [])

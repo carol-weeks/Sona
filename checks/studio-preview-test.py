@@ -436,6 +436,12 @@ def engine_tests(sona, studio):
           and abs(sum(gaps[:4]) - 2.5) < 0.005 if len(gaps) >= 4 else False,
           f"the song stopped: a loop on its own (no song: {len(lefts)} clicks), at its own tempo, 100, going "
           f"round every 5 beats (clicks {', '.join(f'{g:.3f}' for g in gaps)} s apart)")
+    # From its start: the loop's four clicks, then the longer gap where it
+    # goes round. Without its first hit it would begin 0.6, 0.6, 0.7.
+    # (Once, playing began before Tracktion had built it anew for the
+    # loop, and the first hit was lost: "readyToPlay" in engine/main.cpp.)
+    check(len(gaps) >= 4 and all(abs(g - 0.6) < 0.003 for g in gaps[:3]) and abs(gaps[3] - 0.7) < 0.003,
+          "  from its start: the first hit is heard")
     # A preview asked for with the song stopped is refused, so the window hears it alone.
     r = rig.engine.call("preview", **preview_fields(preview, song, loop_a, os.path.join(lib, "a.wav"), 0))
     check(not r.get("ok") and r.get("not_playing"), "a preview with the song stopped is refused (heard alone instead)")

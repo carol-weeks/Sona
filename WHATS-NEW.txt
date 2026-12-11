@@ -35,6 +35,12 @@ December 11, 2026
   grooves and roll fills, eight bass lines, eight chord patterns and six
   tunes. New songs from a genre start as they did. F1 in Sona Studio,
   "MIDI tools", explains it all.
+- Sona Studio: a recorded loop you hear on its own (with the song
+  stopped, moving through the Loops list) now always starts with its
+  first hit. Often, mostly right after the song had been playing, the
+  first hit was left out, and now and then the first beat of your song
+  was heard instead. Nothing to set.
+
 - Sona Studio has a menu bar, as most programs do: File, Edit, Song,
   Track, Mix, Tools, View and Help. Every command is in it, and each line
   says its key, so you can find anything without guessing and learn the
