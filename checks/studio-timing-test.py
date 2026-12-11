@@ -193,11 +193,15 @@ def tick_tests(ticks, meter, S, words):
     same((ticks.load(), ticks.nudge_name(), ticks.bbt_on())[1:], ("quarter", False),
          "at first: a sixteenth note, positions in the song's words")
     same(ticks.step_nudge(1), "Nudge: an eighth of a beat, a thirty-second note.", "a finer nudge")
-    for _ in range(6):
+    for _ in range(2):
         ticks.step_nudge(1)
-    same(ticks.step_nudge(1), "Nudge: 1 tick, the finest there is.", "  down to 1 tick")
+    same(ticks.step_nudge(1), "Nudge: 1 tick.", "  down to 1 tick")
     same(ticks.nudge_beats(), 1 / 960, "  1 tick is a 960th of a beat")
-    for _ in range(8):
+    # Then the times (audioedit.py): a grid step, 10 milliseconds, a sample.
+    for _ in range(3):
+        ticks.step_nudge(1)
+    same(ticks.step_nudge(1), "Nudge: 1 sample, the finest there is.", "  and on to 1 sample")
+    for _ in range(9):
         ticks.step_nudge(-1)
     same(ticks.step_nudge(-1), "Nudge: a beat, the coarsest there is.", "  up to a beat")
     ticks.set_nudge("10-ticks")

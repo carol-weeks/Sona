@@ -895,6 +895,13 @@
               # file (checks/studio-recording-test.py; the part with the sound
               # engine is in the "studio" check).
               python3 ${./checks/studio-recording-test.py} ${self}
+              # Sona Studio's audio editing: trimming to the playhead, nudging
+              # by 10 ms, a sample or a grid step, fade shapes, crossfades,
+              # backwards and forwards again, pitch, phase, mono, stretching,
+              # strip silence, peaks, sound files brought in, bounce, freeze,
+              # the song file and undo (checks/studio-audioedit-test.py; the
+              # part with the sound engine is in the "studio" check).
+              python3 ${./checks/studio-audioedit-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
               # Codex app server and a stand-in agy (ACP), turned into what is
@@ -1015,6 +1022,11 @@
               # left into the centre, an arpeggio's timing to a millisecond, a
               # part's controller heard (checks/studio-miditools-test.py).
               python3 ${./checks/studio-miditools-test.py} --engine ${studio}
+              # Audio editing heard: backwards sample for sample, phase and
+              # mono, an octave up, twice as long, fade shapes, a crossfade
+              # with no gap or bump, the scan, strip silence, a frozen track
+              # that sounds as before (checks/studio-audioedit-test.py).
+              python3 ${./checks/studio-audioedit-test.py} --engine ${self} ${studio}
               touch $out
             '';
           # Sona Studio's packs of more effects (sona-studio/effect-packs.nix),
