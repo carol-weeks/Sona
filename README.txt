@@ -894,6 +894,15 @@ Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
 - In Loops: Up and Down play each loop (a recorded loop as it was
   recorded; it follows the song's tempo and key once pasted);
   Space or Escape stops it. Control+C copies the loop.
+- While the song plays, Up and Down in Loops play each loop (and each
+  groove) along with the song, in time, as it would sound pasted in: from
+  the next bar line (a loop shorter than a bar: the next beat), at the
+  song's tempo, a little under the song's level. Another loop takes over
+  on its own next bar line. Escape stops the loop and the song plays on;
+  Space stops both. P in Loops switches this off and on (then a loop
+  stops the song and plays alone, as before); Control+Up and
+  Control+Down make previews louder and quieter. The Song menu (F10) has
+  these and "Previews follow the song's key".
 - In Song: Up and Down go through the tracks, each saying what it has at
   the playhead. Left and Right move the playhead a bar and say the bar
   number; Control+Left and Control+Right move it a beat. Home and End go
