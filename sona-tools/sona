@@ -160,6 +160,9 @@ SONA_PROGRAMS = {"sona-station": "station", "sona-sonobus": "sona-sonobus",
 # no program of their own; they are used in Sona Studio.
 SONA_PROGRAMS.update({f"sona-studio-effects-{pack}": "sona-studio" for pack in
                       ("lsp", "calf", "x42", "airwindows", "chow", "zam", "guitar")})
+# The packs of more instruments for Sona Studio (sona-studio/instrument-packs.nix).
+SONA_PROGRAMS.update({f"sona-studio-instruments-{pack}": "sona-studio" for pack in
+                      ("obxd-tal", "string-machine", "helm", "jc303", "synthv1", "gm-fluidr3", "gm-musescore")})
 
 
 def exists(name):

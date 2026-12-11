@@ -521,6 +521,14 @@ in
       let packs = final.callPackage ./sona-studio/effect-packs.nix { }; in
       lib.genAttrs' [ "lsp" "calf" "x42" "airwindows" "chow" "zam" "guitar" ]
         (id: lib.nameValuePair "sona-studio-effects-${id}" packs.${id}))
+    # More instruments for Sona Studio, the same way (none on the install
+    # disc): sona-studio-instruments-obxd-tal, -string-machine, -helm,
+    # -jc303, -synthv1, -gm-fluidr3 and -gm-musescore
+    # (sona-studio/instrument-packs.nix).
+    (final: _:
+      let packs = final.callPackage ./sona-studio/instrument-packs.nix { }; in
+      lib.genAttrs' [ "obxd-tal" "string-machine" "helm" "jc303" "synthv1" "gm-fluidr3" "gm-musescore" ]
+        (id: lib.nameValuePair "sona-studio-instruments-${id}" packs.${id}))
   ];
 
   # ===== Fenrir, the screen reader for the text consoles =====
