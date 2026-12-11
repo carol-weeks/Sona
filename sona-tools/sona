@@ -2988,6 +2988,13 @@ def do_set(changes, log):
     words = []
     for name, value in changes.items():
         item = setting_info(name)
+        if item is None and value is REMOVE:
+            # A setting Sona no longer lists (hidden or taken out, such as
+            # sona.consoleLogin): taking it out still works, and is nothing
+            # to do when it isn't saved.
+            if new.pop(name, None) is not None:
+                words.append(f"{name} is taken out")
+            continue
         if item is None:
             raise RuntimeError(f"There is no setting called {name}.")
         if value is REMOVE:

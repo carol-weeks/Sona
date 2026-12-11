@@ -832,6 +832,10 @@
               # really changed, not when only its store path moved
               # (checks/logout-advice-test.py).
               python3 ${./checks/logout-advice-test.py} ${self}
+              # Turning automatic login off or on, when the old hidden
+              # sona.consoleLogin setting has to be taken out
+              # (checks/autologin-off-test.py).
+              python3 ${./checks/autologin-off-test.py} ${self}
               # Dictation: writing down while the person talks, cut only in
               # pauses, and the graphics card used only when it has shown
               # it works (checks/dictate-test.py).
