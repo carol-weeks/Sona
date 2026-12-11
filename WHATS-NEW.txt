@@ -24,6 +24,11 @@ December 11, 2026
   keeps up, and F again unfreezes it. Each edit is said in plain words
   and a moment of the song is played so you hear it; Clip, Hear each
   edit turns that off. Everything is undone with Control+Z.
+- When your account doesn't need a password for system changes, Sona
+  Manager now says so when an update starts: "Passwordless mode is on for
+  your account, so starting the updates now." Before, it always said you
+  might be asked for your password. Progress and the finished message are
+  the same as before.
 - Sona Studio has Touch pads: Control+Shift+D, or Tools, Touch pads. Drum
   pads to play beats, an XY pad that sweeps a filter, an echo, a beat
   repeat (stutter) or a gate as one finger moves around a square, and a
