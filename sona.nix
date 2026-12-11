@@ -8,7 +8,7 @@
 # Things that only fit Chase (his account and password-free sudo) are in
 # configuration.nix, not here.
 
-{ config, lib, pkgs, linda, postroom, station, sonobus, github-notifier, open-world, road-ready, space-battles, ... }:
+{ config, lib, pkgs, linda, postroom, sona-bt-pair, station, sonobus, github-notifier, open-world, road-ready, space-battles, ... }:
 
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
@@ -205,6 +205,9 @@ let
       echo "The desktop has closed. Type start-sona to start it again, or exit to log out."
     fi
   '';
+  # Sona Bluetooth Pairing, by Carol Weeks (bt-pair.nix); its source is the
+  # flake's sona-bt-pair input.
+  sona-bt-pair-app = pkgs.callPackage ./bt-pair.nix { src = sona-bt-pair; };
   # Postroom, the email program; its source is the flake's postroom input.
   postroom-mail = pkgs.callPackage ./postroom.nix { src = postroom; };
   # Sona Media Center (once Sona Radio): radio, podcasts, music,
@@ -681,9 +684,27 @@ in
   # switches between them.
   services.power-profiles-daemon.enable = true;
 
-  # Bluetooth. Blueman runs in the background for pairing questions.
+  # Bluetooth. Blueman runs in the background (its tray icon, sound
+  # devices, sending files). Pairing questions are asked by Carol Weeks's
+  # Sona Bluetooth Pairing (bt-pair.nix) instead of Blueman's pop-ups,
+  # which a screen reader often can't reach: it says the device's name and
+  # code aloud and asks in an ordinary window, Enter for yes and Escape for
+  # no. It starts at login; home.nix switches Blueman's own pairing
+  # questions (its AuthAgent part) off, so the two don't compete. Sona
+  # Manager's Bluetooth page pairs through it, and opens its "Your phone
+  # on this computer" (sona-bt-pair --window --phone).
   hardware.bluetooth.enable = on.bluetooth;
   services.blueman.enable = on.bluetooth;
+  environment.etc."xdg/autostart/sona-bt-pair.desktop" = lib.mkIf on.bluetooth {
+    text = ''
+      [Desktop Entry]
+      Type=Application
+      Name=Sona Bluetooth Pairing
+      Comment=Says a Bluetooth device's pairing code aloud and asks in a window
+      Exec=${sona-bt-pair-app}/bin/sona-bt-pair
+      NoDisplay=true
+    '';
+  };
 
   # Printing, and finding printers on the network by themselves (most new
   # printers work without a driver this way).
@@ -866,6 +887,20 @@ in
     start-sona
     # Postroom, the email program made for screen readers (postroom.nix).
     postroom-mail
+  ] ++ lib.optionals on.bluetooth [
+    # Sona Bluetooth Pairing (see Bluetooth above): sona-bt-pair,
+    # sona-bt-pair-now, and its window with "Your phone on this computer".
+    sona-bt-pair-app
+    # Its window in the Main Menu, opened at "Your phone on this computer".
+    (pkgs.makeDesktopItem {
+      name = "sona-bt-pair";
+      desktopName = "Your Phone on This Computer";
+      genericName = "Bluetooth pairing and phone link";
+      comment = "Pair a Bluetooth device, or see, hear and control your iPhone or Android phone here";
+      exec = "${sona-bt-pair-app}/bin/sona-bt-pair --window --phone";
+      icon = "phone";
+      categories = [ "Utility" ];
+    })
   ] ++ (with pkgs; [
     # Web browser.
     brave

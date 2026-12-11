@@ -1,0 +1,16 @@
+diff --git a/phone_link.py b/phone_link.py
+index 688276f..5ad9681 100644
+--- a/phone_link.py
++++ b/phone_link.py
+@@ -588,8 +588,9 @@ class ScreenMirror:
+             elif "avahi" in log or "dns-sd" in log or "dns_sd" in log:
+                 self.on_status(
+                     "Phone screen could not start. This computer needs a "
+-                    "one-time system setting so phones can find it. Ask for "
+-                    "AirPlay to be allowed in the system settings.", True)
++                    "one-time system setting so phones can find it. In Sona "
++                    "Manager, on the Bluetooth page, choose Let an iPhone "
++                    "show its screen here.", True)
+             else:
+                 self.on_status(f"Phone screen stopped (code {code}).", True)
+         return False
