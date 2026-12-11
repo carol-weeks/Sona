@@ -618,7 +618,7 @@ if part("studio"):
         """The Touch pads (Control+Shift+D): every letter of the drum pads
         reaches its pad with Linda running (the window writes "pad on PITCH
         VELOCITY"), and Slash on the XY pad is said."""
-        ms, ml = size(STUDIO_LOG), mark()
+        ml = mark()
         machine.send_key("ctrl-shift-d", log=False)
         wait_active("^Touch pads")
         said(ml, "Pad 1")
