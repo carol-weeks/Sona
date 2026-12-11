@@ -826,6 +826,12 @@
               # written in every key, inside each instrument's range, in whole
               # bars of the genre's time (checks/studio-genres-test.py).
               python3 ${./checks/studio-genres-test.py} ${self}
+              # Sona Studio's timing check of the loop library and its micro
+              # edits: the shipped table, corrections applied, ticks and bars,
+              # beats and ticks, moving, slipping and trimming clips by the
+              # nudge amount (checks/studio-timing-test.py; the analysis and
+              # the engine are in the "studio" check).
+              python3 ${./checks/studio-timing-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
               # Codex app server and a stand-in agy (ACP), turned into what is
@@ -908,6 +914,12 @@
               # genres rendered, not silent, not clipping, every track heard.
               python3 ${./checks/studio-genres-test.py} --engine ${studio} ${studio.passthru.surge-xt} \
                 --plugins ${morePlugins}
+              # The timing check: the analysis sorts made-up loops of known
+              # tempo and start as they are; corrected loops land on the click
+              # at three tempos, and a slipped clip begins at the sample
+              # expected (checks/studio-timing-test.py).
+              ${pkgs.python3.withPackages (ps: [ ps.numpy ])}/bin/python3 ${./checks/studio-timing-test.py} --analysis ${self}
+              python3 ${./checks/studio-timing-test.py} --engine ${self} ${studio}
               touch $out
             '';
           # Sona Studio's packs of more effects (sona-studio/effect-packs.nix),

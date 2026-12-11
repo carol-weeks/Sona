@@ -1057,6 +1057,25 @@ recording.
 - Control+K splits the clip at the playhead in two there. Delete then
   takes the half at the playhead away: that is how a recording is
   trimmed. Control+Z undoes either.
+- Micro edits, by the nudge amount: one setting for every nudge key, from
+  a beat down to a tick (960 ticks to a quarter note). Alt+Comma and
+  Alt+Period make it coarser and finer (it starts at a sixteenth note and
+  is kept for every song). Comma and Period move the clip at the playhead
+  earlier and later; Shift+Comma and Shift+Period slip what is inside it,
+  the clip staying where it is; Control+Comma and Control+Period trim its
+  start, Control+Shift+Comma and Control+Shift+Period its end. Each says
+  exactly where, for example "bar 3, beat 2, plus 12 ticks". Slash says
+  where exactly the playhead and the clip are. In the Notes list (F2),
+  Shift+Left, Shift+Right, Shift+L and Shift+S go by the nudge amount,
+  and G puts the note at a place typed as bar.beat.tick, like 5.2.480.
+- Positions as bars, beats and ticks: Alt+Slash (or the Song menu) has
+  every place said as three numbers, "5, 2, 480", as Pro Tools, Logic and
+  Cakewalk show them. Off at first; Alt+Slash again turns it off.
+- The loop library's timing was checked: loops that came in late or
+  early, or whose tempo or length was a little off, now land on the click.
+  I on a loop says "Timing checked", what was put right, or "Timing
+  uncertain" (no clear beat: it plays as it came). The Timing filter can
+  show only the checked ones.
 - Shift+Enter opens the clip's menu (it is also in the track's menu).
   For a recording, a recorded loop or one of My loops it also has: its
   own volume louder and quieter, Normalize (its loudest moment a decibel

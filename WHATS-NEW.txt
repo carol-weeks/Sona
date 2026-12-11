@@ -10,6 +10,40 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: the loops of the loop library land on the click. Some
+  recorded loops came in a little late (a moment of silence before their
+  first beat), some drifted away from the click within each time round
+  (their tempo was a little off), and some went round after an odd
+  number of beats (a tail after their last bar). Every loop of the
+  library was checked by listening to it, and the ones Sona is sure of
+  are now put right by themselves: about 620 of about 8,000. About 3,400
+  were on the beat already. The rest have no clear beat (pads, sounds
+  that swell) or beats too loose to be sure of, and play as they always
+  did. I on a loop says what was found: "Timing checked", what was put
+  right, or "Timing uncertain". A new filter, Timing, after Sort, can
+  show only the checked loops; it shows all of them at first. Songs you
+  made before get the corrections too, as long as no loop changes its
+  length in the song. Nothing to turn on.
+
+- Sona Studio: micro edits, down to a tick. One setting, the nudge
+  amount, for every nudge key: a beat, half, a quarter, an eighth or a
+  sixteenth of a beat, 10 ticks or 1 tick (960 ticks to a quarter note).
+  It starts at a sixteenth note; Alt+Comma and Alt+Period make it coarser
+  and finer, and it is kept for every song. In Song, Comma and Period move
+  the clip at the playhead earlier and later; Shift+Comma and
+  Shift+Period slip what is inside the clip; Control+Comma and
+  Control+Period trim its start, and with Shift as well its end. Each
+  says exactly where, like "bar 3, beat 2, plus 12 ticks", and Control+Z
+  undoes it. Slash says where exactly the playhead and the clip are. In
+  the Notes list (F2), Shift with Left, Right, L and S go by the nudge
+  amount, and G puts a note at a place you type, like 5.2.480.
+
+- Sona Studio: positions as bars, beats and ticks. Alt+Slash, or the
+  Song menu (F10), has every place said as three numbers, "5, 2, 480"
+  for bar 5, beat 2, 480 ticks, the way Pro Tools, Logic and Cakewalk
+  show them: the playhead, T, the nudges, the Notes list and markers. It
+  is off at first; Alt+Slash again turns it off.
+
 - Sona Studio: all its instruments are really offered now. On a
   computer where Sona Studio had already looked for its instruments
   before the update that brought the Real instruments, Dexed, Odin2,
