@@ -10,6 +10,22 @@ says.
 December 11, 2026
 -----------------
 
+- The programs made by the Sona team's own members can now be removed,
+  and put back whenever you like. They still come with Sona, and nothing
+  is taken away from any computer: they stay until you remove them. By
+  Josh: Sona Media Center, Talking Maps, Sona Jukebox, Open World, Road
+  Ready and the Talking Clock's sound packs. By Carol Weeks: Sona
+  Bluetooth Pairing, LifePulse Atlas, Story Shelf and Purple Desserts.
+  To remove one: Sona Manager, Popular Software, Show "Made by the Sona
+  team", select it and press Delete (or Installed Programs, Uninstall).
+  To put it back: Enter on it in the same list, then Install picked
+  programs. In a terminal: "sona remove talking-maps" and "sona add
+  talking-maps"; "sona list" says what you removed. A removed program
+  stays removed through updates. Without the sound packs the Talking
+  Clock keeps its Standard sounds. Without Sona Bluetooth Pairing,
+  Blueman's own pairing windows ask again. Purple Desserts stays while a
+  Sona Kids account uses its Memory Match. The README's "Programs made by
+  the Sona team" has the names and what goes with each one.
 - Antigravity's sandbox works on Sona. With Sandbox on (in the Antigravity
   Window, Control+Shift+B, or "agy --sandbox"), every command Antigravity
   ran failed with "not found", because its sandbox could not see where

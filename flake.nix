@@ -126,6 +126,9 @@
             sona.flake = "/etc/nixos#${name}";
             sona.apps = readJSON dir "sona-apps.json" [ ];
             sona.services = readJSON dir "sona-services.json" { };
+            # Programs that come with Sona and were removed by this
+            # computer's person (sona-programs.nix). No file: everything.
+            sona.programChoice = readJSON dir "sona-programs.json" { };
             system.extraDependencies = sonaSources;
           }
           home-manager.nixosModules.home-manager
@@ -767,7 +770,38 @@
       # every Sona computer. They build no system and no install
       # disc, and take a few minutes.
       checks.x86_64-linux =
-        let pkgs = nixpkgs.legacyPackages.x86_64-linux; in
+        let
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+          # Programs that come with Sona and can be removed
+          # (sona-programs.nix). A computer whose person removed nothing
+          # has every one of them, and one that removed them all (the made-up
+          # /etc/nixos in checks/removed-all) has none, except Purple
+          # Desserts while a Sona Kids account uses it.
+          removableNames = [ "sona-media-center" "sona-teamtalk-bot" "talking-maps"
+            "sona-jukebox" "open-world" "road-ready" "sona-clock-sounds" "sona-bt-pair"
+            "lifepulse-atlas" "storyshelf" "purple-desserts" ];
+          namesIn = config: map (p: lib.getName p) config.environment.systemPackages;
+          made = dir: extra: (sonaSystem {
+            inherit dir;
+            users = [ "sona" ];
+            modules = [ testPerson extra {
+              fileSystems."/" = { device = "/dev/disk/by-label/root"; fsType = "ext4"; };
+              boot.loader.grub.enable = false;
+            } ];
+          }).config;
+          everything = namesIn (made ./. { });
+          noneLeft = namesIn (made ./checks/removed-all { });
+          kidsLeft = namesIn (made ./checks/removed-all { sona.kids.users = [ "sona" ]; });
+          removableChecked =
+            assert lib.assertMsg (lib.all (n: builtins.elem n everything) removableNames)
+              "A computer that removed nothing is missing one of: ${toString removableNames}";
+            assert lib.assertMsg (!lib.any (n: builtins.elem n noneLeft) removableNames)
+              "A computer that removed everything still has one of: ${toString removableNames}";
+            assert lib.assertMsg (builtins.elem "purple-desserts" kidsLeft
+                && !builtins.elem "talking-maps" kidsLeft)
+              "Sona Kids does not keep Purple Desserts, or keeps too much";
+            "removable programs: nothing removed keeps all, all removed leaves none";
+        in
         {
           # Every Python program parses and uses no name that isn't there,
           # the shell scripts pass shellcheck, the JSON files are valid,
@@ -776,6 +810,13 @@
             { nativeBuildInputs = [ pkgs.python3 pkgs.python3Packages.pyflakes pkgs.shellcheck ]; }
             ''
               bash ${./checks/programs.sh} ${self}
+              # Programs that come with Sona and can be removed and put back
+              # (sona-programs.nix): Sona Manager's side, against a made-up
+              # /etc/nixos, and the Talking Clock without its sound packs
+              # (checks/removable-programs-test.py). The systems themselves
+              # were checked when this was evaluated (removableChecked).
+              echo "${removableChecked}"
+              python3 ${./checks/removable-programs-test.py} ${self}
               # How notifications are turned into the words that are
               # spoken and listed (checks/notify-test.py).
               python3 ${./checks/notify-test.py} ${self}

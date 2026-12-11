@@ -16,7 +16,7 @@
 # a new account starts), changed in Sona Manager, and no update touches
 # what someone chose.
 
-{ pkgs, lib, ... }:
+{ pkgs, lib, osConfig ? { }, ... }:
 
 let
   xp = pkgs.callPackage ./xp-theme.nix { };
@@ -36,6 +36,9 @@ let
   #
   #   sona-dconf read KEY           prints the value; nothing if it has none
   #   sona-dconf default KEY VALUE  gives KEY this value only if it has none
+  #   sona-dconf undo KEY VALUE     clears KEY only if it has exactly this
+  #                                 value (the one Sona gave it), so a value
+  #                                 someone chose themselves stays
   #
   # Why it exists. The settings tool used to be started with a message bus
   # of its own (dbus-run-session), inside "$( )" to catch what it printed.
@@ -67,6 +70,16 @@ let
           else
             $limit ${pkgs.dbus}/bin/dbus-run-session --dbus-daemon=${pkgs.dbus}/bin/dbus-daemon \
               $dconf write "$2" "$3" > /dev/null 2>&1 < /dev/null || true
+          fi
+        fi
+        ;;
+      undo)
+        if [ "$($limit $dconf read "$2" 2>/dev/null < /dev/null || true)" = "$3" ]; then
+          if [ -n "''${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+            $limit $dconf reset "$2" > /dev/null 2>&1 < /dev/null || true
+          else
+            $limit ${pkgs.dbus}/bin/dbus-run-session --dbus-daemon=${pkgs.dbus}/bin/dbus-daemon \
+              $dconf reset "$2" > /dev/null 2>&1 < /dev/null || true
           fi
         fi
         ;;
@@ -475,9 +488,17 @@ in
   # take the questions from each other. So Blueman's is off where nobody
   # has chosen Blueman's parts themselves; someone who has keeps their
   # choice.
-  home.activation.bluetoothPairingDefaults = lib.hm.dag.entryAfter [ "dconfSettings" ] ''
-    ${sona-dconf} default /org/blueman/general/plugin-list "['!AuthAgent']"
-  '';
+  #
+  # Sona Bluetooth Pairing can be removed (sona-programs.nix). Then
+  # Blueman's own pairing questions are switched back on, or nothing at all
+  # would answer a device that asks to pair: Sona's own setting is taken
+  # away again, and a list someone made themselves is left as it is.
+  home.activation.bluetoothPairingDefaults = lib.hm.dag.entryAfter [ "dconfSettings" ]
+    (if osConfig.sona.programs.bluetooth-pairing.enable or true then ''
+      ${sona-dconf} default /org/blueman/general/plugin-list "['!AuthAgent']"
+    '' else ''
+      ${sona-dconf} undo /org/blueman/general/plugin-list "['!AuthAgent']"
+    '');
 
   # Thunar, the file manager, starts in its list view (one file on a line,
   # which a screen reader reads best) for an account that has not set it
