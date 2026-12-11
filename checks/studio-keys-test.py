@@ -615,10 +615,10 @@ if part("studio"):
     key_check("F4 again: notes are not said", "f4", "F4", ["Notes are not said"])
 
     # The windows a letter opens.
-    def window(key, name, says, title, shift=False, linda=None):
+    def window(key, name, says, title, shift=False, linda=None, ctrl=False):
         def fn():
             # (The first of them looks at every plugin once, which takes a while.)
-            out = typed(key, name, says, shift=shift, linda=linda, timeout=120)
+            out = typed(key, name, says, shift=shift, linda=linda, timeout=120, ctrl=ctrl)
             now = wait_active(title, timeout=20)
             press("esc")
             wait_active(MAIN, timeout=20)
@@ -714,6 +714,23 @@ if part("studio"):
         return " // ".join(out)
 
     check("R records from the playhead, Space ends it", record)
+
+    # Recording on armed tracks, punch and takes (December 11, 2026).
+    key_check("Shift+R arms the track for recording", "shift-r", "R", ["Armed: Drum kit", "1 track armed"], shift=True)
+    key_check("Shift+W says what is armed", "shift-w", "W", ["1 track armed", "Count-in"], shift=True)
+    check("Shift+I opens the track's input and monitoring, Escape closes it",
+          window("shift-i", "I", [], "^Input and monitoring of Drum kit$", shift=True,
+                 linda=("Input and monitoring of Drum kit",)))
+    key_check("Shift+R again: not armed", "shift-r", "R", ["Drum kit not armed"], shift=True)
+    key_check("Shift+M on a track of notes says it has no input to hear", "shift-m", "M", ["Drum kit plays notes"],
+              shift=True)
+    key_check("Shift+P: punch in and out", "shift-p", "P", ["Punch"], shift=True)
+    key_check("Shift+P again", "shift-p", "P", ["Punch"], shift=True)
+    key_check("Y on a loop says only recordings have takes", "y", "y", ["not a recording"])
+    key_check("Shift+Y too", "shift-y", "Y", ["not a recording"], shift=True)
+    key_check("Control+Shift+Y too", "ctrl-shift-y", "Y", ["not a recording"], ctrl=True, shift=True)
+    check("Control+Shift+I opens Recording options, Escape closes it",
+          window("ctrl-shift-i", "I", [], "^Recording options$", linda=("Recording options",), ctrl=True, shift=True))
 
     # A second track, of notes, for the windows O and P open: back to Loop
     # kinds, down to Keys, its first loop copied and pasted in Song.
