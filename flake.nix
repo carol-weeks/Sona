@@ -796,6 +796,10 @@
               # Sona Studio's word modes, producer, classical and jazz: measures,
               # dynamics, tempo words, chord symbols (checks/studio-words-test.py).
               python3 ${./checks/studio-words-test.py} ${self}
+              # Sona Studio's genre starter kits: every genre's band and patterns,
+              # written in every key, inside each instrument's range, in whole
+              # bars of the genre's time (checks/studio-genres-test.py).
+              python3 ${./checks/studio-genres-test.py} ${self}
               # The Claude Code Window, the Codex Window and the Antigravity
               # Window: what Codex and Antigravity say, against a stand-in
               # Codex app server and a stand-in agy (ACP), turned into what is
@@ -874,6 +878,10 @@
               export HOME=$TMPDIR
               python3 ${./checks/studio-test.py} ${studio} ${studio.passthru.surge-xt} --plugins ${morePlugins} \
                 --vst2 ${vst2Plugins} --fst ${studio.passthru.fst} --instruments ${newInstruments}
+              # Genre starter kits played by the engine: new songs of ten
+              # genres rendered, not silent, not clipping, every track heard.
+              python3 ${./checks/studio-genres-test.py} --engine ${studio} ${studio.passthru.surge-xt} \
+                --plugins ${morePlugins}
               touch $out
             '';
           # Sona's TeamTalk bot (the teamtalk-bot folder: StreamerBot, run by

@@ -10,6 +10,20 @@ says.
 December 10, 2026
 -----------------
 
+- Sona Studio can now start a song in any style, not only electronic
+  music. Press Control+Shift+N (or F10, New song from a genre), choose
+  one of 31 genres, from pop, rock, blues, jazz, gospel, country,
+  bluegrass, salsa, bossa nova and reggae to hip hop, house, orchestral
+  film music and a string quartet, and Sona Studio makes the band: drums,
+  bass, piano or guitar, strings or horns, and a melody, played by real
+  instruments, with a calm first arrangement you can change. The usual
+  tempo, key and time of the style are offered, and you can choose
+  others. In Loop kinds, the new line Grooves has every genre's drum
+  grooves, bass lines, chords and melodies, to hear one by one and paste
+  where you want them. Everything is written as notes in your key, so
+  nothing is a recording of someone else's song. Nothing changes in your
+  songs unless you use it. Guide section 20 explains it all.
+
 - Sona Studio now offers three ways of speaking: producer words (bars,
   decibels, tracks, as before), classical words (measures, forte,
   Allegro) and, new, jazz words. With jazz words Sona Studio says "bar 9,

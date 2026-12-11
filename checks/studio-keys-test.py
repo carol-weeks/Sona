@@ -440,6 +440,7 @@ MIDI_CONTROLS = "Control+Shift+M" in KEYS_HELP
 MIDI_FILES = "Control+Shift+O" in KEYS_HELP
 MICROPHONE = "Control+Shift+R" in KEYS_HELP
 ARRANGE_KEYS = "Alt+Left" in KEYS_HELP and "Control+Shift+H" in KEYS_HELP
+GENRE_KEYS = "Control+Shift+N" in KEYS_HELP      # genre starter kits (sonastudio/ui_grooves.py)
 
 # ----- how long a key takes, with Linda as Sona starts it, and without -----
 
@@ -467,6 +468,37 @@ time.sleep(5)
 
 if part("studio"):
     studio_start(STUDIO)
+
+    # Genre starter kits, while the song is still new (so no question
+    # about keeping changes comes first): New song from a genre, and
+    # Grooves in Loop kinds, with I typed on its list.
+    if GENRE_KEYS:
+        def genre_question():
+            ms, m = size(STUDIO_LOG), mark()
+            out = typed("ctrl-shift-n", "N", ctrl=True, shift=True)
+            now = wait_active("^New song from a genre$", timeout=15)
+            heard = said(m, "Genre")
+            press("esc")
+            wait_active(MAIN, timeout=15)
+            _, words = studio_since(ms)
+            assert not any("A new song" in w for w in words), words
+            return f"{out}; window {now!r}, closed with Escape, no new song; Linda: {heard[:120]}"
+
+        check("Control+Shift+N asks for a genre, Escape makes nothing", genre_question)
+        key_check("End in Loop kinds: the last kind", "end", "End")
+        key_check("Up: Grooves", "up", "Up", linda=("Grooves",))
+        key_check("Tab goes to the genres", "tab", "Tab", linda=("Pop",))
+        key_check("Enter goes into Pop", "ret", "Return", ["Pop: 5 players"])
+        key_check("Down: the drums", "down", "Down", linda=("Drums",))
+        key_check("Enter shows the drum grooves", "ret", "Return", ["Drums: 4 patterns"])
+        key_check("I in Grooves says what the groove is", "i", "i", ["Pop, Drums: Pop backbeat: 2 bars"])
+        key_check("Backspace goes back to the players", "backspace", "BackSpace", linda=("Drums",))
+        key_check("Backspace goes back to the genres", "backspace", "BackSpace", linda=("Pop",))
+        key_check("Shift+Tab goes back to Loop kinds", "shift-tab", ("ISO_Left_Tab", "Tab"), shift=True)
+        key_check("Home: Sona Studio's own drum loops again", "home", "Home", linda=("Drums",))
+    else:
+        NOTES.append("Genre starter kits (Control+Shift+N, Grooves) are not in this Sona Studio, so they were "
+                     "not tried.")
 
     check("Tab goes from Loop kinds to Loops",
           lambda: typed("tab", "Tab", linda=("Loops", "Basic beat")))
