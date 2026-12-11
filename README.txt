@@ -862,8 +862,8 @@ chords", "Pop bass", "Pop pad") are made to be played together.
 
 F1 in Sona Studio opens its guide in the web browser: every part of
 Sona Studio explained step by step, in sections with headings, starting
-with "Your first song in five minutes". Shift+F1 shows the short list of
-keys in a window instead. What follows here is a summary.
+with "Start here: your first song in five minutes", and ending with every
+key by window. Shift+F1 shows the short list of keys in a window instead. What follows here is a summary.
 
 Words: F10, Words (the last line of the Song menu) chooses how Sona Studio
 speaks. Automatic, from the song, is the default: each song speaks the
@@ -885,8 +885,9 @@ words, orchestral and cinematic music classical words, jazz, blues, funk,
 soul and gospel jazz words, and pop, rock, country, folk, Latin, reggae
 and live or world loops band words. A choice made before stays as it was.
 
-Tab moves between Loop kinds, Loops, Song, Tempo, Key and Messages
-(and Search and the filters, for recorded loops). The main keys:
+Tab moves between Loop kinds, Loops, Song, Tempo, Key, Time signature
+and Messages (and Search and the filters, for recorded loops). Alt+K,
+Alt+L and Alt+S go straight to Loop kinds, Loops and Song. The main keys:
 
 - In Loops: Up and Down play each loop (a recorded loop as it was
   recorded; it follows the song's tempo and key once pasted);
