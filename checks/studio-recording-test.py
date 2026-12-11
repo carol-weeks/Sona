@@ -243,6 +243,15 @@ def model_tests(sona):
           and len(song.tracks[0]["items"][0]["loop"]["takes"]) == 1, "  undo takes it back out")
     song.redo()
     item = song.tracks[0]["items"][0]
+    # Recorded again from the clip's start, a little longer: take 3, the clip grows.
+    longer = {"seconds": 4.4, "lead": 0.15}
+    idx, words = takes.land_audio(song, 0, [(9, "S/take 9.wav", longer)], 0.0, 0.0, 8.8)
+    item = song.tracks[0]["items"][0]
+    check(len(song.tracks[0]["items"]) == 1 and len(item["loop"]["takes"]) == 3 and abs(item["loop"]["beats"] - 8.8) < 1e-6,
+          f"recorded again from the clip's start for longer: a take, and the clip grows ({words!r})")
+    song.undo()
+    item = song.tracks[0]["items"][0]
+    check(item["loop"]["beats"] == 8 and len(item["loop"]["takes"]) == 2, "  undone: as it was")
     # A punch over bar 2 (beats 4 to 8).
     punch = {"seconds": 2.5, "lead": 0.15}
     idx, words = takes.land_audio(song, 0, [(3, "S/take 3.wav", punch)], 4.0, 4.0, 8.0)
