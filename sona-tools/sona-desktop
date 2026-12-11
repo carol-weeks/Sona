@@ -93,6 +93,26 @@ def desktop_folder():
     return folder or os.path.expanduser("~/Desktop")
 
 
+def removed_program(path):
+    """For a shortcut to a program that comes with Sona and was removed
+    (Sona Manager; sona-programs.nix): what to say instead of "can't be
+    read". None for any other shortcut."""
+    try:
+        with open(path) as f:
+            line = next((ln for ln in f if ln.startswith("Exec=")), "")
+        program = os.path.basename(shlex.split(line[5:])[0]) if line[5:].strip() else ""
+        with open("/etc/sona/programs.json") as f:
+            items = json.load(f)["programs"]
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+    for p in items:
+        if program in p.get("commands", []) and not p.get("installed"):
+            return (f"{p['name']} is not installed. To put it back: Sona Manager, "
+                    f"Popular Software, Made by the Sona team, or the command "
+                    f"sona add {p['id']}.")
+    return None
+
+
 def open_uri(uri):
     try:
         Gio.AppInfo.launch_default_for_uri(uri, None)
@@ -366,6 +386,10 @@ class Desktop(Gtk.Window):
                 except GLib.Error as e:
                     problem = e.message
             else:
+                gone = removed_program(what)
+                if gone:
+                    self.say(gone)
+                    return
                 problem = "this shortcut can't be read"
         else:
             problem = open_uri(Gio.File.new_for_path(what).get_uri())

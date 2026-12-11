@@ -13,6 +13,9 @@
 let
   # Which services are on (Sona Manager's Services list, sona-tools.nix).
   on = config.sona.services;
+  # Which of the programs that can be removed are installed
+  # (sona-programs.nix): all of them, unless their person removed one.
+  have = id: config.sona.programs.${id}.enable;
 
   # Start at the text console instead of the login screen: only for
   # someone who chose that (sona.textConsoleLogin, login-screen.nix) and
@@ -304,7 +307,7 @@ let
 in
 {
   # Sona Manager (sona-tools.nix).
-  imports = [ ./sona-tools.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ./braille.nix ./codex-access/module.nix ./kids.nix ];
+  imports = [ ./sona-tools.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ./braille.nix ./codex-access/module.nix ./kids.nix ./sona-programs.nix ];
 
   sona.codexAccess.enable = lib.mkDefault true;
 
@@ -317,8 +320,9 @@ in
   # join it (47830) and fetch its songs and sounds (47831). Nothing
   # listens on these until someone hosts a room, and joining needs the
   # room's code.
-  networking.firewall.allowedTCPPorts = [ 47830 47831 ];
-  networking.firewall.allowedUDPPorts = [ 47830 47832 ];
+  # Closed when Sona Jukebox was removed (sona-programs.nix).
+  networking.firewall.allowedTCPPorts = lib.mkIf (have "jukebox") [ 47830 47831 ];
+  networking.firewall.allowedUDPPorts = lib.mkIf (have "jukebox") [ 47830 47832 ];
 
   # The Wi-Fi country, from the time zone (America/Chicago is the US), set
   # at startup. Without it Wi-Fi starts out in a careful worldwide mode
@@ -695,7 +699,9 @@ in
   # on this computer" (sona-bt-pair --window --phone).
   hardware.bluetooth.enable = on.bluetooth;
   services.blueman.enable = on.bluetooth;
-  environment.etc."xdg/autostart/sona-bt-pair.desktop" = lib.mkIf on.bluetooth {
+  # When its person removed Sona Bluetooth Pairing (sona-programs.nix),
+  # Blueman asks the pairing questions again (home.nix).
+  environment.etc."xdg/autostart/sona-bt-pair.desktop" = lib.mkIf (on.bluetooth && have "bluetooth-pairing") {
     text = ''
       [Desktop Entry]
       Type=Application
@@ -844,35 +850,42 @@ in
     # Sona Assist: ask a trusted helper to connect and fix this computer,
     # even when the screen reader isn't talking (assist.nix).
     sona-assist
-    # Sona Media Center: radio, podcasts, music, audiobooks and CDs in one
-    # window, laid out like Sona Manager (the sona-media-center folder).
-    # Its sona-radio command still works.
-    sona-media-center-app
-    audiovault-desktop
-    # Its TeamTalk Bot page runs this (teamtalk-bot/package.nix).
-    sona-teamtalk-bot
-    # Talking Maps: weather, maps, nearby places, directions, and alerts for
-    # rain, sunny days, severe weather and traffic
-    # (the talking-maps folder).
-    talking-maps-app
-    # Sona Jukebox: every computer at home plays the same queue together
-    # (the sona-jukebox folder).
-    sona-jukebox-app
+  ]
+  # Programs that come with Sona and that their person can remove
+  # (sona-programs.nix; Sona Manager, or "sona remove NAME").
+  # Sona Media Center: radio, podcasts, music, audiobooks and CDs in one
+  # window, laid out like Sona Manager (the sona-media-center folder).
+  # Its sona-radio command still works. Its TeamTalk Bot page runs
+  # sona-teamtalk-bot (teamtalk-bot/package.nix), which goes with it.
+  ++ lib.optionals (have "media-center") [ sona-media-center-app ]
+  ++ [ audiovault-desktop ]
+  ++ lib.optionals (have "media-center") [ sona-teamtalk-bot ]
+  # Talking Maps: weather, maps, nearby places, directions, and alerts for
+  # rain, sunny days, severe weather and traffic (the talking-maps folder).
+  ++ lib.optional (have "talking-maps") talking-maps-app
+  # Sona Jukebox: every computer at home plays the same queue together
+  # (the sona-jukebox folder).
+  ++ lib.optional (have "jukebox") sona-jukebox-app
+  ++ [
     # Sona Studio: copy a loop, go to a bar, paste; songs from loops that
     # follow the song's tempo and key (the sona-studio folder).
     sona-studio-app
     # GitHub Notifier, in the background, for people who use GitHub.
     github-notifier-app
-    # Josh's audio games: Open World and Road Ready.
-    open-world-game
-    road-ready-game
+  ]
+  # Josh's audio games: Open World and Road Ready (removable).
+  ++ lib.optional (have "open-world") open-world-game
+  ++ lib.optional (have "road-ready") road-ready-game
+  ++ [
     # Chase's audio space combat game, Space Battles.
     space-battles-game
-    # Carol's programs (the carol folder): LifePulse Atlas and Purple Desserts
-    # in Games, Story Shelf in Office.
-    lifepulse-atlas-game
-    storyshelf-app
-    purple-desserts-game
+  ]
+  # Carol's programs (the carol folder): LifePulse Atlas and Purple Desserts
+  # in Games, Story Shelf in Office (removable).
+  ++ lib.optional (have "lifepulse-atlas") lifepulse-atlas-game
+  ++ lib.optional (have "storyshelf") storyshelf-app
+  ++ lib.optional (have "purple-desserts") purple-desserts-game
+  ++ [
     # Opening a Windows program in the file manager runs it with Wine.
     wine-open
     # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's
@@ -887,7 +900,7 @@ in
     start-sona
     # Postroom, the email program made for screen readers (postroom.nix).
     postroom-mail
-  ] ++ lib.optionals on.bluetooth [
+  ] ++ lib.optionals (on.bluetooth && have "bluetooth-pairing") [
     # Sona Bluetooth Pairing (see Bluetooth above): sona-bt-pair,
     # sona-bt-pair-now, and its window with "Your phone on this computer".
     sona-bt-pair-app

@@ -28,6 +28,15 @@ let
     installPhase = "install -Dm644 winmm.dll $out/winmm.dll";
   };
 
+  # The Talking Clock's sound packs, by Josh (clock-sounds/SOURCES.txt
+  # says where each sound comes from; all are CC0). Installed unless their
+  # person removed them (sona-programs.nix, id clock-sounds); the clock
+  # (sona-tools/sona-clock) finds them in share/sona-clock/sounds and keeps
+  # its Standard sounds without them.
+  sona-clock-sounds = pkgs.runCommand "sona-clock-sounds" { } ''
+    install -Dm644 -t $out/share/sona-clock/sounds ${./sona-tools/clock-sounds}/*
+  '';
+
   sona-manager = pkgs.stdenv.mkDerivation {
     pname = "sona-manager";
     version = "2026.11.29";
@@ -83,9 +92,8 @@ let
       install -Dm644 sona-tune $out/share/sona/sona_tune.py
       install -Dm755 sona-keyring $out/bin/sona-keyring
       install -Dm755 sona-super-tap $out/bin/sona-super-tap
-      # Talking Clock's sound packs (clock-sounds/SOURCES.txt says where
-      # each sound comes from; all are CC0).
-      install -Dm644 -t $out/share/sona-clock/sounds clock-sounds/*
+      # (The Talking Clock's sound packs are a package of their own,
+      # sona-clock-sounds below, so that they can be removed.)
       # Talking Clock: its window in the menu, and its background part
       # (chimes, alarms, timers) from login on.
       mkdir -p $out/share/applications
@@ -480,6 +488,7 @@ in
       sona.readyBuilt = [ sona-manager ];
       environment.systemPackages = [ sona-manager pkgs.pciutils pkgs.usbutils
         pkgs.pulseaudio ]
+        ++ lib.optional config.sona.programs.clock-sounds.enable sona-clock-sounds
         ++ lib.concatMap (name:
           let found = programFor name; in
           # A program that has left NixOS, been renamed there, or that

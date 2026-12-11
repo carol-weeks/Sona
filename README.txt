@@ -86,6 +86,12 @@ What you get
   keyboard, the AI coding helpers Claude Code and Codex for the terminal,
   which read their replies aloud, CodeRabbit's code reviewer, and many command line tools (git,
   yt-dlp, sox, wormhole and more).
+- Programs made by members of the Sona team, which come with Sona and can
+  be removed if you don't want them (see "Programs made by the Sona
+  team" under Sona Manager): by Josh, Sona Media Center, Talking Maps,
+  Sona Jukebox, Open World, Road Ready and the Talking Clock's sound
+  packs; by Carol Weeks, Sona Bluetooth Pairing, LifePulse Atlas, Story
+  Shelf and Purple Desserts.
 - Automatic login, so Linda can start talking straight away. If you turn
   it off, a login screen that talks by itself asks for your password (see
   "Logging in").
@@ -1577,6 +1583,41 @@ F4 turns "say notes" on and off: each note is said as you play it ("C
 4"), and a chord by its name ("C major"). It is off unless you turn it
 on, because speech always comes a moment after the music.
 
+Touch pads: Control+Shift+D (or Tools, Touch pads) opens pads to play
+with your fingers on a touchscreen, several at once, or with the mouse or
+the keys. They play the track you were on in Song. F11 fills the screen
+with them; F1 says the keys; Escape closes. Four pages: Alt+D Drum pads,
+Alt+X the XY pad, Alt+N the notes pad, Alt+B drum pads and XY pad side by
+side.
+
+- Drum pads: 16 pads, pad 1 at the bottom left. On a drum track each is a
+  drum, on another track a note of the song's scale. Struck higher up a
+  pad is louder (or by how hard it is pressed, if the touchscreen tells).
+  Keys: Z X C V pads 1 to 4, A S D F 5 to 8, Q W E R 9 to 12, 1 2 3 4 13
+  to 16, held as long as the key. Comma and period: softer and louder.
+  Each pad is a button the screen reader reads, "Pad 1, kick".
+- The XY pad: one finger on a square moves two settings. At first the
+  filter of the Touch effects (across: how open, up: how much it rings);
+  the Effect drop-down (Alt+E) also has Echo, Beat repeat (a stutter) and
+  Gate, all in time with the song, or Settings you choose (Alt+A for
+  across and Alt+P for up: any setting of the track's sound, its effects
+  or the whole song's effects). On (Alt+O): the whole song, or this track.
+  The first move adds the Touch effects there and says so (Control+Z
+  takes them away); at rest they leave the sound exactly as it was.
+  Lifting the finger (Alt+L) goes back to the start, or holds. Slash, or
+  a tap with a second finger, says where the point is: "cutoff 60
+  percent, resonance 30 percent". From the keys: the arrow keys move the
+  point while held (Shift slower, Control faster); letting go is lifting
+  the finger.
+- The notes pad: two rows of 8 notes of the song's scale, the upper an
+  octave higher. A finger sliding along a row plays each note it comes
+  to. Keys: A to K the lower row, Q to I the upper; Z and X an octave
+  down and up.
+- Control+R records what you play on the pads into the track, as R in
+  Song does, and the XY pad's moves as automation; Space or Control+R
+  stops. With automation recording on (Control+Shift+A), the XY pad's
+  moves are written whenever the song plays.
+
 Recording: R, in Song, records what you play on the track you are on,
 from the bar the playhead is in. You hear four clicks, one bar, and then
 it records, while the rest of the song plays along. After the four
@@ -2080,9 +2121,12 @@ shortcuts for those same buttons.
   installing. Under Making audio and video are the packs of more effects
   for Sona Studio ("Studio effects: LSP" and six more), with their
   sizes; they can also be installed from Sona Studio's Effects window.
+  Under Made by the Sona team are the programs that come with Sona and
+  can be removed (see below).
 - Installed Programs (Alt+I): every program on the computer. Uninstall
-  (or Delete) removes one you added; the ones that are part of Sona
-  stay. Try it (or T) runs one.
+  (or Delete) removes one you added, or one that is part of Sona and
+  says "can be removed"; the other parts of Sona stay. Try it (or T)
+  runs one.
 - Startup Programs (Alt+O): the programs that start when you log in.
   Enter or Space switches one on or off; Add a program adds one.
 - Recommended Services (Alt+M): see Services below.
@@ -2176,6 +2220,49 @@ The same things work in a terminal:
     sona undo
 
 The programs you add are kept in /etc/nixos/sona-apps.json.
+
+Programs made by the Sona team
+------------------------------
+
+These programs come with Sona on every computer, and each one can be
+removed and put back. They were made by members of the Sona team: Josh
+and Carol Weeks. Removing one asks first and says what goes with it.
+It stays removed through every update, until you put it back.
+
+To remove one: Sona Manager, Popular Software, Show "Made by the Sona
+team", select it and press Delete. Or Installed Programs, select it and
+Uninstall. To put it back: the same list in Popular Software, Enter
+picks it, then Install picked programs. In a terminal:
+
+    sona remove talking-maps
+    sona add talking-maps
+    sona list                   (also says which ones you removed)
+
+The names to use:
+
+- media-center: Sona Media Center, by Josh, with its TeamTalk bot.
+  Without it, music and video files still open in VLC, and your
+  music, recordings and bookmarks stay in your home folder.
+- talking-maps: Talking Maps, by Josh. Its weather and traffic alerts
+  stop while it is removed.
+- jukebox: Sona Jukebox, by Josh. The network ports it opens for a
+  room at home (TCP 47830 and 47831, UDP 47830 and 47832) close with it.
+- open-world and road-ready: Josh's audio games.
+- clock-sounds: the Talking Clock's sound packs, by Josh (grandfather
+  clock, church bells, cuckoo clock, farmyard, digital and calm). The
+  Talking Clock stays, with its Standard sounds: the Westminster chime
+  and your desktop sound pack's alarm. A clock set to one of the packs
+  uses the Standard sounds instead.
+- bluetooth-pairing: Sona Bluetooth Pairing, by Carol Weeks. Without
+  it, Bluetooth still pairs, but Blueman's own windows ask the pairing
+  questions again, and a screen reader may not always reach them. Your
+  Phone on This Computer goes with it; in Sona Manager's Bluetooth page,
+  its button offers to put it back.
+- lifepulse-atlas, storyshelf and purple-desserts: Carol's programs.
+  While a Sona Kids account shows Memory Match, Purple Desserts stays
+  installed for it, even if it was removed.
+
+What was removed is kept in /etc/nixos/sona-programs.json.
 
 
 Services
@@ -2375,7 +2462,9 @@ part. Choose My phone is an iPhone, or an Android phone, then:
 Sona Bluetooth Pairing is by Carol Weeks, a Sona user
 (github.com/carol-weeks/sona-bt-pair), under the GNU Affero General Public
 License, version 3; Sona builds it from her repository. Its licence and
-README are in /run/current-system/sw/share/doc/sona-bt-pair.
+README are in /run/current-system/sw/share/doc/sona-bt-pair. It can be
+removed ("sona remove bluetooth-pairing", see Programs made by the Sona
+team); Blueman's own pairing pop-ups then ask again.
 
 
 Fingerprint reader

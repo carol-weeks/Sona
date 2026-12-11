@@ -175,10 +175,17 @@ in
         pkgs.gcompris
         pkgs.tuxpaint
         pkgs.kdePackages.ktuberling
-        # Carol's Purple Desserts (Memory Match) is already installed by
-        # sona.nix, so it is not repeated here.
+        # Carol's Purple Desserts (Memory Match) is installed by sona.nix;
+        # see neededBy below.
         pkgs.playerctl
       ];
+      # Purple Desserts can be removed (sona-programs.nix). While a tile
+      # opens it, Sona Kids keeps it installed, so the tile never opens
+      # nothing in front of a child.
+      sona.programs.purple-desserts.neededBy = lib.mkIf
+        (lib.any (t: builtins.head (lib.splitString " " (t.command or "")) == "purple-desserts")
+          cfg.tiles)
+        [ "Sona Kids" ];
       # Offered ready-built, like Sona's other own parts (ready-built.nix).
       sona.readyBuilt = [ sona-kids ];
     })
