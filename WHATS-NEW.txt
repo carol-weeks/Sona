@@ -10,6 +10,15 @@ says.
 December 11, 2026
 -----------------
 
+- Antigravity's sandbox works on Sona. With Sandbox on (in the Antigravity
+  Window, Control+Shift+B, or "agy --sandbox"), every command Antigravity
+  ran failed with "not found", because its sandbox could not see where
+  Sona keeps its programs. Sona now adds two lines to your Antigravity
+  settings (~/.gemini/antigravity-cli/settings.json) that let the sandbox
+  read, not change, those folders. Your own settings in that file stay as
+  they are. To undo it, remove the two read_file lines from the file; Sona adds
+  them only once.
+
 - Sona Studio: recording a band. Arm tracks with Shift+R and Control+R
   records all of them at once, each from its own input or channels of a
   sound interface (Shift+I chooses), together on the beat, with keyboard

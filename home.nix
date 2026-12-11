@@ -389,6 +389,43 @@ in
     fi
   '';
 
+  # Antigravity's terminal sandbox (agy --sandbox, and Sandbox in the
+  # Antigravity Window) lets commands see only the usual places of a Linux
+  # (/usr, /bin, /etc) and the work folder. Sona's programs, bash and ls
+  # among them, are in /run/current-system and /etc/profiles, so in the
+  # sandbox every command failed with "not found". Two read_file rules (the
+  # way Antigravity's documentation gives for this) let it read, not
+  # change, those two folders. They are added to the person's
+  # ~/.gemini/antigravity-cli/settings.json once each, next to their own
+  # rules; nothing else in the file changes. A file that is a link, or not
+  # valid JSON, is left alone. Only once for an account: someone who takes
+  # the lines out again keeps it that way.
+  home.activation.antigravitySandbox = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    f="$HOME/.gemini/antigravity-cli/settings.json"
+    marker="''${XDG_STATE_HOME:-$HOME/.local/state}/sona/antigravity-sandbox-rules"
+    if [ ! -e "$marker" ] && [ ! -L "$f" ]; then
+      ${pkgs.coreutils}/bin/mkdir -p "''${f%/*}"
+      [ -e "$f" ] || printf '{}\n' > "$f"
+      tmp=$(${pkgs.coreutils}/bin/mktemp "$f.XXXXXX")
+      if ${pkgs.jq}/bin/jq '
+          if type != "object" then error("not an object") else . end
+          | .permissions = (.permissions // {})
+          | .permissions.allow = ((.permissions.allow // [])
+              + (["read_file(/run/current-system)", "read_file(/etc/profiles)"]
+                 - (.permissions.allow // [])))' "$f" > "$tmp" 2>/dev/null \
+          && ! ${pkgs.diffutils}/bin/cmp -s "$tmp" "$f"; then
+        ${pkgs.coreutils}/bin/mv "$tmp" "$f"
+      else
+        ${pkgs.coreutils}/bin/rm -f "$tmp"
+      fi
+      if ${pkgs.jq}/bin/jq -e '.permissions.allow | index("read_file(/run/current-system)")' \
+          "$f" > /dev/null 2>&1; then
+        ${pkgs.coreutils}/bin/mkdir -p "''${marker%/*}"
+        : > "$marker"
+      fi
+    fi
+  '';
+
   # ===== The sound pack, log in and log out sounds, USB sounds =====
 
   # Home Manager's own settings step (dconfSettings) starts the settings
