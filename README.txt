@@ -1587,9 +1587,43 @@ playhead, one line for each note, said the way a musician would say it:
   keyboard adds that note, so a tune can be put in one note at a time.
 - Delete removes the note. Escape closes the list; one Control+Z then
   takes back everything you changed there.
+- E (or Shift+Insert) adds a controller (sustain pedal, modulation,
+  expression and the rest), a pitch bend or a program change. Each is a
+  line too, like "Sustain pedal down, bar 2 beat 1": Left and Right move
+  it, U and D change it, Enter types its value, Delete removes it. They
+  are played with the part and kept in MIDI files.
+- K: each note says its scale degree ("the 3rd of the scale"), or not.
 
 F2 on one of Sona Studio's own loops shows its notes too. If you change
 them, that loop becomes a part of this song, with the notes it has now.
+
+MIDI tools, in Song, on the track you are on (also in its menu, Enter).
+They write notes in the song's scale, at the playhead or in the bars
+marked with [ and ], and each is one Control+Z. Their windows have Hear
+it (Alt+H): it plays the change with the song before you keep it.
+
+- D: a hi-hat roll, the quick trap "brrr": its rate (sixteenths to
+  sixty-fourths, triplets, or a ratchet that speeds up), length, drum or
+  note, velocity shape, pitch rising or falling, and a pan sweep, from
+  the left into the centre at first, written as pan automation. With a
+  sweep it goes on a track of its own, so only the roll moves. Presets:
+  trap roll, triplet roll, ratchet, build-up, 808 roll. Shift+D: the last
+  roll again.
+- G: generate a rhythm, a Euclidean rhythm, an arpeggio, a chord
+  progression of a mood, a melody or a bass line. The same take number
+  makes the same notes; Shift+G makes the next take.
+- X: transform the part at the playhead: transpose, move by scale steps,
+  invert, reverse, twice as long or half, legato, staccato, randomise,
+  strum, velocity rising, falling or swelling, snap to the scale,
+  arpeggiate.
+- V: a variation of the part or groove at the playhead; V again for the
+  next.
+- Shift+K: the song's scale on its key (dorian, pentatonics, blues and
+  more), snapping the notes played with N to it, and scale degrees in
+  the Notes list.
+
+Grooves (Loop kinds) now have ten drum grooves and roll fills, eight
+bass lines, eight chord patterns and six tunes for every genre's players.
 
 Knobs, sliders and buttons of a MIDI controller
 

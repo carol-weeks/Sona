@@ -10,6 +10,32 @@ says.
 December 11, 2026
 -----------------
 
+- Sona Studio: MIDI tools, and the hi-hat roll. In Song, on the track
+  you are on: D makes a hi-hat roll, the quick "brrr" of trap and hip
+  hop, sweeping in from the left to the centre. You choose its speed
+  (sixteenths to sixty-fourths, triplets, or a ratchet that speeds up),
+  its length, the drum or note, how its loudness rises or falls, its
+  pitch, and where the pan sweep goes, or none; presets give a trap
+  roll, a triplet roll, a ratchet, a build-up and an 808 roll. Hear it
+  plays it with the song before you keep it, and Shift+D makes the last
+  roll again. With a pan sweep the roll goes on a track of its own, so
+  only the roll moves across. G generates notes in the song's scale: a
+  rhythm, a Euclidean rhythm, an arpeggio, a chord progression of a mood,
+  a melody or a bass line (Shift+G: another take). X transforms the notes
+  of the part at the playhead: transpose, scale steps, invert, reverse,
+  twice as long or half, legato, staccato, randomise, strum, velocity
+  shapes, snap to the scale, arpeggiate. V makes a variation of a part or
+  groove, V again the next. Shift+K chooses the song's scale (dorian,
+  pentatonics, blues and many more), can move the notes you play with N
+  onto it, and can have the Notes list say scale degrees. The Notes list
+  (F2) now also holds controllers such as the sustain pedal and
+  modulation, pitch bend and program changes: E adds one. Each is one
+  Control+Z. While Play notes is on, these letters still play notes.
+  Every genre's players in Grooves now have many more patterns: ten drum
+  grooves and roll fills, eight bass lines, eight chord patterns and six
+  tunes. New songs from a genre start as they did. F1 in Sona Studio,
+  "MIDI tools", explains it all.
+
 - Sona Studio: played grooves. In Grooves (in the Library), the last
   line is now "Played grooves": about 8,000 drum grooves and fills played
   by ten real drummers and kept as notes, with every hit where the
