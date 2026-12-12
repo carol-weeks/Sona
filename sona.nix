@@ -16,6 +16,8 @@ let
   # Which of the programs that can be removed are installed
   # (sona-programs.nix): all of them, unless their person removed one.
   have = id: config.sona.programs.${id}.enable;
+  # VMware is both a program and a service (the Services list).
+  vmwareOn = on.vmware && have "vmware";
 
   # Start at the text console instead of the login screen: only for
   # someone who chose that (sona.textConsoleLogin, login-screen.nix) and
@@ -286,7 +288,7 @@ let
     '';
   });
   sona-dictate = pkgs.callPackage ./dictate.nix { };
-  sona-reader = pkgs.callPackage ./reader.nix { };
+  sona-reader = pkgs.callPackage ./reader.nix { withOrca = have "orca"; };
   sona-assist = pkgs.callPackage ./assist.nix { };
   # Runs a Windows program with Wine when it's opened in the file manager.
   # Wine's own entry misses the type file managers give .exe files
@@ -310,7 +312,7 @@ in
   # Sona Manager (sona-tools.nix).
   imports = [ ./sona-tools.nix ./sona-desktop.nix ./login-screen.nix ./ready-built.nix ./braille.nix ./codex-access/module.nix ./kids.nix ./sona-programs.nix ];
 
-  sona.codexAccess.enable = lib.mkDefault true;
+  sona.codexAccess.enable = lib.mkDefault (have "codex");
 
   # ===== Network, time and language =====
 
@@ -362,7 +364,7 @@ in
   # USB cable, and access to the phone's files. usbmuxd pairs with the
   # phone (the phone asks "Trust this computer?"); after that the phone
   # shows up in NetworkManager as a wired connection.
-  services.usbmuxd.enable = true;
+  services.usbmuxd.enable = have "iphone";
 
   # These four are defaults: the installer replaces them with your choices.
   time.timeZone = lib.mkDefault "America/Chicago";
@@ -600,8 +602,8 @@ in
   services.pipewire = {
     enable = true;
     alsa.enable = true;
-    # 32-bit sound, for Wine.
-    alsa.support32Bit = true;
+    # 32-bit sound, for Wine and Steam.
+    alsa.support32Bit = have "wine" || have "steam";
     # Lets PulseAudio programs (TeamTalk, pactl, pavucontrol) use PipeWire.
     pulse.enable = true;
   };
@@ -616,9 +618,9 @@ in
 
   # ===== Graphics =====
 
-  # Graphics support, plus 32-bit graphics for Wine.
+  # Graphics support, plus 32-bit graphics for Wine and Steam.
   hardware.graphics.enable = true;
-  hardware.graphics.enable32Bit = true;
+  hardware.graphics.enable32Bit = have "wine" || have "steam";
 
   # NVIDIA's driver refuses to start the desktop when it finds no monitor:
   # none plugged in, one that is switched off, or one behind a switch box.
@@ -640,7 +642,7 @@ in
   # in Default Programs or the file manager's Open With; their choice wins.
   #
   # A Windows program (.exe, .msi, .bat, shortcuts) runs with Wine.
-  xdg.mime.defaultApplications = lib.genAttrs windows-program-types (t: "sona-wine.desktop")
+  xdg.mime.defaultApplications = lib.optionalAttrs (have "wine") (lib.genAttrs windows-program-types (t: "sona-wine.desktop"))
     # Text files, scripts and program source open in Xed, the plain text
     # editor. Left to itself the desktop picked gVim, the first program in
     # its list that says it reads text, which is no editor to land in by
@@ -658,19 +660,20 @@ in
     ] (t: "xviewer.desktop")
     # Music and video open in VLC, and stay with it if another program that
     # plays them is installed later.
-    // lib.genAttrs [
+    // lib.optionalAttrs (have "vlc") (lib.genAttrs [
       "audio/mpeg" "audio/mp4" "audio/aac" "audio/flac" "audio/x-flac" "audio/ogg"
       "audio/x-vorbis+ogg" "audio/opus" "audio/x-opus+ogg" "audio/x-wav" "audio/wav"
       "audio/x-ms-wma" "audio/x-m4a" "audio/x-aiff" "audio/x-mpegurl" "audio/x-scpls"
       "video/mp4" "video/mpeg" "video/x-matroska" "video/webm" "video/quicktime"
       "video/x-msvideo" "video/x-ms-wmv" "video/x-flv" "video/ogg" "video/mp2t"
       "video/3gpp"
-    ] (t: "vlc.desktop")
+    ] (t: "vlc.desktop"))
     // {
     # PDFs open in Xreader, the document viewer, and folders in Thunar, the
     # file manager.
     "application/pdf" = "xreader.desktop";
     "inode/directory" = "thunar.desktop";
+  } // lib.optionalAttrs (have "postroom") {
     # Postroom is the email program: Control+Alt+E and mail links open it.
     # People can pick Evolution or Thunderbird in Default Programs instead.
     "x-scheme-handler/mailto" = "io.github.postroom.Postroom.desktop";
@@ -680,7 +683,7 @@ in
   # other Linux systems. Sona Manager's Advanced Software category has
   # "Run an AppImage" too.
   programs.appimage = {
-    enable = true;
+    enable = have "appimage";
     binfmt = true;
   };
 
@@ -756,7 +759,7 @@ in
 
   # Evolution, for email, contacts and calendar. Turning it on this way
   # also starts the background services it needs.
-  programs.evolution.enable = true;
+  programs.evolution.enable = have "evolution";
 
   # Fingerprint readers: once you set up your finger (Sona Manager, Set Up
   # Fingerprint, or "sona fingerprint"), it works instead of typing your
@@ -783,7 +786,7 @@ in
 
   # The background services that keep each virtual cable running
   # (virtual-cable@, virtual-cable-listen@ and virtual-cable-feed@).
-  systemd.packages = [ virtual-cables ];
+  systemd.packages = lib.optional (have "virtual-cables") virtual-cables;
 
   # ===== Programs =====
 
@@ -830,24 +833,24 @@ in
     (pkgs.writeTextDir "share/doc/sona/how-sona-works.txt" (builtins.readFile ./HOW-SONA-WORKS.txt))
     # Linda, from its own flake.
     linda.packages.x86_64-linux.default
-    # Wine and winetricks.
-    wine
-    pkgs.winetricks
-    # Virtual Cables.
-    virtual-cables
-    # TeamTalk 5, from BearWare's official Linux download (teamtalk.nix).
-    teamtalk
-    # RS Games, accessible online games, from its official Linux build
-    # (rsgames.nix).
-    rsgames
-    # iPhone and iPad tools: idevicepair (pairing) and ifuse (the phone's
-    # files).
-    pkgs.libimobiledevice
-    pkgs.ifuse
-    # Dictation: Alt+Shift+D, talk, Alt+Shift+D again (dictate.nix).
-    sona-dictate
-    sona-reader
-    pkgs.orca
+  ]
+  # Wine and winetricks.
+  ++ lib.optionals (have "wine") [ wine pkgs.winetricks ]
+  # Virtual Cables.
+  ++ lib.optional (have "virtual-cables") virtual-cables
+  # TeamTalk 5, from BearWare's official Linux download (teamtalk.nix).
+  ++ lib.optional (have "teamtalk") teamtalk
+  # RS Games, accessible online games, from its official Linux build
+  # (rsgames.nix).
+  ++ lib.optional (have "rs-games") rsgames
+  # iPhone and iPad tools: idevicepair (pairing) and ifuse (the phone's
+  # files).
+  ++ lib.optionals (have "iphone") [ pkgs.libimobiledevice pkgs.ifuse ]
+  # Dictation: Alt+Shift+D, talk, Alt+Shift+D again (dictate.nix).
+  ++ lib.optional (have "dictation") sona-dictate
+  ++ [ sona-reader ]
+  ++ lib.optional (have "orca") pkgs.orca
+  ++ [
     # Sona Assist: ask a trusted helper to connect and fix this computer,
     # even when the screen reader isn't talking (assist.nix).
     sona-assist
@@ -867,42 +870,39 @@ in
   # Sona Jukebox: every computer at home plays the same queue together
   # (the sona-jukebox folder).
   ++ lib.optional (have "jukebox") sona-jukebox-app
-  ++ [
-    # Sona Studio: copy a loop, go to a bar, paste; songs from loops that
-    # follow the song's tempo and key (the sona-studio folder).
-    sona-studio-app
-    # GitHub Notifier, in the background, for people who use GitHub.
-    github-notifier-app
-  ]
+  # Sona Studio: copy a loop, go to a bar, paste; songs from loops that
+  # follow the song's tempo and key (the sona-studio folder).
+  ++ lib.optional (have "sona-studio") sona-studio-app
+  # GitHub Notifier, in the background, for people who use GitHub.
+  ++ lib.optional (have "github-notifier") github-notifier-app
   # Josh's audio games: Open World and Road Ready (removable).
   ++ lib.optional (have "open-world") open-world-game
   ++ lib.optional (have "road-ready") road-ready-game
-  ++ [
-    # Chase's audio space combat game, Space Battles.
-    space-battles-game
-  ]
+  # Chase's audio space combat game, Space Battles.
+  ++ lib.optional (have "space-battles") space-battles-game
   # Carol's programs (the carol folder): LifePulse Atlas and Purple Desserts
   # in Games, Story Shelf in Office (removable).
   ++ lib.optional (have "lifepulse-atlas") lifepulse-atlas-game
   ++ lib.optional (have "storyshelf") storyshelf-app
   ++ lib.optional (have "purple-desserts") purple-desserts-game
   ++ lib.optional (have "alt-f4-closer") alt-f4-closer-app
+  # Opening a Windows program in the file manager runs it with Wine.
+  ++ lib.optional (have "wine") wine-open
+  # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's
+  # Cloud Storage category.
+  ++ lib.optional (have "cloud-storage") pkgs.rclone
+  # Barnard, a terminal client for Mumble voice chat (barnard.nix).
+  ++ lib.optional (have "barnard") barnard
   ++ [
-    # Opening a Windows program in the file manager runs it with Wine.
-    wine-open
-    # Cloud storage (Google Drive, OneDrive, Dropbox...) for Sona Manager's
-    # Cloud Storage category.
-    pkgs.rclone
-    # Barnard, a terminal client for Mumble voice chat (barnard.nix).
-    barnard
     # Fenrir, the console screen reader (fenrir.nix); it runs as a service
     # set up further up.
     fenrir
     # start-sona: starts the desktop from a text console.
     start-sona
-    # Postroom, the email program made for screen readers (postroom.nix).
-    postroom-mail
-  ] ++ lib.optionals (on.bluetooth && have "bluetooth-pairing") [
+  ]
+  # Postroom, the email program made for screen readers (postroom.nix).
+  ++ lib.optional (have "postroom") postroom-mail
+  ++ lib.optionals (on.bluetooth && have "bluetooth-pairing") [
     # Sona Bluetooth Pairing (see Bluetooth above): sona-bt-pair,
     # sona-bt-pair-now, and its window with "Your phone on this computer".
     sona-bt-pair-app
@@ -916,18 +916,18 @@ in
       icon = "phone";
       categories = [ "Utility" ];
     })
-  ] ++ (with pkgs; [
-    # Web browser.
-    brave
-    # Thunderbird, another email program (Postroom and Evolution are the
-    # others).
-    thunderbird
-    # Spotify.
-    spotify
-    # Terminal tools, and Terminator, the terminal itself.
-    terminator
-    git
-    vim
+  ]
+  # Web browser.
+  ++ lib.optional (have "brave") pkgs.brave
+  # Thunderbird, another email program (Postroom and Evolution are the
+  # others).
+  ++ lib.optional (have "thunderbird") pkgs.thunderbird
+  # Spotify.
+  ++ lib.optional (have "spotify") pkgs.spotify
+  # Terminal tools, and Terminator, the terminal itself.
+  ++ lib.optional (have "terminal") pkgs.terminator
+  ++ lib.optionals (have "developer-tools") [ pkgs.git pkgs.vim ]
+  ++ (with pkgs; [
     nano
     wget
     curl
@@ -955,33 +955,34 @@ in
     translate-shell
     xdotool
     python3
-    # Sound and media.
-    vlc
-    pavucontrol
-    # The on-screen keyboard.
-    onboard
-    # The GitHub command line, and AI coding helpers for the terminal:
-    # Claude Code (claude), OpenAI's Codex (codex) and Google's Antigravity
-    # (agy). Claude Code and Codex read their replies aloud (sona-tools.nix).
-    # Antigravity's graphical editor isn't usable with a screen reader, so
-    # it's the terminal version. All three also have windows of Sona's
-    # own, the Claude Code Window (sona-claude), the Codex Window
-    # (sona-codex) and the Antigravity Window (sona-antigravity), in
-    # sona-tools.nix, which run these same claude, codex and agy programs.
-    # And CodeRabbit's command line (coderabbit), which reviews changes
-    # before they go up and reads CodeRabbit's findings on a pull request
-    # (coderabbit/package.nix).
-    gh
-    claude-code
-    codex
-    antigravity-cli
-    coderabbit
+  ])
+  # Sound and media.
+  ++ lib.optional (have "vlc") pkgs.vlc
+  ++ [ pkgs.pavucontrol ]
+  # The on-screen keyboard.
+  ++ lib.optional (have "onboard") pkgs.onboard
+  # The GitHub command line, and AI coding helpers for the terminal:
+  # Claude Code (claude), OpenAI's Codex (codex) and Google's Antigravity
+  # (agy). Claude Code and Codex read their replies aloud (sona-tools.nix).
+  # Antigravity's graphical editor isn't usable with a screen reader, so
+  # it's the terminal version. All three also have windows of Sona's
+  # own, the Claude Code Window (sona-claude), the Codex Window
+  # (sona-codex) and the Antigravity Window (sona-antigravity), in
+  # sona-tools.nix, which run these same claude, codex and agy programs.
+  # And CodeRabbit's command line (coderabbit), which reviews changes
+  # before they go up and reads CodeRabbit's findings on a pull request
+  # (coderabbit/package.nix).
+  ++ lib.optionals (have "developer-tools") [ pkgs.gh ]
+  ++ lib.optional (have "claude-code") pkgs.claude-code
+  ++ lib.optional (have "codex") pkgs.codex
+  ++ lib.optional (have "antigravity") pkgs.antigravity-cli
+  ++ lib.optionals (have "developer-tools") [ coderabbit ]
+  ++ [
     # Headset settings (battery, sidetone).
-    headsetcontrol
-    # Game tools.
-    mangohud
-    umu-launcher
-  ]);
+    pkgs.headsetcontrol
+  ]
+  # Game tools.
+  ++ lib.optionals (have "steam") [ pkgs.mangohud pkgs.umu-launcher ];
 
   # The Sona README, at /etc/sona/README.txt, and how Sona Assist works,
   # at /etc/sona/sona-assist.txt (the README points there).
@@ -1000,7 +1001,7 @@ in
   # ===== More programs and services =====
 
   # VMware Workstation, with its networking and USB pass-through services.
-  virtualisation.vmware.host.enable = on.vmware;
+  virtualisation.vmware.host.enable = vmwareOn;
   # "Install VMware Tools" in a virtual machine's menu needs the guest tools
   # discs in VMware's own folder, where VMware can't download them on NixOS.
   # They are too big to ship (see vmware-tools.nix), so VMware's folder gets
@@ -1014,15 +1015,15 @@ in
     '') vmwareToolsNames;
   });
   systemd.tmpfiles.rules = lib.mkMerge [
-    (lib.mkIf on.vmware [ "d /var/lib/sona/vmware-tools 0755 root root -" ])
+    (lib.mkIf vmwareOn [ "d /var/lib/sona/vmware-tools 0755 root root -" ])
     # Wine looks for its Mono and Gecko installers in /usr/share/wine, so a
     # new Windows folder gets them at once, with no download and no window
     # to answer. One link per folder, so an update replaces both.
-    [
+    (lib.mkIf (have "wine") [
       "d /usr/share/wine 0755 root root -"
       "L+ /usr/share/wine/mono - - - - ${wine-addons}/mono"
       "L+ /usr/share/wine/gecko - - - - ${wine-addons}/gecko"
-    ]
+    ])
     # The Claude desktop app is no longer part of Sona (December 2026: it
     # was unstable). While it was, Sona made /opt/claude-desktop with two
     # links into the app, because the app wrote that location into its
@@ -1042,7 +1043,7 @@ in
   ];
   # The list of discs for Sona Manager, and the program that makes a disc
   # out of the one that VMware publishes as an installer.
-  environment.etc."sona/vmware-tools.json" = lib.mkIf on.vmware {
+  environment.etc."sona/vmware-tools.json" = lib.mkIf vmwareOn {
     text = builtins.toJSON {
       discs = vmwareTools;
       xorriso = "${pkgs.xorriso}/bin/xorriso";
@@ -1051,7 +1052,7 @@ in
   # VMware's USB pass-through can't work when Sona itself runs in a virtual
   # machine, and its failing to start made updates there look as if they had
   # failed. In a virtual machine it is skipped instead.
-  systemd.services.vmware-usbarbitrator = lib.mkIf on.vmware {
+  systemd.services.vmware-usbarbitrator = lib.mkIf vmwareOn {
     unitConfig.ConditionVirtualization = "!vm";
   };
 
@@ -1081,9 +1082,9 @@ in
   });
 
   # Steam, with the extra parts games need.
-  programs.steam.enable = true;
+  programs.steam.enable = have "steam";
   # GameMode, which speeds the computer up while a game runs.
-  programs.gamemode.enable = true;
+  programs.gamemode.enable = have "steam";
 
   # SSH, so you can log in to this computer from another one.
   services.openssh.enable = on.ssh;

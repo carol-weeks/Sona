@@ -5,20 +5,32 @@ root = sys.argv[1]
 # sona-hardware.py, which finds NVIDIA graphics and virtual machines.
 hardware = open(sys.argv[2]).read().split('\nif __name__ == "__main__":')[0]
 
-# 1. No desktop choice: Sona is always what gets installed. The installer's
-#    desktop page (packagechooser) is left out, and run() below says "sona"
-#    as if it had been chosen. (A console-only choice used to be there; it
-#    went on 2026-12-01, because a Sona without its desktop isn't Sona.)
-# The "Unfree software" page is left out: Sona always allows unfree
-# programs (TeamTalk, VMware, Steam, Brave need it), and the page reads as
-# unlabeled text to a screen reader.
+# 1. Choose Full Sona or Minimal Sona: keep packagechooser in settings.conf and
+#    offer the two Sona profiles in packagechooser.conf.
+#    The "Unfree software" page is left out: Sona always allows unfree
+#    programs (TeamTalk, VMware, Steam, Brave need it), and the page reads as
+#    unlabeled text to a screen reader.
 settings = root + "/etc/calamares/settings.conf"
 t = open(settings).read()
 assert t.count("  - notesqml@unfree\n") == 1
 t = t.replace("  - notesqml@unfree\n", "", 1)
-assert t.count("  - packagechooser\n") == 1
-t = t.replace("  - packagechooser\n", "", 1)
+assert "  - packagechooser\n" in t
 open(settings, "w").write(t)
+
+chooser = root + "/etc/calamares/modules/packagechooser.conf"
+open(chooser, "w").write('''mode: required
+method: legacy
+labels:
+    step: "Programs"
+default: sona
+items:
+    - id: sona
+      name: "Full Sona (recommended)"
+      description: "Every Sona program: office, email, media, games, studio, voice chat, Windows and Android tools, and coding helpers. Anything you don't want can be removed later in Sona Manager."
+    - id: sona-minimal
+      name: "Minimal Sona"
+      description: "Just the desktop, the Linda screen reader, Sona Manager, the file manager, text editor, document and picture viewers, archive manager, Dictation, and the Brave web browser. Every other Sona program can be added later in Sona Manager."
+''')
 
 # 2. What Sona adds to the configuration.nix the installer writes.
 py = root + "/lib/calamares/modules/nixos/main.py"
@@ -39,7 +51,7 @@ s = s.replace(anchor, cfgsona + "\n" + hardware + "\n" + anchor, 1)
 # installer goes on without those lines and notes it in its log.
 old = '    if gs.value("packagechooser_packagechooser") == "gnome":'
 assert s.count(old) == 1
-s = s.replace(old, '''    if gs.value("packagechooser_packagechooser") == "sona":
+s = s.replace(old, '''    if gs.value("packagechooser_packagechooser") in ("sona", "sona-minimal"):
         cfg += cfgsona
         # NVIDIA graphics and virtual machines (sona-hardware.py).
         try:
@@ -51,7 +63,7 @@ s = s.replace(old, '''    if gs.value("packagechooser_packagechooser") == "sona"
 # Sound, graphics and braille display permissions for the Sona user.
 old = '        groups = ["networkmanager", "wheel"]'
 assert s.count(old) == 1
-s = s.replace(old, old + '\n        if gs.value("packagechooser_packagechooser") == "sona":\n            groups += ["audio", "video", "brlapi"]', 1)
+s = s.replace(old, old + '\n        if gs.value("packagechooser_packagechooser") in ("sona", "sona-minimal"):\n            groups += ["audio", "video", "brlapi"]', 1)
 
 # Sona always logs in automatically, so Linda starts talking without a
 # silent login screen.
@@ -59,29 +71,32 @@ old = """            gs.value("autoLoginUser") is not None
             and gs.value("packagechooser_packagechooser") is not None"""
 assert s.count(old) == 1
 s = s.replace(old, """            (gs.value("autoLoginUser") is not None
-             or gs.value("packagechooser_packagechooser") == "sona")
+             or gs.value("packagechooser_packagechooser") in ("sona", "sona-minimal"))
             and gs.value("packagechooser_packagechooser") is not None""", 1)
 
 # Sona always allows unfree programs, so the installer also keeps closed
 # drivers (some Wi-Fi cards need them) in hardware-configuration.nix.
 old = '    if gs.value("nixos_allow_unfree"):'
 assert s.count(old) == 1
-s = s.replace(old, '    if gs.value("nixos_allow_unfree") or gs.value("packagechooser_packagechooser") == "sona":', 1)
+s = s.replace(old, '    if gs.value("nixos_allow_unfree") or gs.value("packagechooser_packagechooser") in ("sona", "sona-minimal"):', 1)
 
-# Sona is always the choice (the desktop page is gone, see 1.).
+# Default to Full Sona when packagechooser wasn't answered (for example an
+# unattended install from Sona Linux Installer).
 old = """def run():
     \"\"\"NixOS Configuration.\"\"\"
 """
 assert s.count(old) == 1
-s = s.replace(old, old + """    libcalamares.globalstorage.insert("packagechooser_packagechooser", "sona")
+s = s.replace(old, old + """    if not libcalamares.globalstorage.value("packagechooser_packagechooser"):
+        libcalamares.globalstorage.insert("packagechooser_packagechooser", "sona")
 """, 1)
 
 # 3. For Sona, put Sona's flake.nix and flake.lock next to
 #    configuration.nix and install from them. With them goes what this
-#    computer needed to work while installing (sona-hardware.json).
+#    computer needed to work while installing (sona-hardware.json), and
+#    whether Full Sona or Minimal Sona was chosen (sona-programs.json).
 old = '''    progress = NixProgress()
 '''
-new = '''    if gs.value("packagechooser_packagechooser") == "sona":
+new = '''    if gs.value("packagechooser_packagechooser") in ("sona", "sona-minimal"):
         # What made this computer work while installing and has to be there
         # from the new computer's first start goes into sona-hardware.json
         # (sona-extra.nix reads it). So far: Broadcom's Wi-Fi driver, when
@@ -96,13 +111,21 @@ new = '''    if gs.value("packagechooser_packagechooser") == "sona":
                 sona_hardware_file = sona_json.dumps(sona_found)
         except Exception as e:
             libcalamares.utils.warning("Sona: this computer's hardware could not be looked at, so nothing was noted for its Wi-Fi driver: {!r}".format(e))
+        import json as sona_prog_json
+        sona_choice = (
+            {"base": "minimal", "removed": [], "added": []}
+            if gs.value("packagechooser_packagechooser") == "sona-minimal"
+            else {"base": "full", "removed": ["evolution"], "added": []}
+        )
+        sona_programs_file = sona_prog_json.dumps(sona_choice, indent=2)
         subprocess.check_output(
             ["pkexec", "sh", "-c",
              'cp -r /run/current-system/sw/share/sona-install/. "$1/etc/nixos/" && '
              'chmod -R u+w "$1/etc/nixos" && '
              'sed -i "s/@@username@@/$2/" "$1/etc/nixos/flake.nix" && '
-             '{ [ -z "$3" ] || echo "$3" > "$1/etc/nixos/sona-hardware.json"; }',
-             "sh", root_mount_point, gs.value("username"), sona_hardware_file],
+             '{ [ -z "$3" ] || echo "$3" > "$1/etc/nixos/sona-hardware.json"; } && '
+             'echo "$4" > "$1/etc/nixos/sona-programs.json"',
+             "sh", root_mount_point, gs.value("username"), sona_hardware_file, sona_programs_file],
             stderr=subprocess.STDOUT,
         )
         nixosInstallCmd.extend(["--flake", root_mount_point + "/etc/nixos#sona"])

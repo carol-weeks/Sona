@@ -31,6 +31,7 @@
 # and only ever looks at the bus, never at whether a screen reader runs.
 
 {
+  lib,
   writeShellApplication,
   coreutils,
   procps,
@@ -38,6 +39,7 @@
   speechd,
   dbus,
   orca,
+  withOrca ? true,
 }:
 
 writeShellApplication {
@@ -45,7 +47,7 @@ writeShellApplication {
   # Linda itself comes from the system (sona.nix installs it), so that this
   # always starts the same Linda as everything else. systemctl and xprop
   # come from the system too.
-  runtimeInputs = [ coreutils procps util-linux speechd dbus orca ];
+  runtimeInputs = [ coreutils procps util-linux speechd dbus ] ++ lib.optional withOrca orca;
   text = ''
     file="''${XDG_CONFIG_HOME:-$HOME/.config}/sona/reader"
     me=$(id -u)
@@ -297,7 +299,12 @@ writeShellApplication {
         fi
         was=$(now_running)
         [ -n "$was" ] || was=$(chosen)
-        want=$(other_of "$was")
+        want=$(other_of "$was")${lib.optionalString (!withOrca) ''
+
+if [ "$want" = orca ]; then
+  timeout 15 spd-say -w -- "Orca is not installed. You can put it back in Sona Manager, Installed Programs." >/dev/null 2>&1 9>&- || true
+  exit 0
+fi''}
         for one in linda orca; do
           if running "$one"; then end "$one"; fi
         done
@@ -317,7 +324,12 @@ writeShellApplication {
         case "$want" in
           linda|orca) ;;
           *) echo "Say linda or orca, for example: sona-reader use orca"; exit 2 ;;
-        esac
+        esac${lib.optionalString (!withOrca) ''
+
+if [ "$want" = orca ]; then
+  echo "Orca is not installed. You can put it back in Sona Manager, Installed Programs."
+  exit 1
+fi''}
         exec 9>"$lock"
         flock -w 60 9 || true
         was=$(chosen)
