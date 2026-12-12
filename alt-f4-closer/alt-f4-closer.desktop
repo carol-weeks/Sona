@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Alt+F4 Closer
+GenericName=Close windows with Alt+F4
+Comment=Lets Alt+F4 close the window that is in front
+Exec=alt-f4-closer
+Icon=window-close
+Terminal=false
+Categories=Utility;

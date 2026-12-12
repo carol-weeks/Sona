@@ -10,6 +10,14 @@ says.
 December 11, 2026
 -----------------
 
+- Alt+F4 Closer, by Carol Weeks, is now included (under Accessories in
+  the Main Menu, or alt-f4-closer). It opens a small window that lets
+  Alt+F4 close the window in front on desktops that do not already do
+  that; on Sona's own desktop it says that Alt+F4 is already handled.
+  Like the other programs made by the Sona team, it can be removed and
+  put back in Sona Manager (Popular Software, Show "Made by the Sona
+  team", or Installed Programs) or with "sona remove alt-f4-closer" and
+  "sona add alt-f4-closer".
 - Sona Studio: audio editing. Recordings, recorded loops and sound files
   can now be edited as in other studio programs, from a new Clip menu
   (Alt+C) and the clip's menu (Shift+Enter): trim a clip's start or end

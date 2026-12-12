@@ -1,15 +1,17 @@
 Carol's programs
 ================
 
-Carol, a Sona user, wrote these three programs for people who use a
-screen reader, and asked for them to come with Sona. They are hers;
-Sona only packages them. They are under the GNU General Public License,
-version 3 (LICENSE in this folder).
+Carol, a Sona user, wrote these programs for people who use a screen
+reader, and asked for them to come with Sona. They are hers; Sona only
+packages them. They are under the GNU General Public License, version 3
+(LICENSE in this folder).
 
 - lifepulse-atlas: LifePulse Atlas, a life simulation game (Games).
 - storyshelf: Story Shelf, to write, read aloud and publish stories,
   poems and novels (Office).
 - purple-desserts: Purple Desserts, three games in one window (Games).
+- ../alt-f4-closer: Alt+F4 Closer, a small window that lets Alt+F4 close
+  the window in front when a desktop does not (Accessories).
 
 Each folder holds Carol's program, her README.md, and two files Sona
 added: package.nix (how Sona builds it) and a .desktop file (its Main
@@ -85,3 +87,9 @@ Purple Desserts:
 - Its sounds are tones the program makes itself (no recorded sounds
   are included). They are the game's own and play whatever the
   "Event sounds" switch says.
+
+Alt+F4 Closer:
+- The status label keeps its text as its accessible name (with "Status"
+  as its description), and changes are announced to the screen reader
+  (spd-say where no announcement can be sent).
+- The intro line can also be reached with Tab.

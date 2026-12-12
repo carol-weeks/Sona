@@ -101,8 +101,8 @@ m.exists = lambda name: name in ("hello", "audacity")
 with open(os.path.join(TOP, "sona-programs.nix")) as f:
     nix = f.read()
 ids = [line.split('"')[1] for line in nix.splitlines() if line.strip().startswith("{ id = ")]
-check("the catalog has the team's ten programs", len(ids) == 10 and "media-center" in ids
-      and "bluetooth-pairing" in ids and "clock-sounds" in ids)
+check("the catalog has the team's eleven programs", len(ids) == 11 and "media-center" in ids
+      and "bluetooth-pairing" in ids and "clock-sounds" in ids and "alt-f4-closer" in ids)
 
 
 def system_built(removed, needed=None):

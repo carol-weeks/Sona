@@ -242,6 +242,7 @@ let
   lifepulse-atlas-game = pkgs.callPackage ./carol/lifepulse-atlas/package.nix { };
   storyshelf-app = pkgs.callPackage ./carol/storyshelf/package.nix { };
   purple-desserts-game = pkgs.callPackage ./carol/purple-desserts/package.nix { };
+  alt-f4-closer-app = pkgs.callPackage ./alt-f4-closer/package.nix { };
 
   # GitHub Notifier (github.com/chasecichorz/github-notifier), a helper
   # that runs in the background from login. For someone signed in to
@@ -885,6 +886,7 @@ in
   ++ lib.optional (have "lifepulse-atlas") lifepulse-atlas-game
   ++ lib.optional (have "storyshelf") storyshelf-app
   ++ lib.optional (have "purple-desserts") purple-desserts-game
+  ++ lib.optional (have "alt-f4-closer") alt-f4-closer-app
   ++ [
     # Opening a Windows program in the file manager runs it with Wine.
     wine-open

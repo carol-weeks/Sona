@@ -36,6 +36,7 @@
 # If your desktop already handles Alt+F4, the X server refuses the
 # request. The script then says so in its window and does nothing harmful.
 
+import subprocess
 import sys
 
 import gi
@@ -45,6 +46,23 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
 from Xlib import X, XK, display, error, protocol  # noqa: E402
+
+
+def announce(widget, text):
+    """Sona: have the screen reader say a line now. Linda does not read a
+    status line that only changes, so the line is sent as an accessibility
+    announcement, as Sona's own programs do (spd-say only where none can
+    be sent)."""
+    try:
+        widget.get_accessible().emit("announcement", text)
+        return
+    except Exception:
+        pass
+    try:
+        subprocess.Popen(["spd-say", "-P", "message", "--", text],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
 
 # Windows of these types are never closed.
 PROTECTED_TYPES = ("_NET_WM_WINDOW_TYPE_DESKTOP", "_NET_WM_WINDOW_TYPE_DOCK")
@@ -156,6 +174,9 @@ class MainWindow(Gtk.Window):
         )
         intro.set_line_wrap(True)
         intro.set_xalign(0)
+        # Sona: Tab can reach the intro text to hear it again.
+        intro.set_selectable(True)
+        intro.set_can_focus(True)
         box.pack_start(intro, False, False, 0)
 
         # Accessibility: every control has a spoken name and description,
@@ -176,7 +197,9 @@ class MainWindow(Gtk.Window):
         self.status.set_xalign(0)
         self.status.set_selectable(True)
         self.status.set_can_focus(True)
-        self.status.get_accessible().set_name("Status")
+        # Sona: the label's name stays its text, so Tab reads the status itself,
+        # not only the word "Status".
+        self.status.get_accessible().set_description("Status")
         box.pack_start(self.status, True, True, 0)
 
         quit_button = Gtk.Button.new_with_mnemonic("_Quit")
@@ -186,10 +209,19 @@ class MainWindow(Gtk.Window):
 
         self.set_focus(self.toggle)
 
+        self.ready = False
         self.toggle.set_active(True)  # also tries to start
+        self.ready = True
 
         if minimized:
             self.iconify()
+        else:
+            # Sona: wait until the window is up so the screen reader hears it.
+            GLib.timeout_add(600, self._announce_initial)
+
+    def _announce_initial(self):
+        announce(self, self.status.get_text())
+        return False
 
     def on_toggled(self, button):
         if button.get_active():
@@ -208,6 +240,8 @@ class MainWindow(Gtk.Window):
             self.closer.stop()
             if not self.status.get_text().startswith("Alt+F4 is already"):
                 self.status.set_text("Off.")
+        if getattr(self, "ready", False):
+            announce(self, self.status.get_text())
 
 
 def main():
