@@ -793,6 +793,12 @@
           everything = namesIn (made ./. { });
           noneLeft = namesIn (made ./checks/removed-all { });
           kidsLeft = namesIn (made ./checks/removed-all { sona.kids.users = [ "sona" ]; });
+          minimalLeft = namesIn (made ./. {
+            sona.programChoice = { base = "minimal"; removed = [ ]; added = [ ]; };
+          });
+          rawRemovedLeft = namesIn (made ./. {
+            sona.programChoice = { base = "full"; removed = [ "linda" "audiovault" ]; added = [ ]; };
+          });
           removableChecked =
             assert lib.assertMsg (lib.all (n: builtins.elem n everything) removableNames)
               "A computer that removed nothing is missing one of: ${toString removableNames}";
@@ -801,7 +807,18 @@
             assert lib.assertMsg (builtins.elem "purple-desserts" kidsLeft
                 && !builtins.elem "talking-maps" kidsLeft)
               "Sona Kids does not keep Purple Desserts, or keeps too much";
-            "removable programs: nothing removed keeps all, all removed leaves none";
+            assert lib.assertMsg (builtins.elem "brave" minimalLeft
+                && builtins.elem "sona-dictate" minimalLeft
+                && builtins.elem "linda" minimalLeft)
+              "Minimal Sona is missing brave, sona-dictate or linda";
+            assert lib.assertMsg (!builtins.elem "thunderbird" minimalLeft
+                && !builtins.elem "orca" minimalLeft
+                && !builtins.elem "sona-media-center" minimalLeft)
+              "Minimal Sona still includes full-only programs";
+            assert lib.assertMsg (!builtins.elem "linda" rawRemovedLeft
+                && !builtins.elem "audiovault" rawRemovedLeft)
+              "Removing raw or core packages left one in systemPackages";
+            "removable programs: nothing removed keeps all, all removed leaves none, minimal and raw removal work";
         in
         {
           # Every Python program parses and uses no name that isn't there,

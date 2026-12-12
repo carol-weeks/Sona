@@ -331,7 +331,12 @@ Installing Sona
    a network, or choose it and press Connect. The Wi-Fi network you join
    here is kept for the installed Sona, so it is online from its first
    start.
-2. Choose your location, keyboard and user name.
+2. Choose your location, keyboard, user name, and Programs: Full Sona
+   (recommended, every Sona program except Evolution, which you can add
+   later if you want it) or Minimal Sona (just the desktop, Linda, Sona
+   Manager, file manager, text editor, document and picture viewers,
+   archive manager, Dictation, and the Brave web browser; any other Sona
+   program can be added later in Sona Manager).
 3. Partitions: "Erase disk" removes everything on the chosen disk and
    installs Sona there. Check that it's the right disk: everything on it
    is gone afterwards. The pictures of the disk on this page (Current and
@@ -2123,11 +2128,11 @@ shortcuts for those same buttons.
   installing. Under Making audio and video are the packs of more effects
   for Sona Studio ("Studio effects: LSP" and six more), with their
   sizes; they can also be installed from Sona Studio's Effects window.
-  Under Made by the Sona team are the programs that come with Sona and
-  can be removed (see below).
+  Under Made by the Sona team are the programs made by Josh and Carol
+  Weeks that come with Sona (see below).
 - Installed Programs (Alt+I): every program on the computer. Uninstall
-  (or Delete) removes one you added, or one that is part of Sona and
-  says "can be removed"; the other parts of Sona stay. Try it (or T)
+  (or Delete) removes any program, including core parts of Sona (after a
+  warning first). Enter on a removed program puts it back. Try it (or T)
   runs one.
 - Startup Programs (Alt+O): the programs that start when you log in.
   Enter or Space switches one on or off; Add a program adds one.
@@ -2223,24 +2228,37 @@ The same things work in a terminal:
 
 The programs you add are kept in /etc/nixos/sona-apps.json.
 
-Programs made by the Sona team
-------------------------------
+Removing and putting back programs that come with Sona
+------------------------------------------------------
 
-These programs come with Sona on every computer, and each one can be
-removed and put back. They were made by members of the Sona team: Josh
-and Carol Weeks. Removing one asks first and says what goes with it.
-It stays removed through every update, until you put it back.
+Any program on a Sona computer can be removed and put back later.
+Removing one asks first and, for core parts of Sona (Linda, speech, the
+desktop or Sona Manager), warns clearly before going ahead. Your choice
+stays through every update until you put the program back. Existing
+computers keep all of their programs until you remove one. New
+installations choose Full Sona (everything except Evolution) or Minimal
+Sona at install time, and can add or remove any program afterwards.
 
-To remove one: Sona Manager, Popular Software, Show "Made by the Sona
-team", select it and press Delete. Or Installed Programs, select it and
-Uninstall. To put it back: the same list in Popular Software, Enter
-picks it, then Install picked programs. In a terminal:
+To remove one: Sona Manager, Installed Programs, select it and press
+Delete or Uninstall. For programs under "Made by the Sona team", you can
+also use Popular Software, Show "Made by the Sona team", and press
+Delete. After uninstalling, Sona Manager offers to remove older system
+versions to free disk space. To put a removed program back: select it in
+Installed Programs and press Enter (or pick it in Popular Software), or
+run in a terminal:
 
     sona remove talking-maps
     sona add talking-maps
-    sona list                   (also says which ones you removed)
+    sona list                   (also says what you removed, or if Minimal Sona is active)
 
-The names to use:
+The programs with their own Sona names (alongside any package name from
+Installed Programs, such as linda or yaru):
+
+- brave, dictation, orca, talking-clock, terminal, calculator,
+  developer-tools, claude-code, codex, antigravity, postroom,
+  thunderbird, evolution, vlc, spotify, sona-studio, virtual-cables,
+  teamtalk, barnard, rs-games, wine, steam, vmware, appimage,
+  cloud-storage, github-notifier, iphone, onboard, space-battles.
 
 - media-center: Sona Media Center, by Josh, with its TeamTalk bot.
   Without it, music and video files still open in VLC, and your
@@ -2266,7 +2284,8 @@ The names to use:
   lets Alt+F4 close the window in front when a desktop does not handle
   it itself, and sits under Accessories in the Main Menu.
 
-What was removed is kept in /etc/nixos/sona-programs.json.
+Your choices (base, removed, added) are kept in
+/etc/nixos/sona-programs.json.
 
 
 Services

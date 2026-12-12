@@ -10,6 +10,22 @@ says.
 December 11, 2026
 -----------------
 
+- Any program on the computer can now be removed in Sona Manager
+  (Installed Programs, Uninstall or Delete, or with "sona remove
+  NAME"), including programs that come with Sona itself. Core parts of
+  Sona (such as Linda, speech, the desktop or Sona Manager) show a clear
+  warning first, because removing one can stop speech or the desktop
+  from starting, and still let you go ahead if you choose to. Removed
+  programs appear in Installed Programs and can be put back with Enter
+  or "sona add NAME". After uninstalling, Sona Manager also asks whether
+  to remove older system versions right away to free disk space.
+- Minimal Sona in the installer: when installing Sona from the USB
+  stick, a new "Programs" step lets you choose Full Sona (everything
+  except Evolution, which can still be added later) or Minimal Sona
+  (just the desktop, Linda, Sona Manager, the file manager, text editor,
+  document and picture viewers, archive manager, Dictation, and the Brave
+  web browser). Existing Sona computers keep all of their installed
+  programs unchanged across updates.
 - Alt+F4 Closer, by Carol Weeks, is now included (under Accessories in
   the Main Menu, or alt-f4-closer). It opens a small window that lets
   Alt+F4 close the window in front on desktops that do not already do

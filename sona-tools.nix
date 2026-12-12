@@ -547,8 +547,10 @@ in
         config.services.displayManager.autoLogin.enable {
           source = "${sona-manager}/etc/xdg/autostart/sona-keyring.desktop";
         };
-      environment.etc."xdg/autostart/sona-clock.desktop".source =
-        "${sona-manager}/etc/xdg/autostart/sona-clock.desktop";
+      environment.etc."xdg/autostart/sona-clock.desktop" =
+        lib.mkIf config.sona.programs.talking-clock.enable {
+          source = "${sona-manager}/etc/xdg/autostart/sona-clock.desktop";
+        };
       environment.etc."xdg/autostart/sona-welcome.desktop".source =
         "${sona-manager}/etc/xdg/autostart/sona-welcome.desktop";
       environment.etc."xdg/autostart/sona-menu.desktop".source =

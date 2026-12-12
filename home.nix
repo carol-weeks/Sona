@@ -124,8 +124,19 @@ let
     pkgs.yaru-theme                      # Yaru, from Ubuntu
     pkgs.sound-theme-freedesktop         # freedesktop, the plain standard set
   ];
+  rawRemoved = osConfig.sona.programChoice.removed or [ ];
+  keptCommands = osConfig.sona.programsKeptCommands or [ ];
 in
 {
+  options.home.packages = lib.mkOption {
+    apply = xs:
+      if rawRemoved == [ ] then
+        xs
+      else
+        lib.filter (p: let n = p.pname or (lib.getName p); in !(builtins.elem n rawRemoved) || builtins.elem n keptCommands) xs;
+  };
+
+  config = {
   # Install the XP theme and icons, the sound packs and sona-sounds into
   # your account.
   home.packages = [ sona-sounds aprilSounds ] ++ soundPacks;
@@ -246,7 +257,7 @@ in
   # Each cloud account added in Sona Manager's Cloud Storage category shows
   # up as a folder in ~/Cloud, from login on. sona-cloud@NAME runs
   # "rclone mount" for the account called NAME.
-  systemd.user.services."sona-cloud@" = {
+  systemd.user.services."sona-cloud@" = lib.mkIf (osConfig.sona.programs.cloud-storage.enable or true) {
     Unit = {
       Description = "Cloud storage %i, in the Cloud folder";
       After = [ "network-online.target" ];
@@ -309,14 +320,20 @@ in
   # entries do the same jobs, so they are hidden from the menu to avoid
   # two of each. They still work if started another way.
   xdg.dataFile = lib.genAttrs
-    (map (id: "applications/${id}.desktop") [
-      "system-config-printer"     # Print Settings: Printers and Scanners
-      "cups"                      # Manage Printing (a web page): the same
-      "blueman-manager"           # Bluetooth Manager: Sona's Bluetooth tab
-      "blueman-adapters"          # Bluetooth Adapters: the same tab
-      "thunar-settings"           # File Manager Settings: in Thunar's Edit menu
-      "thunar-bulk-rename"        # Bulk Rename: in Thunar, on several files
-    ])
+    (map (id: "applications/${id}.desktop") (
+      [
+        "system-config-printer"     # Print Settings: Printers and Scanners
+        "cups"                      # Manage Printing (a web page): the same
+        "blueman-manager"           # Bluetooth Manager: Sona's Bluetooth tab
+        "blueman-adapters"          # Bluetooth Adapters: the same tab
+        "thunar-settings"           # File Manager Settings: in Thunar's Edit menu
+        "thunar-bulk-rename"        # Bulk Rename: in Thunar, on several files
+      ]
+      ++ lib.optional (!(osConfig.sona.programs.claude-code.enable or true)) "sona-claude"
+      ++ lib.optional (!(osConfig.sona.programs.codex.enable or true)) "sona-codex"
+      ++ lib.optional (!(osConfig.sona.programs.antigravity.enable or true)) "sona-antigravity"
+      ++ lib.optional (!(osConfig.sona.programs.talking-clock.enable or true)) "sona-clock"
+    ))
     (path: {
       text = ''
         [Desktop Entry]
@@ -543,4 +560,5 @@ in
   # The Home Manager release this file was first written for. Like
   # system.stateVersion, leave it alone.
   home.stateVersion = "26.11";
+  };
 }
