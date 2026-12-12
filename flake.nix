@@ -759,6 +759,7 @@
           lifepulse-atlas = pkgs.callPackage ./carol/lifepulse-atlas/package.nix { };
           storyshelf = pkgs.callPackage ./carol/storyshelf/package.nix { };
           purple-desserts = pkgs.callPackage ./carol/purple-desserts/package.nix { };
+          alt-f4-closer = pkgs.callPackage ./alt-f4-closer/package.nix { };
           # Linda and OpenEVV, so GitHub can check new versions build.
           linda = linda.packages.x86_64-linux.default;
           openevv-speechd = pkgs.callPackage ./openevv-speechd.nix { src = linda.inputs.openevv; };
@@ -779,7 +780,7 @@
           # Desserts while a Sona Kids account uses it.
           removableNames = [ "sona-media-center" "sona-teamtalk-bot" "talking-maps"
             "sona-jukebox" "open-world" "road-ready" "sona-clock-sounds" "sona-bt-pair"
-            "lifepulse-atlas" "storyshelf" "purple-desserts" ];
+            "lifepulse-atlas" "storyshelf" "purple-desserts" "alt-f4-closer" ];
           namesIn = config: map (p: lib.getName p) config.environment.systemPackages;
           made = dir: extra: (sonaSystem {
             inherit dir;

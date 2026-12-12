@@ -76,6 +76,9 @@ let
       about = "three games in one window, Memory Match among them";
       commands = [ "purple-desserts" ];
       "with" = "While a Sona Kids account shows Memory Match, it stays installed for that."; }
+    { id = "alt-f4-closer"; name = "Alt+F4 Closer"; by = "Carol Weeks";
+      about = "a small window that lets Alt+F4 close the window in front, when a desktop does not";
+      commands = [ "alt-f4-closer" ]; }
   ];
   ids = map (e: e.id) catalog;
 
